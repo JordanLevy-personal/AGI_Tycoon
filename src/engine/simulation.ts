@@ -1,4 +1,7 @@
 import {
+  DISTILL_CAPABILITY_FACTOR,
+  DISTILL_COMPUTE_FRACTION,
+  DISTILL_EFFICIENCY,
   HYPE_DECAY,
   HYPE_ON_MODEL_COMPLETE,
   HYPE_RANK_BONUS,
@@ -6,8 +9,11 @@ import {
 } from './constants';
 import { computeServing } from './_demand';
 import { computeCapex, quarterlyOpex, servingRevenue } from './_economy';
+import { drawEvent } from './_events';
+import { computeValuation, maybeGenerateOffer } from './_funding';
 import { advanceRivals, checkSaturation, playerBenchmarkRank, playerPricePerfRank } from './_market';
 import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
+import { advanceResearch, canFocus } from './_research';
 import { capabilityFromCompute, posttrainCapability } from './_scaling';
 import { createRng } from './rng';
 import type {
@@ -26,6 +32,7 @@ interface ActionResult {
   warnings: string[];
   capex: number;
   hypeContributions: Contribution[];
+  cashContributions: Contribution[];
   ecosystemContributions: Contribution[];
   computeCapacityContributions: Contribution[];
   demandContributions: Map<string, Contribution[]>;
@@ -54,10 +61,18 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
   const beforeTrust = state.company.trust;
   const beforeEcosystem = state.company.ecosystem;
   const beforeComputeCapacity = state.company.computeCapacity;
+  const beforeValuation = state.company.valuation;
   const beforeDemandBases = _demandBaseSnapshot(state);
 
   const actionResult = _applyActions(next, actions);
+  const researchResult = advanceResearch(next.research);
+  next.research = researchResult.research;
   const trainingResult = _advanceTraining(next);
+  if (researchResult.completedNode) {
+    trainingResult.headlines.unshift(
+      `${researchResult.completedNode.name} research complete: ${researchResult.completedNode.description}`,
+    );
+  }
   const rivalResult = advanceRivals(next.rivals, next.quarter);
   next.rivals = rivalResult.rivals;
   trainingResult.headlines.push(...rivalResult.headlines);
@@ -72,6 +87,7 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
     next,
     beforeHype,
     beforeEcosystem,
+    beforeTrust,
     beforeDemandBases,
     actionResult.demandContributions,
   );
@@ -89,6 +105,7 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
 
   const opex = quarterlyOpex(next.company.computeCapacity);
   const cashContributions = [
+    ...actionResult.cashContributions,
     ...servingResult.revenueContributions,
     _contribution('opex', 'Quarterly operating expenses', -opex),
   ];
@@ -96,6 +113,30 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
     cashContributions.push(_contribution('capex', 'Compute capacity purchase', -actionResult.capex));
   }
   next.company.cash = beforeCash + _sumContributions(cashContributions);
+
+  const totalServingRevenue = _sumContributions(servingResult.revenueContributions);
+  const newValuation = computeValuation(totalServingRevenue, next.company.hype);
+  const valuationContributions =
+    newValuation === beforeValuation
+      ? []
+      : [
+          _contribution(
+            'valuationUpdate',
+            'Valuation marked to revenue and hype',
+            newValuation - beforeValuation,
+          ),
+        ];
+  next.company.valuation = newValuation;
+  const netBurn = Math.max(0, opex - totalServingRevenue);
+  next.pendingOffer = maybeGenerateOffer(
+    newValuation,
+    next.company.hype,
+    next.company.cash,
+    netBurn,
+    next.lastRoundValuation,
+  );
+
+  const eventContributions = _applyEvent(next, quarterRng, trainingResult.headlines);
 
   const traces = _buildTraces(
     beforeCash,
@@ -110,6 +151,9 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
     beforeEcosystem,
     beforeComputeCapacity,
     rankHypeBonus,
+    beforeValuation,
+    valuationContributions,
+    eventContributions,
   );
 
   const report: QuarterReport = {
@@ -129,6 +173,7 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionResult 
   const warnings: string[] = [];
   let capex = 0;
   const hypeContributions: Contribution[] = [];
+  const cashContributions: Contribution[] = [];
   const ecosystemContributions: Contribution[] = [];
   const computeCapacityContributions: Contribution[] = [];
   const demandContributions = new Map<string, Contribution[]>();
@@ -222,8 +267,67 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionResult 
         break;
       }
       case 'setResearchFocus':
-        state.research.focusNodeId = action.nodeId;
+        {
+          const focus = canFocus(action.nodeId, state.research.unlocked);
+          if (!focus.ok) {
+            warnings.push(focus.reason ?? `setResearchFocus rejected: ${action.nodeId}`);
+            break;
+          }
+          state.research.focusNodeId = action.nodeId;
+        }
         break;
+      case 'setResearchCompute': {
+        const previous = state.research.computePerQuarter;
+        state.research.computePerQuarter = action.units;
+        if (action.units < 0 || !_hasAvailableCompute(state)) {
+          state.research.computePerQuarter = previous;
+          warnings.push('setResearchCompute rejected: committed compute exceeds capacity');
+        }
+        break;
+      }
+      case 'distill': {
+        if (!state.research.unlocked.includes('distillation')) {
+          warnings.push('distill rejected: distillation research is not unlocked');
+          break;
+        }
+        const source = _findModel(state, action.sourceModelId);
+        if (
+          !source ||
+          (source.status !== 'serving' && source.status !== 'openWeights' && source.status !== 'ready')
+        ) {
+          warnings.push(`distill rejected: source model ${action.sourceModelId} is unavailable`);
+          break;
+        }
+        _tryAction(state, warnings, action.type, () => {
+          const model = _createTrainingModel(state, action.name);
+          model.stats.efficiency = DISTILL_EFFICIENCY;
+          model.stats.safety = source.stats.safety;
+          const targetCompute = DISTILL_COMPUTE_FRACTION * source.investedPretrainCompute;
+          state.models.push(model);
+          state.trainingRuns.push({
+            id: _nextRunId(state),
+            kind: 'distill',
+            modelId: model.id,
+            computePerQuarter: targetCompute,
+            targetCompute,
+            investedCompute: 0,
+            distillCapability: DISTILL_CAPABILITY_FACTOR * source.stats.capability,
+          });
+        });
+        break;
+      }
+      case 'acceptFunding': {
+        const offer = state.pendingOffer;
+        if (!offer) {
+          warnings.push('acceptFunding rejected: no funding offer pending');
+          break;
+        }
+        cashContributions.push(_contribution('funding', 'Funding round proceeds', offer.amount));
+        state.company.ownershipFraction *= 1 - offer.equityFraction;
+        state.lastRoundValuation = offer.valuation;
+        state.pendingOffer = undefined;
+        break;
+      }
       case 'deprecate':
         {
           const model = _findServingModel(state, action.modelId);
@@ -301,6 +405,7 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionResult 
     warnings,
     capex,
     hypeContributions,
+    cashContributions,
     ecosystemContributions,
     computeCapacityContributions,
     demandContributions,
@@ -354,7 +459,7 @@ function _advanceTraining(state: GameState): TrainingResult {
       model.investedPretrainCompute = advanced.investedCompute;
       hypeSpikes += HYPE_ON_MODEL_COMPLETE;
       headlines.push(`${model.name} completed training`);
-    } else {
+    } else if (advanced.kind === 'posttrain') {
       model.stats.capability = posttrainCapability(
         model.baseCapability,
         state.research.multipliers.postTrainHeadroom,
@@ -362,6 +467,14 @@ function _advanceTraining(state: GameState): TrainingResult {
       );
       model.investedPosttrainCompute += advanced.investedCompute;
       headlines.push(`${model.name} completed post-training`);
+    } else {
+      const capability = advanced.distillCapability ?? model.stats.capability;
+      model.status = 'ready';
+      model.baseCapability = capability;
+      model.stats.capability = capability;
+      model.stats.efficiency = DISTILL_EFFICIENCY;
+      model.investedPretrainCompute = advanced.investedCompute;
+      headlines.push(`${model.name} completed distillation`);
     }
   }
 
@@ -373,6 +486,7 @@ function _serveModels(
   state: GameState,
   hypeBeforeDecay: number,
   ecosystemBeforeActions: number,
+  trustBeforeQuarter: number,
   beforeDemandBases: Map<string, number>,
   actionDemandContributions: Map<string, Contribution[]>,
 ): ServingResult {
@@ -389,6 +503,7 @@ function _serveModels(
       hypeBeforeDecay,
       state.research.multipliers.inferenceThroughput,
       ecosystemBeforeActions,
+      trustBeforeQuarter,
     );
     const revenue = servingRevenue(outcome.servedTokens, model.price);
     revenueContributions.push(
@@ -432,6 +547,13 @@ function _buildTraces(
   beforeEcosystem: number,
   beforeComputeCapacity: number,
   rankHypeBonus: number,
+  beforeValuation: number,
+  valuationContributions: Contribution[],
+  eventContributions: {
+    cash: Contribution[];
+    hype: Contribution[];
+    trust: Contribution[];
+  },
 ): MetricTrace[] {
   const hypeContributions: Contribution[] = [];
   const hypeDecay = beforeHype * HYPE_DECAY - beforeHype;
@@ -447,6 +569,7 @@ function _buildTraces(
     );
   }
   hypeContributions.push(...actionResult.hypeContributions);
+  hypeContributions.push(...eventContributions.hype);
 
   const trustContributions: Contribution[] = [];
   if (trustPenalty !== 0) {
@@ -463,13 +586,14 @@ function _buildTraces(
       ),
     );
   }
+  trustContributions.push(...eventContributions.trust);
 
   const traces: MetricTrace[] = [
     {
       metric: 'cash',
       before: beforeCash,
       after: state.company.cash,
-      contributions: cashContributions,
+      contributions: [...cashContributions, ...eventContributions.cash],
     },
     {
       metric: 'hype',
@@ -484,6 +608,13 @@ function _buildTraces(
       contributions: trustContributions,
     },
   ];
+
+  traces.push({
+    metric: 'valuation',
+    before: beforeValuation,
+    after: state.company.valuation,
+    contributions: valuationContributions,
+  });
 
   if (actionResult.ecosystemContributions.length > 0) {
     traces.push({
@@ -534,7 +665,43 @@ function _committedCompute(state: GameState): number {
     .filter((model) => model.status === 'serving' || model.status === 'openWeights')
     .reduce((sum, model) => sum + model.allocatedCompute, 0);
   const trainingCompute = state.trainingRuns.reduce((sum, run) => sum + run.computePerQuarter, 0);
-  return servingCompute + trainingCompute;
+  return servingCompute + trainingCompute + state.research.computePerQuarter;
+}
+
+function _applyEvent(
+  state: GameState,
+  rng: Rng,
+  headlines: string[],
+): {
+  cash: Contribution[];
+  hype: Contribution[];
+  trust: Contribution[];
+} {
+  const contributions = { cash: [], hype: [], trust: [] } as {
+    cash: Contribution[];
+    hype: Contribution[];
+    trust: Contribution[];
+  };
+  if (!state.eventsEnabled) {
+    return contributions;
+  }
+
+  const card = drawEvent(rng);
+  const source = `event:${card.id}`;
+  headlines.push(card.headline);
+  if (card.effects.cash) {
+    state.company.cash += card.effects.cash;
+    contributions.cash.push(_contribution(source, card.headline, card.effects.cash));
+  }
+  if (card.effects.hype) {
+    state.company.hype += card.effects.hype;
+    contributions.hype.push(_contribution(source, card.headline, card.effects.hype));
+  }
+  if (card.effects.trust) {
+    state.company.trust += card.effects.trust;
+    contributions.trust.push(_contribution(source, card.headline, card.effects.trust));
+  }
+  return contributions;
 }
 
 function _nextModelId(state: GameState): string {

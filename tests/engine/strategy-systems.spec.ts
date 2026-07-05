@@ -6,8 +6,10 @@ import {
   DISTILL_CAPABILITY_FACTOR,
   DISTILL_COMPUTE_FRACTION,
   DISTILL_EFFICIENCY,
+  HYPE_DEMAND_WEIGHT,
   HYPE_VALUATION_WEIGHT,
   OFFER_EQUITY_FRACTION,
+  REFERENCE_PRICE,
   REVENUE_MULTIPLE,
 } from '../../src/engine/constants';
 import { runQuarter } from '../../src/engine/simulation';
@@ -115,14 +117,17 @@ describe('funding', () => {
     expect(trace?.after).toBeCloseTo(next.company.valuation, 6);
   });
 
-  it('generates a standing offer when hype is high', () => {
+  it('generates a standing offer when hype is high, priced off actual revenue', () => {
     const state = makeState();
     state.company.hype = 80;
     const { state: next } = runQuarter(state, []);
     expect(next.pendingOffer).toBeDefined();
     const endHype = next.company.hype;
+    // Hype 80 legitimately lifts demand (and therefore actual revenue) too.
+    const actualRevenue =
+      50_000 * (1 + (80 / 100) * HYPE_DEMAND_WEIGHT) * REFERENCE_PRICE;
     const expectedValuation =
-      4 * 500_000 * REVENUE_MULTIPLE * (1 + (endHype / 100) * HYPE_VALUATION_WEIGHT);
+      4 * actualRevenue * REVENUE_MULTIPLE * (1 + (endHype / 100) * HYPE_VALUATION_WEIGHT);
     expect(next.pendingOffer!.valuation).toBeCloseTo(expectedValuation, 3);
     expect(next.pendingOffer!.amount).toBeCloseTo(expectedValuation * OFFER_EQUITY_FRACTION, 3);
     expect(next.pendingOffer!.equityFraction).toBe(OFFER_EQUITY_FRACTION);

@@ -40,6 +40,7 @@ export function createInitialState(seed: number): GameState {
     trainingRuns: [],
     research: {
       focusNodeId: undefined,
+      computePerQuarter: 0,
       progress: {},
       unlocked: [],
       multipliers: {
@@ -85,5 +86,6 @@ export function createInitialState(seed: number): GameState {
       },
     ],
     market: { benchmarkCeiling: BENCHMARK_CEILING_START, benchmarkGeneration: 1 },
+    eventsEnabled: true,
   };
 }

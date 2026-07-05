@@ -2,6 +2,7 @@ import {
   BASE_TOKENS_PER_UNIT,
   CHURN_PER_UNSERVED,
   DEMAND_GROWTH_PER_CAPABILITY,
+  DEMAND_GROWTH_PER_TRUST,
   ECOSYSTEM_DEMAND_WEIGHT,
   HYPE_DEMAND_WEIGHT,
   PRICE_ELASTICITY,
@@ -21,6 +22,7 @@ export function computeServing(
   hype: number,
   inferenceThroughputMult: number,
   ecosystem = 0,
+  trust = 50,
 ): ServingOutcome {
   const price = Math.max(model.price, 0.01);
   const demandTokens =
@@ -38,7 +40,8 @@ export function computeServing(
   const nextDemandBase =
     model.demandBase *
     (1 - CHURN_PER_UNSERVED * unservedRatio) *
-    (1 + DEMAND_GROWTH_PER_CAPABILITY * (model.stats.capability - 50));
+    (1 + DEMAND_GROWTH_PER_CAPABILITY * (model.stats.capability - 50)) *
+    (1 + DEMAND_GROWTH_PER_TRUST * (trust - 50));
 
   return { demandTokens, servedTokens, unservedRatio, nextDemandBase };
 }

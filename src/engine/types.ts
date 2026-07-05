@@ -82,6 +82,8 @@ export interface Company {
   /** Fraction of the company still owned by the player (dilution tracking). */
   ownershipFraction: number;
   valuation: number;
+  /** Ecosystem adoption (0+): grown by open-weights releases, boosts all demand. */
+  ecosystem: number;
 }
 
 export type RivalStrategy = 'frontier' | 'cheap' | 'open' | 'enterprise';

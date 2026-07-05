@@ -46,3 +46,21 @@ export const DEMAND_GROWTH_PER_CAPABILITY = 0.004;
 
 /** Demand multiplier from hype: (1 + hype/100 * HYPE_DEMAND_WEIGHT). */
 export const HYPE_DEMAND_WEIGHT = 0.5;
+
+/** Trust points lost when deprecating a model that carries 100% of demand. */
+export const TRUST_PENALTY_DEPRECATION = 8;
+
+/** Fraction of a deprecated model's demand that migrates to surviving models. */
+export const DEPRECATION_MIGRATION_RATE = 0.5;
+
+/** Hype spike when releasing open weights. */
+export const HYPE_ON_OPEN_RELEASE = 10;
+
+/** Ecosystem points gained per open-weights release at capability 50. */
+export const ECOSYSTEM_ON_OPEN_RELEASE = 20;
+
+/** Fraction of API demand a model retains after its weights go open. */
+export const OPEN_WEIGHTS_DEMAND_RETENTION = 0.4;
+
+/** Demand multiplier from ecosystem: (1 + ecosystem/100 * ECOSYSTEM_DEMAND_WEIGHT). */
+export const ECOSYSTEM_DEMAND_WEIGHT = 0.3;

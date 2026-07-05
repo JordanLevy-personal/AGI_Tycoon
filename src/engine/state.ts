@@ -12,6 +12,7 @@ export function createInitialState(seed: number): GameState {
       trust: 50,
       ownershipFraction: 1,
       valuation: 25_000_000,
+      ecosystem: 0,
     },
     models: [
       {

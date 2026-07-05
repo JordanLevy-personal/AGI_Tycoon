@@ -1,0 +1,48 @@
+// Every tunable number in the economy lives here — the balance harness
+// (Phase 5) iterates on this file only.
+
+/** Capability points gained per 10x of effective training compute. */
+export const SCALING_K = 20;
+
+/** Post-train ceiling = baseCapability * (1 + postTrainHeadroom). */
+export const BASE_POST_TRAIN_HEADROOM = 0.15;
+
+/** Exponential saturation rate of post-train gains per invested compute unit. */
+export const POST_TRAIN_RATE = 0.005;
+
+/** $ per compute unit of owned capacity (capex, via buyCompute). */
+export const COMPUTE_UNIT_PRICE = 60_000;
+
+/** $ per owned compute unit per quarter (power, ops, depreciation). */
+export const COMPUTE_OPEX_PER_UNIT = 6_000;
+
+/** Fixed salaries/rent per quarter. */
+export const BASE_OPEX = 1_500_000;
+
+/** $ per 1M tokens at which demandBase is defined. */
+export const REFERENCE_PRICE = 10;
+
+/** Price elasticity exponent: demand scales by (REFERENCE_PRICE/price)^ELASTICITY. */
+export const PRICE_ELASTICITY = 1.2;
+
+/** M tokens served per inference compute unit per quarter at efficiency 50.
+ * Calibration: 40 units ≈ 100,000 M tokens ≈ $1M/quarter at the reference price. */
+export const BASE_TOKENS_PER_UNIT = 2_500;
+
+/** Fraction of unserved demand that permanently churns out of demandBase. */
+export const CHURN_PER_UNSERVED = 0.2;
+
+/** Trust points lost at 100% unserved demand. */
+export const TRUST_PENALTY_UNSERVED = 15;
+
+/** Multiplicative hype retention per quarter (hype decays toward 0). */
+export const HYPE_DECAY = 0.85;
+
+/** Hype spike when a pretraining run completes. */
+export const HYPE_ON_MODEL_COMPLETE = 15;
+
+/** Organic demandBase growth rate per quarter per point of capability edge over 50. */
+export const DEMAND_GROWTH_PER_CAPABILITY = 0.004;
+
+/** Demand multiplier from hype: (1 + hype/100 * HYPE_DEMAND_WEIGHT). */
+export const HYPE_DEMAND_WEIGHT = 0.5;

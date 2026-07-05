@@ -1,0 +1,61 @@
+import { BASE_POST_TRAIN_HEADROOM, REFERENCE_PRICE } from '../../src/engine/constants';
+import type { Company, GameState, ModelEntity } from '../../src/engine/types';
+
+// Deliberately "quiet" fixture: capability 50 (zero organic growth), hype 0
+// (no demand bonus), price at reference (elasticity factor 1), oversupplied
+// serving. Every force is neutral so each test can excite exactly one.
+
+export function makeModel(overrides: Partial<ModelEntity> = {}): ModelEntity {
+  return {
+    id: 'm1',
+    name: 'Nova-1',
+    status: 'serving',
+    stats: { capability: 50, efficiency: 50, safety: 50 },
+    baseCapability: 50,
+    investedPretrainCompute: 316, // ~ 10^(50/20) effective compute
+    investedPosttrainCompute: 0,
+    dataQuality: 1,
+    algoEfficiency: 1,
+    price: REFERENCE_PRICE,
+    allocatedCompute: 40,
+    demandBase: 50_000,
+    releasedQuarter: 0,
+    lifetime: { revenue: 0, cost: 0 },
+    ...overrides,
+  };
+}
+
+export function makeCompany(overrides: Partial<Company> = {}): Company {
+  return {
+    cash: 25_000_000,
+    computeCapacity: 100,
+    hype: 0,
+    trust: 50,
+    ownershipFraction: 1,
+    valuation: 25_000_000,
+    ...overrides,
+  };
+}
+
+export function makeState(overrides: Partial<GameState> = {}): GameState {
+  return {
+    quarter: 1,
+    seed: 42,
+    company: makeCompany(),
+    models: [makeModel()],
+    trainingRuns: [],
+    research: {
+      focusNodeId: undefined,
+      progress: {},
+      unlocked: [],
+      multipliers: {
+        algoEfficiency: 1,
+        inferenceThroughput: 1,
+        dataQuality: 1,
+        postTrainHeadroom: BASE_POST_TRAIN_HEADROOM,
+      },
+    },
+    rivals: [],
+    ...overrides,
+  };
+}

@@ -42,14 +42,16 @@ export interface ModelEntity {
 
 export interface TrainingRun {
   id: string;
-  kind: 'pretrain' | 'posttrain';
-  /** The model being created (pretrain) or improved (posttrain). */
+  kind: 'pretrain' | 'posttrain' | 'distill';
+  /** The model being created (pretrain/distill) or improved (posttrain). */
   modelId: string;
   /** Dev-compute units allocated to this run per quarter. */
   computePerQuarter: number;
-  /** Pretrain runs complete when investedCompute >= targetCompute. */
+  /** Runs complete when investedCompute >= targetCompute. */
   targetCompute: number;
   investedCompute: number;
+  /** Distill runs: capability the student inherits, fixed at distill time. */
+  distillCapability?: number;
 }
 
 export interface EconomyMultipliers {

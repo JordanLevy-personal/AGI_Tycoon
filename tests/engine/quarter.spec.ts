@@ -8,6 +8,7 @@ import {
   COMPUTE_UNIT_PRICE,
   HYPE_DECAY,
   HYPE_ON_MODEL_COMPLETE,
+  LAUNCH_DEMAND_BASE,
   REFERENCE_PRICE,
   TRUST_PENALTY_UNSERVED,
   TRUST_RECOVERY_NO_OUTAGE,
@@ -169,5 +170,28 @@ describe('runQuarter: deployment', () => {
     expect(deployed?.price).toBe(8);
     expect(deployed?.allocatedCompute).toBe(20);
     expect(deployed?.releasedQuarter).toBe(1);
+  });
+
+  it('seeds launch demand scaled by hype and capability', () => {
+    const ready = makeModel({
+      id: 'm2',
+      name: 'Nova-2',
+      status: 'ready',
+      stats: { capability: 60, efficiency: 50, safety: 50 },
+      price: 0,
+      allocatedCompute: 0,
+      demandBase: 0,
+      releasedQuarter: undefined,
+    });
+    const state = makeState({ models: [makeModel(), ready] });
+    state.company.hype = 40;
+    const { state: next } = runQuarter(state, [
+      { type: 'deploy', modelId: 'm2', price: 10, allocatedCompute: 30 },
+    ]);
+    const deployed = next.models.find((m) => m.id === 'm2');
+    // LAUNCH_DEMAND_BASE * (1 + 40/100) * (60/50), before this quarter's
+    // serving growth factors (neutral here: cap-60 growth applies after).
+    const seeded = LAUNCH_DEMAND_BASE * 1.4 * 1.2;
+    expect(deployed?.demandBase).toBeGreaterThanOrEqual(seeded * 0.99);
   });
 });

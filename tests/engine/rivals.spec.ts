@@ -137,10 +137,10 @@ describe('rank-driven hype', () => {
 describe('benchmark saturation', () => {
   it('replaces a saturated benchmark with a harder generation and a headline', () => {
     const state = makeState({
-      rivals: [makeRival({ strategy: 'frontier', capability: BENCHMARK_CEILING_START - 2 })],
+      rivals: [makeRival({ strategy: 'frontier', capability: BENCHMARK_CEILING_START - 1 })],
     });
     const { state: next, report } = runQuarter(state, []);
-    // frontier growth +3 pushes the leader past the ceiling
+    // frontier growth pushes the leader past the ceiling
     expect(next.market.benchmarkGeneration).toBe(2);
     expect(next.market.benchmarkCeiling).toBe(BENCHMARK_CEILING_START + BENCHMARK_CEILING_STEP);
     expect(report.headlines.some((h) => h.toLowerCase().includes('benchmark'))).toBe(true);

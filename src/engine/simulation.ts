@@ -5,6 +5,7 @@ import {
   HYPE_DECAY,
   HYPE_ON_MODEL_COMPLETE,
   HYPE_RANK_BONUS,
+  LAUNCH_DEMAND_BASE,
   TRUST_PENALTY_UNSERVED,
   TRUST_RECOVERY_NO_OUTAGE,
 } from './constants';
@@ -251,6 +252,16 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionResult 
           model.price = action.price;
           model.allocatedCompute = action.allocatedCompute;
           model.releasedQuarter = state.quarter;
+          const launchDemand =
+            LAUNCH_DEMAND_BASE *
+            (1 + state.company.hype / 100) *
+            (model.stats.capability / 50);
+          model.demandBase = launchDemand;
+          _addDemandContribution(
+            demandContributions,
+            model.id,
+            _contribution('launch', `Launch adoption for ${model.name}`, launchDemand),
+          );
         });
         break;
       }

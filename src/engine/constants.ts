@@ -57,7 +57,10 @@ export const DEPRECATION_MIGRATION_RATE = 0.5;
 export const HYPE_ON_OPEN_RELEASE = 10;
 
 /** Ecosystem points gained per open-weights release at capability 50. */
-export const ECOSYSTEM_ON_OPEN_RELEASE = 20;
+export const ECOSYSTEM_ON_OPEN_RELEASE = 25;
+
+/** Adoption a fresh deployment starts with, scaled by hype and capability. */
+export const LAUNCH_DEMAND_BASE = 30_000;
 
 /** Fraction of API demand a model retains after its weights go open. */
 export const OPEN_WEIGHTS_DEMAND_RETENTION = 0.4;
@@ -65,12 +68,13 @@ export const OPEN_WEIGHTS_DEMAND_RETENTION = 0.4;
 /** Demand multiplier from ecosystem: (1 + ecosystem/100 * ECOSYSTEM_DEMAND_WEIGHT). */
 export const ECOSYSTEM_DEMAND_WEIGHT = 0.3;
 
-/** Rival capability growth per quarter, by archetype. */
+/** Rival capability growth per quarter, by archetype.
+ * Tuned so a fully-committed player pretrain can catch the frontier by Q12. */
 export const RIVAL_GROWTH: Record<'frontier' | 'cheap' | 'open' | 'enterprise', number> = {
-  frontier: 3,
-  cheap: 1.5,
-  open: 2.2,
-  enterprise: 1.8,
+  frontier: 1.8,
+  cheap: 1.2,
+  open: 1.5,
+  enterprise: 1.4,
 };
 
 /** Quarters between rival model releases (version bump + headline). */
@@ -128,7 +132,7 @@ export const GAME_LENGTH_QUARTERS = 12;
 export const TRUST_RECOVERY_NO_OUTAGE = 2;
 
 /** Ecosystem points needed for the open-ecosystem victory. */
-export const ECOSYSTEM_WIN_THRESHOLD = 50;
+export const ECOSYSTEM_WIN_THRESHOLD = 40;
 
 /** Trust needed for the enterprise victory (plus a profitable run rate). */
 export const TRUST_WIN_THRESHOLD = 70;

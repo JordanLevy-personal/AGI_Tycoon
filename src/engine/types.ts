@@ -227,3 +227,18 @@ export interface QuarterResult {
   state: GameState;
   report: QuarterReport;
 }
+
+export type EndingId =
+  | 'bankrupt'
+  | 'frontierLab'
+  | 'efficientUtility'
+  | 'openEcosystem'
+  | 'trustedEnterprise'
+  | 'alsoRan';
+
+export interface EndingEvaluation {
+  /** The headline ending (bankrupt beats wins; among wins, the strongest claim). */
+  primary: EndingId;
+  /** Every victory condition met — a run can earn several crowns. */
+  achieved: EndingId[];
+}

@@ -6,6 +6,7 @@ import {
   HYPE_ON_MODEL_COMPLETE,
   HYPE_RANK_BONUS,
   TRUST_PENALTY_UNSERVED,
+  TRUST_RECOVERY_NO_OUTAGE,
 } from './constants';
 import { computeServing } from './_demand';
 import { computeCapex, quarterlyOpex, servingRevenue } from './_economy';
@@ -92,8 +93,17 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
     actionResult.demandContributions,
   );
 
+  const trustRecovery = _trustRecovery(
+    next,
+    servingResult.trustPenalty,
+    actionResult.deprecationTrustPenalty,
+    beforeTrust,
+  );
   next.company.trust =
-    beforeTrust - servingResult.trustPenalty - actionResult.deprecationTrustPenalty;
+    beforeTrust -
+    servingResult.trustPenalty -
+    actionResult.deprecationTrustPenalty +
+    trustRecovery;
   const endRank = playerBenchmarkRank(next);
   const pricePerfRank = playerPricePerfRank(next);
   const rankHypeBonus = _rankHypeBonus(startRank, endRank);
@@ -147,6 +157,7 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
     trainingResult.hypeSpikes,
     actionResult,
     servingResult.trustPenalty,
+    trustRecovery,
     servingResult.demandTraces,
     beforeEcosystem,
     beforeComputeCapacity,
@@ -543,6 +554,7 @@ function _buildTraces(
   hypeSpikes: number,
   actionResult: ActionResult,
   trustPenalty: number,
+  trustRecovery: number,
   demandTraces: MetricTrace[],
   beforeEcosystem: number,
   beforeComputeCapacity: number,
@@ -584,6 +596,11 @@ function _buildTraces(
         'Trust penalty from deprecation',
         -actionResult.deprecationTrustPenalty,
       ),
+    );
+  }
+  if (trustRecovery !== 0) {
+    trustContributions.push(
+      _contribution('trustRecovery', 'Trust rebuilt by flawless serving', trustRecovery),
     );
   }
   trustContributions.push(...eventContributions.trust);
@@ -754,6 +771,21 @@ function _maxBenchmarkCapability(state: GameState): number {
     ..._benchmarkEligibleModels(state).map((model) => model.stats.capability),
   );
   return Math.max(rivalMax, playerMax);
+}
+
+function _trustRecovery(
+  state: GameState,
+  servingPenalty: number,
+  deprecationPenalty: number,
+  beforeTrust: number,
+): number {
+  if (servingPenalty !== 0 || deprecationPenalty !== 0) {
+    return 0;
+  }
+  if (_servableModels(state).length === 0) {
+    return 0;
+  }
+  return Math.min(TRUST_RECOVERY_NO_OUTAGE, Math.max(0, 100 - beforeTrust));
 }
 
 function _rankHypeBonus(startRank: number, endRank: number): number {

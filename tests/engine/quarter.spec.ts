@@ -10,6 +10,7 @@ import {
   HYPE_ON_MODEL_COMPLETE,
   REFERENCE_PRICE,
   TRUST_PENALTY_UNSERVED,
+  TRUST_RECOVERY_NO_OUTAGE,
 } from '../../src/engine/constants';
 import { runQuarter } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
@@ -73,9 +74,10 @@ describe('runQuarter: serving economics', () => {
     );
   });
 
-  it('fully served demand costs no trust and no churn', () => {
+  it('fully served demand earns trust recovery and no churn', () => {
     const { state: next } = runQuarter(makeState(), []);
-    expect(next.company.trust).toBeCloseTo(50, 6);
+    // Design evolution (Phase 5): flawless serving rebuilds trust.
+    expect(next.company.trust).toBeCloseTo(50 + TRUST_RECOVERY_NO_OUTAGE, 6);
     expect(next.models[0].demandBase).toBeCloseTo(50_000, 3);
   });
 

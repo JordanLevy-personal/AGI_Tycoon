@@ -120,3 +120,15 @@ export const OFFER_EQUITY_FRACTION = 0.15;
 
 /** Demand growth per point of trust above (or below) 50 — the enterprise lever. */
 export const DEMAND_GROWTH_PER_TRUST = 0.003;
+
+/** A run ends after this many quarters (bankruptcy ends it early). */
+export const GAME_LENGTH_QUARTERS = 12;
+
+/** Trust rebuilt per quarter of flawless serving (no unserved demand, no deprecations). */
+export const TRUST_RECOVERY_NO_OUTAGE = 2;
+
+/** Ecosystem points needed for the open-ecosystem victory. */
+export const ECOSYSTEM_WIN_THRESHOLD = 50;
+
+/** Trust needed for the enterprise victory (plus a profitable run rate). */
+export const TRUST_WIN_THRESHOLD = 70;

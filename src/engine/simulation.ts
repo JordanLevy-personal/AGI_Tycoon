@@ -1,6 +1,12 @@
-import { HYPE_DECAY, HYPE_ON_MODEL_COMPLETE, TRUST_PENALTY_UNSERVED } from './constants';
+import {
+  HYPE_DECAY,
+  HYPE_ON_MODEL_COMPLETE,
+  HYPE_RANK_BONUS,
+  TRUST_PENALTY_UNSERVED,
+} from './constants';
 import { computeServing } from './_demand';
 import { computeCapex, quarterlyOpex, servingRevenue } from './_economy';
+import { advanceRivals, checkSaturation, playerBenchmarkRank, playerPricePerfRank } from './_market';
 import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
 import { capabilityFromCompute, posttrainCapability } from './_scaling';
 import { createRng } from './rng';
@@ -41,6 +47,7 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
   const next = _cloneState(state);
   const quarterRng = rng ?? createRng(state.seed + state.quarter);
   void quarterRng;
+  const startRank = playerBenchmarkRank(state);
 
   const beforeCash = state.company.cash;
   const beforeHype = state.company.hype;
@@ -51,6 +58,16 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
 
   const actionResult = _applyActions(next, actions);
   const trainingResult = _advanceTraining(next);
+  const rivalResult = advanceRivals(next.rivals, next.quarter);
+  next.rivals = rivalResult.rivals;
+  trainingResult.headlines.push(...rivalResult.headlines);
+
+  const saturation = checkSaturation(next.market, _maxBenchmarkCapability(next));
+  next.market = saturation.market;
+  if (saturation.headline) {
+    trainingResult.headlines.push(saturation.headline);
+  }
+
   const servingResult = _serveModels(
     next,
     beforeHype,
@@ -61,9 +78,13 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
 
   next.company.trust =
     beforeTrust - servingResult.trustPenalty - actionResult.deprecationTrustPenalty;
+  const endRank = playerBenchmarkRank(next);
+  const pricePerfRank = playerPricePerfRank(next);
+  const rankHypeBonus = _rankHypeBonus(startRank, endRank);
   next.company.hype =
     beforeHype * HYPE_DECAY +
     trainingResult.hypeSpikes +
+    rankHypeBonus +
     _sumContributions(actionResult.hypeContributions);
 
   const opex = quarterlyOpex(next.company.computeCapacity);
@@ -88,6 +109,7 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
     servingResult.demandTraces,
     beforeEcosystem,
     beforeComputeCapacity,
+    rankHypeBonus,
   );
 
   const report: QuarterReport = {
@@ -95,6 +117,8 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
     traces,
     headlines: trainingResult.headlines,
     warnings: actionResult.warnings,
+    benchmarkRank: endRank,
+    pricePerfRank,
   };
 
   next.quarter += 1;
@@ -407,6 +431,7 @@ function _buildTraces(
   demandTraces: MetricTrace[],
   beforeEcosystem: number,
   beforeComputeCapacity: number,
+  rankHypeBonus: number,
 ): MetricTrace[] {
   const hypeContributions: Contribution[] = [];
   const hypeDecay = beforeHype * HYPE_DECAY - beforeHype;
@@ -415,6 +440,11 @@ function _buildTraces(
   }
   if (hypeSpikes !== 0) {
     hypeContributions.push(_contribution('modelComplete', 'Model completion hype', hypeSpikes));
+  }
+  if (rankHypeBonus !== 0) {
+    hypeContributions.push(
+      _contribution('benchmarkRank', 'Benchmark rank improvement hype', rankHypeBonus),
+    );
   }
   hypeContributions.push(...actionResult.hypeContributions);
 
@@ -541,6 +571,31 @@ function _servableModels(state: GameState): ModelEntity[] {
   );
 }
 
+function _benchmarkEligibleModels(state: GameState): ModelEntity[] {
+  return state.models.filter(
+    (candidate) =>
+      candidate.status === 'serving' ||
+      candidate.status === 'openWeights' ||
+      candidate.status === 'ready',
+  );
+}
+
+function _maxBenchmarkCapability(state: GameState): number {
+  const rivalMax = Math.max(0, ...state.rivals.map((rival) => rival.capability));
+  const playerMax = Math.max(
+    0,
+    ..._benchmarkEligibleModels(state).map((model) => model.stats.capability),
+  );
+  return Math.max(rivalMax, playerMax);
+}
+
+function _rankHypeBonus(startRank: number, endRank: number): number {
+  if (endRank >= startRank) {
+    return 0;
+  }
+  return HYPE_RANK_BONUS[endRank - 1] ?? 0;
+}
+
 function _demandBaseSnapshot(state: GameState): Map<string, number> {
   return new Map(state.models.map((model) => [model.id, model.demandBase]));
 }
@@ -586,6 +641,7 @@ function _cloneState(state: GameState): GameState {
       multipliers: { ...state.research.multipliers },
     },
     rivals: state.rivals.map((rival) => ({ ...rival })),
+    market: { ...state.market },
   };
 }
 

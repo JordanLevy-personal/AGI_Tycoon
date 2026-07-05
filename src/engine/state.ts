@@ -1,4 +1,9 @@
-import { BASE_POST_TRAIN_HEADROOM, REFERENCE_PRICE, SCALING_K } from './constants';
+import {
+  BASE_POST_TRAIN_HEADROOM,
+  BENCHMARK_CEILING_START,
+  REFERENCE_PRICE,
+  SCALING_K,
+} from './constants';
 import type { GameState } from './types';
 
 export function createInitialState(seed: number): GameState {
@@ -44,6 +49,41 @@ export function createInitialState(seed: number): GameState {
         postTrainHeadroom: BASE_POST_TRAIN_HEADROOM,
       },
     },
-    rivals: [],
+    rivals: [
+      {
+        id: 'frontiermax',
+        name: 'FrontierMax',
+        strategy: 'frontier',
+        modelName: 'FM-1',
+        modelVersion: 1,
+        capability: 45,
+        price: 25,
+        hype: 60,
+        lastReleaseQuarter: 0,
+      },
+      {
+        id: 'cheapmind',
+        name: 'CheapMind',
+        strategy: 'cheap',
+        modelName: 'CM-1',
+        modelVersion: 1,
+        capability: 28,
+        price: 4,
+        hype: 30,
+        lastReleaseQuarter: 0,
+      },
+      {
+        id: 'openforge',
+        name: 'OpenForge',
+        strategy: 'open',
+        modelName: 'OF-1',
+        modelVersion: 1,
+        capability: 35,
+        price: 8,
+        hype: 45,
+        lastReleaseQuarter: 0,
+      },
+    ],
+    market: { benchmarkCeiling: BENCHMARK_CEILING_START, benchmarkGeneration: 1 },
   };
 }

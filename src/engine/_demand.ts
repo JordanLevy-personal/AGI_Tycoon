@@ -2,6 +2,7 @@ import {
   BASE_TOKENS_PER_UNIT,
   CHURN_PER_UNSERVED,
   DEMAND_GROWTH_PER_CAPABILITY,
+  ECOSYSTEM_DEMAND_WEIGHT,
   HYPE_DEMAND_WEIGHT,
   PRICE_ELASTICITY,
   REFERENCE_PRICE,
@@ -19,12 +20,14 @@ export function computeServing(
   model: ModelEntity,
   hype: number,
   inferenceThroughputMult: number,
+  ecosystem = 0,
 ): ServingOutcome {
   const price = Math.max(model.price, 0.01);
   const demandTokens =
     model.demandBase *
     (REFERENCE_PRICE / price) ** PRICE_ELASTICITY *
-    (1 + (hype / 100) * HYPE_DEMAND_WEIGHT);
+    (1 + (hype / 100) * HYPE_DEMAND_WEIGHT) *
+    (1 + (ecosystem / 100) * ECOSYSTEM_DEMAND_WEIGHT);
   const serveCapacity =
     model.allocatedCompute *
     BASE_TOKENS_PER_UNIT *

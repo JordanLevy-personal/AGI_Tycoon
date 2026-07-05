@@ -1,6 +1,7 @@
 import { HYPE_DECAY, HYPE_ON_MODEL_COMPLETE, TRUST_PENALTY_UNSERVED } from './constants';
 import { computeServing } from './_demand';
 import { computeCapex, quarterlyOpex, servingRevenue } from './_economy';
+import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
 import { capabilityFromCompute, posttrainCapability } from './_scaling';
 import { createRng } from './rng';
 import type {
@@ -18,6 +19,11 @@ import type {
 interface ActionResult {
   warnings: string[];
   capex: number;
+  hypeContributions: Contribution[];
+  ecosystemContributions: Contribution[];
+  computeCapacityContributions: Contribution[];
+  demandContributions: Map<string, Contribution[]>;
+  deprecationTrustPenalty: number;
 }
 
 interface TrainingResult {
@@ -39,13 +45,26 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
   const beforeCash = state.company.cash;
   const beforeHype = state.company.hype;
   const beforeTrust = state.company.trust;
+  const beforeEcosystem = state.company.ecosystem;
+  const beforeComputeCapacity = state.company.computeCapacity;
+  const beforeDemandBases = _demandBaseSnapshot(state);
 
   const actionResult = _applyActions(next, actions);
   const trainingResult = _advanceTraining(next);
-  const servingResult = _serveModels(next, beforeHype);
+  const servingResult = _serveModels(
+    next,
+    beforeHype,
+    beforeEcosystem,
+    beforeDemandBases,
+    actionResult.demandContributions,
+  );
 
-  next.company.trust = beforeTrust - servingResult.trustPenalty;
-  next.company.hype = beforeHype * HYPE_DECAY + trainingResult.hypeSpikes;
+  next.company.trust =
+    beforeTrust - servingResult.trustPenalty - actionResult.deprecationTrustPenalty;
+  next.company.hype =
+    beforeHype * HYPE_DECAY +
+    trainingResult.hypeSpikes +
+    _sumContributions(actionResult.hypeContributions);
 
   const opex = quarterlyOpex(next.company.computeCapacity);
   const cashContributions = [
@@ -64,8 +83,11 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
     next,
     cashContributions,
     trainingResult.hypeSpikes,
+    actionResult,
     servingResult.trustPenalty,
     servingResult.demandTraces,
+    beforeEcosystem,
+    beforeComputeCapacity,
   );
 
   const report: QuarterReport = {
@@ -82,12 +104,24 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
 function _applyActions(state: GameState, actions: PlayerAction[]): ActionResult {
   const warnings: string[] = [];
   let capex = 0;
+  const hypeContributions: Contribution[] = [];
+  const ecosystemContributions: Contribution[] = [];
+  const computeCapacityContributions: Contribution[] = [];
+  const demandContributions = new Map<string, Contribution[]>();
+  let deprecationTrustPenalty = 0;
 
   for (const action of actions) {
     switch (action.type) {
       case 'buyCompute':
+        if (action.units <= 0) {
+          warnings.push('buyCompute rejected: units must be positive');
+          break;
+        }
         state.company.computeCapacity += action.units;
         capex += computeCapex(action.units);
+        computeCapacityContributions.push(
+          _contribution('capex', 'Compute capacity purchase', action.units),
+        );
         break;
       case 'startPretrain':
         _tryAction(state, warnings, action.type, () => {
@@ -104,9 +138,14 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionResult 
           state.trainingRuns.push(run);
         });
         break;
-      case 'startPosttrain':
-        if (!_findModel(state, action.modelId)) {
+      case 'startPosttrain': {
+        const target = _findModel(state, action.modelId);
+        if (!target) {
           warnings.push(`startPosttrain rejected: unknown model ${action.modelId}`);
+          break;
+        }
+        if (target.status === 'training' || target.status === 'deprecated') {
+          warnings.push(`startPosttrain rejected: model ${action.modelId} is ${target.status}`);
           break;
         }
         _tryAction(state, warnings, action.type, () => {
@@ -120,6 +159,7 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionResult 
           });
         });
         break;
+      }
       case 'deploy': {
         const model = _findModel(state, action.modelId);
         if (!model || model.status !== 'ready') {
@@ -161,15 +201,87 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionResult 
         state.research.focusNodeId = action.nodeId;
         break;
       case 'deprecate':
-        warnings.push('not yet implemented');
-        break;
+        {
+          const model = _findServingModel(state, action.modelId);
+          if (!model) {
+            warnings.push(`deprecate rejected: serving model ${action.modelId} not found`);
+            break;
+          }
+          const totalServingDemandBase = state.models
+            .filter((candidate) => candidate.status === 'serving')
+            .reduce((sum, candidate) => sum + candidate.demandBase, 0);
+          const outcome = deprecationOutcome(model.demandBase, totalServingDemandBase);
+          const remainingServing = state.models.filter(
+            (candidate) => candidate.status === 'serving' && candidate.id !== model.id,
+          );
+          const remainingDemandBase = remainingServing.reduce(
+            (sum, candidate) => sum + candidate.demandBase,
+            0,
+          );
+
+          model.status = 'deprecated';
+          model.allocatedCompute = 0;
+          model.demandBase = 0;
+
+          if (remainingDemandBase > 0) {
+            for (const survivor of remainingServing) {
+              const migrated = outcome.migratedDemand * (survivor.demandBase / remainingDemandBase);
+              survivor.demandBase += migrated;
+              _addDemandContribution(
+                demandContributions,
+                survivor.id,
+                _contribution('deprecation', `Demand migrated to ${survivor.name}`, migrated),
+              );
+            }
+          }
+          deprecationTrustPenalty += outcome.trustPenalty;
+          break;
+        }
       case 'releaseOpenWeights':
-        warnings.push('not yet implemented');
-        break;
+        {
+          const model = _findServingModel(state, action.modelId);
+          if (!model) {
+            warnings.push(`releaseOpenWeights rejected: serving model ${action.modelId} not found`);
+            break;
+          }
+          const previousDemandBase = model.demandBase;
+          const outcome = openReleaseOutcome(model);
+          model.status = 'openWeights';
+          model.demandBase = outcome.retainedDemandBase;
+          state.company.ecosystem += outcome.ecosystemGain;
+          hypeContributions.push(
+            _contribution('openRelease', `Open release hype for ${model.name}`, outcome.hypeSpike),
+          );
+          ecosystemContributions.push(
+            _contribution(
+              'openRelease',
+              `Open release ecosystem for ${model.name}`,
+              outcome.ecosystemGain,
+            ),
+          );
+          _addDemandContribution(
+            demandContributions,
+            model.id,
+            _contribution(
+              'openRelease',
+              `API demand retained for ${model.name}`,
+              outcome.retainedDemandBase - previousDemandBase,
+            ),
+          );
+          break;
+        }
     }
   }
 
-  return { warnings, capex };
+  return {
+    warnings,
+    capex,
+    hypeContributions,
+    ecosystemContributions,
+    computeCapacityContributions,
+    demandContributions,
+    deprecationTrustPenalty,
+  };
 }
 
 function _tryAction(
@@ -233,18 +345,26 @@ function _advanceTraining(state: GameState): TrainingResult {
   return { hypeSpikes, headlines };
 }
 
-function _serveModels(state: GameState, hypeBeforeDecay: number): ServingResult {
+function _serveModels(
+  state: GameState,
+  hypeBeforeDecay: number,
+  ecosystemBeforeActions: number,
+  beforeDemandBases: Map<string, number>,
+  actionDemandContributions: Map<string, Contribution[]>,
+): ServingResult {
   const revenueContributions: Contribution[] = [];
   const demandTraces: MetricTrace[] = [];
   let weightedUnserved = 0;
   let totalDemand = 0;
 
-  for (const model of state.models.filter((candidate) => candidate.status === 'serving')) {
-    const beforeDemandBase = model.demandBase;
+  for (const model of _servableModels(state)) {
+    const beforeDemandBase = beforeDemandBases.get(model.id) ?? model.demandBase;
+    const demandBaseBeforeServing = model.demandBase;
     const outcome = computeServing(
       model,
       hypeBeforeDecay,
       state.research.multipliers.inferenceThroughput,
+      ecosystemBeforeActions,
     );
     const revenue = servingRevenue(outcome.servedTokens, model.price);
     revenueContributions.push(
@@ -260,16 +380,10 @@ function _serveModels(state: GameState, hypeBeforeDecay: number): ServingResult 
       metric: `model:${model.id}:demandBase`,
       before: beforeDemandBase,
       after: model.demandBase,
-      contributions:
-        model.demandBase === beforeDemandBase
-          ? []
-          : [
-              _contribution(
-                `serving:${model.id}`,
-                `Demand update for ${model.name}`,
-                model.demandBase - beforeDemandBase,
-              ),
-            ],
+      contributions: [
+        ...(actionDemandContributions.get(model.id) ?? []),
+        ..._demandServingContributions(model, demandBaseBeforeServing),
+      ],
     });
   }
 
@@ -288,8 +402,11 @@ function _buildTraces(
   state: GameState,
   cashContributions: Contribution[],
   hypeSpikes: number,
+  actionResult: ActionResult,
   trustPenalty: number,
   demandTraces: MetricTrace[],
+  beforeEcosystem: number,
+  beforeComputeCapacity: number,
 ): MetricTrace[] {
   const hypeContributions: Contribution[] = [];
   const hypeDecay = beforeHype * HYPE_DECAY - beforeHype;
@@ -299,13 +416,25 @@ function _buildTraces(
   if (hypeSpikes !== 0) {
     hypeContributions.push(_contribution('modelComplete', 'Model completion hype', hypeSpikes));
   }
+  hypeContributions.push(...actionResult.hypeContributions);
 
-  const trustContributions =
-    trustPenalty === 0
-      ? []
-      : [_contribution('unservedDemand', 'Trust penalty from unmet demand', -trustPenalty)];
+  const trustContributions: Contribution[] = [];
+  if (trustPenalty !== 0) {
+    trustContributions.push(
+      _contribution('unservedDemand', 'Trust penalty from unmet demand', -trustPenalty),
+    );
+  }
+  if (actionResult.deprecationTrustPenalty !== 0) {
+    trustContributions.push(
+      _contribution(
+        'deprecation',
+        'Trust penalty from deprecation',
+        -actionResult.deprecationTrustPenalty,
+      ),
+    );
+  }
 
-  return [
+  const traces: MetricTrace[] = [
     {
       metric: 'cash',
       before: beforeCash,
@@ -324,8 +453,28 @@ function _buildTraces(
       after: state.company.trust,
       contributions: trustContributions,
     },
-    ...demandTraces,
   ];
+
+  if (actionResult.ecosystemContributions.length > 0) {
+    traces.push({
+      metric: 'ecosystem',
+      before: beforeEcosystem,
+      after: state.company.ecosystem,
+      contributions: actionResult.ecosystemContributions,
+    });
+  }
+
+  if (actionResult.computeCapacityContributions.length > 0) {
+    traces.push({
+      metric: 'computeCapacity',
+      before: beforeComputeCapacity,
+      after: state.company.computeCapacity,
+      contributions: actionResult.computeCapacityContributions,
+    });
+  }
+
+  traces.push(...demandTraces);
+  return traces;
 }
 
 function _createTrainingModel(state: GameState, name: string): ModelEntity {
@@ -352,7 +501,7 @@ function _hasAvailableCompute(state: GameState): boolean {
 
 function _committedCompute(state: GameState): number {
   const servingCompute = state.models
-    .filter((model) => model.status === 'serving')
+    .filter((model) => model.status === 'serving' || model.status === 'openWeights')
     .reduce((sum, model) => sum + model.allocatedCompute, 0);
   const trainingCompute = state.trainingRuns.reduce((sum, run) => sum + run.computePerQuarter, 0);
   return servingCompute + trainingCompute;
@@ -384,6 +533,36 @@ function _findModel(state: GameState, modelId: string): ModelEntity | undefined 
 
 function _findServingModel(state: GameState, modelId: string): ModelEntity | undefined {
   return state.models.find((model) => model.id === modelId && model.status === 'serving');
+}
+
+function _servableModels(state: GameState): ModelEntity[] {
+  return state.models.filter(
+    (candidate) => candidate.status === 'serving' || candidate.status === 'openWeights',
+  );
+}
+
+function _demandBaseSnapshot(state: GameState): Map<string, number> {
+  return new Map(state.models.map((model) => [model.id, model.demandBase]));
+}
+
+function _addDemandContribution(
+  contributionsByModel: Map<string, Contribution[]>,
+  modelId: string,
+  contribution: Contribution,
+): void {
+  const contributions = contributionsByModel.get(modelId) ?? [];
+  contributions.push(contribution);
+  contributionsByModel.set(modelId, contributions);
+}
+
+function _demandServingContributions(
+  model: ModelEntity,
+  demandBaseBeforeServing: number,
+): Contribution[] {
+  const amount = model.demandBase - demandBaseBeforeServing;
+  return amount === 0
+    ? []
+    : [_contribution(`serving:${model.id}`, `Demand update for ${model.name}`, amount)];
 }
 
 function _contribution(source: string, label: string, amount: number): Contribution {

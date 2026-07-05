@@ -51,6 +51,7 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
     trainingRuns: [],
     research: {
       focusNodeId: undefined,
+      computePerQuarter: 0,
       progress: {},
       unlocked: [],
       multipliers: {
@@ -62,6 +63,7 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
     },
     rivals: [],
     market: { benchmarkCeiling: BENCHMARK_CEILING_START, benchmarkGeneration: 1 },
+    eventsEnabled: false,
     ...overrides,
   };
 }

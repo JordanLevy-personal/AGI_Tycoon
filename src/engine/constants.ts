@@ -87,3 +87,36 @@ export const BENCHMARK_CEILING_STEP = 25;
 
 /** Quarterly hype bonus for holding benchmark rank 1, 2, or 3. */
 export const HYPE_RANK_BONUS = [8, 5, 2] as const;
+
+/** Research points produced per research-compute unit per quarter. */
+export const RESEARCH_POINTS_PER_UNIT = 1;
+
+/** Distilled models cost this fraction of the source pretrain compute. */
+export const DISTILL_COMPUTE_FRACTION = 0.1;
+
+/** Distilled models keep this fraction of the source capability. */
+export const DISTILL_CAPABILITY_FACTOR = 0.75;
+
+/** Distilled models serve cheaply: their efficiency stat. */
+export const DISTILL_EFFICIENCY = 75;
+
+/** Valuation = annualized revenue x this multiple x hype factor. */
+export const REVENUE_MULTIPLE = 8;
+
+/** Hype's weight in the valuation factor (1 + hype/100 * weight). */
+export const HYPE_VALUATION_WEIGHT = 0.5;
+
+/** Valuation never drops below this floor. */
+export const MIN_VALUATION = 5_000_000;
+
+/** A funding offer appears when hype exceeds this... */
+export const OFFER_HYPE_THRESHOLD = 60;
+
+/** ...or when runway (cash / burn) falls below this many quarters. */
+export const OFFER_RUNWAY_THRESHOLD = 4;
+
+/** Equity fraction demanded by the standing offer. */
+export const OFFER_EQUITY_FRACTION = 0.15;
+
+/** Demand growth per point of trust above (or below) 50 — the enterprise lever. */
+export const DEMAND_GROWTH_PER_TRUST = 0.003;

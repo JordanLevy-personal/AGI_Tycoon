@@ -1,4 +1,3 @@
-import { RESEARCH_POINTS_PER_UNIT } from './constants';
 import { findTechNode } from './data/techTree';
 import type { EconomyMultipliers, ResearchState, TechNode } from './types';
 
@@ -23,11 +22,14 @@ export function canFocus(nodeId: string, unlocked: string[]): { ok: boolean; rea
   return { ok: true };
 }
 
-export function advanceResearch(research: ResearchState): {
+export function advanceResearchBy(
+  research: ResearchState,
+  points: number,
+): {
   research: ResearchState;
   completedNode?: TechNode;
 } {
-  if (!research.focusNodeId || research.computePerQuarter <= 0) {
+  if (!research.focusNodeId || points <= 0) {
     return { research };
   }
 
@@ -38,17 +40,11 @@ export function advanceResearch(research: ResearchState): {
 
   const progress = {
     ...research.progress,
-    [node.id]:
-      (research.progress[node.id] ?? 0) + research.computePerQuarter * RESEARCH_POINTS_PER_UNIT,
+    [node.id]: (research.progress[node.id] ?? 0) + points,
   };
 
   if (progress[node.id] < node.cost) {
-    return {
-      research: {
-        ...research,
-        progress,
-      },
-    };
+    return { research: { ...research, progress } };
   }
 
   const multipliers: EconomyMultipliers = { ...research.multipliers };

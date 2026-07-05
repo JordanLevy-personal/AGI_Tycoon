@@ -25,7 +25,7 @@ export function evaluateEnding(state: GameState): EndingEvaluation {
   }
   if (
     state.company.trust >= TRUST_WIN_THRESHOLD &&
-    _runRateRevenue(state) > quarterlyOpex(state.company.computeCapacity)
+    _runRateRevenue(state) > quarterlyOpex(state.company.gpus)
   ) {
     achieved.push('trustedEnterprise');
   }

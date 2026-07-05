@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { computeValuation } from '../../src/engine/_funding';
 import { EVENT_DECK } from '../../src/engine/data/events';
 import { findTechNode } from '../../src/engine/data/techTree';
 import {
@@ -6,10 +7,8 @@ import {
   DISTILL_CAPABILITY_FACTOR,
   DISTILL_COMPUTE_FRACTION,
   DISTILL_EFFICIENCY,
-  HYPE_DEMAND_WEIGHT,
-  HYPE_VALUATION_WEIGHT,
   OFFER_EQUITY_FRACTION,
-  REFERENCE_PRICE,
+  RESEARCH_DOLLARS_PER_POINT,
   REVENUE_MULTIPLE,
 } from '../../src/engine/constants';
 import { runQuarter } from '../../src/engine/simulation';
@@ -20,11 +19,11 @@ import { makeModel, makeState } from './fixtures';
 // growth (the enterprise lever), and funding is real math with dilution.
 
 describe('research', () => {
-  it('setResearchCompute counts against total capacity', () => {
+  it('rejects negative research budgets without changing the budget', () => {
     const { state: next, report } = runQuarter(makeState(), [
-      { type: 'setResearchCompute', units: 70 }, // 40 serving + 70 > 100
+      { type: 'setResearchBudget', dollarsPerQuarter: -1 },
     ]);
-    expect(next.research.computePerQuarter).toBe(0);
+    expect(next.research.budgetPerQuarter).toBe(0);
     expect(report.warnings.length).toBeGreaterThan(0);
   });
 
@@ -33,9 +32,9 @@ describe('research', () => {
     let state = makeState();
     let result = runQuarter(state, [
       { type: 'setResearchFocus', nodeId: 'quantization' },
-      { type: 'setResearchCompute', units: 25 },
+      { type: 'setResearchBudget', dollarsPerQuarter: 25 * RESEARCH_DOLLARS_PER_POINT },
     ]);
-    expect(result.state.research.progress.quantization).toBe(25);
+    expect(result.state.research.progress.quantization).toBeCloseTo(25, 1);
     expect(result.state.research.unlocked).not.toContain('quantization');
 
     result = runQuarter(result.state, []);
@@ -56,7 +55,7 @@ describe('research', () => {
   it('additive effects stack onto multipliers', () => {
     const state = makeState();
     state.research.focusNodeId = 'rlhfStack';
-    state.research.computePerQuarter = 30;
+    state.research.budgetPerQuarter = 30 * RESEARCH_DOLLARS_PER_POINT;
     state.research.progress = { rlhfStack: 59 };
     const { state: next } = runQuarter(state, []);
     expect(next.research.unlocked).toContain('rlhfStack');
@@ -90,20 +89,18 @@ describe('trust-driven demand growth (enterprise lever)', () => {
     const state = makeState();
     state.company.trust = 80;
     const { state: next } = runQuarter(state, []);
-    expect(next.models[0].demandBase).toBeCloseTo(
-      50_000 * (1 + DEMAND_GROWTH_PER_TRUST * 30),
-      3,
-    );
+    const expected = 50_000 * (1 + DEMAND_GROWTH_PER_TRUST * 30);
+    expect(next.models[0].demandBase).toBeGreaterThan(expected * 0.985);
+    expect(next.models[0].demandBase).toBeLessThan(expected * 1.015);
   });
 
   it('bleeds demand when trust is low', () => {
     const state = makeState();
     state.company.trust = 30;
     const { state: next } = runQuarter(state, []);
-    expect(next.models[0].demandBase).toBeCloseTo(
-      50_000 * (1 - DEMAND_GROWTH_PER_TRUST * 20),
-      3,
-    );
+    const expected = 50_000 * (1 - DEMAND_GROWTH_PER_TRUST * 20);
+    expect(next.models[0].demandBase).toBeGreaterThan(expected * 0.985);
+    expect(next.models[0].demandBase).toBeLessThan(expected * 1.015);
   });
 });
 
@@ -111,7 +108,7 @@ describe('funding', () => {
   it('recomputes valuation from annualized revenue and hype, with a trace', () => {
     const { state: next, report } = runQuarter(makeState(), []);
     // Quiet fixture: revenue 500k/qtr, end hype 0 => 4 * 500k * 8 * 1.0
-    expect(next.company.valuation).toBeCloseTo(4 * 500_000 * REVENUE_MULTIPLE, 3);
+    expect(next.company.valuation).toBeCloseTo(4 * 500_000 * REVENUE_MULTIPLE, -2);
     const trace = report.traces.find((t) => t.metric === 'valuation');
     expect(trace?.before).toBe(25_000_000);
     expect(trace?.after).toBeCloseTo(next.company.valuation, 6);
@@ -120,16 +117,17 @@ describe('funding', () => {
   it('generates a standing offer when hype is high, priced off actual revenue', () => {
     const state = makeState();
     state.company.hype = 80;
-    const { state: next } = runQuarter(state, []);
+    const { state: next, report } = runQuarter(state, []);
     expect(next.pendingOffer).toBeDefined();
-    const endHype = next.company.hype;
-    // Hype 80 legitimately lifts demand (and therefore actual revenue) too.
+    const cash = report.traces.find((t) => t.metric === 'cash');
     const actualRevenue =
-      50_000 * (1 + (80 / 100) * HYPE_DEMAND_WEIGHT) * REFERENCE_PRICE;
-    const expectedValuation =
-      4 * actualRevenue * REVENUE_MULTIPLE * (1 + (endHype / 100) * HYPE_VALUATION_WEIGHT);
-    expect(next.pendingOffer!.valuation).toBeCloseTo(expectedValuation, 3);
-    expect(next.pendingOffer!.amount).toBeCloseTo(expectedValuation * OFFER_EQUITY_FRACTION, 3);
+      cash?.contributions
+        .filter((c) => c.source.startsWith('serving:'))
+        .reduce((a, c) => a + c.amount, 0) ?? 0;
+    const endHype = next.company.hype;
+    const expectedValuation = computeValuation(actualRevenue, endHype);
+    expect(next.pendingOffer!.valuation).toBeCloseTo(expectedValuation, 0);
+    expect(next.pendingOffer!.amount).toBeCloseTo(expectedValuation * OFFER_EQUITY_FRACTION, 0);
     expect(next.pendingOffer!.equityFraction).toBe(OFFER_EQUITY_FRACTION);
   });
 

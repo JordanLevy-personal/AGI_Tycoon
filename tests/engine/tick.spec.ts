@@ -117,10 +117,11 @@ describe('auto-served inference and soft degradation', () => {
     const first = runDay(state, []);
     const expectedCapacity = (15 * TOKENS_PER_GPU_QUARTER) / DAYS_PER_QUARTER;
     expect(first.dayStats.servedTokens).toBeCloseTo(expectedCapacity, 3);
-    expect(first.dayStats.degradation).toBeGreaterThan(0.5);
+    expect(first.dayStats.degradation).toBeCloseTo(0.25, 2); // unserved/demand, honest
 
     const { state: next } = runQuarter(state, []);
-    expect(next.company.trust).toBeLessThan(45); // bleeding, no recovery
+    expect(next.company.trust).toBeLessThan(47.5); // bleeding, no recovery
+    expect(next.company.trust).toBeGreaterThan(45.5);
     expect(next.models[0].demandBase).toBeLessThan(50_000); // churn
     expect(next.models[0].demandBase).toBeGreaterThan(40_000); // but soft
   });

@@ -9,10 +9,11 @@ import type { GameState } from './types';
 export function createInitialState(seed: number): GameState {
   return {
     quarter: 1,
+    dayOfQuarter: 1,
     seed,
     company: {
       cash: 25_000_000,
-      computeCapacity: 100,
+      gpus: 100,
       hype: 20,
       trust: 50,
       ownershipFraction: 1,
@@ -31,7 +32,6 @@ export function createInitialState(seed: number): GameState {
         dataQuality: 1,
         algoEfficiency: 1,
         price: REFERENCE_PRICE,
-        allocatedCompute: 40,
         demandBase: 100_000,
         releasedQuarter: 0,
         lifetime: { revenue: 0, cost: 0 },
@@ -40,7 +40,7 @@ export function createInitialState(seed: number): GameState {
     trainingRuns: [],
     research: {
       focusNodeId: undefined,
-      computePerQuarter: 0,
+      budgetPerQuarter: 0,
       progress: {},
       unlocked: [],
       multipliers: {
@@ -87,5 +87,6 @@ export function createInitialState(seed: number): GameState {
     ],
     market: { benchmarkCeiling: BENCHMARK_CEILING_START, benchmarkGeneration: 1 },
     eventsEnabled: true,
+    accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
   };
 }

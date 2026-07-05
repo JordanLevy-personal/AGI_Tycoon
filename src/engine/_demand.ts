@@ -1,47 +1,97 @@
 import {
-  BASE_TOKENS_PER_UNIT,
   CHURN_PER_UNSERVED,
+  DAYS_PER_QUARTER,
   DEMAND_GROWTH_PER_CAPABILITY,
   DEMAND_GROWTH_PER_TRUST,
   ECOSYSTEM_DEMAND_WEIGHT,
   HYPE_DEMAND_WEIGHT,
   PRICE_ELASTICITY,
   REFERENCE_PRICE,
+  TOKENS_PER_GPU_QUARTER,
 } from './constants';
 import type { ModelEntity } from './types';
 
-export interface ServingOutcome {
+export interface DailyServingInput {
+  models: ModelEntity[];
+  freeGpus: number;
+  hype: number;
+  ecosystem: number;
+  trust: number;
+  inferenceThroughput: number;
+}
+
+export interface DailyModelServing {
+  modelId: string;
   demandTokens: number;
   servedTokens: number;
   unservedRatio: number;
+  revenue: number;
   nextDemandBase: number;
 }
 
-export function computeServing(
-  model: ModelEntity,
-  hype: number,
-  inferenceThroughputMult: number,
-  ecosystem = 0,
-  trust = 50,
-): ServingOutcome {
+export interface DailyServingOutcome {
+  models: DailyModelServing[];
+  demandTokens: number;
+  servedTokens: number;
+  degradation: number;
+}
+
+export function computeDailyServing(input: DailyServingInput): DailyServingOutcome {
+  const demand = input.models.map((model) => ({
+    model,
+    demandTokens: dailyDemandTokens(model, input.hype, input.ecosystem),
+  }));
+  const totalDemand = demand.reduce((sum, item) => sum + item.demandTokens, 0);
+  const baseCapacity = (input.freeGpus * TOKENS_PER_GPU_QUARTER) / DAYS_PER_QUARTER;
+
+  let servedTokens = 0;
+  const models = demand.map(({ model, demandTokens }) => {
+    const demandShare = totalDemand > 0 ? demandTokens / totalDemand : 0;
+    const capacity =
+      baseCapacity * demandShare * (model.stats.efficiency / 50) * input.inferenceThroughput;
+    const served = Math.min(demandTokens, capacity);
+    const unservedRatio = demandTokens > 0 ? (demandTokens - served) / demandTokens : 0;
+    const nextDemandBase = evolveDemandBase(model, unservedRatio, input.trust);
+    servedTokens += served;
+
+    return {
+      modelId: model.id,
+      demandTokens,
+      servedTokens: served,
+      unservedRatio,
+      revenue: served * model.price,
+      nextDemandBase,
+    };
+  });
+
+  return {
+    models,
+    demandTokens: totalDemand,
+    servedTokens,
+    degradation: totalDemand > 0 ? (totalDemand - servedTokens) / totalDemand : 0,
+  };
+}
+
+export function dailyDemandTokens(model: ModelEntity, hype: number, ecosystem: number): number {
   const price = Math.max(model.price, 0.01);
-  const demandTokens =
-    model.demandBase *
+  return (
+    (model.demandBase / DAYS_PER_QUARTER) *
     (REFERENCE_PRICE / price) ** PRICE_ELASTICITY *
     (1 + (hype / 100) * HYPE_DEMAND_WEIGHT) *
-    (1 + (ecosystem / 100) * ECOSYSTEM_DEMAND_WEIGHT);
-  const serveCapacity =
-    model.allocatedCompute *
-    BASE_TOKENS_PER_UNIT *
-    (model.stats.efficiency / 50) *
-    inferenceThroughputMult;
-  const servedTokens = Math.min(demandTokens, serveCapacity);
-  const unservedRatio = demandTokens > 0 ? (demandTokens - servedTokens) / demandTokens : 0;
-  const nextDemandBase =
-    model.demandBase *
-    (1 - CHURN_PER_UNSERVED * unservedRatio) *
-    (1 + DEMAND_GROWTH_PER_CAPABILITY * (model.stats.capability - 50)) *
-    (1 + DEMAND_GROWTH_PER_TRUST * (trust - 50));
+    (1 + (ecosystem / 100) * ECOSYSTEM_DEMAND_WEIGHT)
+  );
+}
 
-  return { demandTokens, servedTokens, unservedRatio, nextDemandBase };
+export function evolveDemandBase(
+  model: ModelEntity,
+  unservedRatio: number,
+  trust: number,
+): number {
+  const churn = 1 - (CHURN_PER_UNSERVED * unservedRatio) / DAYS_PER_QUARTER;
+  const capabilityGrowth =
+    (1 + DEMAND_GROWTH_PER_CAPABILITY * (model.stats.capability - 50)) **
+    (1 / DAYS_PER_QUARTER);
+  const trustGrowth =
+    (1 + DEMAND_GROWTH_PER_TRUST * (trust - 50)) ** (1 / DAYS_PER_QUARTER);
+  return model.demandBase * churn * capabilityGrowth * trustGrowth;
 }

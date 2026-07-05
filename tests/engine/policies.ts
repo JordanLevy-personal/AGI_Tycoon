@@ -1,4 +1,4 @@
-import { GAME_LENGTH_QUARTERS } from '../../src/engine/constants';
+import { GAME_LENGTH_QUARTERS, RESEARCH_DOLLARS_PER_POINT } from '../../src/engine/constants';
 import { runQuarter } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type { GameState, PlayerAction } from '../../src/engine/types';
@@ -60,22 +60,29 @@ function _acceptAnyOffer(state: GameState): PlayerAction[] {
   return state.pendingOffer ? [{ type: 'acceptFunding' }] : [];
 }
 
+function _researchBudget(pointsPerQuarter: number): PlayerAction {
+  return {
+    type: 'setResearchBudget',
+    dollarsPerQuarter: pointsPerQuarter * RESEARCH_DOLLARS_PER_POINT,
+  };
+}
+
 /** Chase SOTA: one huge pretrain, efficiency research, fund the burn. */
 export const frontierPolicy: Policy = (state, quarter) => {
   const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
   if (quarter === 1) {
     actions.push(
-      { type: 'buyCompute', units: 100 },
-      { type: 'setResearchCompute', units: 15 },
+      { type: 'buyGpus', count: 100 },
+      _researchBudget(15),
       { type: 'setResearchFocus', nodeId: 'scalingRecipes' },
-      { type: 'startPretrain', name: 'Titan', targetCompute: 1450, computePerQuarter: 145 },
+      { type: 'startPretrain', name: 'Titan', targetGpuDays: 30_000, reservedGpus: 145 },
     );
   } else {
     actions.push(..._continueResearch(state, ['scalingRecipes', 'syntheticData', 'moe']));
   }
   const titan = state.models.find((m) => m.name === 'Titan' && m.status === 'ready');
   if (titan) {
-    actions.push({ type: 'deploy', modelId: titan.id, price: 15, allocatedCompute: 80 });
+    actions.push({ type: 'deploy', modelId: titan.id, price: 15 });
   }
   return actions;
 };
@@ -85,22 +92,21 @@ export const cheapPolicy: Policy = (state, quarter) => {
   const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
   if (quarter === 1) {
     actions.push(
-      { type: 'buyCompute', units: 60 },
-      { type: 'setResearchCompute', units: 25 },
+      { type: 'buyGpus', count: 60 },
+      _researchBudget(25),
       { type: 'setResearchFocus', nodeId: 'quantization' },
-      { type: 'startPretrain', name: 'Base', targetCompute: 600, computePerQuarter: 75 },
+      { type: 'startPretrain', name: 'Base', targetGpuDays: 600, reservedGpus: 75 },
     );
   } else if (state.research.unlocked.includes('distillation')) {
-    // Research done: free those compute units for the distill run.
-    if (state.research.computePerQuarter > 0) {
-      actions.push({ type: 'setResearchCompute', units: 0 });
+    if (state.research.budgetPerQuarter > 0) {
+      actions.push({ type: 'setResearchBudget', dollarsPerQuarter: 0 });
     }
   } else {
     actions.push(..._continueResearch(state, ['quantization', 'rlhfStack', 'distillation']));
   }
   const base = state.models.find((m) => m.name === 'Base');
   if (base?.status === 'ready') {
-    actions.push({ type: 'deploy', modelId: base.id, price: 3, allocatedCompute: 50 });
+    actions.push({ type: 'deploy', modelId: base.id, price: 3 });
   }
   const canDistill =
     state.research.unlocked.includes('distillation') &&
@@ -113,7 +119,7 @@ export const cheapPolicy: Policy = (state, quarter) => {
   }
   const mini = state.models.find((m) => m.name === 'Mini' && m.status === 'ready');
   if (mini) {
-    actions.push({ type: 'deploy', modelId: mini.id, price: 1.2, allocatedCompute: 20 });
+    actions.push({ type: 'deploy', modelId: mini.id, price: 1.2 });
   }
   return actions;
 };
@@ -123,17 +129,17 @@ export const openPolicy: Policy = (state, quarter) => {
   const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
   if (quarter === 1) {
     actions.push(
-      { type: 'buyCompute', units: 55 },
-      { type: 'setResearchCompute', units: 15 },
+      { type: 'buyGpus', count: 55 },
+      _researchBudget(15),
       { type: 'setResearchFocus', nodeId: 'scalingRecipes' },
-      { type: 'startPretrain', name: 'Libre', targetCompute: 700, computePerQuarter: 100 },
+      { type: 'startPretrain', name: 'Libre', targetGpuDays: 700, reservedGpus: 100 },
     );
   } else {
     actions.push(..._continueResearch(state, ['scalingRecipes', 'syntheticData']));
   }
   const libre = state.models.find((m) => m.name === 'Libre');
   if (libre?.status === 'ready') {
-    actions.push({ type: 'deploy', modelId: libre.id, price: 8, allocatedCompute: 60 });
+    actions.push({ type: 'deploy', modelId: libre.id, price: 8 });
   }
   if (libre?.status === 'serving') {
     actions.push({ type: 'releaseOpenWeights', modelId: libre.id });
@@ -151,15 +157,12 @@ export const enterprisePolicy: Policy = (state, quarter) => {
   if (quarter === 1) {
     actions.push(
       { type: 'setPrice', modelId: 'nova-1', price: 14 },
-      { type: 'startPretrain', name: 'Steady', targetCompute: 400, computePerQuarter: 50 },
+      { type: 'startPretrain', name: 'Steady', targetGpuDays: 400, reservedGpus: 50 },
     );
   }
   const steady = state.models.find((m) => m.name === 'Steady');
   if (steady?.status === 'ready') {
-    actions.push(
-      { type: 'deploy', modelId: steady.id, price: 14, allocatedCompute: 30 },
-      { type: 'setAllocation', modelId: 'nova-1', allocatedCompute: 60 },
-    );
+    actions.push({ type: 'deploy', modelId: steady.id, price: 14 });
   }
   return actions;
 };
@@ -168,8 +171,7 @@ export const enterprisePolicy: Policy = (state, quarter) => {
 export const starveInferencePolicy: Policy = (state, quarter) => {
   if (quarter === 1) {
     return [
-      { type: 'setAllocation', modelId: 'nova-1', allocatedCompute: 5 },
-      { type: 'startPretrain', name: 'Moloch', targetCompute: 1140, computePerQuarter: 95 },
+      { type: 'startPretrain', name: 'Moloch', targetGpuDays: 1_000_000, reservedGpus: 95 },
     ];
   }
   return [];

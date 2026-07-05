@@ -17,7 +17,22 @@ describe('trust recovery', () => {
   });
 
   it('does not recover trust in a quarter with unserved demand', () => {
-    const state = makeState({ models: [makeModel({ allocatedCompute: 10 })] });
+    const state = makeState({
+      trainingRuns: [
+        {
+          id: 'run-1',
+          kind: 'pretrain',
+          modelId: 'mt',
+          reservedGpus: 85,
+          targetGpuDays: 1_000_000,
+          investedGpuDays: 0,
+        },
+      ],
+      models: [
+        makeModel(),
+        makeModel({ id: 'mt', name: 'Big', status: 'training', demandBase: 0 }),
+      ],
+    });
     state.company.trust = 40;
     const { state: next } = runQuarter(state, []);
     expect(next.company.trust).toBeLessThan(40);
@@ -62,7 +77,7 @@ describe('evaluateEnding', () => {
 
   it('crowns the trusted enterprise on trust plus a profitable run rate', () => {
     const state = makeState({
-      models: [makeModel({ demandBase: 300_000, allocatedCompute: 90 })],
+      models: [makeModel({ demandBase: 300_000 })],
       rivals: [makeRival({ capability: 99 })],
     });
     state.company.trust = TRUST_WIN_THRESHOLD;

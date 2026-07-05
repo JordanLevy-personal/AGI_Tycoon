@@ -93,9 +93,19 @@ export interface Rival {
   name: string;
   strategy: RivalStrategy;
   modelName: string;
+  /** Version number encoded in the served model name, bumped on releases. */
+  modelVersion: number;
   capability: number;
   price: number;
   hype: number;
+  lastReleaseQuarter: number;
+}
+
+export interface MarketState {
+  /** Current benchmark saturates when any lab's capability reaches it. */
+  benchmarkCeiling: number;
+  /** Incremented each time a saturated benchmark is replaced by a harder one. */
+  benchmarkGeneration: number;
 }
 
 export interface GameState {
@@ -106,6 +116,14 @@ export interface GameState {
   trainingRuns: TrainingRun[];
   research: ResearchState;
   rivals: Rival[];
+  market: MarketState;
+}
+
+export interface LeaderboardEntry {
+  lab: string;
+  model: string;
+  score: number;
+  isPlayer: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -159,6 +177,10 @@ export interface QuarterReport {
   headlines: string[];
   /** Rejected/invalid actions land here — no silent failures, ever. */
   warnings: string[];
+  /** 1-based rank of the player's best model on the raw benchmark. */
+  benchmarkRank: number;
+  /** 1-based rank of the player's best model on capability-per-dollar. */
+  pricePerfRank: number;
 }
 
 export interface QuarterResult {

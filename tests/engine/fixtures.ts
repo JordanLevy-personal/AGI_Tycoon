@@ -1,5 +1,9 @@
-import { BASE_POST_TRAIN_HEADROOM, REFERENCE_PRICE } from '../../src/engine/constants';
-import type { Company, GameState, ModelEntity } from '../../src/engine/types';
+import {
+  BASE_POST_TRAIN_HEADROOM,
+  BENCHMARK_CEILING_START,
+  REFERENCE_PRICE,
+} from '../../src/engine/constants';
+import type { Company, GameState, ModelEntity, Rival } from '../../src/engine/types';
 
 // Deliberately "quiet" fixture: capability 50 (zero organic growth), hype 0
 // (no demand bonus), price at reference (elasticity factor 1), oversupplied
@@ -57,6 +61,22 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
       },
     },
     rivals: [],
+    market: { benchmarkCeiling: BENCHMARK_CEILING_START, benchmarkGeneration: 1 },
+    ...overrides,
+  };
+}
+
+export function makeRival(overrides: Partial<Rival> = {}): Rival {
+  return {
+    id: 'r1',
+    name: 'FrontierMax',
+    strategy: 'frontier',
+    modelName: 'FM-1',
+    modelVersion: 1,
+    capability: 55,
+    price: 25,
+    hype: 50,
+    lastReleaseQuarter: 0,
     ...overrides,
   };
 }

@@ -64,3 +64,26 @@ export const OPEN_WEIGHTS_DEMAND_RETENTION = 0.4;
 
 /** Demand multiplier from ecosystem: (1 + ecosystem/100 * ECOSYSTEM_DEMAND_WEIGHT). */
 export const ECOSYSTEM_DEMAND_WEIGHT = 0.3;
+
+/** Rival capability growth per quarter, by archetype. */
+export const RIVAL_GROWTH: Record<'frontier' | 'cheap' | 'open' | 'enterprise', number> = {
+  frontier: 3,
+  cheap: 1.5,
+  open: 2.2,
+  enterprise: 1.8,
+};
+
+/** Quarters between rival model releases (version bump + headline). */
+export const RIVAL_RELEASE_INTERVAL = 3;
+
+/** Multiplicative quarterly price cut by the cheap archetype. */
+export const CHEAP_RIVAL_PRICE_CUT = 0.95;
+
+/** First benchmark saturates at this capability. */
+export const BENCHMARK_CEILING_START = 75;
+
+/** Each replacement benchmark is this much harder. */
+export const BENCHMARK_CEILING_STEP = 25;
+
+/** Quarterly hype bonus for holding benchmark rank 1, 2, or 3. */
+export const HYPE_RANK_BONUS = [8, 5, 2] as const;

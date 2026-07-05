@@ -1,0 +1,199 @@
+import { useState } from 'react';
+import {
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import type { MetricTrace } from '../../engine/types';
+import { money, quarterLabel, signed } from '../format';
+import { useGame } from '../store';
+import { WhyPopover } from '../components/WhyPopover';
+
+const COLORS = {
+  line: '#1d2635',
+  lineBright: '#2c3a52',
+  textDim: '#6b7a90',
+  textBright: '#eef4fc',
+  bgRaised: '#101623',
+  green: '#3ddc84',
+  redDim: '#6b2530',
+  cyan: '#5ccfe6',
+  magenta: '#d975d0',
+};
+
+function _latestTrace(traces: MetricTrace[], metric: string): MetricTrace | undefined {
+  return traces.find((trace) => trace.metric === metric);
+}
+
+function _valueClass(amount: number): string {
+  if (amount > 0) return 'pos';
+  if (amount < 0) return 'neg';
+  return 'dim';
+}
+
+function EmptyChart() {
+  return <div className="empty-state num">awaiting first quarter -- allocate compute and run</div>;
+}
+
+export function DashboardTab() {
+  const history = useGame((store) => store.history);
+  const reports = useGame((store) => store.reports);
+  const latestReport = reports.at(-1);
+  const [whyTrace, setWhyTrace] = useState<MetricTrace | undefined>();
+  const cashTrace = latestReport ? _latestTrace(latestReport.traces, 'cash') : undefined;
+  const topCashContributions =
+    cashTrace?.contributions
+      .slice()
+      .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount))
+      .slice(0, 4) ?? [];
+
+  return (
+    <div className="dashboard-grid">
+      <div className="dashboard-column">
+        <section className="panel chart-panel">
+          <h2 className="panel-title">P&amp;L</h2>
+          {history.length === 0 ? (
+            <EmptyChart />
+          ) : (
+            <div className="chart-wrap">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={history} margin={{ top: 8, right: 14, bottom: 0, left: 6 }}>
+                  <CartesianGrid stroke={COLORS.line} vertical={false} />
+                  <XAxis
+                    dataKey="quarter"
+                    tickFormatter={quarterLabel}
+                    tick={{ fill: COLORS.textDim, fontSize: 10, fontFamily: 'IBM Plex Mono' }}
+                    stroke={COLORS.lineBright}
+                  />
+                  <YAxis
+                    tickFormatter={money}
+                    tick={{ fill: COLORS.textDim, fontSize: 10, fontFamily: 'IBM Plex Mono' }}
+                    stroke={COLORS.lineBright}
+                    width={58}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      background: COLORS.bgRaised,
+                      border: `1px solid ${COLORS.lineBright}`,
+                      borderRadius: 4,
+                      color: COLORS.textBright,
+                      fontFamily: 'IBM Plex Mono',
+                      fontSize: 11,
+                    }}
+                    formatter={(value) => money(Number(value))}
+                    labelFormatter={(label) => quarterLabel(Number(label))}
+                  />
+                  <Bar dataKey="revenue" name="Revenue" fill={COLORS.green} />
+                  <Bar dataKey="burn" name="Burn" fill={COLORS.redDim} />
+                  <Line dataKey="cash" name="Cash" stroke={COLORS.textBright} strokeWidth={2} dot={false} />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </section>
+
+        <section className="panel chart-panel-short">
+          <h2 className="panel-title">Trajectory</h2>
+          {history.length === 0 ? (
+            <EmptyChart />
+          ) : (
+            <div className="chart-wrap chart-wrap-short">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={history} margin={{ top: 8, right: 14, bottom: 0, left: 0 }}>
+                  <CartesianGrid stroke={COLORS.line} vertical={false} />
+                  <XAxis
+                    dataKey="quarter"
+                    tickFormatter={quarterLabel}
+                    tick={{ fill: COLORS.textDim, fontSize: 10, fontFamily: 'IBM Plex Mono' }}
+                    stroke={COLORS.lineBright}
+                  />
+                  <YAxis
+                    tick={{ fill: COLORS.textDim, fontSize: 10, fontFamily: 'IBM Plex Mono' }}
+                    stroke={COLORS.lineBright}
+                    width={34}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      background: COLORS.bgRaised,
+                      border: `1px solid ${COLORS.lineBright}`,
+                      borderRadius: 4,
+                      color: COLORS.textBright,
+                      fontFamily: 'IBM Plex Mono',
+                      fontSize: 11,
+                    }}
+                    labelFormatter={(label) => quarterLabel(Number(label))}
+                  />
+                  <Line dataKey="trust" name="Trust" stroke={COLORS.green} strokeWidth={2} dot={false} />
+                  <Line dataKey="hype" name="Hype" stroke={COLORS.magenta} strokeWidth={2} dot={false} />
+                  <Line dataKey="ecosystem" name="Ecosystem" stroke={COLORS.cyan} strokeWidth={2} dot={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </section>
+      </div>
+
+      <div className="dashboard-column">
+        <section className="panel">
+          <h2 className="panel-title">The Terminal Wire</h2>
+          {!latestReport ? (
+            <div className="empty-state num">awaiting first quarter -- allocate compute and run</div>
+          ) : (
+            <ul className="wire-list">
+              {latestReport.headlines.map((headline) => (
+                <li className="wire-row" key={headline}>
+                  <span className="wire-stamp">{quarterLabel(latestReport.quarter)}</span>
+                  <span className="wire-copy">{headline}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {latestReport && latestReport.warnings.length > 0 && (
+          <section className="panel">
+            <h2 className="panel-title">Warnings</h2>
+            <ul className="warning-list">
+              {latestReport.warnings.map((warning) => (
+                <li className="warning-row warn" key={warning}>
+                  <span>{warning}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section className="panel">
+          <div className="why-popover-header">
+            <h2 className="panel-title">Last Quarter</h2>
+            {cashTrace && (
+              <button className="why-link" type="button" onClick={() => setWhyTrace(cashTrace)}>
+                why?
+              </button>
+            )}
+          </div>
+          {topCashContributions.length === 0 ? (
+            <div className="empty-state num">awaiting first quarter -- allocate compute and run</div>
+          ) : (
+            <ul className="attribution-list">
+              {topCashContributions.map((contribution) => (
+                <li className="attribution-row" key={`${contribution.source}-${contribution.label}`}>
+                  <span className="dim">{contribution.label}</span>
+                  <span className={`num ${_valueClass(contribution.amount)}`}>{signed(contribution.amount)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {whyTrace && <WhyPopover trace={whyTrace} onClose={() => setWhyTrace(undefined)} />}
+    </div>
+  );
+}

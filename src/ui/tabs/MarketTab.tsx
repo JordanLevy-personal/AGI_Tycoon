@@ -76,7 +76,7 @@ function LeaderboardPanel({ title, subtitle, entries }: { title: string; subtitl
               <th>RANK</th>
               <th>LAB</th>
               <th>MODEL</th>
-              <th>SCORE</th>
+              <th className="num">SCORE</th>
             </tr>
           </thead>
           <tbody>

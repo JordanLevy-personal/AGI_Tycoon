@@ -18,10 +18,10 @@ export function FinanceTab() {
             <thead>
               <tr>
                 <th>QTR</th>
-                <th>REVENUE</th>
-                <th>BURN</th>
-                <th>NET</th>
-                <th>CASH</th>
+                <th className="num">REVENUE</th>
+                <th className="num">BURN</th>
+                <th className="num">NET</th>
+                <th className="num">CASH</th>
               </tr>
             </thead>
             <tbody>

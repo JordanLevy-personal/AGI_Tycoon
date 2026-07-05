@@ -35,12 +35,12 @@ export function ModelsTab() {
               <tr>
                 <th>NAME</th>
                 <th>STATUS</th>
-                <th>CAPABILITY</th>
-                <th>EFF</th>
-                <th>PRICE $/1M</th>
-                <th>ALLOC</th>
-                <th>DEMAND BASE</th>
-                <th>LIFETIME REV</th>
+                <th className="num">CAPABILITY</th>
+                <th className="num">EFF</th>
+                <th className="num">PRICE $/1M</th>
+                <th className="num">ALLOC</th>
+                <th className="num">DEMAND BASE</th>
+                <th className="num">LIFETIME REV</th>
               </tr>
             </thead>
             <tbody>

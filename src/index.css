@@ -180,7 +180,8 @@ button:disabled {
   border-top: 1px solid var(--line);
 }
 
-.data-table td.num {
+.data-table td.num,
+.data-table th.num {
   text-align: right;
 }
 

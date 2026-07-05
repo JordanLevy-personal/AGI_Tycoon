@@ -41,8 +41,9 @@ export const HYPE_DECAY = 0.85;
 /** Hype spike when a pretraining run completes. */
 export const HYPE_ON_MODEL_COMPLETE = 15;
 
-/** Organic demandBase growth rate per quarter per point of capability edge over 50. */
-export const DEMAND_GROWTH_PER_CAPABILITY = 0.004;
+/** Organic demandBase growth rate per quarter per point of capability edge over 50.
+ * Kept moderate so a reliable low-capability utility can survive on trust. */
+export const DEMAND_GROWTH_PER_CAPABILITY = 0.0025;
 
 /** Demand multiplier from hype: (1 + hype/100 * HYPE_DEMAND_WEIGHT). */
 export const HYPE_DEMAND_WEIGHT = 0.5;
@@ -122,8 +123,9 @@ export const OFFER_RUNWAY_THRESHOLD = 4;
 /** Equity fraction demanded by the standing offer. */
 export const OFFER_EQUITY_FRACTION = 0.15;
 
-/** Demand growth per point of trust above (or below) 50 — the enterprise lever. */
-export const DEMAND_GROWTH_PER_TRUST = 0.003;
+/** Demand growth per point of trust above (or below) 50 — the enterprise lever.
+ * Deliberately stronger than the capability term: reliability compounds. */
+export const DEMAND_GROWTH_PER_TRUST = 0.006;
 
 /** A run ends after this many quarters (bankruptcy ends it early). */
 export const GAME_LENGTH_QUARTERS = 12;

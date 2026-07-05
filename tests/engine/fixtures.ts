@@ -6,8 +6,10 @@ import {
 import type { Company, GameState, ModelEntity, Rival } from '../../src/engine/types';
 
 // Deliberately "quiet" fixture: capability 50 (zero organic growth), hype 0
-// (no demand bonus), price at reference (elasticity factor 1), oversupplied
-// serving. Every force is neutral so each test can excite exactly one.
+// (no demand bonus), trust 50 (neutral growth), price at reference
+// (elasticity factor 1), no training reservations (all 100 GPUs auto-serve,
+// heavily oversupplied). Every force is neutral so each test can excite
+// exactly one.
 
 export function makeModel(overrides: Partial<ModelEntity> = {}): ModelEntity {
   return {
@@ -16,12 +18,11 @@ export function makeModel(overrides: Partial<ModelEntity> = {}): ModelEntity {
     status: 'serving',
     stats: { capability: 50, efficiency: 50, safety: 50 },
     baseCapability: 50,
-    investedPretrainCompute: 316, // ~ 10^(50/20) effective compute
+    investedPretrainCompute: 316, // GPU-days ~ 10^(50/20)
     investedPosttrainCompute: 0,
     dataQuality: 1,
     algoEfficiency: 1,
     price: REFERENCE_PRICE,
-    allocatedCompute: 40,
     demandBase: 50_000,
     releasedQuarter: 0,
     lifetime: { revenue: 0, cost: 0 },
@@ -32,7 +33,7 @@ export function makeModel(overrides: Partial<ModelEntity> = {}): ModelEntity {
 export function makeCompany(overrides: Partial<Company> = {}): Company {
   return {
     cash: 25_000_000,
-    computeCapacity: 100,
+    gpus: 100,
     hype: 0,
     trust: 50,
     ownershipFraction: 1,
@@ -45,13 +46,14 @@ export function makeCompany(overrides: Partial<Company> = {}): Company {
 export function makeState(overrides: Partial<GameState> = {}): GameState {
   return {
     quarter: 1,
+    dayOfQuarter: 1,
     seed: 42,
     company: makeCompany(),
     models: [makeModel()],
     trainingRuns: [],
     research: {
       focusNodeId: undefined,
-      computePerQuarter: 0,
+      budgetPerQuarter: 0,
       progress: {},
       unlocked: [],
       multipliers: {
@@ -64,6 +66,7 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
     rivals: [],
     market: { benchmarkCeiling: BENCHMARK_CEILING_START, benchmarkGeneration: 1 },
     eventsEnabled: false,
+    accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
     ...overrides,
   };
 }

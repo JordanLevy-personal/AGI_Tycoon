@@ -10,11 +10,17 @@ export const BASE_POST_TRAIN_HEADROOM = 0.15;
 /** Exponential saturation rate of post-train gains per invested compute unit. */
 export const POST_TRAIN_RATE = 0.005;
 
-/** $ per compute unit of owned capacity (capex, via buyCompute). */
-export const COMPUTE_UNIT_PRICE = 60_000;
+/** Days per quarter: the engine ticks daily, reports quarterly. */
+export const DAYS_PER_QUARTER = 90;
 
-/** $ per owned compute unit per quarter (power, ops, depreciation). */
-export const COMPUTE_OPEX_PER_UNIT = 6_000;
+/** $ per GPU (H100-equivalent) of owned capacity (capex, via buyGpus). */
+export const GPU_PRICE = 60_000;
+
+/** $ per owned GPU per quarter (power, ops, depreciation). */
+export const GPU_OPEX_PER_QUARTER = 6_000;
+
+/** $ of R&D budget that buys one research point. $300K/qtr ≈ 25 pts/qtr. */
+export const RESEARCH_DOLLARS_PER_POINT = 12_000;
 
 /** Fixed salaries/rent per quarter. */
 export const BASE_OPEX = 1_500_000;
@@ -25,9 +31,9 @@ export const REFERENCE_PRICE = 10;
 /** Price elasticity exponent: demand scales by (REFERENCE_PRICE/price)^ELASTICITY. */
 export const PRICE_ELASTICITY = 1.2;
 
-/** M tokens served per inference compute unit per quarter at efficiency 50.
- * Calibration: 40 units ≈ 100,000 M tokens ≈ $1M/quarter at the reference price. */
-export const BASE_TOKENS_PER_UNIT = 2_500;
+/** M tokens served per free GPU per quarter at efficiency 50 (daily = /90).
+ * Calibration: 40 GPUs ≈ 100,000 M tokens ≈ $1M/quarter at the reference price. */
+export const TOKENS_PER_GPU_QUARTER = 2_500;
 
 /** Fraction of unserved demand that permanently churns out of demandBase. */
 export const CHURN_PER_UNSERVED = 0.2;
@@ -92,9 +98,6 @@ export const BENCHMARK_CEILING_STEP = 25;
 
 /** Quarterly hype bonus for holding benchmark rank 1, 2, or 3. */
 export const HYPE_RANK_BONUS = [8, 5, 2] as const;
-
-/** Research points produced per research-compute unit per quarter. */
-export const RESEARCH_POINTS_PER_UNIT = 1;
 
 /** Distilled models cost this fraction of the source pretrain compute. */
 export const DISTILL_COMPUTE_FRACTION = 0.1;

@@ -25,6 +25,7 @@ export interface ModelEntity {
   stats: ModelStats;
   /** Capability achieved by pretraining alone — anchors the post-train ceiling. */
   baseCapability: number;
+  /** GPU-days invested; the scaling law's tangible unit. */
   investedPretrainCompute: number;
   investedPosttrainCompute: number;
   /** Data quality (D) and algorithmic efficiency (A) captured at train time. */
@@ -32,9 +33,8 @@ export interface ModelEntity {
   algoEfficiency: number;
   /** API price in $ per 1M tokens. */
   price: number;
-  /** Inference compute units allocated this quarter. */
-  allocatedCompute: number;
-  /** Accumulated adoption: M tokens/quarter demanded at the reference price. */
+  /** Accumulated adoption: M tokens/quarter demanded at the reference price.
+   * Serving capacity is automatic — every non-reserved GPU serves demand. */
   demandBase: number;
   releasedQuarter?: number;
   lifetime: { revenue: number; cost: number };
@@ -45,13 +45,25 @@ export interface TrainingRun {
   kind: 'pretrain' | 'posttrain' | 'distill';
   /** The model being created (pretrain/distill) or improved (posttrain). */
   modelId: string;
-  /** Dev-compute units allocated to this run per quarter. */
-  computePerQuarter: number;
-  /** Runs complete when investedCompute >= targetCompute. */
-  targetCompute: number;
-  investedCompute: number;
+  /** GPUs reserved for this run — adjustable mid-run to speed up/slow down. */
+  reservedGpus: number;
+  /** Runs complete when investedGpuDays >= targetGpuDays. */
+  targetGpuDays: number;
+  investedGpuDays: number;
   /** Distill runs: capability the student inherits, fixed at distill time. */
   distillCapability?: number;
+}
+
+/** Live per-day serving snapshot for the real-time UI. */
+export interface DayStats {
+  /** Absolute day index since game start (1-based). */
+  day: number;
+  demandTokens: number;
+  servedTokens: number;
+  /** 0 = healthy, up to 1 = fully degraded (all demand unserved). */
+  degradation: number;
+  freeGpus: number;
+  reservedGpus: number;
 }
 
 export interface EconomyMultipliers {
@@ -83,8 +95,8 @@ export interface TechNode {
 
 export interface ResearchState {
   focusNodeId?: string;
-  /** Research-compute units committed per quarter (counts against capacity). */
-  computePerQuarter: number;
+  /** R&D budget in $ per quarter — buys research points, not GPUs. */
+  budgetPerQuarter: number;
   /** Research points accumulated per node id. */
   progress: Record<string, number>;
   unlocked: string[];
@@ -104,8 +116,8 @@ export interface FundingOffer {
 
 export interface Company {
   cash: number;
-  /** Total compute units owned; allocatable across training/inference/research. */
-  computeCapacity: number;
+  /** GPUs owned (H100-equivalents). Training reserves them; the rest auto-serve. */
+  gpus: number;
   /** Public interest, 0-100, decays each quarter without wins. */
   hype: number;
   /** 0-100. Outages and incidents burn it; safety work rebuilds it. */
@@ -141,6 +153,8 @@ export interface MarketState {
 
 export interface GameState {
   quarter: number;
+  /** Day within the current quarter, 1..DAYS_PER_QUARTER. */
+  dayOfQuarter: number;
   seed: number;
   company: Company;
   models: ModelEntity[];
@@ -154,6 +168,8 @@ export interface GameState {
   lastRoundValuation?: number;
   /** Random event cards fire only when enabled (on in real games, off in most tests). */
   eventsEnabled: boolean;
+  /** Bookkeeping for the quarter in progress. */
+  accrual: QuarterAccrual;
 }
 
 export interface LeaderboardEntry {
@@ -172,20 +188,20 @@ export type PlayerAction =
   | {
       type: 'startPretrain';
       name: string;
-      /** Total effective-compute budget the run needs to complete. */
-      targetCompute: number;
-      /** Dev-compute units per quarter dedicated to the run. */
-      computePerQuarter: number;
+      /** GPU-days the run needs to complete. */
+      targetGpuDays: number;
+      /** GPUs reserved for the run (clamped to free GPUs; adjustable later). */
+      reservedGpus: number;
     }
-  | { type: 'startPosttrain'; modelId: string; computePerQuarter: number; targetCompute: number }
-  | { type: 'deploy'; modelId: string; price: number; allocatedCompute: number }
+  | { type: 'startPosttrain'; modelId: string; reservedGpus: number; targetGpuDays: number }
+  | { type: 'setTrainingReservation'; runId: string; reservedGpus: number }
+  | { type: 'deploy'; modelId: string; price: number }
   | { type: 'setPrice'; modelId: string; price: number }
-  | { type: 'setAllocation'; modelId: string; allocatedCompute: number }
   | { type: 'deprecate'; modelId: string }
   | { type: 'releaseOpenWeights'; modelId: string }
-  | { type: 'buyCompute'; units: number }
+  | { type: 'buyGpus'; count: number }
   | { type: 'setResearchFocus'; nodeId: string }
-  | { type: 'setResearchCompute'; units: number }
+  | { type: 'setResearchBudget'; dollarsPerQuarter: number }
   | { type: 'distill'; sourceModelId: string; name: string }
   | { type: 'acceptFunding' };
 
@@ -226,6 +242,24 @@ export interface QuarterReport {
 export interface QuarterResult {
   state: GameState;
   report: QuarterReport;
+}
+
+export interface DayResult {
+  state: GameState;
+  dayStats: DayStats;
+  /** Present only when this day closed a quarter. */
+  quarterReport?: QuarterReport;
+}
+
+/** In-progress quarter bookkeeping so daily ticks can build an exact
+ * quarter-end attribution report (trace invariant holds over the quarter). */
+export interface QuarterAccrual {
+  /** Metric name -> value at the start of the quarter. */
+  startValues: Record<string, number>;
+  /** Metric name -> contributions accumulated so far this quarter. */
+  contributions: Record<string, Contribution[]>;
+  headlines: string[];
+  warnings: string[];
 }
 
 export type EndingId =

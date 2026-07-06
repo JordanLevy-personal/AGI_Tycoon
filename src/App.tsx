@@ -1,8 +1,8 @@
-import { useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { EndingId, MetricTrace, PlayerAction } from './engine/types';
-import { money, num, quarterLabel, signed, signedMoney } from './ui/format';
-import { committedCompute, type HistoryPoint, useGame } from './ui/store';
-import { ReportDrawer } from './ui/components/ReportDrawer';
+import { money, num, pct, signed, signedMoney } from './ui/format';
+import { type HistoryPoint, useGame } from './ui/store';
+import { QuarterCheckin } from './ui/components/QuarterCheckin';
 import { WhyPopover } from './ui/components/WhyPopover';
 import { DashboardTab } from './ui/tabs/DashboardTab';
 import { ModelsTab } from './ui/tabs/ModelsTab';
@@ -69,25 +69,25 @@ function _historyDelta(history: HistoryPoint[], key: keyof HistoryPoint): number
 function _describeAction(action: PlayerAction): string {
   switch (action.type) {
     case 'startPretrain':
-      return `Pretrain ${action.name} ${num(action.computePerQuarter)}u/qtr`;
+      return `Pretrain ${action.name} ${num(action.reservedGpus)} GPUs`;
     case 'startPosttrain':
-      return `Posttrain ${action.modelId} ${num(action.computePerQuarter)}u/qtr`;
+      return `Posttrain ${action.modelId} ${num(action.reservedGpus)} GPUs`;
+    case 'setTrainingReservation':
+      return `Reserve ${action.runId} ${num(action.reservedGpus)} GPUs`;
     case 'deploy':
-      return `Deploy ${action.modelId} ${num(action.allocatedCompute)}u @ ${money(action.price)}`;
+      return `Deploy ${action.modelId} @ ${money(action.price)}`;
     case 'setPrice':
       return `Price ${action.modelId} ${money(action.price)}`;
-    case 'setAllocation':
-      return `Allocate ${action.modelId} ${num(action.allocatedCompute)}u`;
     case 'deprecate':
       return `Deprecate ${action.modelId}`;
     case 'releaseOpenWeights':
       return `Open weights ${action.modelId}`;
-    case 'buyCompute':
-      return `Buy ${num(action.units)} compute`;
+    case 'buyGpus':
+      return `Buy ${num(action.count)} GPUs`;
     case 'setResearchFocus':
       return `Research ${action.nodeId}`;
-    case 'setResearchCompute':
-      return `Research compute ${num(action.units)}u`;
+    case 'setResearchBudget':
+      return `Research budget ${money(action.dollarsPerQuarter)}`;
     case 'distill':
       return `Distill ${action.name} from ${action.sourceModelId}`;
     case 'acceptFunding':
@@ -119,17 +119,28 @@ function KpiCard({ kpi, onTrace }: { kpi: KpiConfig; onTrace: (metric: KpiMetric
 
 function ActionDock() {
   const state = useGame((store) => store.state);
+  const lastDay = useGame((store) => store.lastDay);
+  const speed = useGame((store) => store.speed);
   const pendingActions = useGame((store) => store.pendingActions);
   const ending = useGame((store) => store.ending);
-  const advanceQuarter = useGame((store) => store.advanceQuarter);
+  const setSpeed = useGame((store) => store.setSpeed);
+  const pause = useGame((store) => store.pause);
+  const resume = useGame((store) => store.resume);
   const unqueueAction = useGame((store) => store.unqueueAction);
   const [expanded, setExpanded] = useState(false);
+  const degradation = lastDay?.degradation ?? 0;
+  const healthClass = degradation > 0.3 ? 'neg' : degradation > 0 ? 'warn' : 'pos';
+  const healthLabel = degradation > 0 ? `DEGRADED ${pct(degradation)}` : 'OK';
+  const year = 2027 + Math.floor((state.quarter - 1) / 4);
+  const calendarQuarter = ((state.quarter - 1) % 4) + 1;
+  const queueLabel = pendingActions.length === 1 ? '1 queued' : `${pendingActions.length} queued`;
 
   return (
-    <div className="action-dock">
+    <div className="time-dock">
       {expanded && pendingActions.length > 0 && (
         <div className="panel queue-panel">
           <h2 className="panel-title">Queued Actions</h2>
+          <div className="queue-hint">applies next day</div>
           <ul className="queue-list">
             {pendingActions.map((action, index) => (
               <li className="queue-item" key={`${action.type}-${index}`}>
@@ -147,15 +158,53 @@ function ActionDock() {
           </ul>
         </div>
       )}
-      <div className="panel action-dock-main">
-        <span className="quarter-label">{quarterLabel(state.quarter)}</span>
+      <div className="panel time-dock-main">
+        <span className="quarter-label">
+          Q{calendarQuarter} {year} &middot; D{state.dayOfQuarter}
+        </span>
+        <span className={`chip service-chip ${healthClass}`}>{healthLabel}</span>
         {pendingActions.length > 0 && (
-          <button className="chip" type="button" onClick={() => setExpanded((value) => !value)}>
-            {pendingActions.length} queued
+          <button className="chip queue-chip" type="button" onClick={() => setExpanded((value) => !value)}>
+            {queueLabel} · applies next day
           </button>
         )}
-        <button className="btn btn-primary" type="button" disabled={ending !== undefined} onClick={advanceQuarter}>
-          Run Quarter ▸
+        <button
+          className={`btn icon-button ${speed === 0 ? 'btn-primary' : ''}`}
+          type="button"
+          data-timecontrol="1"
+          disabled={ending !== undefined}
+          onClick={pause}
+          aria-label="Pause"
+        >
+          ⏸
+        </button>
+        <button
+          className={`btn icon-button ${speed === 1 ? 'btn-primary' : ''}`}
+          type="button"
+          data-timecontrol="1"
+          disabled={ending !== undefined}
+          onClick={resume}
+          aria-label="Resume at 1x"
+        >
+          ▶
+        </button>
+        <button
+          className={`btn ${speed === 2 ? 'btn-primary' : ''}`}
+          type="button"
+          data-timecontrol="1"
+          disabled={ending !== undefined}
+          onClick={() => setSpeed(2)}
+        >
+          2×
+        </button>
+        <button
+          className={`btn ${speed === 4 ? 'btn-primary' : ''}`}
+          type="button"
+          data-timecontrol="1"
+          disabled={ending !== undefined}
+          onClick={() => setSpeed(4)}
+        >
+          4×
         </button>
       </div>
     </div>
@@ -211,18 +260,47 @@ function EndingOverlay() {
 function App() {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [whyTrace, setWhyTrace] = useState<MetricTrace | undefined>();
+  const appRootRef = useRef<HTMLElement | null>(null);
   const state = useGame((store) => store.state);
   const history = useGame((store) => store.history);
   const reports = useGame((store) => store.reports);
-  const pendingActions = useGame((store) => store.pendingActions);
+  const lastDay = useGame((store) => store.lastDay);
+  const pause = useGame((store) => store.pause);
   const latest = history.at(-1);
   const latestReport = reports.at(-1);
-  const compute = committedCompute(state, pendingActions);
-  const committed = compute.serving + compute.training + compute.research + compute.queued;
-  const commitmentRatio = compute.capacity > 0 ? committed / compute.capacity : 0;
   const netBurn = latest ? latest.burn - latest.revenue : 0;
   const runway = netBurn > 0 ? Math.max(0, Math.floor(state.company.cash / netBurn)) : undefined;
   const ActiveComponent = TABS.find((tab) => tab.id === activeTab)?.Component ?? DashboardTab;
+  const reservedGpus =
+    lastDay?.reservedGpus ?? state.trainingRuns.reduce((total, run) => total + Math.max(0, run.reservedGpus), 0);
+  const freeGpus = lastDay?.freeGpus ?? Math.max(0, state.company.gpus - reservedGpus);
+  const degradation = lastDay?.degradation ?? 0;
+
+  useEffect(() => {
+    const root = appRootRef.current;
+    if (!root) return;
+
+    // Auto-pause contract for tab controls: any input/select/textarea or non-timecontrol button inside the app shell pauses live ticks before the control handles its own event.
+    const shouldPause = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Element)) return false;
+      const control = target.closest('input, select, textarea, button');
+      if (!(control instanceof HTMLElement) || !root.contains(control)) return false;
+      return control.dataset.timecontrol !== '1';
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (shouldPause(event.target)) pause();
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (shouldPause(event.target)) pause();
+    };
+
+    root.addEventListener('pointerdown', onPointerDown, { capture: true });
+    root.addEventListener('focusin', onFocusIn, { capture: true });
+    return () => {
+      root.removeEventListener('pointerdown', onPointerDown, { capture: true });
+      root.removeEventListener('focusin', onFocusIn, { capture: true });
+    };
+  }, [pause]);
 
   const traceMap = useMemo(() => {
     const map = new Map<KpiMetric, MetricTrace>();
@@ -250,11 +328,12 @@ function App() {
       deltaMoney: true,
     },
     {
-      label: 'Compute',
-      value: `${num(committed)} / ${num(compute.capacity)}`,
+      label: 'GPUs',
+      value: `${num(freeGpus)} free / ${num(state.company.gpus)} GPUs`,
       delta: undefined,
-      sub: `${num(compute.queued)} queued`,
-      valueClass: commitmentRatio > 0.9 ? 'warn' : undefined,
+      sub: degradation > 0 ? `${pct(degradation)} degraded` : `${num(reservedGpus)} reserved`,
+      subClass: degradation > 0.3 ? 'neg' : degradation > 0 ? 'warn' : 'dim',
+      valueClass: degradation > 0.3 ? 'neg' : degradation > 0 ? 'warn' : undefined,
     },
     {
       label: 'Hype',
@@ -294,7 +373,7 @@ function App() {
   ];
 
   return (
-    <main className="app-shell">
+    <main className="app-shell" ref={appRootRef}>
       <section className="top-kpis" aria-label="Company KPIs">
         {kpis.map((kpi) => (
           <KpiCard
@@ -326,7 +405,7 @@ function App() {
       </section>
 
       {whyTrace && <WhyPopover trace={whyTrace} onClose={() => setWhyTrace(undefined)} />}
-      <ReportDrawer />
+      <QuarterCheckin />
       <ActionDock />
       <EndingOverlay />
     </main>

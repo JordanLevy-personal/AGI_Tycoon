@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { DISTILL_CAPABILITY_FACTOR, DISTILL_COMPUTE_FRACTION } from '../../engine/constants';
 import { capabilityFromCompute } from '../../engine/_scaling';
-import type { ModelEntity, ModelStatus } from '../../engine/types';
+import type { ModelEntity, ModelStatus, PlayerAction } from '../../engine/types';
 import { money, num, tokens } from '../format';
-import { committedCompute, useGame } from '../store';
+import { useGame } from '../store';
 
 const STATUS_CLASS: Record<ModelStatus, string> = {
   training: 'warn',
@@ -14,14 +14,13 @@ const STATUS_CLASS: Record<ModelStatus, string> = {
 };
 
 export function ModelsTab() {
-  const { state, pendingActions } = useGame();
+  const { state, lastDay } = useGame();
   const visibleModels = state.models.filter((model) => model.status !== 'training');
   const [selectedId, setSelectedId] = useState<string | undefined>(visibleModels[0]?.id);
   const selected = visibleModels.find((model) => model.id === selectedId) ?? visibleModels[0];
   const nextName = `Model-${state.models.length + state.trainingRuns.length + 1}`;
-  const committed = committedCompute(state, pendingActions);
-  const used = committed.serving + committed.training + committed.research + committed.queued;
-  const freeCapacity = Math.max(0, committed.capacity - used);
+  const fallbackReserved = state.trainingRuns.reduce((sum, run) => sum + run.reservedGpus, 0);
+  const freeGpus = lastDay?.freeGpus ?? Math.max(0, state.company.gpus - fallbackReserved);
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -38,7 +37,6 @@ export function ModelsTab() {
                 <th className="num">CAPABILITY</th>
                 <th className="num">EFF</th>
                 <th className="num">PRICE $/1M</th>
-                <th className="num">ALLOC</th>
                 <th className="num">DEMAND BASE</th>
                 <th className="num">LIFETIME REV</th>
               </tr>
@@ -53,7 +51,6 @@ export function ModelsTab() {
                   <td className="num">{num(model.stats.capability)}</td>
                   <td className="num">{num(model.stats.efficiency)}</td>
                   <td className="num">{money(model.price)}</td>
-                  <td className="num">{num(model.allocatedCompute)}</td>
                   <td className="num">{tokens(model.demandBase)}</td>
                   <td className="num">{money(model.lifetime.revenue)}</td>
                 </tr>
@@ -65,41 +62,9 @@ export function ModelsTab() {
 
       {selected ? <ModelControls model={selected} /> : null}
 
-      <TrainNewModel defaultName={nextName} freeCapacity={freeCapacity} />
+      <TrainNewModel defaultName={nextName} freeGpus={freeGpus} />
 
       {state.research.unlocked.includes('distillation') ? <DistillPanel /> : null}
-
-      <section className="panel">
-        <div className="panel-title">TRAINING RUNS</div>
-        {state.trainingRuns.length === 0 ? (
-          <div className="dim num">no active training runs</div>
-        ) : (
-          <div style={{ display: 'grid', gap: 12 }}>
-            {state.trainingRuns.map((run) => {
-              const progress = run.targetCompute > 0 ? run.investedCompute / run.targetCompute : 0;
-              const remaining = Math.max(0, run.targetCompute - run.investedCompute);
-              const eta = run.computePerQuarter > 0 ? Math.ceil(remaining / run.computePerQuarter) : Infinity;
-              const model = state.models.find((candidate) => candidate.id === run.modelId);
-              return (
-                <div key={run.id}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                    <span>
-                      {model?.name ?? run.modelId} <span className="chip warn">{run.kind}</span>
-                    </span>
-                    <span className="num dim">ETA {Number.isFinite(eta) ? eta : '--'}Q</span>
-                  </div>
-                  <div className="bar">
-                    <div className="bar-fill" style={{ width: `${Math.min(100, progress * 100)}%` }} />
-                  </div>
-                  <div className="num dim">
-                    {num(run.investedCompute)} / {num(run.targetCompute)}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
     </div>
   );
 }
@@ -107,26 +72,22 @@ export function ModelsTab() {
 function ModelControls({ model }: { model: ModelEntity }) {
   const { pendingActions, queueAction } = useGame();
   const [price, setPrice] = useState(String(model.price));
-  const [allocation, setAllocation] = useState(String(model.allocatedCompute));
-  const [postCompute, setPostCompute] = useState('10');
-  const [postTarget, setPostTarget] = useState('100');
+  const [postReservedGpus, setPostReservedGpus] = useState('10');
+  const [postTargetGpuDays, setPostTargetGpuDays] = useState('100');
   const [deployPrice, setDeployPrice] = useState(String(model.price || 10));
-  const [deployAllocation, setDeployAllocation] = useState(String(model.allocatedCompute || 10));
   const [confirmDeprecate, setConfirmDeprecate] = useState(false);
 
-  const hasQueued = pendingActions.some((action) => 'modelId' in action && action.modelId === model.id);
+  const hasQueued = pendingActions.some((action: PlayerAction) => 'modelId' in action && action.modelId === model.id);
   const parsedPrice = Number(price);
-  const parsedAllocation = Number(allocation);
-  const parsedPostCompute = Number(postCompute);
-  const parsedPostTarget = Number(postTarget);
+  const parsedPostReservedGpus = Number(postReservedGpus);
+  const parsedPostTargetGpuDays = Number(postTargetGpuDays);
   const parsedDeployPrice = Number(deployPrice);
-  const parsedDeployAllocation = Number(deployAllocation);
   const canOperate = model.status !== 'deprecated' && model.status !== 'training';
 
   return (
     <section className="panel">
       <div className="panel-title">
-        MODEL CONTROL {hasQueued ? <span className="chip dim">queued</span> : null}
+        MODEL CONTROL {hasQueued ? <span className="chip dim">queued — applies next day</span> : null}
       </div>
       <div style={{ display: 'grid', gap: 12 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
@@ -141,19 +102,6 @@ function ModelControls({ model }: { model: ModelEntity }) {
           >
             Reprice
           </button>
-          <label>
-            <div className="dim">Allocation</div>
-            <input value={allocation} onChange={(event) => setAllocation(event.target.value)} type="number" min="0" />
-          </label>
-          <button
-            className="btn"
-            disabled={!Number.isFinite(parsedAllocation) || parsedAllocation < 0}
-            onClick={() =>
-              queueAction({ type: 'setAllocation', modelId: model.id, allocatedCompute: Math.max(0, parsedAllocation) })
-            }
-          >
-            Reallocate
-          </button>
         </div>
 
         {model.status === 'serving' ? (
@@ -163,7 +111,7 @@ function ModelControls({ model }: { model: ModelEntity }) {
             </button>
             {confirmDeprecate ? (
               <>
-                <span className="warn">Deprecation queues for quarter end.</span>
+                <span className="warn">Deprecation queues for next day.</span>
                 <button className="btn-danger" onClick={() => queueAction({ type: 'deprecate', modelId: model.id })}>
                   Confirm deprecate
                 </button>
@@ -179,27 +127,37 @@ function ModelControls({ model }: { model: ModelEntity }) {
         {canOperate ? (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
             <label>
-              <div className="dim">Post-train compute/Q</div>
-              <input value={postCompute} onChange={(event) => setPostCompute(event.target.value)} type="number" min="0" />
+              <div className="dim">Reserved GPUs</div>
+              <input
+                value={postReservedGpus}
+                onChange={(event) => setPostReservedGpus(event.target.value)}
+                type="number"
+                min="0"
+              />
             </label>
             <label>
-              <div className="dim">Target compute</div>
-              <input value={postTarget} onChange={(event) => setPostTarget(event.target.value)} type="number" min="0" />
+              <div className="dim">Target GPU-days</div>
+              <input
+                value={postTargetGpuDays}
+                onChange={(event) => setPostTargetGpuDays(event.target.value)}
+                type="number"
+                min="0"
+              />
             </label>
             <button
               className="btn"
               disabled={
-                !Number.isFinite(parsedPostCompute) ||
-                !Number.isFinite(parsedPostTarget) ||
-                parsedPostCompute <= 0 ||
-                parsedPostTarget <= 0
+                !Number.isFinite(parsedPostReservedGpus) ||
+                !Number.isFinite(parsedPostTargetGpuDays) ||
+                parsedPostReservedGpus <= 0 ||
+                parsedPostTargetGpuDays <= 0
               }
               onClick={() =>
                 queueAction({
                   type: 'startPosttrain',
                   modelId: model.id,
-                  computePerQuarter: Math.max(0, parsedPostCompute),
-                  targetCompute: Math.max(0, parsedPostTarget),
+                  reservedGpus: Math.max(0, parsedPostReservedGpus),
+                  targetGpuDays: Math.max(0, parsedPostTargetGpuDays),
                 })
               }
             >
@@ -214,29 +172,14 @@ function ModelControls({ model }: { model: ModelEntity }) {
               <div className="dim">Deploy price</div>
               <input value={deployPrice} onChange={(event) => setDeployPrice(event.target.value)} type="number" min="0" />
             </label>
-            <label>
-              <div className="dim">Deploy allocation</div>
-              <input
-                value={deployAllocation}
-                onChange={(event) => setDeployAllocation(event.target.value)}
-                type="number"
-                min="0"
-              />
-            </label>
             <button
               className="btn-primary"
-              disabled={
-                !Number.isFinite(parsedDeployPrice) ||
-                !Number.isFinite(parsedDeployAllocation) ||
-                parsedDeployPrice <= 0 ||
-                parsedDeployAllocation <= 0
-              }
+              disabled={!Number.isFinite(parsedDeployPrice) || parsedDeployPrice <= 0}
               onClick={() =>
                 queueAction({
                   type: 'deploy',
                   modelId: model.id,
                   price: Math.max(0, parsedDeployPrice),
-                  allocatedCompute: Math.max(0, parsedDeployAllocation),
                 })
               }
             >
@@ -249,13 +192,14 @@ function ModelControls({ model }: { model: ModelEntity }) {
   );
 }
 
-function TrainNewModel({ defaultName, freeCapacity }: { defaultName: string; freeCapacity: number }) {
-  const { state, queueAction } = useGame();
+function TrainNewModel({ defaultName, freeGpus }: { defaultName: string; freeGpus: number }) {
+  const { state, pendingActions, queueAction } = useGame();
   const [name, setName] = useState(defaultName);
-  const [targetCompute, setTargetCompute] = useState('1000');
-  const [computePerQuarter, setComputePerQuarter] = useState('50');
-  const target = Number(targetCompute);
-  const perQuarter = Number(computePerQuarter);
+  const [targetGpuDays, setTargetGpuDays] = useState('1000');
+  const [reservedGpus, setReservedGpus] = useState('50');
+  const target = Number(targetGpuDays);
+  const reserved = Number(reservedGpus);
+  const queuedPretrain = pendingActions.some((action: PlayerAction) => action.type === 'startPretrain');
   const projectedCapability = useMemo(
     () =>
       Number.isFinite(target)
@@ -267,6 +211,7 @@ function TrainNewModel({ defaultName, freeCapacity }: { defaultName: string; fre
         : 0,
     [state.research.multipliers.algoEfficiency, state.research.multipliers.dataQuality, target],
   );
+  const duration = Number.isFinite(target) && Number.isFinite(reserved) && reserved > 0 ? Math.ceil(Math.max(0, target) / reserved) : Infinity;
 
   return (
     <section className="panel">
@@ -278,39 +223,38 @@ function TrainNewModel({ defaultName, freeCapacity }: { defaultName: string; fre
             <input value={name} onChange={(event) => setName(event.target.value)} />
           </label>
           <label>
-            <div className="dim">Target compute</div>
-            <input value={targetCompute} onChange={(event) => setTargetCompute(event.target.value)} type="number" min="0" />
+            <div className="dim">Target GPU-days</div>
+            <input value={targetGpuDays} onChange={(event) => setTargetGpuDays(event.target.value)} type="number" min="0" />
           </label>
           <label>
-            <div className="dim">Compute/Q</div>
-            <input
-              value={computePerQuarter}
-              onChange={(event) => setComputePerQuarter(event.target.value)}
-              type="number"
-              min="0"
-            />
+            <div className="dim">Reserved GPUs</div>
+            <input value={reservedGpus} onChange={(event) => setReservedGpus(event.target.value)} type="number" min="0" />
           </label>
           <button
             className="btn-primary"
-            disabled={!name.trim() || !Number.isFinite(target) || !Number.isFinite(perQuarter) || target <= 0 || perQuarter <= 0}
+            disabled={!name.trim() || !Number.isFinite(target) || !Number.isFinite(reserved) || target <= 0 || reserved <= 0}
             onClick={() =>
               queueAction({
                 type: 'startPretrain',
                 name: name.trim(),
-                targetCompute: Math.max(0, target),
-                computePerQuarter: Math.max(0, perQuarter),
+                targetGpuDays: Math.max(0, target),
+                reservedGpus: Math.max(0, reserved),
               })
             }
           >
             Queue pretrain
           </button>
+          {queuedPretrain ? <span className="chip dim">queued — applies next day</span> : null}
         </div>
         <div className="num" style={{ fontSize: 32 }}>
           {num(projectedCapability)}
         </div>
         <div className="dim">
-          compute/qtr <span className="num">{Number.isFinite(perQuarter) ? num(perQuarter) : '--'}</span> vs free capacity{' '}
-          <span className={`num ${perQuarter > freeCapacity ? 'warn' : 'pos'}`}>{num(freeCapacity)}</span>
+          ≈ <span className="num">{Number.isFinite(duration) ? duration : '∞'}</span> days at{' '}
+          <span className="num">{Number.isFinite(reserved) ? num(Math.max(0, reserved)) : '--'}</span> GPUs
+        </div>
+        <div className="dim">
+          free GPUs now <span className={`num ${Number.isFinite(reserved) && reserved > freeGpus ? 'warn' : 'pos'}`}>{num(freeGpus)}</span>
         </div>
       </div>
     </section>
@@ -318,13 +262,14 @@ function TrainNewModel({ defaultName, freeCapacity }: { defaultName: string; fre
 }
 
 function DistillPanel() {
-  const { state, queueAction } = useGame();
+  const { state, pendingActions, queueAction } = useGame();
   const sources = state.models.filter((model) => ['serving', 'openWeights', 'ready'].includes(model.status));
   const [sourceId, setSourceId] = useState(sources[0]?.id ?? '');
   const [name, setName] = useState('Distill-1');
   const source = sources.find((model) => model.id === sourceId);
   const projectedCapability = (source?.stats.capability ?? 0) * DISTILL_CAPABILITY_FACTOR;
-  const targetCompute = (source?.investedPretrainCompute ?? 0) * DISTILL_COMPUTE_FRACTION;
+  const targetGpuDays = (source?.investedPretrainCompute ?? 0) * DISTILL_COMPUTE_FRACTION;
+  const queuedDistill = pendingActions.some((action: PlayerAction) => action.type === 'distill');
 
   return (
     <section className="panel">
@@ -348,7 +293,7 @@ function DistillPanel() {
             <input value={name} onChange={(event) => setName(event.target.value)} />
           </label>
           <div className="num">cap {num(projectedCapability)}</div>
-          <div className="num dim">target {num(targetCompute)}</div>
+          <div className="num dim">target {num(targetGpuDays)} GPU-days</div>
           <button
             className="btn-primary"
             disabled={!source || !name.trim()}
@@ -356,6 +301,7 @@ function DistillPanel() {
           >
             Distill
           </button>
+          {queuedDistill ? <span className="chip dim">queued — applies next day</span> : null}
         </div>
       )}
     </section>

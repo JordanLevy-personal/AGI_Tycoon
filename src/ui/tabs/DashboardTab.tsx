@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import {
+  Area,
+  AreaChart,
   Bar,
   CartesianGrid,
   ComposedChart,
@@ -11,7 +13,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { MetricTrace } from '../../engine/types';
-import { money, quarterLabel, signed } from '../format';
+import { money, num, pct, quarterLabel, signed, tokens } from '../format';
 import { useGame } from '../store';
 import { WhyPopover } from '../components/WhyPopover';
 
@@ -44,8 +46,11 @@ function EmptyChart() {
 export function DashboardTab() {
   const history = useGame((store) => store.history);
   const reports = useGame((store) => store.reports);
+  const lastDay = useGame((store) => store.lastDay);
+  const dailySeries = useGame((store) => store.dailySeries);
   const latestReport = reports.at(-1);
   const [whyTrace, setWhyTrace] = useState<MetricTrace | undefined>();
+  const degradationClass = (lastDay?.degradation ?? 0) > 0.3 ? 'neg' : (lastDay?.degradation ?? 0) > 0 ? 'warn' : 'pos';
   const cashTrace = latestReport ? _latestTrace(latestReport.traces, 'cash') : undefined;
   const topCashContributions =
     cashTrace?.contributions
@@ -56,6 +61,85 @@ export function DashboardTab() {
   return (
     <div className="dashboard-grid">
       <div className="dashboard-column">
+        <section className="panel today-panel">
+          <div className="today-header">
+            <h2 className="panel-title">Today</h2>
+            <span className={`chip ${degradationClass}`}>
+              {lastDay ? `${pct(lastDay.degradation)} degraded` : 'awaiting tick'}
+            </span>
+          </div>
+          <div className="today-grid">
+            <div>
+              <span className="kpi-label">Demand</span>
+              <strong className="num">{lastDay ? tokens(lastDay.demandTokens) : '--'}</strong>
+            </div>
+            <div>
+              <span className="kpi-label">Served</span>
+              <strong className="num pos">{lastDay ? tokens(lastDay.servedTokens) : '--'}</strong>
+            </div>
+            <div>
+              <span className="kpi-label">Degradation</span>
+              <strong className={`num ${degradationClass}`}>{lastDay ? pct(lastDay.degradation) : '--'}</strong>
+            </div>
+            <div>
+              <span className="kpi-label">GPUs</span>
+              <strong className="num">
+                {lastDay ? `${num(lastDay.freeGpus)} free / ${num(lastDay.reservedGpus)} reserved` : '--'}
+              </strong>
+            </div>
+          </div>
+          <div className="chart-wrap today-chart">
+            {dailySeries.length === 0 ? (
+              <EmptyChart />
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={dailySeries} margin={{ top: 8, right: 14, bottom: 0, left: 6 }}>
+                  <CartesianGrid stroke={COLORS.line} vertical={false} />
+                  <XAxis
+                    dataKey="day"
+                    tick={{ fill: COLORS.textDim, fontSize: 10, fontFamily: 'IBM Plex Mono' }}
+                    stroke={COLORS.lineBright}
+                  />
+                  <YAxis
+                    tickFormatter={(value) => tokens(Number(value)).replace(' tok', '')}
+                    tick={{ fill: COLORS.textDim, fontSize: 10, fontFamily: 'IBM Plex Mono' }}
+                    stroke={COLORS.lineBright}
+                    width={58}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      background: COLORS.bgRaised,
+                      border: `1px solid ${COLORS.lineBright}`,
+                      borderRadius: 4,
+                      color: COLORS.textBright,
+                      fontFamily: 'IBM Plex Mono',
+                      fontSize: 11,
+                    }}
+                    formatter={(value, name) => [tokens(Number(value)), name]}
+                    labelFormatter={(label) => `Day ${label}`}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="servedTokens"
+                    name="Served"
+                    stroke={COLORS.green}
+                    fill={COLORS.green}
+                    fillOpacity={0.18}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="demandTokens"
+                    name="Demand"
+                    stroke={COLORS.cyan}
+                    strokeWidth={2}
+                    dot={false}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </section>
+
         <section className="panel chart-panel">
           <h2 className="panel-title">P&amp;L</h2>
           {history.length === 0 ? (

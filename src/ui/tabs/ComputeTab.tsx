@@ -1,90 +1,116 @@
+import { useState } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { COMPUTE_OPEX_PER_UNIT, COMPUTE_UNIT_PRICE } from '../../engine/constants';
-import { money, num } from '../format';
-import { committedCompute, useGame } from '../store';
+import { GPU_OPEX_PER_QUARTER, GPU_PRICE } from '../../engine/constants';
+import type { PlayerAction } from '../../engine/types';
+import { money, num, pct, tokens } from '../format';
+import { useGame } from '../store';
+
+const COLORS = {
+  green: '#3ddc84',
+  red: '#ff5c5c',
+  amber: '#ffb454',
+  cyan: '#5ccfe6',
+  grid: '#1d2635',
+  dim: '#6b7a90',
+};
 
 export function ComputeTab() {
-  const { state, history, pendingActions, queueAction } = useGame();
-  const [units, setUnits] = useStateString(10);
-  const parsedUnits = Number(units);
-  const committed = committedCompute(state, pendingActions);
-  const used = committed.serving + committed.training + committed.research + committed.queued;
-  const free = Math.max(0, committed.capacity - used);
-  const overflow = Math.max(0, used - committed.capacity);
-  const denominator = Math.max(committed.capacity, used, 1);
-  const segments = [
-    { name: 'serving', value: committed.serving, color: '#3ddc84' },
-    { name: 'training', value: committed.training, color: '#ffb454' },
-    { name: 'research', value: committed.research, color: '#5ccfe6' },
-    { name: 'queued', value: committed.queued, color: '#d975d0' },
-    { name: 'free', value: free, color: '#1d2635' },
-    { name: 'overflow', value: overflow, color: '#ff5c5c' },
-  ];
+  const { state, lastDay, dailySeries, pendingActions, queueAction } = useGame();
+  const [gpuCount, setGpuCount] = useState('10');
+  const parsedGpuCount = Number(gpuCount);
+  const fallbackReserved = state.trainingRuns.reduce((sum, run) => sum + run.reservedGpus, 0);
+  const reserved = lastDay?.reservedGpus ?? fallbackReserved;
+  const free = lastDay?.freeGpus ?? Math.max(0, state.company.gpus - fallbackReserved);
+  const totalForBar = Math.max(state.company.gpus, reserved + free, 1);
+  const degradation = lastDay?.degradation ?? 0;
+  const queuedBuy = pendingActions.some((action: PlayerAction) => action.type === 'buyGpus');
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <section className="panel">
-        <div className="panel-title">COMPUTE ALLOCATION</div>
+        <div className="panel-title">GPU POOL</div>
+        <div className="num" style={{ fontSize: 44 }}>
+          {num(state.company.gpus)} GPUs
+        </div>
         <div className="bar" style={{ display: 'flex' }}>
-          {segments
-            .filter((segment) => segment.value > 0)
-            .map((segment) => (
-              <div
-                key={segment.name}
-                style={{
-                  width: `${(segment.value / denominator) * 100}%`,
-                  background: segment.color,
-                  height: '100%',
-                }}
-              />
-            ))}
+          <div style={{ width: `${(reserved / totalForBar) * 100}%`, background: COLORS.amber, height: '100%' }} />
+          <div style={{ width: `${(free / totalForBar) * 100}%`, background: COLORS.green, height: '100%' }} />
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-          {segments.map((segment) => (
-            <span key={segment.name} className={`num ${segment.name === 'overflow' && segment.value > 0 ? 'neg' : ''}`}>
-              {segment.name} {num(segment.value)}
-            </span>
-          ))}
-          <span className="num">capacity {num(committed.capacity)}</span>
+          <span className="num" style={{ color: COLORS.amber }}>
+            reserved {num(reserved)}
+          </span>
+          <span className="num" style={{ color: COLORS.green }}>
+            free/serving {num(free)}
+          </span>
+          <span className="num dim">owned {num(state.company.gpus)}</span>
         </div>
-        {overflow > 0 ? <div className="warn">Over-committed by <span className="num warn">{num(overflow)}</span> units.</div> : null}
       </section>
 
       <section className="panel">
-        <div className="panel-title">BUY COMPUTE</div>
+        <div className="panel-title">TRAINING RUNS</div>
+        {state.trainingRuns.length === 0 ? (
+          <div className="dim num">no active training runs</div>
+        ) : (
+          <div style={{ display: 'grid', gap: 12 }}>
+            {state.trainingRuns.map((run) => {
+              const model = state.models.find((candidate) => candidate.id === run.modelId);
+              const progress = run.targetGpuDays > 0 ? run.investedGpuDays / run.targetGpuDays : 0;
+              const remaining = Math.max(0, run.targetGpuDays - run.investedGpuDays);
+              const eta = run.reservedGpus > 0 ? Math.ceil(remaining / run.reservedGpus) : Infinity;
+              const hasQueued = pendingActions.some(
+                (action: PlayerAction) => action.type === 'setTrainingReservation' && action.runId === run.id,
+              );
+
+              return <TrainingRunRow key={run.id} runId={run.id} modelName={model?.name ?? run.modelId} kind={run.kind} progress={progress} invested={run.investedGpuDays} target={run.targetGpuDays} reservedGpus={run.reservedGpus} eta={eta} hasQueued={hasQueued} queueAction={queueAction} />;
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="panel-title">BUY GPUS</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
           <label>
-            <div className="dim">Units</div>
-            <input value={units} onChange={(event) => setUnits(event.target.value)} type="number" min="0" />
+            <div className="dim">Count</div>
+            <input value={gpuCount} onChange={(event) => setGpuCount(event.target.value)} type="number" min="0" />
           </label>
-          <span className="num">cost {Number.isFinite(parsedUnits) ? money(parsedUnits * COMPUTE_UNIT_PRICE) : '--'}</span>
+          <span className="num">capex {Number.isFinite(parsedGpuCount) ? money(Math.max(0, parsedGpuCount) * GPU_PRICE) : '--'}</span>
           <span className="num dim">
-            opex +{Number.isFinite(parsedUnits) ? money(parsedUnits * COMPUTE_OPEX_PER_UNIT) : '--'}/qtr
+            opex +{Number.isFinite(parsedGpuCount) ? money(Math.max(0, parsedGpuCount) * GPU_OPEX_PER_QUARTER) : '--'}/qtr
           </span>
           <button
             className="btn-primary"
-            disabled={!Number.isFinite(parsedUnits) || parsedUnits <= 0}
-            onClick={() => queueAction({ type: 'buyCompute', units: Math.max(0, parsedUnits) })}
+            disabled={!Number.isFinite(parsedGpuCount) || parsedGpuCount <= 0}
+            onClick={() => queueAction({ type: 'buyGpus', count: Math.max(0, parsedGpuCount) })}
           >
             Queue purchase
           </button>
+          {queuedBuy ? <span className="chip dim">queued — applies next day</span> : null}
         </div>
       </section>
 
       <section className="panel">
-        <div className="panel-title">UTILIZATION HISTORY</div>
-        {history.length === 0 ? (
-          <div className="dim num">no history yet</div>
+        <div className="panel-title">SERVICE</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+          <span className="num">demand {lastDay ? `${tokens(lastDay.demandTokens)}/day` : '--'}</span>
+          <span className="num pos">served {lastDay ? `${tokens(lastDay.servedTokens)}/day` : '--'}</span>
+          <span className={`num ${degradation === 0 ? 'pos' : degradation < 0.3 ? 'warn' : 'neg'}`}>
+            degradation {pct(degradation)}
+          </span>
+        </div>
+        {dailySeries.length === 0 ? (
+          <div className="dim num">no daily service data yet</div>
         ) : (
           <div style={{ height: 280 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={history} margin={{ left: 8, right: 20, top: 12, bottom: 8 }}>
-                <CartesianGrid stroke="#1d2635" />
-                <XAxis dataKey="quarter" stroke="#6b7a90" tick={{ fill: '#6b7a90' }} />
-                <YAxis stroke="#6b7a90" tick={{ fill: '#6b7a90' }} />
-                <Tooltip />
-                <Area dataKey="revenue" stroke="#3ddc84" fill="#3ddc84" fillOpacity={0.15} />
-                <Area dataKey="burn" stroke="#ff5c5c" fill="#ff5c5c" fillOpacity={0.15} />
+              <AreaChart data={dailySeries} margin={{ left: 8, right: 20, top: 12, bottom: 8 }}>
+                <CartesianGrid stroke={COLORS.grid} />
+                <XAxis dataKey="day" stroke={COLORS.dim} tick={{ fill: COLORS.dim }} />
+                <YAxis stroke={COLORS.dim} tick={{ fill: COLORS.dim }} tickFormatter={(value) => tokens(Number(value))} />
+                <Tooltip formatter={(value) => tokens(Number(value))} />
+                <Area type="monotone" dataKey="servedTokens" stroke={COLORS.green} fill={COLORS.green} fillOpacity={0.15} />
+                <Area type="monotone" dataKey="demandTokens" stroke={COLORS.cyan} fill={COLORS.cyan} fillOpacity={0} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -94,8 +120,60 @@ export function ComputeTab() {
   );
 }
 
-import { useState } from 'react';
+function TrainingRunRow({
+  runId,
+  modelName,
+  kind,
+  progress,
+  invested,
+  target,
+  reservedGpus,
+  eta,
+  hasQueued,
+  queueAction,
+}: {
+  runId: string;
+  modelName: string;
+  kind: string;
+  progress: number;
+  invested: number;
+  target: number;
+  reservedGpus: number;
+  eta: number;
+  hasQueued: boolean;
+  queueAction: (action: PlayerAction) => void;
+}) {
+  const [reservation, setReservation] = useState(String(reservedGpus));
+  const parsedReservation = Number(reservation);
 
-function useStateString(value: number): [string, (value: string) => void] {
-  return useState(String(value));
+  return (
+    <div style={{ display: 'grid', gap: 6 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+        <span>
+          {modelName} <span className="chip warn">{kind}</span>
+        </span>
+        <span className="num dim">ETA {Number.isFinite(eta) ? `${eta}d` : '∞'}</span>
+      </div>
+      <div className="bar">
+        <div className="bar-fill" style={{ width: `${Math.min(100, Math.max(0, progress) * 100)}%` }} />
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
+        <span className="num dim">
+          {num(invested)} / {num(target)} GPU-days
+        </span>
+        <label>
+          <div className="dim">Reservation</div>
+          <input value={reservation} onChange={(event) => setReservation(event.target.value)} type="number" min="0" />
+        </label>
+        <button
+          className="btn"
+          disabled={!Number.isFinite(parsedReservation) || parsedReservation < 0}
+          onClick={() => queueAction({ type: 'setTrainingReservation', runId, reservedGpus: Math.max(0, parsedReservation) })}
+        >
+          Apply
+        </button>
+        {hasQueued ? <span className="chip dim">queued — applies next day</span> : null}
+      </div>
+    </div>
+  );
 }

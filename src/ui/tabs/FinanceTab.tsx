@@ -1,11 +1,13 @@
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import type { PlayerAction } from '../../engine/types';
 import { money, pct, quarterLabel } from '../format';
 import { useGame } from '../store';
 
 export function FinanceTab() {
-  const { state, history, queueAction } = useGame();
+  const { state, history, pendingActions, queueAction } = useGame();
   const recent = history.slice(-8);
   const investorFraction = Math.max(0, 1 - state.company.ownershipFraction);
+  const queuedFunding = pendingActions.some((action: PlayerAction) => action.type === 'acceptFunding');
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -58,7 +60,7 @@ export function FinanceTab() {
             <button className="btn-primary" onClick={() => queueAction({ type: 'acceptFunding' })}>
               Accept (queued)
             </button>
-            <div className="dim">resolves at quarter end</div>
+            {queuedFunding ? <span className="chip dim">queued — applies next day</span> : null}
           </div>
         ) : (
           <div className="dim">no offers on the table — investors follow hype and fear</div>

@@ -94,7 +94,7 @@ export function DashboardTab() {
             <div>
               <span className="kpi-label">GPUs</span>
               <strong className="num">
-                {lastDay ? `${num(lastDay.freeGpus)} free / ${num(lastDay.reservedGpus)} reserved` : '--'}
+                {lastDay ? `${num(lastDay.gpusServing)} serving / ${num(lastDay.freeGpus)} free / ${num(state.company.gpus)}` : '--'}
               </strong>
             </div>
             <div>

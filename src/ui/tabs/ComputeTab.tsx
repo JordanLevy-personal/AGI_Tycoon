@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { DAYS_PER_QUARTER, GPU_LEAD_TIME_DAYS, GPU_OPEX_PER_QUARTER } from '../../engine/constants';
+import { TECH_TREE } from '../../engine/data/techTree';
 import type { PlayerAction } from '../../engine/types';
 import { money, num, pct, tokens } from '../format';
 import { useGame } from '../store';
@@ -20,11 +21,18 @@ export function ComputeTab() {
   const parsedGpuCount = Number(gpuCount);
   const fallbackReserved = state.trainingRuns.reduce((sum, run) => sum + Math.max(0, run.reservedGpus), 0);
   const reserved = lastDay?.reservedGpus ?? fallbackReserved;
-  const free = lastDay?.freeGpus ?? Math.max(0, state.company.gpus - fallbackReserved);
-  const totalForBar = Math.max(state.company.gpus, reserved + free, 1);
+  const serving = lastDay?.gpusServing ?? 0;
+  const idle = Math.max(0, state.company.gpus - reserved - serving);
+  const totalForBar = Math.max(state.company.gpus, reserved + serving + idle, 1);
   const degradation = lastDay?.degradation ?? 0;
   const currentAbsoluteDay = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
   const orderCost = Number.isFinite(parsedGpuCount) ? Math.max(0, parsedGpuCount) * state.gpuMarket.pricePerGpu : 0;
+  const throughputMultiplier = state.research.multipliers.inferenceThroughput;
+  const throughputNodes = TECH_TREE.filter(
+    (node) =>
+      state.research.unlocked.includes(node.id) &&
+      node.effects.some((effect) => effect.kind !== 'unlock' && effect.target === 'inferenceThroughput'),
+  ).map((node) => node.name);
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -35,16 +43,21 @@ export function ComputeTab() {
         </div>
         <div className="bar" style={{ display: 'flex' }}>
           <div style={{ width: `${(reserved / totalForBar) * 100}%`, background: COLORS.amber, height: '100%' }} />
-          <div style={{ width: `${(free / totalForBar) * 100}%`, background: COLORS.green, height: '100%' }} />
+          <div style={{ width: `${(serving / totalForBar) * 100}%`, background: COLORS.green, height: '100%' }} />
+          <div style={{ width: `${(idle / totalForBar) * 100}%`, background: COLORS.dim, height: '100%' }} />
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
           <span className="num" style={{ color: COLORS.amber }}>
-            reserved {num(reserved)}
+            training {num(Math.round(reserved))}
           </span>
           <span className="num" style={{ color: COLORS.green }}>
-            free/serving {num(free)}
+            serving {num(Math.round(serving))}
           </span>
-          <span className="num dim">owned {num(state.company.gpus)}</span>
+          <span className="num dim">idle {num(Math.round(idle))}</span>
+        </div>
+        <div className="dim">
+          {throughputMultiplier.toFixed(2)}× tokens per GPU from research
+          {throughputMultiplier > 1 && throughputNodes.length > 0 ? ` (${throughputNodes.join(', ')})` : ''}
         </div>
       </section>
 

@@ -6,6 +6,7 @@ import { createInitialState } from '../engine/state';
 import type {
   DayStats,
   EndingEvaluation,
+  GameEvent,
   GameState,
   PlayerAction,
   QuarterReport,
@@ -24,6 +25,32 @@ export interface HistoryPoint {
   pricePerfRank: number;
 }
 
+export interface FeedItem {
+  day: number;
+  kind: GameEvent['kind'];
+  message: string;
+  modelId?: string;
+}
+
+interface TelemetrySession {
+  startedAt: string;
+  seed: number;
+  days: Array<{
+    day: number;
+    cash: number;
+    revenueToday: number;
+    costToday: number;
+    netToday: number;
+    degradation: number;
+    gpusServing: number;
+    freeGpus: number;
+    reservedGpus: number;
+  }>;
+  actions: Array<{ day: number; action: PlayerAction; warnings: string[] }>;
+  events: FeedItem[];
+  reports: QuarterReport[];
+}
+
 export interface GameStore {
   state: GameState;
   reports: QuarterReport[];
@@ -35,9 +62,14 @@ export interface GameStore {
   ending?: EndingEvaluation;
   /** Rolling player-facing notices (action warnings), newest last, cap 20. */
   notices: string[];
+  feed: FeedItem[];
+  attention?: FeedItem;
   /** Apply an action INSTANTLY via engine applyActions; returns its warnings. */
   act: (action: PlayerAction) => string[];
   dismissNotice: (index: number) => void;
+  clearAttention: () => void;
+  clearFeed: () => void;
+  exportTelemetry: () => string;
   pause: () => void;
   resume: () => void;
   setSpeed: (s: 0 | 1 | 2 | 4) => void;
@@ -46,8 +78,11 @@ export interface GameStore {
 }
 
 const SAVE_KEY = 'agi-tycoon-save-v3';
+const TELEMETRY_KEY = 'agi-tycoon-telemetry-v1';
+const PREV_TELEMETRY_KEY = 'agi-tycoon-telemetry-v1-prev';
 const DAILY_SERIES_CAP = 180;
 const NOTICE_CAP = 20;
+const FEED_CAP = 30;
 const SPEED_MS: Record<Exclude<GameStore['speed'], 0>, number> = {
   1: 300,
   2: 150,
@@ -56,6 +91,61 @@ const SPEED_MS: Record<Exclude<GameStore['speed'], 0>, number> = {
 
 let tickInterval: ReturnType<typeof setInterval> | undefined;
 let rememberedSpeed: Exclude<GameStore['speed'], 0> = 1;
+let telemetrySession: TelemetrySession;
+
+function _createTelemetrySession(state: GameState): TelemetrySession {
+  return {
+    startedAt: new Date().toISOString(),
+    seed: state.seed,
+    days: [],
+    actions: [],
+    events: [],
+    reports: [],
+  };
+}
+
+function _dayTelemetry(dayStats: DayStats): TelemetrySession['days'][number] {
+  return {
+    day: dayStats.day,
+    cash: dayStats.cash,
+    revenueToday: dayStats.revenueToday,
+    costToday: dayStats.costToday,
+    netToday: dayStats.netToday,
+    degradation: dayStats.degradation,
+    gpusServing: dayStats.gpusServing,
+    freeGpus: dayStats.freeGpus,
+    reservedGpus: dayStats.reservedGpus,
+  };
+}
+
+function _persistTelemetry(reports: QuarterReport[]): void {
+  try {
+    localStorage.setItem(TELEMETRY_KEY, JSON.stringify({ ...telemetrySession, reports }));
+  } catch {
+    // Telemetry persistence is best-effort; export still works from memory.
+  }
+}
+
+function _loadTelemetry(state: GameState): TelemetrySession {
+  try {
+    const raw = localStorage.getItem(TELEMETRY_KEY);
+    if (!raw) return _createTelemetrySession(state);
+    const saved = JSON.parse(raw) as Partial<TelemetrySession>;
+    if (saved.seed !== state.seed || !Array.isArray(saved.days) || !Array.isArray(saved.actions)) {
+      return _createTelemetrySession(state);
+    }
+    return {
+      startedAt: saved.startedAt ?? new Date().toISOString(),
+      seed: state.seed,
+      days: saved.days ?? [],
+      actions: saved.actions ?? [],
+      events: saved.events ?? [],
+      reports: saved.reports ?? [],
+    };
+  } catch {
+    return _createTelemetrySession(state);
+  }
+}
 
 function _historyPoint(state: GameState, report: QuarterReport): HistoryPoint {
   const cash = report.traces.find((trace) => trace.metric === 'cash');
@@ -93,10 +183,14 @@ function _freshGame(): Pick<
   | 'checkinOpen'
   | 'ending'
   | 'notices'
+  | 'feed'
+  | 'attention'
 > {
   rememberedSpeed = 1;
+  const state = createInitialState(Date.now() % 100_000);
+  telemetrySession = _createTelemetrySession(state);
   return {
-    state: createInitialState(Date.now() % 100_000),
+    state,
     reports: [],
     history: [],
     lastDay: undefined,
@@ -105,6 +199,8 @@ function _freshGame(): Pick<
     checkinOpen: false,
     ending: undefined,
     notices: [],
+    feed: [],
+    attention: undefined,
   };
 }
 
@@ -123,13 +219,20 @@ function _load(): ReturnType<typeof _freshGame> {
       ending: saved.ending,
       dailySeries: saved.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
       notices: saved.notices?.slice(-NOTICE_CAP) ?? [],
+      feed: saved.feed?.slice(-FEED_CAP) ?? [],
+      attention: saved.attention,
     };
   } catch {
     return fresh;
   }
 }
 
-function _persist(store: Pick<GameStore, 'state' | 'reports' | 'history' | 'lastDay' | 'dailySeries' | 'ending' | 'notices'>) {
+function _persist(
+  store: Pick<
+    GameStore,
+    'state' | 'reports' | 'history' | 'lastDay' | 'dailySeries' | 'ending' | 'notices' | 'feed' | 'attention'
+  >,
+) {
   try {
     localStorage.setItem(
       SAVE_KEY,
@@ -141,6 +244,8 @@ function _persist(store: Pick<GameStore, 'state' | 'reports' | 'history' | 'last
         dailySeries: store.dailySeries.slice(-DAILY_SERIES_CAP),
         ending: store.ending,
         notices: store.notices.slice(-NOTICE_CAP),
+        feed: store.feed.slice(-FEED_CAP),
+        attention: store.attention,
       }),
     );
   } catch {
@@ -170,14 +275,20 @@ function _tick(get: () => GameStore): void {
   }
 
   const result = runDay(store.state, []);
+  const feedItems = result.events.map((event) => ({ day: result.dayStats.day, ...event }));
+  const attention = feedItems.find((event) => event.kind === 'modelReady');
+  telemetrySession.days.push(_dayTelemetry(result.dayStats));
+  telemetrySession.events.push(...feedItems);
   const dailySeries = [...store.dailySeries, result.dayStats].slice(-DAILY_SERIES_CAP);
+  const feed = [...store.feed, ...feedItems].slice(-FEED_CAP);
   const nextReports = result.quarterReport ? [...store.reports, result.quarterReport] : store.reports;
   const nextHistory = result.quarterReport
     ? [...store.history, _historyPoint(result.state, result.quarterReport)]
     : store.history;
   const gameOver = result.state.company.cash < 0 || result.state.quarter > GAME_LENGTH_QUARTERS;
   const ending = gameOver ? evaluateEnding(result.state) : undefined;
-  const nextSpeed: GameStore['speed'] = result.quarterReport || ending ? 0 : store.speed;
+  if (attention) rememberedSpeed = store.speed;
+  const nextSpeed: GameStore['speed'] = attention || result.quarterReport || ending ? 0 : store.speed;
   const next = {
     state: result.state,
     reports: nextReports,
@@ -188,12 +299,15 @@ function _tick(get: () => GameStore): void {
     ending,
     speed: nextSpeed,
     notices: store.notices,
+    feed,
+    attention: attention ?? store.attention,
   };
 
   useGame.setState(next);
 
   if (result.quarterReport || ending) {
     _persist(next);
+    _persistTelemetry(nextReports);
   }
 
   if (nextSpeed !== store.speed || ending) {
@@ -205,10 +319,13 @@ export const useGame = create<GameStore>((set, get) => ({
   ..._load(),
 
   act: (action) => {
+    const actionDay = (get().state.quarter - 1) * 90 + get().state.dayOfQuarter;
     const result = applyActions(get().state, [action]);
     const notices = [...get().notices, ...result.warnings].slice(-NOTICE_CAP);
+    telemetrySession.actions.push({ day: actionDay, action, warnings: result.warnings });
     set({ state: result.state, notices });
     _persist({ ...get(), state: result.state, notices });
+    _persistTelemetry(get().reports);
     return result.warnings;
   },
 
@@ -217,6 +334,16 @@ export const useGame = create<GameStore>((set, get) => ({
     set({ notices });
     _persist({ ...get(), notices });
   },
+
+  clearAttention: () => {
+    set({ attention: undefined });
+  },
+
+  clearFeed: () => {
+    set({ feed: [] });
+  },
+
+  exportTelemetry: () => JSON.stringify({ ...telemetrySession, reports: get().reports }),
 
   pause: () => {
     const speed = get().speed;
@@ -241,9 +368,17 @@ export const useGame = create<GameStore>((set, get) => ({
   setCheckinOpen: (open) => set({ checkinOpen: open }),
 
   newGame: () => {
+    try {
+      localStorage.setItem(PREV_TELEMETRY_KEY, JSON.stringify({ ...telemetrySession, reports: get().reports }));
+    } catch {
+      // Telemetry archival is best-effort.
+    }
     const fresh = _freshGame();
     set(fresh);
     _stopTickLoop();
     _persist(fresh);
+    _persistTelemetry(fresh.reports);
   },
 }));
+
+telemetrySession = _loadTelemetry(useGame.getState().state);

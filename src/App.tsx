@@ -93,6 +93,7 @@ function ActionDock() {
   const lastDay = useGame((store) => store.lastDay);
   const speed = useGame((store) => store.speed);
   const ending = useGame((store) => store.ending);
+  const exportTelemetry = useGame((store) => store.exportTelemetry);
   const setSpeed = useGame((store) => store.setSpeed);
   const pause = useGame((store) => store.pause);
   const resume = useGame((store) => store.resume);
@@ -101,6 +102,17 @@ function ActionDock() {
   const healthLabel = degradation > 0 ? `DEGRADED ${pct(degradation)}` : 'OK';
   const year = 2027 + Math.floor((state.quarter - 1) / 4);
   const calendarQuarter = ((state.quarter - 1) % 4) + 1;
+  const onExport = () => {
+    const blob = new Blob([exportTelemetry()], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `agi-tycoon-run-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="time-dock">
@@ -147,6 +159,9 @@ function ActionDock() {
         >
           4×
         </button>
+        <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={onExport}>
+          EXPORT RUN
+        </button>
       </div>
     </div>
   );
@@ -154,11 +169,14 @@ function ActionDock() {
 
 function NoticesStrip() {
   const notices = useGame((store) => store.notices);
+  const feed = useGame((store) => store.feed);
   const dismissNotice = useGame((store) => store.dismissNotice);
+  const clearFeed = useGame((store) => store.clearFeed);
   const latestNotices = notices.slice(-3);
+  const latestFeed = feed.slice(-3);
   const firstVisibleIndex = notices.length - latestNotices.length;
 
-  if (latestNotices.length === 0) return null;
+  if (latestNotices.length === 0 && latestFeed.length === 0) return null;
 
   return (
     <section className="notice-strip" aria-label="WIRE: OPS">
@@ -178,6 +196,43 @@ function NoticesStrip() {
           </div>
         );
       })}
+      {latestFeed.length > 0 && (
+        <div className="feed-group">
+          <div className="feed-rows">
+            {latestFeed.map((item) => (
+              <div className="chip notice-row feed-row" key={`${item.day}-${item.kind}-${item.message}`}>
+                <span className="notice-copy">
+                  D{item.day} · {item.message}
+                </span>
+              </div>
+            ))}
+          </div>
+          <button className="notice-dismiss feed-dismiss" type="button" onClick={clearFeed} aria-label="Clear feed">
+            ✕
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AttentionBanner({ onOpenModels }: { onOpenModels: () => void }) {
+  const attention = useGame((store) => store.attention);
+  const clearAttention = useGame((store) => store.clearAttention);
+
+  if (!attention) return null;
+
+  return (
+    <section className="attention-banner" aria-label="Model ready">
+      <span className="attention-copy">{attention.message}</span>
+      <div className="attention-actions">
+        <button className="btn btn-cyan" type="button" onClick={onOpenModels}>
+          OPEN MODELS ▸
+        </button>
+        <button className="notice-dismiss attention-dismiss" type="button" onClick={clearAttention} aria-label="Dismiss model ready">
+          ✕
+        </button>
+      </div>
     </section>
   );
 }
@@ -246,6 +301,11 @@ function App() {
     lastDay?.reservedGpus ?? state.trainingRuns.reduce((total, run) => total + Math.max(0, run.reservedGpus), 0);
   const freeGpus = lastDay?.freeGpus ?? Math.max(0, state.company.gpus - reservedGpus);
   const degradation = lastDay?.degradation ?? 0;
+  const gpuSub = lastDay
+    ? `${num(Math.round(lastDay.gpusServing))} serving · ${num(Math.round(lastDay.reservedGpus))} training · ${num(
+        Math.max(0, Math.round(lastDay.freeGpus - lastDay.gpusServing)),
+      )} idle`
+    : `${num(reservedGpus)} reserved`;
 
   useEffect(() => {
     const root = appRootRef.current;
@@ -308,7 +368,7 @@ function App() {
       label: 'GPUs',
       value: `${num(freeGpus)} free / ${num(state.company.gpus)} GPUs`,
       delta: undefined,
-      sub: degradation > 0 ? `${pct(degradation)} degraded` : `${num(reservedGpus)} reserved`,
+      sub: degradation > 0 ? `${pct(degradation)} degraded · ${gpuSub}` : gpuSub,
       subClass: degradation > 0.3 ? 'neg' : degradation > 0 ? 'warn' : 'dim',
       valueClass: degradation > 0.3 ? 'neg' : degradation > 0 ? 'warn' : undefined,
     },
@@ -363,6 +423,13 @@ function App() {
           />
         ))}
       </section>
+
+      <AttentionBanner
+        onOpenModels={() => {
+          setActiveTab('models');
+          useGame.getState().clearAttention();
+        }}
+      />
 
       <NoticesStrip />
 

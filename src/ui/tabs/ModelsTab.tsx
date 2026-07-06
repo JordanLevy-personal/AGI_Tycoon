@@ -7,7 +7,7 @@ import {
   SCALING_K,
 } from '../../engine/constants';
 import { capabilityFromCompute, posttrainCeiling } from '../../engine/_scaling';
-import type { ModelEntity, ModelStatus } from '../../engine/types';
+import type { DayStats, ModelEntity, ModelStatus } from '../../engine/types';
 import { money, num, tokens } from '../format';
 import { useGame } from '../store';
 
@@ -21,9 +21,16 @@ const STATUS_CLASS: Record<ModelStatus, string> = {
 
 const PARAM_OPTIONS = [3, 10, 40, 120] as const;
 
+const rememberedTrainForm = {
+  name: '',
+  targetGpuDays: '1000',
+  reservedGpus: '50',
+  paramsB: REFERENCE_PARAMS_B as number,
+};
+
 export function ModelsTab() {
   const { state, lastDay } = useGame();
-  const visibleModels = state.models.filter((model) => model.status !== 'training');
+  const visibleModels = state.models;
   const [selectedId, setSelectedId] = useState<string | undefined>();
   const selected = visibleModels.find((model) => model.id === selectedId);
   const nextName = `Model-${state.models.length + state.trainingRuns.length + 1}`;
@@ -36,7 +43,7 @@ export function ModelsTab() {
       <section className="panel">
         <div className="panel-title">PORTFOLIO</div>
         {visibleModels.length === 0 ? (
-          <div className="dim num">no deployed or ready models</div>
+          <div className="dim num">no models</div>
         ) : (
           <table className="data-table">
             <thead>
@@ -57,6 +64,7 @@ export function ModelsTab() {
             <tbody>
               {visibleModels.map((model) => {
                 const daily = dailyByModel.get(model.id);
+                const trainingRun = state.trainingRuns.find((run) => run.modelId === model.id);
                 const margin = daily ? daily.revenue - daily.cost : undefined;
                 const selectedStyle =
                   model.id === selectedId
@@ -70,16 +78,20 @@ export function ModelsTab() {
                       <span className={`chip ${STATUS_CLASS[model.status]}`}>{model.status}</span>
                     </td>
                     <td className="num">{num(model.paramsB)}B</td>
-                    <td className="num">{num(model.stats.capability)}</td>
-                    <td className="num">{num(model.stats.efficiency)}</td>
-                    <td className="num">{money(model.price)}</td>
-                    <td className="num">{tokens(model.demandBase)}</td>
-                    <td className="num">{daily ? money(daily.revenue) : '--'}</td>
-                    <td className="num">{daily ? money(daily.cost) : '--'}</td>
-                    <td className={`num ${margin === undefined ? 'dim' : margin >= 0 ? 'pos' : 'neg'}`}>
-                      {margin === undefined ? '--' : money(margin)}
+                    <td className="num">{model.status === 'training' ? '--' : num(model.stats.capability)}</td>
+                    <td className="num">{model.status === 'training' ? '--' : num(model.stats.efficiency)}</td>
+                    <td className="num">{model.status === 'training' ? '--' : money(model.price)}</td>
+                    <td className="num">
+                      {model.status === 'training' && trainingRun
+                        ? `${Math.round(trainingRun.investedGpuDays).toLocaleString()} / ${trainingRun.targetGpuDays.toLocaleString()} GPU-days`
+                        : tokens(model.demandBase)}
                     </td>
-                    <td className="num">{money(model.lifetime.revenue)}</td>
+                    <td className="num">{model.status === 'training' ? '--' : daily ? money(daily.revenue) : '--'}</td>
+                    <td className="num">{model.status === 'training' ? '--' : daily ? money(daily.cost) : '--'}</td>
+                    <td className={`num ${margin === undefined ? 'dim' : margin >= 0 ? 'pos' : 'neg'}`}>
+                      {model.status === 'training' || margin === undefined ? '--' : money(margin)}
+                    </td>
+                    <td className="num">{model.status === 'training' ? '--' : money(model.lifetime.revenue)}</td>
                   </tr>
                 );
               })}
@@ -98,19 +110,24 @@ export function ModelsTab() {
 }
 
 function ModelControls({ model }: { model?: ModelEntity }) {
-  const { state, act } = useGame();
+  const { state, lastDay, act } = useGame();
   const [price, setPrice] = useState(String(model?.price ?? 10));
   const [postReservedGpus, setPostReservedGpus] = useState('10');
   const [postTargetGpuDays, setPostTargetGpuDays] = useState('100');
   const [deployPrice, setDeployPrice] = useState(String(model?.price || 10));
+  const [trainingReservation, setTrainingReservation] = useState('');
   const [confirmDeprecate, setConfirmDeprecate] = useState(false);
 
   const parsedPrice = Number(price);
   const parsedPostReservedGpus = Number(postReservedGpus);
   const parsedPostTargetGpuDays = Number(postTargetGpuDays);
   const parsedDeployPrice = Number(deployPrice);
+  const parsedTrainingReservation = Number(trainingReservation);
   const disabled = !model;
   const canOperate = !!model && model.status !== 'deprecated' && model.status !== 'training';
+  const trainingRun = model ? state.trainingRuns.find((run) => run.modelId === model.id) : undefined;
+  const trainingProgress = trainingRun && trainingRun.targetGpuDays > 0 ? trainingRun.investedGpuDays / trainingRun.targetGpuDays : 0;
+  const effectiveTrainingReservation = trainingReservation === '' ? trainingRun?.reservedGpus ?? 0 : parsedTrainingReservation;
   const ceiling = model ? posttrainCeiling(model.baseCapability, state.research.multipliers.postTrainHeadroom) : 0;
   const postDays =
     Number.isFinite(parsedPostTargetGpuDays) && Number.isFinite(parsedPostReservedGpus) && parsedPostReservedGpus > 0
@@ -130,19 +147,39 @@ function ModelControls({ model }: { model?: ModelEntity }) {
               } days at ${Number.isFinite(parsedPostReservedGpus) ? num(Math.max(0, parsedPostReservedGpus)) : '--'} GPUs`
             : 'Select a model row to reprice, post-train, deploy, deprecate, or release weights.'}
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
-          <label>
-            <div className="dim">Price</div>
-            <input disabled={disabled} value={price} onChange={(event) => setPrice(event.target.value)} type="number" min="0" />
-          </label>
-          <button
-            className="btn"
-            disabled={disabled || !Number.isFinite(parsedPrice) || parsedPrice < 0}
-            onClick={() => model && act({ type: 'setPrice', modelId: model.id, price: Math.max(0, parsedPrice) })}
-          >
-            Reprice
-          </button>
-        </div>
+
+        {model?.status === 'ready' ? (
+          <DeployControls
+            deployPrice={deployPrice}
+            setDeployPrice={setDeployPrice}
+            parsedDeployPrice={parsedDeployPrice}
+            onDeploy={() =>
+              act({
+                type: 'deploy',
+                modelId: model.id,
+                price: Math.max(0, parsedDeployPrice),
+              })
+            }
+          />
+        ) : null}
+
+        {model?.status === 'serving' ? <MarketPulse modelId={model.id} lastDay={lastDay} /> : null}
+
+        {model?.status === 'serving' ? (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
+            <label>
+              <div className="dim">Price</div>
+              <input disabled={disabled} value={price} onChange={(event) => setPrice(event.target.value)} type="number" min="0" />
+            </label>
+            <button
+              className="btn"
+              disabled={disabled || !Number.isFinite(parsedPrice) || parsedPrice < 0}
+              onClick={() => model && act({ type: 'setPrice', modelId: model.id, price: Math.max(0, parsedPrice) })}
+            >
+              Reprice
+            </button>
+          </div>
+        ) : null}
 
         {model?.status === 'serving' ? (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
@@ -207,25 +244,38 @@ function ModelControls({ model }: { model?: ModelEntity }) {
           </div>
         ) : null}
 
-        {model?.status === 'ready' ? (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
-            <label>
-              <div className="dim">Deploy price</div>
-              <input value={deployPrice} onChange={(event) => setDeployPrice(event.target.value)} type="number" min="0" />
-            </label>
-            <button
-              className="btn-primary"
-              disabled={!Number.isFinite(parsedDeployPrice) || parsedDeployPrice <= 0}
-              onClick={() =>
-                act({
-                  type: 'deploy',
-                  modelId: model.id,
-                  price: Math.max(0, parsedDeployPrice),
-                })
-              }
-            >
-              Deploy
-            </button>
+        {model?.status === 'training' && trainingRun ? (
+          <div style={{ display: 'grid', gap: 8 }}>
+            <div className="bar">
+              <div className="bar-fill" style={{ width: `${Math.min(100, Math.max(0, trainingProgress) * 100)}%` }} />
+            </div>
+            <div className="num dim">
+              {num(trainingRun.investedGpuDays)} / {num(trainingRun.targetGpuDays)} GPU-days
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
+              <label>
+                <div className="dim">Reservation</div>
+                <input
+                  value={trainingReservation === '' ? String(trainingRun.reservedGpus) : trainingReservation}
+                  onChange={(event) => setTrainingReservation(event.target.value)}
+                  type="number"
+                  min="0"
+                />
+              </label>
+              <button
+                className="btn"
+                disabled={!Number.isFinite(effectiveTrainingReservation) || effectiveTrainingReservation < 0}
+                onClick={() =>
+                  act({
+                    type: 'setTrainingReservation',
+                    runId: trainingRun.id,
+                    reservedGpus: Math.max(0, effectiveTrainingReservation),
+                  })
+                }
+              >
+                Apply
+              </button>
+            </div>
           </div>
         ) : null}
       </div>
@@ -233,12 +283,62 @@ function ModelControls({ model }: { model?: ModelEntity }) {
   );
 }
 
+function DeployControls({
+  deployPrice,
+  setDeployPrice,
+  parsedDeployPrice,
+  onDeploy,
+}: {
+  deployPrice: string;
+  setDeployPrice: (value: string) => void;
+  parsedDeployPrice: number;
+  onDeploy: () => void;
+}) {
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
+      <label>
+        <div className="dim">Deploy price</div>
+        <input value={deployPrice} onChange={(event) => setDeployPrice(event.target.value)} type="number" min="0" />
+      </label>
+      <button className="btn-primary" disabled={!Number.isFinite(parsedDeployPrice) || parsedDeployPrice <= 0} onClick={onDeploy}>
+        Deploy
+      </button>
+    </div>
+  );
+}
+
+function MarketPulse({ modelId, lastDay }: { modelId: string; lastDay?: DayStats | null }) {
+  const factors = lastDay?.models.find((model) => model.modelId === modelId)?.demandFactors;
+  const epsilon = 1e-9;
+  const chips: Array<{ label: string; className: string }> = [];
+
+  if (factors) {
+    if (factors.churn < 1 - epsilon) chips.push({ label: 'LOSING USERS — unmet demand', className: 'neg' });
+    if (factors.capability > 1 + epsilon) chips.push({ label: 'CAPABILITY PULL', className: 'pos' });
+    if (factors.capability < 1 - epsilon) chips.push({ label: 'BELOW THE BAR', className: 'neg' });
+    if (factors.trust > 1 + epsilon) chips.push({ label: 'TRUST COMPOUNDING', className: 'pos' });
+    if (factors.trust < 1 - epsilon) chips.push({ label: 'TRUST DRAG', className: 'neg' });
+  }
+
+  if (chips.length === 0) chips.push({ label: 'STEADY', className: 'dim' });
+
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      {chips.map((chip) => (
+        <span key={chip.label} className={`chip ${chip.className}`}>
+          {chip.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function TrainNewModel({ defaultName, freeGpus }: { defaultName: string; freeGpus: number }) {
   const { state, act } = useGame();
-  const [name, setName] = useState(defaultName);
-  const [targetGpuDays, setTargetGpuDays] = useState('1000');
-  const [reservedGpus, setReservedGpus] = useState('50');
-  const [paramsB, setParamsB] = useState<number>(REFERENCE_PARAMS_B);
+  const [name, setNameState] = useState(rememberedTrainForm.name || defaultName);
+  const [targetGpuDays, setTargetGpuDaysState] = useState(rememberedTrainForm.targetGpuDays);
+  const [reservedGpus, setReservedGpusState] = useState(rememberedTrainForm.reservedGpus);
+  const [paramsB, setParamsBState] = useState<number>(rememberedTrainForm.paramsB);
   const target = Number(targetGpuDays);
   const reserved = Number(reservedGpus);
   const paramsCapabilityDelta = SCALING_K * PARAMS_CAPABILITY_EXPONENT * Math.log10(paramsB / REFERENCE_PARAMS_B);
@@ -257,6 +357,22 @@ function TrainNewModel({ defaultName, freeGpus }: { defaultName: string; freeGpu
   );
   const duration =
     Number.isFinite(target) && Number.isFinite(reserved) && reserved > 0 ? Math.ceil(Math.max(0, target) / reserved) : Infinity;
+  const setName = (value: string) => {
+    rememberedTrainForm.name = value;
+    setNameState(value);
+  };
+  const setTargetGpuDays = (value: string) => {
+    rememberedTrainForm.targetGpuDays = value;
+    setTargetGpuDaysState(value);
+  };
+  const setReservedGpus = (value: string) => {
+    rememberedTrainForm.reservedGpus = value;
+    setReservedGpusState(value);
+  };
+  const setParamsB = (value: number) => {
+    rememberedTrainForm.paramsB = value;
+    setParamsBState(value);
+  };
 
   return (
     <section className="panel">
@@ -354,6 +470,7 @@ function DistillPanel() {
           </label>
           <div className="num">cap {num(projectedCapability)}</div>
           <div className="num dim">target {num(targetGpuDays)} GPU-days</div>
+          <div className="dim">student keeps 75% capability at ¼ the parameters — ¼ the serving cost</div>
           <button className="btn-primary" disabled={!source || !name.trim()} onClick={() => source && act({ type: 'distill', sourceModelId: source.id, name: name.trim() })}>
             Distill
           </button>

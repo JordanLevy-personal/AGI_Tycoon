@@ -9,11 +9,15 @@ import {
   GPU_PRICE_SCARCITY,
   GPU_SUPPLY_GROWTH,
   HYPE_DECAY,
+  HYPE_DEMAND_WEIGHT,
   HYPE_ON_MODEL_COMPLETE,
   HYPE_RANK_BONUS,
   LAUNCH_DEMAND_BASE,
+  PRICE_ELASTICITY,
+  REFERENCE_PRICE,
   REFERENCE_PARAMS_B,
   RESEARCH_DOLLARS_PER_POINT,
+  RIVAL_DEMAND_SCALE,
   TRUST_PENALTY_UNSERVED,
   TRUST_RECOVERY_NO_OUTAGE,
 } from './constants';
@@ -21,7 +25,7 @@ import { computeDailyServing, dailyDemandTokens, perGpuDailyThroughput } from '.
 import { quarterlyOpex } from './_economy';
 import { drawEvent } from './_events';
 import { computeValuation, maybeGenerateOffer } from './_funding';
-import { advanceRivals, checkSaturation, playerBenchmarkRank, playerPricePerfRank } from './_market';
+import { advanceRivalsDaily, applyRivalReleases, checkSaturation, playerBenchmarkRank, playerPricePerfRank } from './_market';
 import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
 import { advanceResearchBy, canFocus } from './_research';
 import { findTechNode } from './data/techTree';
@@ -75,6 +79,8 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   _snapshotQuarterStart(next);
   const actionContext = _applyActions(next, actions);
   _receiveDeliveries(next, day, events);
+  _growTamDaily(next);
+  _advanceRivalsDaily(next);
   const reservations = _planReservations(next);
   _advanceTraining(next, reservations, events);
   const researchSpend = _advanceResearch(next, events);
@@ -96,6 +102,11 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     costToday: opex + researchSpend + dataLicenses,
     netToday: serving.revenueToday - opex - researchSpend - dataLicenses,
     gpusServing: serving.gpusServing,
+    hype: next.company.hype,
+    trust: next.company.trust,
+    ecosystem: next.company.ecosystem,
+    tam: next.market.tamTokens,
+    ..._marketShareStats(next, serving.demandTokens),
     models: serving.models,
   };
 
@@ -476,6 +487,17 @@ function _receiveDeliveries(
   state.pendingGpuDeliveries = pending;
 }
 
+function _growTamDaily(state: GameState): void {
+  if (state.market.tamGrowthPerQuarter === 0) {
+    return;
+  }
+  state.market.tamTokens *= (1 + state.market.tamGrowthPerQuarter) ** (1 / DAYS_PER_QUARTER);
+}
+
+function _advanceRivalsDaily(state: GameState): void {
+  state.rivals = advanceRivalsDaily(state.rivals);
+}
+
 function _advanceTraining(
   state: GameState,
   reservations: ReservationPlan,
@@ -614,8 +636,9 @@ function _serveDaily(
     freeGpus,
     hype: state.company.hype,
     ecosystem: state.company.ecosystem,
-    trust: state.accrual.startValues.trust ?? state.company.trust,
+    trust: state.company.trust,
     inferenceThroughput: state.research.multipliers.inferenceThroughput,
+    tamGrowthPerQuarter: state.market.tamGrowthPerQuarter,
   });
 
   for (const modelOutcome of outcome.models) {
@@ -664,6 +687,39 @@ function _serveDaily(
   };
 }
 
+function _marketShareStats(
+  state: GameState,
+  playerTokens: number,
+): Pick<DayStats, 'marketShare' | 'shares'> {
+  const rivalEntries = state.rivals.map((rival) => {
+    const tokens =
+      RIVAL_DEMAND_SCALE *
+      (rival.capability / 50) *
+      (REFERENCE_PRICE / Math.max(rival.price, 0.01)) ** PRICE_ELASTICITY *
+      (1 + (rival.hype / 100) * HYPE_DEMAND_WEIGHT);
+    return {
+      lab: rival.name,
+      tokens,
+      isPlayer: false,
+    };
+  });
+  const totalTokens = playerTokens + rivalEntries.reduce((sum, entry) => sum + entry.tokens, 0);
+  const playerShare = totalTokens > 0 ? playerTokens / totalTokens : 1;
+  const shares = [
+    { lab: 'You', share: playerShare, isPlayer: true },
+    ...rivalEntries.map((entry) => ({
+      lab: entry.lab,
+      share: totalTokens > 0 ? entry.tokens / totalTokens : 0,
+      isPlayer: entry.isPlayer,
+    })),
+  ];
+
+  return {
+    marketShare: playerShare,
+    shares,
+  };
+}
+
 function _updateTrust(state: GameState, degradation: number, deprecationToday: number): void {
   if (degradation > 0) {
     const penalty = (TRUST_PENALTY_UNSERVED * degradation) / DAYS_PER_QUARTER;
@@ -705,7 +761,7 @@ function _bookDataLicenses(state: GameState): number {
 function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): QuarterReport {
   const quarter = state.quarter;
   const startRank = state.accrual.startValues.benchmarkRank ?? playerBenchmarkRank(state);
-  const rivalResult = advanceRivals(state.rivals, quarter);
+  const rivalResult = applyRivalReleases(state.rivals, quarter);
   state.rivals = rivalResult.rivals;
   state.accrual.headlines.push(...rivalResult.headlines);
 

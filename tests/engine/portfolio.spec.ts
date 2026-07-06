@@ -29,12 +29,15 @@ function twoModelState() {
 
 describe('multi-model serving', () => {
   it('books independent revenue contributions per serving model', () => {
+    // Live trust (v2.4): flawless-quarter recovery adds <0.5% demand drift.
     const { report } = runQuarter(twoModelState(), []);
     const cash = report.traces.find((t) => t.metric === 'cash');
     const m1 = cash?.contributions.find((c) => c.source === 'serving:m1');
     const m2 = cash?.contributions.find((c) => c.source === 'serving:m2');
-    expect(m1?.amount).toBeCloseTo(50_000 * REFERENCE_PRICE, 0);
-    expect(m2?.amount).toBeCloseTo(30_000 * REFERENCE_PRICE, 0);
+    expect(m1?.amount).toBeGreaterThanOrEqual(50_000 * REFERENCE_PRICE);
+    expect(m1?.amount).toBeLessThan(50_000 * REFERENCE_PRICE * 1.005);
+    expect(m2?.amount).toBeGreaterThanOrEqual(30_000 * REFERENCE_PRICE);
+    expect(m2?.amount).toBeLessThan(30_000 * REFERENCE_PRICE * 1.005);
   });
 });
 

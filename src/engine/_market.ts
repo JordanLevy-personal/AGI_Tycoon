@@ -1,6 +1,7 @@
 import {
   BENCHMARK_CEILING_STEP,
   CHEAP_RIVAL_PRICE_CUT,
+  DAYS_PER_QUARTER,
   RIVAL_GROWTH,
   RIVAL_RELEASE_INTERVAL,
 } from './constants';
@@ -36,6 +37,18 @@ export function playerPricePerfRank(state: GameState): number {
 }
 
 export function advanceRivals(rivals: Rival[], quarter: number): { rivals: Rival[]; headlines: string[] } {
+  return applyRivalReleases(advanceRivalsDaily(rivals), quarter);
+}
+
+export function advanceRivalsDaily(rivals: Rival[]): Rival[] {
+  return rivals.map((rival) => ({
+    ...rival,
+    capability: rival.capability + RIVAL_GROWTH[rival.strategy] / DAYS_PER_QUARTER,
+    price: rival.strategy === 'cheap' ? rival.price * CHEAP_RIVAL_PRICE_CUT ** (1 / DAYS_PER_QUARTER) : rival.price,
+  }));
+}
+
+export function applyRivalReleases(rivals: Rival[], quarter: number): { rivals: Rival[]; headlines: string[] } {
   const headlines: string[] = [];
   const advanced = rivals.map((rival) => {
     const modelVersion =
@@ -43,8 +56,6 @@ export function advanceRivals(rivals: Rival[], quarter: number): { rivals: Rival
     const released = modelVersion !== rival.modelVersion;
     const next: Rival = {
       ...rival,
-      capability: rival.capability + RIVAL_GROWTH[rival.strategy],
-      price: rival.strategy === 'cheap' ? rival.price * CHEAP_RIVAL_PRICE_CUT : rival.price,
       modelVersion,
       modelName: released ? _versionedModelName(rival.modelName, modelVersion) : rival.modelName,
       lastReleaseQuarter: released ? quarter : rival.lastReleaseQuarter,
@@ -64,6 +75,7 @@ export function checkSaturation(market: MarketState, maxCapability: number): { m
   if (maxCapability >= market.benchmarkCeiling) {
     return {
       market: {
+        ...market,
         benchmarkCeiling: market.benchmarkCeiling + BENCHMARK_CEILING_STEP,
         benchmarkGeneration: market.benchmarkGeneration + 1,
       },

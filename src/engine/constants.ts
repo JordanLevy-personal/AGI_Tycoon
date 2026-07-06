@@ -154,6 +154,16 @@ export const OFFER_EQUITY_FRACTION = 0.15;
  * Deliberately stronger than the capability term: reliability compounds. */
 export const DEMAND_GROWTH_PER_TRUST = 0.006;
 
+/** Starting TAM in M tokens/quarter. Player's opening demand is ~10% of it. */
+export const TAM_START = 1_000_000;
+
+/** Quarterly TAM growth as AI adoption spreads (compounded daily). */
+export const TAM_GROWTH_PER_QUARTER = 0.08;
+
+/** M tokens/day of estimated rival demand per unit of share weight
+ * (weight = capability/50 x price elasticity x hype factor). */
+export const RIVAL_DEMAND_SCALE = 1_300;
+
 /** A run ends after this many quarters (bankruptcy ends it early). */
 export const GAME_LENGTH_QUARTERS = 12;
 

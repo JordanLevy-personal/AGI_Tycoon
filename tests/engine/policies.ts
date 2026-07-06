@@ -1,4 +1,11 @@
-import { GAME_LENGTH_QUARTERS, RESEARCH_DOLLARS_PER_POINT } from '../../src/engine/constants';
+import {
+  DAYS_PER_QUARTER,
+  GAME_LENGTH_QUARTERS,
+  PRICE_ELASTICITY,
+  REFERENCE_PRICE,
+  RESEARCH_DOLLARS_PER_POINT,
+  TOKENS_PER_GPU_QUARTER,
+} from '../../src/engine/constants';
 import { runQuarter } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type { GameState, PlayerAction } from '../../src/engine/types';
@@ -157,9 +164,28 @@ export const openPolicy: Policy = (state, quarter) => {
   return actions;
 };
 
+/** Reliability first: keep serving capacity ~40% ahead of elastic demand,
+ * counting GPUs already on order — the TAM tailwind never outruns the fleet. */
+function _capacityTopUp(state: GameState): PlayerAction[] {
+  const perGpuDay = TOKENS_PER_GPU_QUARTER / DAYS_PER_QUARTER;
+  const demandPerDay = state.models
+    .filter((m) => m.status === 'serving')
+    .reduce(
+      (sum, m) =>
+        sum +
+        (m.demandBase / DAYS_PER_QUARTER) *
+          (REFERENCE_PRICE / Math.max(m.price, 0.01)) ** PRICE_ELASTICITY,
+      0,
+    );
+  const incoming = state.pendingGpuDeliveries.reduce((sum, d) => sum + d.count, 0);
+  const target = Math.ceil((demandPerDay / perGpuDay) * 1.4);
+  const shortfall = target - state.company.gpus - incoming;
+  return shortfall > 0 ? [{ type: 'buyGpus', count: shortfall }] : [];
+}
+
 /** Never drop a request: modest second model, generous allocation, premium price. */
 export const enterprisePolicy: Policy = (state, quarter) => {
-  const actions: PlayerAction[] = [];
+  const actions: PlayerAction[] = [..._capacityTopUp(state)];
   if (quarter === 1) {
     actions.push(
       { type: 'setPrice', modelId: 'nova-1', price: 14 },

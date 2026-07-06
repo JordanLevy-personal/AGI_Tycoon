@@ -5,6 +5,7 @@ import {
   GPU_PRICE,
   REFERENCE_PARAMS_B,
   REFERENCE_PRICE,
+  TAM_START,
 } from '../../src/engine/constants';
 import type { Company, GameState, ModelEntity, Rival } from '../../src/engine/types';
 
@@ -69,7 +70,14 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
       },
     },
     rivals: [],
-    market: { benchmarkCeiling: BENCHMARK_CEILING_START, benchmarkGeneration: 1 },
+    // tamGrowthPerQuarter 0 keeps the fixture quiet: no adoption tailwind,
+    // so every steady-state boundary number stays exact.
+    market: {
+      benchmarkCeiling: BENCHMARK_CEILING_START,
+      benchmarkGeneration: 1,
+      tamTokens: TAM_START,
+      tamGrowthPerQuarter: 0,
+    },
     gpuMarket: { pricePerGpu: GPU_PRICE, availableThisQuarter: GPU_MARKET_SUPPLY_BASE },
     pendingGpuDeliveries: [],
     dataSources: [],

@@ -27,10 +27,8 @@ describe('initial state market', () => {
     expect(state.rivals).toHaveLength(3);
     const strategies = state.rivals.map((r) => r.strategy).sort();
     expect(strategies).toEqual(['cheap', 'frontier', 'open']);
-    expect(state.market).toEqual({
-      benchmarkCeiling: BENCHMARK_CEILING_START,
-      benchmarkGeneration: 1,
-    });
+    expect(state.market.benchmarkCeiling).toBe(BENCHMARK_CEILING_START);
+    expect(state.market.benchmarkGeneration).toBe(1);
   });
 });
 

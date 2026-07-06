@@ -107,8 +107,11 @@ describe('trust-driven demand growth (enterprise lever)', () => {
 describe('funding', () => {
   it('recomputes valuation from annualized revenue and hype, with a trace', () => {
     const { state: next, report } = runQuarter(makeState(), []);
-    // Quiet fixture: revenue 500k/qtr, end hype 0 => 4 * 500k * 8 * 1.0
-    expect(next.company.valuation).toBeCloseTo(4 * 500_000 * REVENUE_MULTIPLE, -2);
+    // Quiet fixture: revenue ~500k/qtr (live-trust recovery adds <0.5%),
+    // end hype 0 => ~4 * 500k * 8 * 1.0
+    const baseline = 4 * 500_000 * REVENUE_MULTIPLE;
+    expect(next.company.valuation).toBeGreaterThanOrEqual(baseline);
+    expect(next.company.valuation).toBeLessThan(baseline * 1.005);
     const trace = report.traces.find((t) => t.metric === 'valuation');
     expect(trace?.before).toBe(25_000_000);
     expect(trace?.after).toBeCloseTo(next.company.valuation, 6);

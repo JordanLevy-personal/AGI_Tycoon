@@ -6,6 +6,8 @@ import {
   REFERENCE_PARAMS_B,
   REFERENCE_PRICE,
   SCALING_K,
+  TAM_GROWTH_PER_QUARTER,
+  TAM_START,
 } from './constants';
 import type { GameState } from './types';
 
@@ -90,7 +92,12 @@ export function createInitialState(seed: number): GameState {
         lastReleaseQuarter: 0,
       },
     ],
-    market: { benchmarkCeiling: BENCHMARK_CEILING_START, benchmarkGeneration: 1 },
+    market: {
+      benchmarkCeiling: BENCHMARK_CEILING_START,
+      benchmarkGeneration: 1,
+      tamTokens: TAM_START,
+      tamGrowthPerQuarter: TAM_GROWTH_PER_QUARTER,
+    },
     gpuMarket: { pricePerGpu: GPU_PRICE, availableThisQuarter: GPU_MARKET_SUPPLY_BASE },
     pendingGpuDeliveries: [],
     dataSources: [],

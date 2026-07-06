@@ -52,13 +52,16 @@ describe('runDay: time and boundaries', () => {
 });
 
 describe('runQuarter wrapper: steady-state equivalence with v1', () => {
-  it('books quarterly revenue = demandBase x price in the neutral fixture', () => {
+  it('books quarterly revenue ~= demandBase x price in the neutral fixture', () => {
     const { report } = runQuarter(makeState(), []);
     const cash = report.traces.find((t) => t.metric === 'cash');
     const revenue = cash?.contributions
       .filter((c) => c.source.startsWith('serving:'))
       .reduce((a, c) => a + c.amount, 0);
-    expect(revenue).toBeCloseTo(50_000 * REFERENCE_PRICE, 0);
+    // Live trust (v2.4): flawless serving rebuilds trust daily and demand
+    // responds the same day, so a "quiet" quarter drifts up by <0.5%.
+    expect(revenue).toBeGreaterThanOrEqual(50_000 * REFERENCE_PRICE);
+    expect(revenue).toBeLessThan(50_000 * REFERENCE_PRICE * 1.005);
   });
 
   it('decays hype to exactly the quarterly rate at the boundary', () => {
@@ -93,7 +96,9 @@ describe('auto-served inference and soft degradation', () => {
   it('serves all demand when free GPUs cover it, none degraded', () => {
     const { state: next } = runQuarter(makeState(), []);
     expect(next.company.trust).toBeGreaterThan(50); // flawless => recovery
-    expect(next.models[0].demandBase).toBeCloseTo(50_000, 0);
+    // Recovered trust now lifts demand live — slight upward drift, no churn.
+    expect(next.models[0].demandBase).toBeGreaterThanOrEqual(50_000);
+    expect(next.models[0].demandBase).toBeLessThan(50_000 * 1.01);
   });
 
   it('degrades service when training reservations starve inference', () => {

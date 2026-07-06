@@ -53,7 +53,9 @@ describe('runQuarter: serving economics', () => {
     const { report } = runQuarter(makeState(), []);
     const cash = report.traces.find((t) => t.metric === 'cash');
     const revenue = cash?.contributions.find((c) => c.source === 'serving:m1');
-    expect(revenue?.amount).toBeCloseTo(50_000 * REFERENCE_PRICE, 0);
+    // Live trust (v2.4): flawless-quarter recovery lifts demand by <0.5%.
+    expect(revenue?.amount).toBeGreaterThanOrEqual(50_000 * REFERENCE_PRICE);
+    expect(revenue?.amount).toBeLessThan(50_000 * REFERENCE_PRICE * 1.005);
   });
 
   it('caps served tokens when undersupplied by training reservations', () => {
@@ -107,14 +109,18 @@ describe('runQuarter: serving economics', () => {
     const { state: next } = runQuarter(makeState(), []);
     // Design evolution (Phase 5): flawless serving rebuilds trust.
     expect(next.company.trust).toBeCloseTo(50 + TRUST_RECOVERY_NO_OUTAGE, 6);
-    expect(next.models[0].demandBase).toBeCloseTo(50_000, 3);
+    // v2.4: the recovered trust feeds demand live — drift up, never churn.
+    expect(next.models[0].demandBase).toBeGreaterThanOrEqual(50_000);
+    expect(next.models[0].demandBase).toBeLessThan(50_000 * 1.01);
   });
 
   it('books opex: base plus per-unit compute cost', () => {
     const { state: next, report } = runQuarter(makeState(), []);
     const expectedCash =
       25_000_000 + 50_000 * REFERENCE_PRICE - BASE_OPEX - 100 * GPU_OPEX_PER_QUARTER;
-    expect(next.company.cash).toBeCloseTo(expectedCash, 0);
+    // Live-trust demand drift adds <0.5% of revenue on top of the baseline.
+    expect(next.company.cash).toBeGreaterThanOrEqual(expectedCash);
+    expect(next.company.cash).toBeLessThan(expectedCash + 0.005 * 50_000 * REFERENCE_PRICE);
     const cash = report.traces.find((t) => t.metric === 'cash');
     expect(cash?.contributions.find((c) => c.source === 'opex')).toBeDefined();
   });

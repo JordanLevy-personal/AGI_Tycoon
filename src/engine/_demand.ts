@@ -20,6 +20,7 @@ export interface DailyServingInput {
   ecosystem: number;
   trust: number;
   inferenceThroughput: number;
+  tamGrowthPerQuarter: number;
 }
 
 export interface DailyModelServing {
@@ -56,8 +57,9 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
     const served = Math.min(demandTokens, capacity);
     const gpusUsed = perGpuDaily > 0 ? served / perGpuDaily : 0;
     const unservedRatio = demandTokens > 0 ? (demandTokens - served) / demandTokens : 0;
-    const factors = demandFactors(model, unservedRatio, input.trust);
-    const nextDemandBase = model.demandBase * factors.churn * factors.capability * factors.trust;
+    const factors = demandFactors(model, unservedRatio, input.trust, input.tamGrowthPerQuarter);
+    const nextDemandBase =
+      model.demandBase * factors.churn * factors.capability * factors.trust * factors.adoption;
     servedTokens += served;
 
     return {
@@ -107,15 +109,17 @@ export function evolveDemandBase(
   model: ModelEntity,
   unservedRatio: number,
   trust: number,
+  tamGrowthPerQuarter = 0,
 ): number {
-  const factors = demandFactors(model, unservedRatio, trust);
-  return model.demandBase * factors.churn * factors.capability * factors.trust;
+  const factors = demandFactors(model, unservedRatio, trust, tamGrowthPerQuarter);
+  return model.demandBase * factors.churn * factors.capability * factors.trust * factors.adoption;
 }
 
 export function demandFactors(
   model: ModelEntity,
   unservedRatio: number,
   trust: number,
+  tamGrowthPerQuarter = 0,
 ): DemandFactors {
   const churn = 1 - (CHURN_PER_UNSERVED * unservedRatio) / DAYS_PER_QUARTER;
   const capabilityGrowth =
@@ -123,9 +127,11 @@ export function demandFactors(
     (1 / DAYS_PER_QUARTER);
   const trustGrowth =
     (1 + DEMAND_GROWTH_PER_TRUST * (trust - 50)) ** (1 / DAYS_PER_QUARTER);
+  const adoption = (1 + tamGrowthPerQuarter) ** (1 / DAYS_PER_QUARTER);
   return {
     churn,
     capability: capabilityGrowth,
     trust: trustGrowth,
+    adoption,
   };
 }

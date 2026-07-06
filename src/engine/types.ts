@@ -68,8 +68,11 @@ export interface DemandFactors {
   churn: number;
   /** > 1 when capability above 50 attracts organic adoption. */
   capability: number;
-  /** > 1 when trust above 50 compounds adoption. */
+  /** > 1 when trust above 50 compounds adoption. Uses LIVE trust, not the
+   * quarter-start snapshot — reliability pays off the same day. */
   trust: number;
+  /** > 1 while the TAM grows: the AI-adoption tailwind every lab rides. */
+  adoption: number;
 }
 
 /** Per-model slice of a day's serving, for live margin displays. */
@@ -105,7 +108,23 @@ export interface DayStats {
   netToday: number;
   /** GPUs actually busy serving demand today (sum of per-model gpusUsed). */
   gpusServing: number;
+  /** End-of-day company vitals, so daily charts have something to chart. */
+  hype: number;
+  trust: number;
+  ecosystem: number;
+  /** TAM in M tokens/quarter after today's growth. */
+  tam: number;
+  /** Player share of today's estimated market demand, 0..1. */
+  marketShare: number;
+  /** Full share-of-market breakdown across labs (sums to 1). */
+  shares: MarketShareEntry[];
   models: DayModelStats[];
+}
+
+export interface MarketShareEntry {
+  lab: string;
+  share: number;
+  isPlayer: boolean;
 }
 
 /** Something noteworthy that happened during a day — the notification feed.
@@ -220,6 +239,11 @@ export interface MarketState {
   benchmarkCeiling: number;
   /** Incremented each time a saturated benchmark is replaced by a harder one. */
   benchmarkGeneration: number;
+  /** Total addressable market in M tokens/quarter — grows daily as AI adoption
+   * spreads, lifting every lab's demand (the tailwind everyone rides). */
+  tamTokens: number;
+  /** Quarterly TAM growth rate (0.08 = +8%/quarter), compounded daily. */
+  tamGrowthPerQuarter: number;
 }
 
 /** The compute market: GPUs are scarce, competitively priced, and slow to

@@ -89,6 +89,7 @@ function KpiCard({ kpi, onTrace }: { kpi: KpiConfig; onTrace: (metric: KpiMetric
 }
 
 function ActionDock() {
+  const [savesOpen, setSavesOpen] = useState(false);
   const state = useGame((store) => store.state);
   const lastDay = useGame((store) => store.lastDay);
   const speed = useGame((store) => store.speed);
@@ -97,6 +98,7 @@ function ActionDock() {
   const setSpeed = useGame((store) => store.setSpeed);
   const pause = useGame((store) => store.pause);
   const resume = useGame((store) => store.resume);
+  const newGame = useGame((store) => store.newGame);
   const degradation = lastDay?.degradation ?? 0;
   const healthClass = degradation > 0.3 ? 'neg' : degradation > 0 ? 'warn' : 'pos';
   const healthLabel = degradation > 0 ? `DEGRADED ${pct(degradation)}` : 'OK';
@@ -113,10 +115,20 @@ function ActionDock() {
     anchor.remove();
     URL.revokeObjectURL(url);
   };
+  const onNewGame = () => {
+    if (window.confirm('Start a new run? The current game is wiped unless you saved it to a slot.')) {
+      newGame();
+    }
+  };
+  const onOpenSaves = () => {
+    pause();
+    setSavesOpen(true);
+  };
 
   return (
-    <div className="time-dock">
-      <div className="panel time-dock-main">
+    <>
+      <div className="time-dock">
+        <div className="panel time-dock-main">
         <span className="quarter-label">
           Q{calendarQuarter} {year} &middot; D{state.dayOfQuarter}
         </span>
@@ -162,7 +174,82 @@ function ActionDock() {
         <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={onExport}>
           EXPORT RUN
         </button>
+        <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={onOpenSaves}>
+          SAVES
+        </button>
+        <button className="btn btn-danger" type="button" data-timecontrol="1" onClick={onNewGame}>
+          NEW GAME
+        </button>
+        </div>
       </div>
+      {savesOpen && <SaveSlotsModal onClose={() => setSavesOpen(false)} />}
+    </>
+  );
+}
+
+function SaveSlotsModal({ onClose }: { onClose: () => void }) {
+  const [name, setName] = useState('');
+  const slots = useGame((store) => store.slots);
+  const saveSlot = useGame((store) => store.saveSlot);
+  const loadSlot = useGame((store) => store.loadSlot);
+  const deleteSlot = useGame((store) => store.deleteSlot);
+  const onSave = () => {
+    saveSlot(name);
+    setName('');
+  };
+  const onLoad = (id: string) => {
+    if (window.confirm('Load this slot? Unsaved progress in the current run is lost.')) {
+      loadSlot(id);
+      onClose();
+    }
+  };
+
+  return (
+    <div className="checkin-backdrop">
+      <section className="panel saves-modal" role="dialog" aria-modal="true" aria-label="Save slots">
+        <div className="saves-header">
+          <h2 className="checkin-title">SAVE SLOTS</h2>
+          <button className="notice-dismiss" type="button" onClick={onClose} aria-label="Close save slots">
+            ✕
+          </button>
+        </div>
+        <div className="saves-form">
+          <input
+            className="text-input"
+            type="text"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Slot name"
+          />
+          <button className="btn btn-primary" type="button" onClick={onSave}>
+            SAVE CURRENT RUN
+          </button>
+        </div>
+        <div className="saves-list">
+          {slots.length === 0 ? (
+            <p className="empty-save-state">No saved runs yet.</p>
+          ) : (
+            slots.map((slot) => (
+              <div className="save-row" key={slot.id}>
+                <div className="save-row-copy">
+                  <strong>{slot.name}</strong>
+                  <span className="dim">
+                    Q{slot.quarter} · {money(slot.cash)} · {new Date(slot.savedAt).toLocaleDateString()}
+                  </span>
+                </div>
+                <div className="save-row-actions">
+                  <button className="btn" type="button" onClick={() => onLoad(slot.id)}>
+                    LOAD
+                  </button>
+                  <button className="btn btn-danger" type="button" onClick={() => deleteSlot(slot.id)}>
+                    DELETE
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
     </div>
   );
 }
@@ -413,6 +500,7 @@ function App() {
   return (
     <main className="app-shell" ref={appRootRef}>
       <section className="top-kpis" aria-label="Company KPIs">
+        <ActionDock />
         {kpis.map((kpi) => (
           <KpiCard
             key={kpi.label}
@@ -453,7 +541,6 @@ function App() {
 
       {whyTrace && <WhyPopover trace={whyTrace} onClose={() => setWhyTrace(undefined)} />}
       <QuarterCheckin />
-      <ActionDock />
       <EndingOverlay />
     </main>
   );

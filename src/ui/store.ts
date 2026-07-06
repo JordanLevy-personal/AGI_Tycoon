@@ -32,6 +32,14 @@ export interface FeedItem {
   modelId?: string;
 }
 
+export interface SaveSlotMeta {
+  id: string;
+  name: string;
+  savedAt: string;
+  quarter: number;
+  cash: number;
+}
+
 interface TelemetrySession {
   startedAt: string;
   seed: number;
@@ -64,6 +72,7 @@ export interface GameStore {
   notices: string[];
   feed: FeedItem[];
   attention?: FeedItem;
+  slots: SaveSlotMeta[];
   /** Apply an action INSTANTLY via engine applyActions; returns its warnings. */
   act: (action: PlayerAction) => string[];
   dismissNotice: (index: number) => void;
@@ -75,14 +84,20 @@ export interface GameStore {
   setSpeed: (s: 0 | 1 | 2 | 4) => void;
   setCheckinOpen: (open: boolean) => void;
   newGame: () => void;
+  saveSlot: (name: string) => void;
+  loadSlot: (id: string) => void;
+  deleteSlot: (id: string) => void;
 }
 
 const SAVE_KEY = 'agi-tycoon-save-v3';
+const SLOT_INDEX_KEY = 'agi-tycoon-slots-v1';
+const SLOT_KEY_PREFIX = 'agi-tycoon-slot-';
 const TELEMETRY_KEY = 'agi-tycoon-telemetry-v1';
 const PREV_TELEMETRY_KEY = 'agi-tycoon-telemetry-v1-prev';
 const DAILY_SERIES_CAP = 180;
 const NOTICE_CAP = 20;
 const FEED_CAP = 30;
+const SLOT_CAP = 8;
 const SPEED_MS: Record<Exclude<GameStore['speed'], 0>, number> = {
   1: 300,
   2: 150,
@@ -227,30 +242,82 @@ function _load(): ReturnType<typeof _freshGame> {
   }
 }
 
-function _persist(
-  store: Pick<
+type PersistedGame = Pick<
+  GameStore,
+  'state' | 'reports' | 'history' | 'lastDay' | 'dailySeries' | 'ending' | 'notices' | 'feed' | 'attention'
+>;
+
+function _snapshotPayload(store: PersistedGame): PersistedGame {
+  return {
+    state: store.state,
+    reports: store.reports,
+    history: store.history,
+    lastDay: store.lastDay,
+    dailySeries: store.dailySeries.slice(-DAILY_SERIES_CAP),
+    ending: store.ending,
+    notices: store.notices.slice(-NOTICE_CAP),
+    feed: store.feed.slice(-FEED_CAP),
+    attention: store.attention,
+  };
+}
+
+function _persist(store: Pick<
     GameStore,
     'state' | 'reports' | 'history' | 'lastDay' | 'dailySeries' | 'ending' | 'notices' | 'feed' | 'attention'
-  >,
-) {
+  >) {
   try {
-    localStorage.setItem(
-      SAVE_KEY,
-      JSON.stringify({
-        state: store.state,
-        reports: store.reports,
-        history: store.history,
-        lastDay: store.lastDay,
-        dailySeries: store.dailySeries.slice(-DAILY_SERIES_CAP),
-        ending: store.ending,
-        notices: store.notices.slice(-NOTICE_CAP),
-        feed: store.feed.slice(-FEED_CAP),
-        attention: store.attention,
-      }),
-    );
+    localStorage.setItem(SAVE_KEY, JSON.stringify(_snapshotPayload(store)));
   } catch {
     // Saving is best-effort; the game continues in memory.
   }
+}
+
+function _slotKey(id: string): string {
+  return `${SLOT_KEY_PREFIX}${id}`;
+}
+
+function _loadSlots(): SaveSlotMeta[] {
+  try {
+    const raw = localStorage.getItem(SLOT_INDEX_KEY);
+    if (!raw) return [];
+    const saved = JSON.parse(raw) as unknown;
+    if (!Array.isArray(saved)) return [];
+    return saved
+      .filter((slot): slot is SaveSlotMeta => {
+        const candidate = slot as Partial<SaveSlotMeta>;
+        return (
+          typeof candidate.id === 'string' &&
+          typeof candidate.name === 'string' &&
+          typeof candidate.savedAt === 'string' &&
+          typeof candidate.quarter === 'number' &&
+          typeof candidate.cash === 'number'
+        );
+      })
+      .slice(0, SLOT_CAP);
+  } catch {
+    return [];
+  }
+}
+
+function _persistSlots(slots: SaveSlotMeta[]): void {
+  try {
+    localStorage.setItem(SLOT_INDEX_KEY, JSON.stringify(slots.slice(0, SLOT_CAP)));
+  } catch {
+    // Slot index persistence is best-effort.
+  }
+}
+
+function _slotFallbackName(state: GameState): string {
+  const cash = state.company.cash;
+  const abs = Math.abs(cash);
+  const sign = cash < 0 ? '-' : '';
+  const compact =
+    abs >= 1e9 ? `$${(abs / 1e9).toFixed(2)}B` : abs >= 1e6 ? `$${(abs / 1e6).toFixed(1)}M` : `$${abs.toFixed(0)}`;
+  return `Q${state.quarter} · ${sign}${compact}`;
+}
+
+function _notice(store: GameStore, message: string): string[] {
+  return [...store.notices, message].slice(-NOTICE_CAP);
 }
 
 function _stopTickLoop(): void {
@@ -317,6 +384,7 @@ function _tick(get: () => GameStore): void {
 
 export const useGame = create<GameStore>((set, get) => ({
   ..._load(),
+  slots: _loadSlots(),
 
   act: (action) => {
     const actionDay = (get().state.quarter - 1) * 90 + get().state.dayOfQuarter;
@@ -378,6 +446,79 @@ export const useGame = create<GameStore>((set, get) => ({
     _stopTickLoop();
     _persist(fresh);
     _persistTelemetry(fresh.reports);
+  },
+
+  saveSlot: (name) => {
+    const store = get();
+    if (store.slots.length >= SLOT_CAP) {
+      const notices = _notice(store, 'Save slots full — delete one first.');
+      set({ notices });
+      _persist({ ...store, notices });
+      return;
+    }
+    const id = Date.now().toString(36);
+    const meta: SaveSlotMeta = {
+      id,
+      name: name.trim() || _slotFallbackName(store.state),
+      savedAt: new Date().toISOString(),
+      quarter: store.state.quarter,
+      cash: store.state.company.cash,
+    };
+    const slots = [meta, ...store.slots].slice(0, SLOT_CAP);
+    try {
+      localStorage.setItem(_slotKey(id), JSON.stringify(_snapshotPayload(store)));
+    } catch {
+      // Slot snapshot persistence is best-effort.
+    }
+    _persistSlots(slots);
+    set({ slots });
+  },
+
+  loadSlot: (id) => {
+    set({ speed: 0 });
+    _stopTickLoop();
+    let saved: Partial<PersistedGame> | undefined;
+    try {
+      const raw = localStorage.getItem(_slotKey(id));
+      saved = raw ? (JSON.parse(raw) as Partial<PersistedGame>) : undefined;
+    } catch {
+      saved = undefined;
+    }
+    if (!saved?.state?.gpuMarket) {
+      const notices = _notice(get(), 'Save slot could not be loaded.');
+      set({ notices });
+      _persist({ ...get(), notices });
+      return;
+    }
+    const loaded: PersistedGame & Pick<GameStore, 'speed' | 'checkinOpen'> = {
+      state: saved.state,
+      reports: saved.reports ?? [],
+      history: saved.history ?? [],
+      lastDay: saved.lastDay,
+      dailySeries: saved.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
+      ending: saved.ending,
+      notices: saved.notices?.slice(-NOTICE_CAP) ?? [],
+      feed: [],
+      attention: undefined,
+      speed: 0,
+      checkinOpen: false,
+    };
+    rememberedSpeed = 1;
+    telemetrySession = _createTelemetrySession(loaded.state);
+    set(loaded);
+    _persist(loaded);
+    _persistTelemetry(loaded.reports);
+  },
+
+  deleteSlot: (id) => {
+    const slots = get().slots.filter((slot) => slot.id !== id);
+    try {
+      localStorage.removeItem(_slotKey(id));
+    } catch {
+      // Slot deletion is best-effort.
+    }
+    _persistSlots(slots);
+    set({ slots });
   },
 }));
 

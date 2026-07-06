@@ -31,6 +31,7 @@ import type {
   Contribution,
   DayResult,
   DayStats,
+  GameEvent,
   GameState,
   MetricTrace,
   ModelEntity,
@@ -68,13 +69,14 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   const next = _cloneState(state);
   next.accrual = _cloneAccrual(state.accrual);
   const day = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
+  const events: GameEvent[] = [];
 
   _snapshotQuarterStart(next);
   const actionContext = _applyActions(next, actions);
-  _receiveDeliveries(next, day);
+  _receiveDeliveries(next, day, events);
   const reservations = _planReservations(next);
-  _advanceTraining(next, reservations);
-  const researchSpend = _advanceResearch(next);
+  _advanceTraining(next, reservations, events);
+  const researchSpend = _advanceResearch(next, events);
   const serving = _serveDaily(next, reservations.freeGpus);
   _updateTrust(next, serving.degradation, actionContext.deprecationToday);
   _decayHype(next);
@@ -91,16 +93,17 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     revenueToday: serving.revenueToday,
     costToday: opex + researchSpend,
     netToday: serving.revenueToday - opex - researchSpend,
+    gpusServing: serving.gpusServing,
     models: serving.models,
   };
 
   if (state.dayOfQuarter === DAYS_PER_QUARTER) {
-    const quarterReport = _closeQuarter(next, rng ?? createRng(state.seed + state.quarter));
-    return { state: next, dayStats, quarterReport };
+    const quarterReport = _closeQuarter(next, rng ?? createRng(state.seed + state.quarter), events);
+    return { state: next, dayStats, events, quarterReport };
   }
 
   next.dayOfQuarter += 1;
-  return { state: next, dayStats };
+  return { state: next, dayStats, events };
 }
 
 export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng): QuarterResult {
@@ -397,7 +400,11 @@ function _planReservations(state: GameState): ReservationPlan {
   };
 }
 
-function _receiveDeliveries(state: GameState, currentAbsoluteDay: number): void {
+function _receiveDeliveries(
+  state: GameState,
+  currentAbsoluteDay: number,
+  events: GameEvent[],
+): void {
   const pending = [];
 
   for (const delivery of state.pendingGpuDeliveries) {
@@ -405,6 +412,10 @@ function _receiveDeliveries(state: GameState, currentAbsoluteDay: number): void 
       state.company.gpus += delivery.count;
       _accrue(state, 'gpus', 'delivery', 'GPUs came online', delivery.count);
       state.accrual.headlines.push(`${delivery.count} GPUs came online`);
+      events.push({
+        kind: 'gpusOnline',
+        message: `${delivery.count} GPUs came online`,
+      });
     } else {
       pending.push(delivery);
     }
@@ -413,7 +424,11 @@ function _receiveDeliveries(state: GameState, currentAbsoluteDay: number): void 
   state.pendingGpuDeliveries = pending;
 }
 
-function _advanceTraining(state: GameState, reservations: ReservationPlan): void {
+function _advanceTraining(
+  state: GameState,
+  reservations: ReservationPlan,
+  events: GameEvent[],
+): void {
   const remaining: TrainingRun[] = [];
 
   for (const run of state.trainingRuns) {
@@ -451,6 +466,11 @@ function _advanceTraining(state: GameState, reservations: ReservationPlan): void
         HYPE_ON_MODEL_COMPLETE,
       );
       state.accrual.headlines.push(`${model.name} completed training`);
+      events.push({
+        kind: 'modelReady',
+        message: `${model.name} finished training - ready to deploy`,
+        modelId: model.id,
+      });
     } else if (advanced.kind === 'posttrain') {
       model.stats.capability = posttrainCapability(
         model.baseCapability,
@@ -459,6 +479,11 @@ function _advanceTraining(state: GameState, reservations: ReservationPlan): void
       );
       model.investedPosttrainCompute += advanced.investedGpuDays;
       state.accrual.headlines.push(`${model.name} completed post-training`);
+      events.push({
+        kind: 'modelReady',
+        message: `${model.name} post-training complete`,
+        modelId: model.id,
+      });
     } else {
       const capability = advanced.distillCapability ?? model.stats.capability;
       model.status = 'ready';
@@ -467,13 +492,18 @@ function _advanceTraining(state: GameState, reservations: ReservationPlan): void
       model.stats.efficiency = DISTILL_EFFICIENCY;
       model.investedPretrainCompute = advanced.investedGpuDays;
       state.accrual.headlines.push(`${model.name} completed distillation`);
+      events.push({
+        kind: 'modelReady',
+        message: `${model.name} finished training - ready to deploy`,
+        modelId: model.id,
+      });
     }
   }
 
   state.trainingRuns = remaining;
 }
 
-function _advanceResearch(state: GameState): number {
+function _advanceResearch(state: GameState, events: GameEvent[]): number {
   if (!state.research.focusNodeId && state.research.budgetPerQuarter > 0) {
     const eligibleId = state.research.queue.find(
       (nodeId) => canFocus(nodeId, state.research.unlocked).ok,
@@ -505,6 +535,10 @@ function _advanceResearch(state: GameState): number {
     state.accrual.headlines.push(
       `${result.completedNode.name} research complete: ${result.completedNode.description}`,
     );
+    events.push({
+      kind: 'researchComplete',
+      message: `${result.completedNode.name} research complete`,
+    });
   }
   return dailyCost;
 }
@@ -517,6 +551,7 @@ function _serveDaily(
   servedTokens: number;
   degradation: number;
   revenueToday: number;
+  gpusServing: number;
   models: DayStats['models'];
 } {
   const models = _servableModels(state);
@@ -562,6 +597,7 @@ function _serveDaily(
     // Honest signal: the fraction of today's demand that went unserved.
     degradation: outcome.degradation,
     revenueToday: outcome.models.reduce((sum, model) => sum + model.revenue, 0),
+    gpusServing: outcome.models.reduce((sum, model) => sum + model.gpusUsed, 0),
     models: outcome.models.map((model) => ({
       modelId: model.modelId,
       demandTokens: model.demandTokens,
@@ -569,6 +605,7 @@ function _serveDaily(
       revenue: model.revenue,
       gpusUsed: model.gpusUsed,
       cost: model.cost,
+      demandFactors: model.demandFactors,
     })),
   };
 }
@@ -597,7 +634,7 @@ function _bookOpex(state: GameState): number {
   return dailyOpex;
 }
 
-function _closeQuarter(state: GameState, rng: Rng): QuarterReport {
+function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): QuarterReport {
   const quarter = state.quarter;
   const startRank = state.accrual.startValues.benchmarkRank ?? playerBenchmarkRank(state);
   const rivalResult = advanceRivals(state.rivals, quarter);
@@ -642,6 +679,12 @@ function _closeQuarter(state: GameState, rng: Rng): QuarterReport {
     netBurn,
     state.lastRoundValuation,
   );
+  if (state.pendingOffer) {
+    events.push({
+      kind: 'offerReceived',
+      message: 'Investors are offering a round',
+    });
+  }
 
   const report: QuarterReport = {
     quarter,

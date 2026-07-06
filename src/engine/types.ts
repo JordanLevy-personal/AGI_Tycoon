@@ -57,6 +57,17 @@ export interface TrainingRun {
   distillCapability?: number;
 }
 
+/** Daily multiplicative demand forces on one model; 1 = neutral. The UI
+ * renders these as qualitative "market pulse" signals, not raw numbers. */
+export interface DemandFactors {
+  /** < 1 when unserved demand churned customers away today. */
+  churn: number;
+  /** > 1 when capability above 50 attracts organic adoption. */
+  capability: number;
+  /** > 1 when trust above 50 compounds adoption. */
+  trust: number;
+}
+
 /** Per-model slice of a day's serving, for live margin displays. */
 export interface DayModelStats {
   modelId: string;
@@ -67,6 +78,7 @@ export interface DayModelStats {
   gpusUsed: number;
   /** Share of GPU opex attributable to serving this model today. */
   cost: number;
+  demandFactors: DemandFactors;
 }
 
 /** Live per-day serving snapshot for the real-time UI. */
@@ -87,7 +99,19 @@ export interface DayStats {
   costToday: number;
   /** revenueToday - costToday (capex and funding excluded). */
   netToday: number;
+  /** GPUs actually busy serving demand today (sum of per-model gpusUsed). */
+  gpusServing: number;
   models: DayModelStats[];
+}
+
+/** Something noteworthy that happened during a day — the notification feed.
+ * Distinct from warnings (validation failures) and headlines (quarter wire). */
+export type GameEventKind = 'modelReady' | 'gpusOnline' | 'researchComplete' | 'offerReceived';
+
+export interface GameEvent {
+  kind: GameEventKind;
+  message: string;
+  modelId?: string;
 }
 
 export interface EconomyMultipliers {
@@ -296,6 +320,8 @@ export interface QuarterResult {
 export interface DayResult {
   state: GameState;
   dayStats: DayStats;
+  /** Notable happenings this day, for the real-time notification feed. */
+  events: GameEvent[];
   /** Present only when this day closed a quarter. */
   quarterReport?: QuarterReport;
 }

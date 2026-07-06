@@ -11,7 +11,7 @@ import {
   REFERENCE_PRICE,
   TOKENS_PER_GPU_QUARTER,
 } from './constants';
-import type { ModelEntity } from './types';
+import type { DemandFactors, ModelEntity } from './types';
 
 export interface DailyServingInput {
   models: ModelEntity[];
@@ -30,6 +30,7 @@ export interface DailyModelServing {
   revenue: number;
   gpusUsed: number;
   cost: number;
+  demandFactors: DemandFactors;
   nextDemandBase: number;
 }
 
@@ -59,7 +60,8 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
     const served = Math.min(demandTokens, capacity);
     const gpusUsed = perGpuDaily > 0 ? served / perGpuDaily : 0;
     const unservedRatio = demandTokens > 0 ? (demandTokens - served) / demandTokens : 0;
-    const nextDemandBase = evolveDemandBase(model, unservedRatio, input.trust);
+    const factors = demandFactors(model, unservedRatio, input.trust);
+    const nextDemandBase = model.demandBase * factors.churn * factors.capability * factors.trust;
     servedTokens += served;
 
     return {
@@ -70,6 +72,7 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
       revenue: served * model.price,
       gpusUsed,
       cost: (gpusUsed * GPU_OPEX_PER_QUARTER) / DAYS_PER_QUARTER,
+      demandFactors: factors,
       nextDemandBase,
     };
   });
@@ -97,11 +100,24 @@ export function evolveDemandBase(
   unservedRatio: number,
   trust: number,
 ): number {
+  const factors = demandFactors(model, unservedRatio, trust);
+  return model.demandBase * factors.churn * factors.capability * factors.trust;
+}
+
+export function demandFactors(
+  model: ModelEntity,
+  unservedRatio: number,
+  trust: number,
+): DemandFactors {
   const churn = 1 - (CHURN_PER_UNSERVED * unservedRatio) / DAYS_PER_QUARTER;
   const capabilityGrowth =
     (1 + DEMAND_GROWTH_PER_CAPABILITY * (model.stats.capability - 50)) **
     (1 / DAYS_PER_QUARTER);
   const trustGrowth =
     (1 + DEMAND_GROWTH_PER_TRUST * (trust - 50)) ** (1 / DAYS_PER_QUARTER);
-  return model.demandBase * churn * capabilityGrowth * trustGrowth;
+  return {
+    churn,
+    capability: capabilityGrowth,
+    trust: trustGrowth,
+  };
 }

@@ -165,10 +165,11 @@ describe('training reservations', () => {
 });
 
 describe('GPUs and research budget', () => {
-  it('buyGpus expands the pool immediately and books capex into the quarter report', () => {
+  it('buyGpus pays now, delivers later, and books capex into the quarter report', () => {
     const state = makeState();
     const day = runDay(state, [{ type: 'buyGpus', count: 10 }]);
-    expect(day.state.company.gpus).toBe(110);
+    expect(day.state.company.gpus).toBe(100); // in transit for GPU_LEAD_TIME_DAYS
+    expect(day.state.pendingGpuDeliveries).toHaveLength(1);
     const { report } = runQuarter(makeState(), [{ type: 'buyGpus', count: 10 }]);
     const cash = report.traces.find((t) => t.metric === 'cash');
     expect(cash?.contributions.find((c) => c.source === 'capex')?.amount).toBeCloseTo(

@@ -86,6 +86,8 @@ function _describeAction(action: PlayerAction): string {
       return `Buy ${num(action.count)} GPUs`;
     case 'setResearchFocus':
       return `Research ${action.nodeId}`;
+    case 'setResearchQueue':
+      return `Research queue: ${action.nodeIds.join(' → ') || 'cleared'}`;
     case 'setResearchBudget':
       return `Research budget ${money(action.dollarsPerQuarter)}`;
     case 'distill':

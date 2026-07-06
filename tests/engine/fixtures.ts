@@ -1,6 +1,9 @@
 import {
   BASE_POST_TRAIN_HEADROOM,
   BENCHMARK_CEILING_START,
+  GPU_MARKET_SUPPLY_BASE,
+  GPU_PRICE,
+  REFERENCE_PARAMS_B,
   REFERENCE_PRICE,
 } from '../../src/engine/constants';
 import type { Company, GameState, ModelEntity, Rival } from '../../src/engine/types';
@@ -17,6 +20,7 @@ export function makeModel(overrides: Partial<ModelEntity> = {}): ModelEntity {
     name: 'Nova-1',
     status: 'serving',
     stats: { capability: 50, efficiency: 50, safety: 50 },
+    paramsB: REFERENCE_PARAMS_B,
     baseCapability: 50,
     investedPretrainCompute: 316, // GPU-days ~ 10^(50/20)
     investedPosttrainCompute: 0,
@@ -53,6 +57,7 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
     trainingRuns: [],
     research: {
       focusNodeId: undefined,
+      queue: [],
       budgetPerQuarter: 0,
       progress: {},
       unlocked: [],
@@ -65,6 +70,8 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
     },
     rivals: [],
     market: { benchmarkCeiling: BENCHMARK_CEILING_START, benchmarkGeneration: 1 },
+    gpuMarket: { pricePerGpu: GPU_PRICE, availableThisQuarter: GPU_MARKET_SUPPLY_BASE },
+    pendingGpuDeliveries: [],
     eventsEnabled: false,
     accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
     ...overrides,

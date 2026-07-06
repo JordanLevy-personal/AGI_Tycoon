@@ -79,6 +79,12 @@ export const frontierPolicy: Policy = (state, quarter) => {
     );
   } else {
     actions.push(..._continueResearch(state, ['scalingRecipes', 'syntheticData', 'moe']));
+    // GPUs bought in Q1 arrive after the lead time; push the reservation
+    // back up once the fleet can support it.
+    const titanRun = state.trainingRuns[0];
+    if (titanRun && titanRun.reservedGpus < 145) {
+      actions.push({ type: 'setTrainingReservation', runId: titanRun.id, reservedGpus: 145 });
+    }
   }
   const titan = state.models.find((m) => m.name === 'Titan' && m.status === 'ready');
   if (titan) {

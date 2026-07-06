@@ -1,6 +1,9 @@
 import {
   BASE_POST_TRAIN_HEADROOM,
   BENCHMARK_CEILING_START,
+  GPU_MARKET_SUPPLY_BASE,
+  GPU_PRICE,
+  REFERENCE_PARAMS_B,
   REFERENCE_PRICE,
   SCALING_K,
 } from './constants';
@@ -26,6 +29,7 @@ export function createInitialState(seed: number): GameState {
         name: 'Nova-1',
         status: 'serving',
         stats: { capability: 30, efficiency: 50, safety: 50 },
+        paramsB: REFERENCE_PARAMS_B,
         baseCapability: 30,
         investedPretrainCompute: 10 ** (30 / SCALING_K),
         investedPosttrainCompute: 0,
@@ -40,6 +44,7 @@ export function createInitialState(seed: number): GameState {
     trainingRuns: [],
     research: {
       focusNodeId: undefined,
+      queue: [],
       budgetPerQuarter: 0,
       progress: {},
       unlocked: [],
@@ -86,6 +91,8 @@ export function createInitialState(seed: number): GameState {
       },
     ],
     market: { benchmarkCeiling: BENCHMARK_CEILING_START, benchmarkGeneration: 1 },
+    gpuMarket: { pricePerGpu: GPU_PRICE, availableThisQuarter: GPU_MARKET_SUPPLY_BASE },
+    pendingGpuDeliveries: [],
     eventsEnabled: true,
     accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
   };

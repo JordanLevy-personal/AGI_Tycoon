@@ -13,8 +13,32 @@ export const POST_TRAIN_RATE = 0.005;
 /** Days per quarter: the engine ticks daily, reports quarterly. */
 export const DAYS_PER_QUARTER = 90;
 
-/** $ per GPU (H100-equivalent) of owned capacity (capex, via buyGpus). */
+/** Starting market $ per GPU (H100-equivalent); the live price drifts. */
 export const GPU_PRICE = 60_000;
+
+/** Days between paying for GPUs and them coming online — plan ahead. */
+export const GPU_LEAD_TIME_DAYS = 15;
+
+/** GPUs purchasable in quarter 1; supply grows each quarter. */
+export const GPU_MARKET_SUPPLY_BASE = 150;
+
+/** Quarterly multiplicative growth of GPU market supply. */
+export const GPU_SUPPLY_GROWTH = 1.2;
+
+/** Quarterly multiplicative drift of the GPU price as the race heats up. */
+export const GPU_PRICE_DRIFT = 1.02;
+
+/** Extra quarterly price rise at 100% of supply bought: price *= (1 + this * boughtFraction). */
+export const GPU_PRICE_SCARCITY = 0.25;
+
+/** Parameter count (B) at which serving throughput and the scaling law are calibrated. */
+export const REFERENCE_PARAMS_B = 10;
+
+/** Effective-compute exponent on (paramsB / REFERENCE_PARAMS_B) in the scaling law. */
+export const PARAMS_CAPABILITY_EXPONENT = 0.5;
+
+/** Distilled students shrink to this fraction of the teacher's parameters. */
+export const DISTILL_PARAMS_FACTOR = 0.25;
 
 /** $ per owned GPU per quarter (power, ops, depreciation). */
 export const GPU_OPEX_PER_QUARTER = 6_000;

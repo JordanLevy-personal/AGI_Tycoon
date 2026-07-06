@@ -11,14 +11,12 @@ const _PRICE_PERF_STATUSES = new Set<ModelEntity['status']>(['serving', 'openWei
 
 export function benchmarkLeaderboard(state: GameState): LeaderboardEntry[] {
   const rivalEntries = state.rivals.map((rival) => _rivalBenchmarkEntry(rival));
-  const playerEntry = _bestPlayerBenchmarkEntry(state.models);
-  return _sortLeaderboard(playerEntry ? [...rivalEntries, playerEntry] : rivalEntries);
+  return _sortLeaderboard([...rivalEntries, ..._playerBenchmarkEntries(state.models)]);
 }
 
 export function pricePerfLeaderboard(state: GameState): LeaderboardEntry[] {
   const rivalEntries = state.rivals.map((rival) => _rivalPricePerfEntry(rival));
-  const playerEntry = _bestPlayerPricePerfEntry(state.models);
-  return _sortLeaderboard(playerEntry ? [...rivalEntries, playerEntry] : rivalEntries);
+  return _sortLeaderboard([...rivalEntries, ..._playerPricePerfEntries(state.models)]);
 }
 
 export function playerBenchmarkRank(state: GameState): number {
@@ -77,39 +75,39 @@ export function checkSaturation(market: MarketState, maxCapability: number): { m
 }
 
 function _bestPlayerBenchmarkEntry(models: ModelEntity[]): LeaderboardEntry | undefined {
-  const best = models
-    .filter((model) => _BENCHMARK_STATUSES.has(model.status))
-    .reduce<ModelEntity | undefined>(
-      (current, model) => (!current || model.stats.capability > current.stats.capability ? model : current),
-      undefined,
-    );
-
-  return best
-    ? {
-        lab: 'You',
-        model: best.name,
-        score: best.stats.capability,
-        isPlayer: true,
-      }
-    : undefined;
+  return _playerBenchmarkEntries(models).reduce<LeaderboardEntry | undefined>(
+    (current, entry) => (!current || entry.score > current.score ? entry : current),
+    undefined,
+  );
 }
 
 function _bestPlayerPricePerfEntry(models: ModelEntity[]): LeaderboardEntry | undefined {
-  const best = models
-    .filter((model) => _PRICE_PERF_STATUSES.has(model.status) && model.price > 0)
-    .reduce<{ model: ModelEntity; score: number } | undefined>((current, model) => {
-      const score = _pricePerfScore(model.stats.capability, model.price);
-      return !current || score > current.score ? { model, score } : current;
-    }, undefined);
+  return _playerPricePerfEntries(models).reduce<LeaderboardEntry | undefined>(
+    (current, entry) => (!current || entry.score > current.score ? entry : current),
+    undefined,
+  );
+}
 
-  return best
-    ? {
-        lab: 'You',
-        model: best.model.name,
-        score: best.score,
-        isPlayer: true,
-      }
-    : undefined;
+function _playerBenchmarkEntries(models: ModelEntity[]): LeaderboardEntry[] {
+  return models
+    .filter((model) => _BENCHMARK_STATUSES.has(model.status))
+    .map((model) => ({
+      lab: 'You',
+      model: model.name,
+      score: model.stats.capability,
+      isPlayer: true,
+    }));
+}
+
+function _playerPricePerfEntries(models: ModelEntity[]): LeaderboardEntry[] {
+  return models
+    .filter((model) => _PRICE_PERF_STATUSES.has(model.status) && model.price > 0)
+    .map((model) => ({
+      lab: 'You',
+      model: model.name,
+      score: _pricePerfScore(model.stats.capability, model.price),
+      isPlayer: true,
+    }));
 }
 
 function _rivalBenchmarkEntry(rival: Rival): LeaderboardEntry {

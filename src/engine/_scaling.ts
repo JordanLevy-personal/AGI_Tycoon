@@ -1,15 +1,22 @@
-import { POST_TRAIN_RATE, SCALING_K } from './constants';
+import {
+  PARAMS_CAPABILITY_EXPONENT,
+  POST_TRAIN_RATE,
+  REFERENCE_PARAMS_B,
+  SCALING_K,
+} from './constants';
 
 export function capabilityFromCompute(
   investedCompute: number,
   algoEfficiency: number,
   dataQuality: number,
+  paramsB = REFERENCE_PARAMS_B,
 ): number {
   if (investedCompute <= 0) {
     return 0;
   }
 
-  const effectiveCompute = investedCompute * algoEfficiency * dataQuality;
+  const paramsFactor = (paramsB / REFERENCE_PARAMS_B) ** PARAMS_CAPABILITY_EXPONENT;
+  const effectiveCompute = investedCompute * algoEfficiency * dataQuality * paramsFactor;
   return Math.max(0, SCALING_K * Math.log10(effectiveCompute));
 }
 

@@ -3,21 +3,28 @@ import {
   DISTILL_CAPABILITY_FACTOR,
   DISTILL_COMPUTE_FRACTION,
   DISTILL_EFFICIENCY,
+  DISTILL_PARAMS_FACTOR,
+  GPU_LEAD_TIME_DAYS,
+  GPU_PRICE_DRIFT,
+  GPU_PRICE_SCARCITY,
+  GPU_SUPPLY_GROWTH,
   HYPE_DECAY,
   HYPE_ON_MODEL_COMPLETE,
   HYPE_RANK_BONUS,
   LAUNCH_DEMAND_BASE,
+  REFERENCE_PARAMS_B,
   RESEARCH_DOLLARS_PER_POINT,
   TRUST_PENALTY_UNSERVED,
   TRUST_RECOVERY_NO_OUTAGE,
 } from './constants';
 import { computeDailyServing } from './_demand';
-import { gpuCapex, quarterlyOpex } from './_economy';
+import { quarterlyOpex } from './_economy';
 import { drawEvent } from './_events';
 import { computeValuation, maybeGenerateOffer } from './_funding';
 import { advanceRivals, checkSaturation, playerBenchmarkRank, playerPricePerfRank } from './_market';
 import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
 import { advanceResearchBy, canFocus } from './_research';
+import { findTechNode } from './data/techTree';
 import { capabilityFromCompute, posttrainCapability } from './_scaling';
 import { createRng } from './rng';
 import type {
@@ -45,6 +52,18 @@ interface ActionContext {
   deprecationToday: number;
 }
 
+export function applyActions(
+  state: GameState,
+  actions: PlayerAction[],
+): { state: GameState; warnings: string[] } {
+  const next = _cloneState(state);
+  next.accrual = _cloneAccrual(state.accrual);
+  _snapshotQuarterStart(next);
+  const warningStart = next.accrual.warnings.length;
+  _applyActions(next, actions);
+  return { state: next, warnings: next.accrual.warnings.slice(warningStart) };
+}
+
 export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): DayResult {
   const next = _cloneState(state);
   next.accrual = _cloneAccrual(state.accrual);
@@ -52,13 +71,14 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
 
   _snapshotQuarterStart(next);
   const actionContext = _applyActions(next, actions);
+  _receiveDeliveries(next, day);
   const reservations = _planReservations(next);
   _advanceTraining(next, reservations);
-  _advanceResearch(next);
+  const researchSpend = _advanceResearch(next);
   const serving = _serveDaily(next, reservations.freeGpus);
   _updateTrust(next, serving.degradation, actionContext.deprecationToday);
   _decayHype(next);
-  _bookOpex(next);
+  const opex = _bookOpex(next);
 
   const dayStats: DayStats = {
     day,
@@ -67,6 +87,11 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     degradation: serving.degradation,
     freeGpus: reservations.freeGpus,
     reservedGpus: reservations.totalEffectiveReserved,
+    cash: next.company.cash,
+    revenueToday: serving.revenueToday,
+    costToday: opex + researchSpend,
+    netToday: serving.revenueToday - opex - researchSpend,
+    models: serving.models,
   };
 
   if (state.dayOfQuarter === DAYS_PER_QUARTER) {
@@ -97,6 +122,7 @@ function _snapshotQuarterStart(state: GameState): void {
     trust: state.company.trust,
     ecosystem: state.company.ecosystem,
     gpus: state.company.gpus,
+    gpuSupply: state.gpuMarket.availableThisQuarter,
     valuation: state.company.valuation,
     benchmarkRank: playerBenchmarkRank(state),
   };
@@ -116,9 +142,20 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           _warn(state, 'buyGpus rejected: count must be positive');
           break;
         }
-        state.company.gpus += action.count;
-        _accrue(state, 'gpus', 'capex', 'GPU purchase', action.count);
-        _mutateCash(state, 'capex', 'GPU purchase', -gpuCapex(action.count));
+        const currentAbsoluteDay = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
+        const filled = Math.min(action.count, Math.floor(state.gpuMarket.availableThisQuarter));
+        if (filled < action.count) {
+          _warn(state, `buyGpus clamped: only ${filled} GPUs left in this quarter's supply`);
+        }
+        if (filled === 0) {
+          break;
+        }
+        _mutateCash(state, 'capex', 'GPU purchase', -filled * state.gpuMarket.pricePerGpu);
+        state.gpuMarket.availableThisQuarter -= filled;
+        state.pendingGpuDeliveries.push({
+          count: filled,
+          arrivesOnDay: currentAbsoluteDay + GPU_LEAD_TIME_DAYS,
+        });
         break;
 
       case 'setPrice': {
@@ -149,8 +186,26 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         break;
       }
 
+      case 'setResearchQueue': {
+        const queue: string[] = [];
+        for (const nodeId of action.nodeIds) {
+          const node = findTechNode(nodeId);
+          if (!node) {
+            _warn(state, `setResearchQueue dropped unknown node: ${nodeId}`);
+            continue;
+          }
+          if (state.research.unlocked.includes(nodeId)) {
+            _warn(state, `setResearchQueue dropped already unlocked node: ${nodeId}`);
+            continue;
+          }
+          queue.push(node.id);
+        }
+        state.research.queue = queue;
+        break;
+      }
+
       case 'startPretrain': {
-        const model = _createTrainingModel(state, action.name);
+        const model = _createTrainingModel(state, action.name, action.paramsB ?? REFERENCE_PARAMS_B);
         const reservedGpus = _clampReservation(state, action.reservedGpus, action.type);
         state.models.push(model);
         state.trainingRuns.push({
@@ -194,7 +249,7 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           _warn(state, `distill rejected: unknown model ${action.sourceModelId}`);
           break;
         }
-        const model = _createTrainingModel(state, action.name);
+        const model = _createTrainingModel(state, action.name, source.paramsB * DISTILL_PARAMS_FACTOR);
         model.stats.efficiency = DISTILL_EFFICIENCY;
         model.stats.safety = source.stats.safety;
         const targetGpuDays = DISTILL_COMPUTE_FRACTION * source.investedPretrainCompute;
@@ -342,6 +397,22 @@ function _planReservations(state: GameState): ReservationPlan {
   };
 }
 
+function _receiveDeliveries(state: GameState, currentAbsoluteDay: number): void {
+  const pending = [];
+
+  for (const delivery of state.pendingGpuDeliveries) {
+    if (delivery.arrivesOnDay <= currentAbsoluteDay) {
+      state.company.gpus += delivery.count;
+      _accrue(state, 'gpus', 'delivery', 'GPUs came online', delivery.count);
+      state.accrual.headlines.push(`${delivery.count} GPUs came online`);
+    } else {
+      pending.push(delivery);
+    }
+  }
+
+  state.pendingGpuDeliveries = pending;
+}
+
 function _advanceTraining(state: GameState, reservations: ReservationPlan): void {
   const remaining: TrainingRun[] = [];
 
@@ -367,6 +438,7 @@ function _advanceTraining(state: GameState, reservations: ReservationPlan): void
         advanced.investedGpuDays,
         model.algoEfficiency,
         model.dataQuality,
+        model.paramsB,
       );
       model.status = 'ready';
       model.baseCapability = capability;
@@ -401,7 +473,25 @@ function _advanceTraining(state: GameState, reservations: ReservationPlan): void
   state.trainingRuns = remaining;
 }
 
-function _advanceResearch(state: GameState): void {
+function _advanceResearch(state: GameState): number {
+  if (!state.research.focusNodeId && state.research.budgetPerQuarter > 0) {
+    const eligibleId = state.research.queue.find(
+      (nodeId) => canFocus(nodeId, state.research.unlocked).ok,
+    );
+    if (eligibleId) {
+      state.research.focusNodeId = eligibleId;
+      state.research.queue = state.research.queue.filter((nodeId) => nodeId !== eligibleId);
+    }
+  }
+
+  if (!state.research.focusNodeId) {
+    const idleWarning = 'Research budget idle: no research focus selected';
+    if (state.research.budgetPerQuarter > 0 && !state.accrual.warnings.includes(idleWarning)) {
+      _warn(state, idleWarning);
+    }
+    return 0;
+  }
+
   const dailyCost = state.research.budgetPerQuarter / DAYS_PER_QUARTER;
   if (dailyCost > 0) {
     _mutateCash(state, 'research', 'Research budget', -dailyCost);
@@ -416,12 +506,19 @@ function _advanceResearch(state: GameState): void {
       `${result.completedNode.name} research complete: ${result.completedNode.description}`,
     );
   }
+  return dailyCost;
 }
 
 function _serveDaily(
   state: GameState,
   freeGpus: number,
-): { demandTokens: number; servedTokens: number; degradation: number } {
+): {
+  demandTokens: number;
+  servedTokens: number;
+  degradation: number;
+  revenueToday: number;
+  models: DayStats['models'];
+} {
   const models = _servableModels(state);
   const outcome = computeDailyServing({
     models,
@@ -444,6 +541,7 @@ function _serveDaily(
       modelOutcome.revenue,
     );
     model.lifetime.revenue += modelOutcome.revenue;
+    model.lifetime.cost += modelOutcome.cost;
 
     const demandDelta = modelOutcome.nextDemandBase - model.demandBase;
     model.demandBase = modelOutcome.nextDemandBase;
@@ -463,6 +561,15 @@ function _serveDaily(
     servedTokens: outcome.servedTokens,
     // Honest signal: the fraction of today's demand that went unserved.
     degradation: outcome.degradation,
+    revenueToday: outcome.models.reduce((sum, model) => sum + model.revenue, 0),
+    models: outcome.models.map((model) => ({
+      modelId: model.modelId,
+      demandTokens: model.demandTokens,
+      servedTokens: model.servedTokens,
+      revenue: model.revenue,
+      gpusUsed: model.gpusUsed,
+      cost: model.cost,
+    })),
   };
 }
 
@@ -484,13 +591,10 @@ function _decayHype(state: GameState): void {
   _mutateHype(state, 'hypeDecay', 'Daily hype decay', nextHype - state.company.hype);
 }
 
-function _bookOpex(state: GameState): void {
-  _mutateCash(
-    state,
-    'opex',
-    'Operating expenses',
-    -quarterlyOpex(state.company.gpus) / DAYS_PER_QUARTER,
-  );
+function _bookOpex(state: GameState): number {
+  const dailyOpex = quarterlyOpex(state.company.gpus) / DAYS_PER_QUARTER;
+  _mutateCash(state, 'opex', 'Operating expenses', -dailyOpex);
+  return dailyOpex;
 }
 
 function _closeQuarter(state: GameState, rng: Rng): QuarterReport {
@@ -513,6 +617,7 @@ function _closeQuarter(state: GameState, rng: Rng): QuarterReport {
   }
 
   _applyEvent(state, rng);
+  _advanceGpuMarket(state);
 
   const quarterRevenue = _sumContributions(
     state.accrual.contributions.cash?.filter((contribution) =>
@@ -571,9 +676,18 @@ function _applyEvent(state: GameState, rng: Rng): void {
   }
 }
 
+function _advanceGpuMarket(state: GameState): void {
+  const supplyStart = state.accrual.startValues.gpuSupply ?? state.gpuMarket.availableThisQuarter;
+  const bought = supplyStart - state.gpuMarket.availableThisQuarter;
+  const fraction = supplyStart > 0 ? bought / supplyStart : 0;
+
+  state.gpuMarket.pricePerGpu *= GPU_PRICE_DRIFT * (1 + GPU_PRICE_SCARCITY * fraction);
+  state.gpuMarket.availableThisQuarter = Math.round(supplyStart * GPU_SUPPLY_GROWTH);
+}
+
 function _buildTraces(state: GameState): MetricTrace[] {
   return Object.entries(state.accrual.startValues)
-    .filter(([metric]) => metric !== 'benchmarkRank')
+    .filter(([metric]) => metric !== 'benchmarkRank' && metric !== 'gpuSupply')
     .map(([metric, before]) => ({
       metric,
       before,
@@ -679,12 +793,13 @@ function _clampReservation(state: GameState, requested: number, action: string):
   return clamped;
 }
 
-function _createTrainingModel(state: GameState, name: string): ModelEntity {
+function _createTrainingModel(state: GameState, name: string, paramsB: number): ModelEntity {
   return {
     id: _nextModelId(state),
     name,
     status: 'training',
     stats: { capability: 0, efficiency: 50, safety: 50 },
+    paramsB,
     baseCapability: 0,
     investedPretrainCompute: 0,
     investedPosttrainCompute: 0,
@@ -779,12 +894,15 @@ function _cloneState(state: GameState): GameState {
     trainingRuns: state.trainingRuns.map((run) => ({ ...run })),
     research: {
       ...state.research,
+      queue: [...state.research.queue],
       progress: { ...state.research.progress },
       unlocked: [...state.research.unlocked],
       multipliers: { ...state.research.multipliers },
     },
     rivals: state.rivals.map((rival) => ({ ...rival })),
     market: { ...state.market },
+    gpuMarket: { ...state.gpuMarket },
+    pendingGpuDeliveries: state.pendingGpuDeliveries.map((delivery) => ({ ...delivery })),
     pendingOffer: state.pendingOffer ? { ...state.pendingOffer } : undefined,
     accrual: _cloneAccrual(state.accrual),
   };

@@ -4,8 +4,10 @@ import {
   DEMAND_GROWTH_PER_CAPABILITY,
   DEMAND_GROWTH_PER_TRUST,
   ECOSYSTEM_DEMAND_WEIGHT,
+  GPU_OPEX_PER_QUARTER,
   HYPE_DEMAND_WEIGHT,
   PRICE_ELASTICITY,
+  REFERENCE_PARAMS_B,
   REFERENCE_PRICE,
   TOKENS_PER_GPU_QUARTER,
 } from './constants';
@@ -26,6 +28,8 @@ export interface DailyModelServing {
   servedTokens: number;
   unservedRatio: number;
   revenue: number;
+  gpusUsed: number;
+  cost: number;
   nextDemandBase: number;
 }
 
@@ -42,14 +46,18 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
     demandTokens: dailyDemandTokens(model, input.hype, input.ecosystem),
   }));
   const totalDemand = demand.reduce((sum, item) => sum + item.demandTokens, 0);
-  const baseCapacity = (input.freeGpus * TOKENS_PER_GPU_QUARTER) / DAYS_PER_QUARTER;
 
   let servedTokens = 0;
   const models = demand.map(({ model, demandTokens }) => {
     const demandShare = totalDemand > 0 ? demandTokens / totalDemand : 0;
-    const capacity =
-      baseCapacity * demandShare * (model.stats.efficiency / 50) * input.inferenceThroughput;
+    const perGpuDaily =
+      (TOKENS_PER_GPU_QUARTER / DAYS_PER_QUARTER) *
+      (model.stats.efficiency / 50) *
+      input.inferenceThroughput *
+      (REFERENCE_PARAMS_B / model.paramsB);
+    const capacity = input.freeGpus * perGpuDaily * demandShare;
     const served = Math.min(demandTokens, capacity);
+    const gpusUsed = perGpuDaily > 0 ? served / perGpuDaily : 0;
     const unservedRatio = demandTokens > 0 ? (demandTokens - served) / demandTokens : 0;
     const nextDemandBase = evolveDemandBase(model, unservedRatio, input.trust);
     servedTokens += served;
@@ -60,6 +68,8 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
       servedTokens: served,
       unservedRatio,
       revenue: served * model.price,
+      gpusUsed,
+      cost: (gpusUsed * GPU_OPEX_PER_QUARTER) / DAYS_PER_QUARTER,
       nextDemandBase,
     };
   });

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { RESEARCH_DOLLARS_PER_POINT } from '../../engine/constants';
+import { DATA_SOURCES } from '../../engine/data/dataSources';
 import { TECH_TREE } from '../../engine/data/techTree';
 import type { EconomyMultipliers, TechEffect, TechNode } from '../../engine/types';
 import { money, num } from '../format';
@@ -58,7 +59,79 @@ export function ResearchTab() {
           ))}
         </div>
       </section>
+
+      <DataSourcesPanel />
     </div>
+  );
+}
+
+function DataSourcesPanel() {
+  const { state, act } = useGame();
+  const ownedSources = new Set(state.dataSources);
+  const quarterlyFees = DATA_SOURCES.reduce(
+    (total, source) => (ownedSources.has(source.id) ? total + source.feePerQuarter : total),
+    0,
+  );
+
+  return (
+    <section className="panel">
+      <div className="panel-title">
+        DATA SOURCES
+        <span className="num">data quality ×{state.research.multipliers.dataQuality.toFixed(2)}</span>
+        {quarterlyFees > 0 ? <span className="num">licenses {money(quarterlyFees)}/qtr</span> : null}
+      </div>
+      <div style={{ display: 'grid', gap: 10 }}>
+        {DATA_SOURCES.map((source) => {
+          const owned = ownedSources.has(source.id);
+          const canAfford = state.company.cash >= source.cost;
+
+          return (
+            <div
+              key={source.id}
+              style={{ border: `1px solid ${owned ? COLORS.green : COLORS.grid}`, borderRadius: 8, padding: 12, background: '#101623', display: 'grid', gap: 8 }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'start' }}>
+                <div>
+                  <strong>{source.name}</strong>
+                  <p className="dim" style={{ margin: '4px 0 0', fontSize: 12 }}>
+                    {source.description}
+                  </p>
+                </div>
+                <span className="chip pos">+{Math.round((source.dataQualityFactor - 1) * 100)}% data quality</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span>
+                  <span className="num">{money(source.cost)}</span>{' '}
+                  {source.feePerQuarter > 0 ? (
+                    <span className="num dim">+ {money(source.feePerQuarter)}/qtr</span>
+                  ) : (
+                    <span className="dim">owned outright</span>
+                  )}
+                </span>
+                {owned ? (
+                  <span className="chip pos">OWNED</span>
+                ) : (
+                  <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {!canAfford ? <span className="dim">insufficient cash</span> : null}
+                    <button
+                      className="btn-primary"
+                      type="button"
+                      disabled={!canAfford}
+                      onClick={() => act({ type: 'acquireDataSource', sourceId: source.id })}
+                    >
+                      ACQUIRE
+                    </button>
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="dim" style={{ marginTop: 10 }}>
+        Data lifts every future pretrain — models already trained keep the data they were fed.
+      </div>
+    </section>
   );
 }
 

@@ -27,6 +27,7 @@ import { advanceResearchBy, canFocus } from './_research';
 import { findTechNode } from './data/techTree';
 import { capabilityFromCompute, posttrainCapability } from './_scaling';
 import { createRng } from './rng';
+import { findDataSource } from './data/dataSources';
 import type {
   Contribution,
   DayResult,
@@ -81,6 +82,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   _updateTrust(next, serving.degradation, actionContext.deprecationToday);
   _decayHype(next);
   const opex = _bookOpex(next);
+  const dataLicenses = _bookDataLicenses(next);
 
   const dayStats: DayStats = {
     day,
@@ -91,8 +93,8 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     reservedGpus: reservations.totalEffectiveReserved,
     cash: next.company.cash,
     revenueToday: serving.revenueToday,
-    costToday: opex + researchSpend,
-    netToday: serving.revenueToday - opex - researchSpend,
+    costToday: opex + researchSpend + dataLicenses,
+    netToday: serving.revenueToday - opex - researchSpend - dataLicenses,
     gpusServing: serving.gpusServing,
     models: serving.models,
   };
@@ -204,6 +206,22 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           queue.push(node.id);
         }
         state.research.queue = queue;
+        break;
+      }
+
+      case 'acquireDataSource': {
+        const source = findDataSource(action.sourceId);
+        if (!source) {
+          _warn(state, `acquireDataSource rejected: unknown source ${action.sourceId}`);
+          break;
+        }
+        if (state.dataSources.includes(source.id)) {
+          _warn(state, `acquireDataSource rejected: already acquired ${action.sourceId}`);
+          break;
+        }
+        state.dataSources.push(source.id);
+        _mutateCash(state, 'dataAcquisition', `Acquired ${source.name}`, -source.cost);
+        state.research.multipliers.dataQuality *= source.dataQualityFactor;
         break;
       }
 
@@ -670,6 +688,20 @@ function _bookOpex(state: GameState): number {
   return dailyOpex;
 }
 
+function _bookDataLicenses(state: GameState): number {
+  const quarterlyFees = state.dataSources.reduce((sum, sourceId) => {
+    const source = findDataSource(sourceId);
+    return sum + (source?.feePerQuarter ?? 0);
+  }, 0);
+  if (quarterlyFees <= 0) {
+    return 0;
+  }
+
+  const dailyFees = quarterlyFees / DAYS_PER_QUARTER;
+  _mutateCash(state, 'dataLicenses', 'Data license fees', -dailyFees);
+  return dailyFees;
+}
+
 function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): QuarterReport {
   const quarter = state.quarter;
   const startRank = state.accrual.startValues.benchmarkRank ?? playerBenchmarkRank(state);
@@ -982,6 +1014,7 @@ function _cloneState(state: GameState): GameState {
     market: { ...state.market },
     gpuMarket: { ...state.gpuMarket },
     pendingGpuDeliveries: state.pendingGpuDeliveries.map((delivery) => ({ ...delivery })),
+    dataSources: [...state.dataSources],
     pendingOffer: state.pendingOffer ? { ...state.pendingOffer } : undefined,
     accrual: _cloneAccrual(state.accrual),
   };

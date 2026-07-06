@@ -72,6 +72,7 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
     market: { benchmarkCeiling: BENCHMARK_CEILING_START, benchmarkGeneration: 1 },
     gpuMarket: { pricePerGpu: GPU_PRICE, availableThisQuarter: GPU_MARKET_SUPPLY_BASE },
     pendingGpuDeliveries: [],
+    dataSources: [],
     eventsEnabled: false,
     accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
     ...overrides,

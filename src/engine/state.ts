@@ -93,6 +93,7 @@ export function createInitialState(seed: number): GameState {
     market: { benchmarkCeiling: BENCHMARK_CEILING_START, benchmarkGeneration: 1 },
     gpuMarket: { pricePerGpu: GPU_PRICE, availableThisQuarter: GPU_MARKET_SUPPLY_BASE },
     pendingGpuDeliveries: [],
+    dataSources: [],
     eventsEnabled: true,
     accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
   };

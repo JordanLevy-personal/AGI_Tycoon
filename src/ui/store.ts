@@ -53,6 +53,10 @@ interface TelemetrySession {
     gpusServing: number;
     freeGpus: number;
     reservedGpus: number;
+    hype: number;
+    trust: number;
+    marketShare: number;
+    tam: number;
   }>;
   actions: Array<{ day: number; action: PlayerAction; warnings: string[] }>;
   events: FeedItem[];
@@ -130,6 +134,10 @@ function _dayTelemetry(dayStats: DayStats): TelemetrySession['days'][number] {
     gpusServing: dayStats.gpusServing,
     freeGpus: dayStats.freeGpus,
     reservedGpus: dayStats.reservedGpus,
+    hype: dayStats.hype,
+    trust: dayStats.trust,
+    marketShare: dayStats.marketShare,
+    tam: dayStats.tam,
   };
 }
 

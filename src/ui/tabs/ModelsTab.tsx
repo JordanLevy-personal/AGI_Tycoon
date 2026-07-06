@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
+  DAYS_PER_QUARTER,
   DISTILL_CAPABILITY_FACTOR,
   DISTILL_COMPUTE_FRACTION,
   PARAMS_CAPABILITY_EXPONENT,
   REFERENCE_PARAMS_B,
   SCALING_K,
+  TOKENS_PER_GPU_QUARTER,
 } from '../../engine/constants';
 import { capabilityFromCompute, posttrainCeiling } from '../../engine/_scaling';
 import type { DayStats, ModelEntity, ModelStatus } from '../../engine/types';
@@ -26,6 +28,13 @@ const rememberedTrainForm = {
   targetGpuDays: '1000',
   reservedGpus: '50',
   paramsB: REFERENCE_PARAMS_B as number,
+  autoReserve: false,
+};
+
+const rememberedPostTrainForm = {
+  targetGpuDays: '100',
+  reservedGpus: '10',
+  autoReserve: false,
 };
 
 export function ModelsTab() {
@@ -35,7 +44,9 @@ export function ModelsTab() {
   const selected = visibleModels.find((model) => model.id === selectedId);
   const nextName = `Model-${state.models.length + state.trainingRuns.length + 1}`;
   const fallbackReserved = state.trainingRuns.reduce((sum, run) => sum + run.reservedGpus, 0);
-  const freeGpus = lastDay?.freeGpus ?? Math.max(0, state.company.gpus - fallbackReserved);
+  const idleNow = lastDay
+    ? Math.max(0, Math.round(lastDay.freeGpus - lastDay.gpusServing))
+    : Math.max(0, state.company.gpus - fallbackReserved);
   const dailyByModel = new Map((lastDay?.models ?? []).map((modelStats) => [modelStats.modelId, modelStats]));
 
   return (
@@ -57,6 +68,7 @@ export function ModelsTab() {
                 <th className="num">DEMAND BASE</th>
                 <th className="num">REV/D</th>
                 <th className="num">COST/D</th>
+                <th className="num">GPUS/D</th>
                 <th className="num">MARGIN/D</th>
                 <th className="num">LIFETIME REV</th>
               </tr>
@@ -88,6 +100,9 @@ export function ModelsTab() {
                     </td>
                     <td className="num">{model.status === 'training' ? '--' : daily ? money(daily.revenue) : '--'}</td>
                     <td className="num">{model.status === 'training' ? '--' : daily ? money(daily.cost) : '--'}</td>
+                    <td className="num">
+                      {(model.status === 'serving' || model.status === 'openWeights') && daily ? daily.gpusUsed.toFixed(1) : '—'}
+                    </td>
                     <td className={`num ${margin === undefined ? 'dim' : margin >= 0 ? 'pos' : 'neg'}`}>
                       {model.status === 'training' || margin === undefined ? '--' : money(margin)}
                     </td>
@@ -102,7 +117,7 @@ export function ModelsTab() {
 
       <ModelControls model={selected} />
 
-      <TrainNewModel defaultName={nextName} freeGpus={freeGpus} />
+      <TrainNewModel defaultName={nextName} idleNow={idleNow} />
 
       {state.research.unlocked.includes('distillation') ? <DistillPanel /> : null}
     </div>
@@ -112,13 +127,17 @@ export function ModelsTab() {
 function ModelControls({ model }: { model?: ModelEntity }) {
   const { state, lastDay, act } = useGame();
   const [price, setPrice] = useState(String(model?.price ?? 10));
-  const [postReservedGpus, setPostReservedGpus] = useState('10');
-  const [postTargetGpuDays, setPostTargetGpuDays] = useState('100');
+  const [postReservedGpusState, setPostReservedGpusState] = useState(rememberedPostTrainForm.reservedGpus);
+  const [postTargetGpuDaysState, setPostTargetGpuDaysState] = useState(rememberedPostTrainForm.targetGpuDays);
+  const [postAutoReserveState, setPostAutoReserveState] = useState(rememberedPostTrainForm.autoReserve);
   const [deployPrice, setDeployPrice] = useState(String(model?.price || 10));
   const [trainingReservation, setTrainingReservation] = useState('');
   const [confirmDeprecate, setConfirmDeprecate] = useState(false);
 
   const parsedPrice = Number(price);
+  const postReservedGpus = postReservedGpusState;
+  const postTargetGpuDays = postTargetGpuDaysState;
+  const postAutoReserve = postAutoReserveState;
   const parsedPostReservedGpus = Number(postReservedGpus);
   const parsedPostTargetGpuDays = Number(postTargetGpuDays);
   const parsedDeployPrice = Number(deployPrice);
@@ -133,6 +152,18 @@ function ModelControls({ model }: { model?: ModelEntity }) {
     Number.isFinite(parsedPostTargetGpuDays) && Number.isFinite(parsedPostReservedGpus) && parsedPostReservedGpus > 0
       ? Math.ceil(Math.max(0, parsedPostTargetGpuDays) / parsedPostReservedGpus)
       : Infinity;
+  const setPostReservedGpus = (value: string) => {
+    rememberedPostTrainForm.reservedGpus = value;
+    setPostReservedGpusState(value);
+  };
+  const setPostTargetGpuDays = (value: string) => {
+    rememberedPostTrainForm.targetGpuDays = value;
+    setPostTargetGpuDaysState(value);
+  };
+  const setPostAutoReserve = (value: boolean) => {
+    rememberedPostTrainForm.autoReserve = value;
+    setPostAutoReserveState(value);
+  };
 
   return (
     <section className="panel">
@@ -164,6 +195,10 @@ function ModelControls({ model }: { model?: ModelEntity }) {
         ) : null}
 
         {model?.status === 'serving' ? <MarketPulse modelId={model.id} lastDay={lastDay} /> : null}
+
+        {model && (model.status === 'serving' || model.status === 'openWeights') ? (
+          <ServingFootprint model={model} lastDay={lastDay} inferenceThroughput={state.research.multipliers.inferenceThroughput} />
+        ) : null}
 
         {model?.status === 'serving' ? (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
@@ -203,6 +238,9 @@ function ModelControls({ model }: { model?: ModelEntity }) {
 
         {canOperate ? (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
+            <button className={`chip ${postAutoReserve ? 'pos' : 'dim'}`} type="button" onClick={() => setPostAutoReserve(!postAutoReserve)}>
+              AUTO
+            </button>
             <label>
               <div className="dim">Reserved GPUs</div>
               <input
@@ -210,8 +248,10 @@ function ModelControls({ model }: { model?: ModelEntity }) {
                 onChange={(event) => setPostReservedGpus(event.target.value)}
                 type="number"
                 min="0"
+                disabled={postAutoReserve}
               />
             </label>
+            {postAutoReserve ? <span className="dim">soaking idle GPUs</span> : null}
             <label>
               <div className="dim">Target GPU-days</div>
               <input
@@ -226,7 +266,8 @@ function ModelControls({ model }: { model?: ModelEntity }) {
               disabled={
                 !Number.isFinite(parsedPostReservedGpus) ||
                 !Number.isFinite(parsedPostTargetGpuDays) ||
-                parsedPostReservedGpus <= 0 ||
+                parsedPostReservedGpus < 0 ||
+                (!postAutoReserve && parsedPostReservedGpus <= 0) ||
                 parsedPostTargetGpuDays <= 0
               }
               onClick={() =>
@@ -236,6 +277,7 @@ function ModelControls({ model }: { model?: ModelEntity }) {
                   modelId: model.id,
                   reservedGpus: Math.max(0, parsedPostReservedGpus),
                   targetGpuDays: Math.max(0, parsedPostTargetGpuDays),
+                  autoReserve: postAutoReserve,
                 })
               }
             >
@@ -253,6 +295,19 @@ function ModelControls({ model }: { model?: ModelEntity }) {
               {num(trainingRun.investedGpuDays)} / {num(trainingRun.targetGpuDays)} GPU-days
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
+              <button
+                className={`chip ${trainingRun.autoReserve ? 'pos' : 'dim'}`}
+                type="button"
+                onClick={() =>
+                  act({
+                    type: 'setTrainingAutoReserve',
+                    runId: trainingRun.id,
+                    autoReserve: !trainingRun.autoReserve,
+                  })
+                }
+              >
+                AUTO
+              </button>
               <label>
                 <div className="dim">Reservation</div>
                 <input
@@ -260,11 +315,13 @@ function ModelControls({ model }: { model?: ModelEntity }) {
                   onChange={(event) => setTrainingReservation(event.target.value)}
                   type="number"
                   min="0"
+                  disabled={!!trainingRun.autoReserve}
                 />
               </label>
+              {trainingRun.autoReserve ? <span className="dim">soaking idle GPUs</span> : null}
               <button
                 className="btn"
-                disabled={!Number.isFinite(effectiveTrainingReservation) || effectiveTrainingReservation < 0}
+                disabled={!!trainingRun.autoReserve || !Number.isFinite(effectiveTrainingReservation) || effectiveTrainingReservation < 0}
                 onClick={() =>
                   act({
                     type: 'setTrainingReservation',
@@ -280,6 +337,36 @@ function ModelControls({ model }: { model?: ModelEntity }) {
         ) : null}
       </div>
     </section>
+  );
+}
+
+function ServingFootprint({
+  model,
+  lastDay,
+  inferenceThroughput,
+}: {
+  model: ModelEntity;
+  lastDay?: DayStats | null;
+  inferenceThroughput: number;
+}) {
+  const daily = lastDay?.models.find((modelStats) => modelStats.modelId === model.id);
+  const base = TOKENS_PER_GPU_QUARTER / DAYS_PER_QUARTER;
+  const eff = model.stats.efficiency / 50;
+  const research = inferenceThroughput;
+  const params = REFERENCE_PARAMS_B / model.paramsB;
+  const perGpu = base * eff * research * params;
+
+  return (
+    <div className="dim num" style={{ display: 'grid', gap: 2, fontSize: 12 }}>
+      <div>SERVING FOOTPRINT</div>
+      <div>
+        {daily ? tokens(daily.demandTokens) : '—'}/day → {daily ? daily.gpusUsed.toFixed(1) : '—'} GPUs
+      </div>
+      <div>
+        per GPU: {base.toFixed(1)} Mtok × {eff.toFixed(2)} eff × {research.toFixed(2)} research × {params.toFixed(2)} params (
+        {num(model.paramsB)}B) = {perGpu.toFixed(1)} Mtok/day
+      </div>
+    </div>
   );
 }
 
@@ -333,12 +420,13 @@ function MarketPulse({ modelId, lastDay }: { modelId: string; lastDay?: DayStats
   );
 }
 
-function TrainNewModel({ defaultName, freeGpus }: { defaultName: string; freeGpus: number }) {
+function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow: number }) {
   const { state, act } = useGame();
   const [name, setNameState] = useState(rememberedTrainForm.name || defaultName);
   const [targetGpuDays, setTargetGpuDaysState] = useState(rememberedTrainForm.targetGpuDays);
   const [reservedGpus, setReservedGpusState] = useState(rememberedTrainForm.reservedGpus);
   const [paramsB, setParamsBState] = useState<number>(rememberedTrainForm.paramsB);
+  const [autoReserve, setAutoReserveState] = useState(rememberedTrainForm.autoReserve);
   const target = Number(targetGpuDays);
   const reserved = Number(reservedGpus);
   const paramsCapabilityDelta = SCALING_K * PARAMS_CAPABILITY_EXPONENT * Math.log10(paramsB / REFERENCE_PARAMS_B);
@@ -373,6 +461,10 @@ function TrainNewModel({ defaultName, freeGpus }: { defaultName: string; freeGpu
     rememberedTrainForm.paramsB = value;
     setParamsBState(value);
   };
+  const setAutoReserve = (value: boolean) => {
+    rememberedTrainForm.autoReserve = value;
+    setAutoReserveState(value);
+  };
 
   return (
     <section className="panel">
@@ -403,13 +495,30 @@ function TrainNewModel({ defaultName, freeGpus }: { defaultName: string; freeGpu
             <div className="dim">Target GPU-days</div>
             <input value={targetGpuDays} onChange={(event) => setTargetGpuDays(event.target.value)} type="number" min="0" />
           </label>
+          <button className={`chip ${autoReserve ? 'pos' : 'dim'}`} type="button" onClick={() => setAutoReserve(!autoReserve)}>
+            AUTO
+          </button>
           <label>
             <div className="dim">Reserved GPUs</div>
-            <input value={reservedGpus} onChange={(event) => setReservedGpus(event.target.value)} type="number" min="0" />
+            <input
+              value={reservedGpus}
+              onChange={(event) => setReservedGpus(event.target.value)}
+              type="number"
+              min="0"
+              disabled={autoReserve}
+            />
           </label>
+          {autoReserve ? <span className="dim">soaking idle GPUs</span> : null}
           <button
             className="btn-primary"
-            disabled={!name.trim() || !Number.isFinite(target) || !Number.isFinite(reserved) || target <= 0 || reserved <= 0}
+            disabled={
+              !name.trim() ||
+              !Number.isFinite(target) ||
+              !Number.isFinite(reserved) ||
+              target <= 0 ||
+              reserved < 0 ||
+              (!autoReserve && reserved <= 0)
+            }
             onClick={() =>
               act({
                 type: 'startPretrain',
@@ -417,6 +526,7 @@ function TrainNewModel({ defaultName, freeGpus }: { defaultName: string; freeGpu
                 targetGpuDays: Math.max(0, target),
                 reservedGpus: Math.max(0, reserved),
                 paramsB,
+                autoReserve,
               })
             }
           >
@@ -431,7 +541,7 @@ function TrainNewModel({ defaultName, freeGpus }: { defaultName: string; freeGpu
           <span className="num">{Number.isFinite(reserved) ? num(Math.max(0, reserved)) : '--'}</span> GPUs
         </div>
         <div className="dim">
-          free GPUs now <span className={`num ${Number.isFinite(reserved) && reserved > freeGpus ? 'warn' : 'pos'}`}>{num(freeGpus)}</span>
+          idle now <span className={`num ${Number.isFinite(reserved) && reserved > idleNow ? 'warn' : 'pos'}`}>{num(idleNow)}</span>
         </div>
       </div>
     </section>

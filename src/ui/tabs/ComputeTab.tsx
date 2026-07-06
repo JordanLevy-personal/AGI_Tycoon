@@ -73,7 +73,21 @@ export function ComputeTab() {
               const remaining = Math.max(0, run.targetGpuDays - run.investedGpuDays);
               const eta = run.reservedGpus > 0 ? Math.ceil(remaining / run.reservedGpus) : Infinity;
 
-              return <TrainingRunRow key={run.id} runId={run.id} modelName={model?.name ?? run.modelId} kind={run.kind} progress={progress} invested={run.investedGpuDays} target={run.targetGpuDays} reservedGpus={run.reservedGpus} eta={eta} act={act} />;
+              return (
+                <TrainingRunRow
+                  key={run.id}
+                  runId={run.id}
+                  modelName={model?.name ?? run.modelId}
+                  kind={run.kind}
+                  progress={progress}
+                  invested={run.investedGpuDays}
+                  target={run.targetGpuDays}
+                  reservedGpus={run.reservedGpus}
+                  autoReserve={!!run.autoReserve}
+                  eta={eta}
+                  act={act}
+                />
+              );
             })}
           </div>
         )}
@@ -162,6 +176,7 @@ function TrainingRunRow({
   invested,
   target,
   reservedGpus,
+  autoReserve,
   eta,
   act,
 }: {
@@ -172,6 +187,7 @@ function TrainingRunRow({
   invested: number;
   target: number;
   reservedGpus: number;
+  autoReserve: boolean;
   eta: number;
   act: (action: PlayerAction) => string[];
 }) {
@@ -193,13 +209,27 @@ function TrainingRunRow({
         <span className="num dim">
           {num(invested)} / {num(target)} GPU-days
         </span>
+        <button
+          className={`chip ${autoReserve ? 'pos' : 'dim'}`}
+          type="button"
+          onClick={() => act({ type: 'setTrainingAutoReserve', runId, autoReserve: !autoReserve })}
+        >
+          AUTO
+        </button>
         <label>
           <div className="dim">Reservation</div>
-          <input value={reservation} onChange={(event) => setReservation(event.target.value)} type="number" min="0" />
+          <input
+            value={reservation}
+            onChange={(event) => setReservation(event.target.value)}
+            type="number"
+            min="0"
+            disabled={autoReserve}
+          />
         </label>
+        {autoReserve ? <span className="dim">soaking idle GPUs</span> : null}
         <button
           className="btn"
-          disabled={!Number.isFinite(parsedReservation) || parsedReservation < 0}
+          disabled={autoReserve || !Number.isFinite(parsedReservation) || parsedReservation < 0}
           onClick={() => act({ type: 'setTrainingReservation', runId, reservedGpus: Math.max(0, parsedReservation) })}
         >
           Apply

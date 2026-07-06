@@ -299,13 +299,14 @@ function App() {
   const ActiveComponent = TABS.find((tab) => tab.id === activeTab)?.Component ?? DashboardTab;
   const reservedGpus =
     lastDay?.reservedGpus ?? state.trainingRuns.reduce((total, run) => total + Math.max(0, run.reservedGpus), 0);
-  const freeGpus = lastDay?.freeGpus ?? Math.max(0, state.company.gpus - reservedGpus);
+  const totalGpus = state.company.gpus;
+  const servingGpus = Math.round(lastDay?.gpusServing ?? 0);
+  const trainingGpus = Math.round(reservedGpus);
+  const idleGpus = lastDay
+    ? Math.max(0, Math.round((lastDay.freeGpus ?? state.company.gpus) - (lastDay.gpusServing ?? 0)))
+    : totalGpus;
   const degradation = lastDay?.degradation ?? 0;
-  const gpuSub = lastDay
-    ? `${num(Math.round(lastDay.gpusServing))} serving · ${num(Math.round(lastDay.reservedGpus))} training · ${num(
-        Math.max(0, Math.round(lastDay.freeGpus - lastDay.gpusServing)),
-      )} idle`
-    : `${num(reservedGpus)} reserved`;
+  const gpuSub = `${num(servingGpus)} serving · ${num(trainingGpus)} training`;
 
   useEffect(() => {
     const root = appRootRef.current;
@@ -366,7 +367,7 @@ function App() {
     },
     {
       label: 'GPUs',
-      value: `${num(freeGpus)} free / ${num(state.company.gpus)} GPUs`,
+      value: `${num(idleGpus)} idle / ${num(totalGpus)} GPUs`,
       delta: undefined,
       sub: degradation > 0 ? `${pct(degradation)} degraded · ${gpuSub}` : gpuSub,
       subClass: degradation > 0.3 ? 'neg' : degradation > 0 ? 'warn' : 'dim',

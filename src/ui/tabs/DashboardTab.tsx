@@ -67,6 +67,7 @@ export function DashboardTab() {
       .slice()
       .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount))
       .slice(0, 4) ?? [];
+  const vitalsSeries = dailySeries.filter((day) => day.hype !== undefined);
 
   return (
     <div className="dashboard-grid">
@@ -110,6 +111,10 @@ export function DashboardTab() {
               <strong className={`num ${lastDay ? (lastDay.netToday >= 0 ? 'pos' : 'neg') : ''}`}>
                 {lastDay ? money(lastDay.netToday) : '--'}
               </strong>
+            </div>
+            <div>
+              <span className="kpi-label">Share</span>
+              <strong className="num">{lastDay?.marketShare === undefined ? '--' : `${(lastDay.marketShare * 100).toFixed(1)}%`}</strong>
             </div>
           </div>
           <div className="chart-wrap today-chart">
@@ -162,6 +167,18 @@ export function DashboardTab() {
               </ResponsiveContainer>
             )}
           </div>
+        </section>
+
+        <section className="panel">
+          <h2 className="panel-title">MOMENTUM</h2>
+          {vitalsSeries.length === 0 ? (
+            <div className="empty-state num">awaiting daily vitals</div>
+          ) : (
+            <div style={{ display: 'grid', gap: 10 }}>
+              <VitalSparkline label="HYPE" dataKey="hype" color={COLORS.magenta} data={vitalsSeries} value={lastDay?.hype} />
+              <VitalSparkline label="TRUST" dataKey="trust" color={COLORS.cyan} data={vitalsSeries} value={lastDay?.trust} />
+            </div>
+          )}
         </section>
 
         <section className="panel">
@@ -350,6 +367,54 @@ export function DashboardTab() {
       </div>
 
       {whyTrace && <WhyPopover trace={whyTrace} onClose={() => setWhyTrace(undefined)} />}
+    </div>
+  );
+}
+
+function VitalSparkline({
+  label,
+  dataKey,
+  color,
+  data,
+  value,
+}: {
+  label: string;
+  dataKey: 'hype' | 'trust';
+  color: string;
+  data: Array<{ day: number; hype?: number; trust?: number }>;
+  value?: number;
+}) {
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: '72px 1fr', gap: 10, alignItems: 'center' }}>
+      <div>
+        <div className="dim">{label}</div>
+        <div className="num" style={{ color }}>
+          {value === undefined ? '--' : num(value)}
+        </div>
+      </div>
+      <div style={{ height: 60 }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+            <CartesianGrid stroke={COLORS.line} vertical={false} />
+            <XAxis dataKey="day" hide />
+            <YAxis hide domain={[0, 100]} />
+            <Tooltip
+              contentStyle={{
+                background: COLORS.bgRaised,
+                border: `1px solid ${COLORS.lineBright}`,
+                borderRadius: 4,
+                color: COLORS.textBright,
+                fontFamily: 'IBM Plex Mono',
+                fontSize: 11,
+              }}
+              formatter={(tooltipValue) => [num(Number(tooltipValue)), label]}
+              labelFormatter={(tooltipLabel) => `Day ${tooltipLabel}`}
+            />
+            <Area type="monotone" dataKey={dataKey} name={label} stroke={color} fill={color} fillOpacity={0.14} dot={false} />
+            <Line type="monotone" dataKey={dataKey} name={label} stroke={color} strokeWidth={2} dot={false} />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
     </div>
   );
 }

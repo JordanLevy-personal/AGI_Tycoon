@@ -65,11 +65,11 @@ export function ModelsTab() {
                 <th className="num">CAPABILITY</th>
                 <th className="num">EFF</th>
                 <th className="num">PRICE $/1M</th>
-                <th className="num">DEMAND BASE</th>
-                <th className="num">REV/D</th>
-                <th className="num">COST/D</th>
-                <th className="num">GPUS/D</th>
-                <th className="num">MARGIN/D</th>
+                <th className="num">DEMAND/DAY</th>
+                <th className="num">REV/DAY</th>
+                <th className="num">COST/DAY</th>
+                <th className="num">GPUS/DAY</th>
+                <th className="num">MARGIN/DAY</th>
                 <th className="num">LIFETIME REV</th>
               </tr>
             </thead>
@@ -96,7 +96,7 @@ export function ModelsTab() {
                     <td className="num">
                       {model.status === 'training' && trainingRun
                         ? `${Math.round(trainingRun.investedGpuDays).toLocaleString()} / ${trainingRun.targetGpuDays.toLocaleString()} GPU-days`
-                        : tokens(model.demandBase)}
+                        : `${tokens(daily?.demandTokens ?? model.demandBase / DAYS_PER_QUARTER)}/day`}
                     </td>
                     <td className="num">{model.status === 'training' ? '--' : daily ? money(daily.revenue) : '--'}</td>
                     <td className="num">{model.status === 'training' ? '--' : daily ? money(daily.cost) : '--'}</td>
@@ -405,6 +405,7 @@ function MarketPulse({ modelId, lastDay }: { modelId: string; lastDay?: DayStats
     if (factors.capability < 1 - epsilon) chips.push({ label: 'BELOW THE BAR', className: 'neg' });
     if (factors.trust > 1 + epsilon) chips.push({ label: 'TRUST COMPOUNDING', className: 'pos' });
     if (factors.trust < 1 - epsilon) chips.push({ label: 'TRUST DRAG', className: 'neg' });
+    if (factors.adoption !== undefined && factors.adoption > 1 + epsilon) chips.push({ label: 'RIDING ADOPTION', className: 'pos' });
   }
 
   if (chips.length === 0) chips.push({ label: 'STEADY', className: 'dim' });

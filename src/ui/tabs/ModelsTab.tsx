@@ -3,6 +3,9 @@ import {
   DAYS_PER_QUARTER,
   DISTILL_CAPABILITY_FACTOR,
   DISTILL_COMPUTE_FRACTION,
+  ECOSYSTEM_ON_OPEN_RELEASE,
+  HYPE_ON_OPEN_RELEASE,
+  OPEN_WEIGHTS_DEMAND_RETENTION,
   PARAMS_CAPABILITY_EXPONENT,
   REFERENCE_PARAMS_B,
   SCALING_K,
@@ -77,6 +80,9 @@ export function ModelsTab() {
               {visibleModels.map((model) => {
                 const daily = dailyByModel.get(model.id);
                 const trainingRun = state.trainingRuns.find((run) => run.modelId === model.id);
+                const postTraining = state.trainingRuns.some(
+                  (run) => run.kind === 'posttrain' && run.modelId === model.id,
+                );
                 const margin = daily ? daily.revenue - daily.cost : undefined;
                 const selectedStyle =
                   model.id === selectedId
@@ -88,6 +94,11 @@ export function ModelsTab() {
                     <td>{model.name}</td>
                     <td>
                       <span className={`chip ${STATUS_CLASS[model.status]}`}>{model.status}</span>
+                      {postTraining ? (
+                        <span className="chip warn" style={{ marginLeft: 4 }}>
+                          post-training
+                        </span>
+                      ) : null}
                     </td>
                     <td className="num">{num(model.paramsB)}B</td>
                     <td className="num">{model.status === 'training' ? '--' : num(model.stats.capability)}</td>
@@ -145,6 +156,9 @@ function ModelControls({ model }: { model?: ModelEntity }) {
   const disabled = !model;
   const canOperate = !!model && model.status !== 'deprecated' && model.status !== 'training';
   const trainingRun = model ? state.trainingRuns.find((run) => run.modelId === model.id) : undefined;
+  const postTrainRun = model
+    ? state.trainingRuns.find((run) => run.kind === 'posttrain' && run.modelId === model.id)
+    : undefined;
   const trainingProgress = trainingRun && trainingRun.targetGpuDays > 0 ? trainingRun.investedGpuDays / trainingRun.targetGpuDays : 0;
   const effectiveTrainingReservation = trainingReservation === '' ? trainingRun?.reservedGpus ?? 0 : parsedTrainingReservation;
   const ceiling = model ? posttrainCeiling(model.baseCapability, state.research.multipliers.postTrainHeadroom) : 0;
@@ -218,7 +232,23 @@ function ModelControls({ model }: { model?: ModelEntity }) {
 
         {model?.status === 'serving' ? (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-            <button className="btn" onClick={() => act({ type: 'releaseOpenWeights', modelId: model.id })}>
+            <button
+              className="btn"
+              onClick={() => {
+                const daily = lastDay?.models.find((m) => m.modelId === model.id);
+                const revLoss = daily
+                  ? ` (≈ -${money(daily.revenue * (1 - OPEN_WEIGHTS_DEMAND_RETENTION))}/day revenue)`
+                  : '';
+                const ecoGain = Math.round((ECOSYSTEM_ON_OPEN_RELEASE * model.stats.capability) / 50);
+                const ok = window.confirm(
+                  `Release ${model.name}'s weights?\n\n` +
+                    `API demand drops to ${Math.round(OPEN_WEIGHTS_DEMAND_RETENTION * 100)}%${revLoss}.\n` +
+                    `In exchange: +${ecoGain} ecosystem (lifts ALL model demand) and +${HYPE_ON_OPEN_RELEASE} hype.\n` +
+                    `This cannot be undone.`,
+                );
+                if (ok) act({ type: 'releaseOpenWeights', modelId: model.id });
+              }}
+            >
               Release open weights
             </button>
             {confirmDeprecate ? (
@@ -236,7 +266,65 @@ function ModelControls({ model }: { model?: ModelEntity }) {
           </div>
         ) : null}
 
-        {canOperate ? (
+        {canOperate && postTrainRun ? (
+          <div style={{ display: 'grid', gap: 8 }}>
+            <div className="warn">POST-TRAINING IN PROGRESS</div>
+            <div className="bar">
+              <div
+                className="bar-fill"
+                style={{
+                  width: `${Math.min(100, (postTrainRun.investedGpuDays / Math.max(1, postTrainRun.targetGpuDays)) * 100)}%`,
+                }}
+              />
+            </div>
+            <div className="num dim">
+              {Math.round(postTrainRun.investedGpuDays).toLocaleString()} / {postTrainRun.targetGpuDays.toLocaleString()} GPU-days ·{' '}
+              {postTrainRun.autoReserve
+                ? 'AUTO — soaking idle GPUs'
+                : `≈${
+                    postTrainRun.reservedGpus > 0
+                      ? Math.ceil((postTrainRun.targetGpuDays - postTrainRun.investedGpuDays) / postTrainRun.reservedGpus)
+                      : '∞'
+                  }d left at ${num(postTrainRun.reservedGpus)} GPUs`}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
+              <button
+                className={`chip ${postTrainRun.autoReserve ? 'pos' : 'dim'}`}
+                type="button"
+                onClick={() =>
+                  act({ type: 'setTrainingAutoReserve', runId: postTrainRun.id, autoReserve: !postTrainRun.autoReserve })
+                }
+              >
+                AUTO
+              </button>
+              <label>
+                <div className="dim">Reservation</div>
+                <input
+                  value={trainingReservation === '' ? String(postTrainRun.reservedGpus) : trainingReservation}
+                  onChange={(event) => setTrainingReservation(event.target.value)}
+                  type="number"
+                  min="0"
+                  disabled={!!postTrainRun.autoReserve}
+                />
+              </label>
+              <button
+                className="btn"
+                disabled={!!postTrainRun.autoReserve || !Number.isFinite(effectiveTrainingReservation) || effectiveTrainingReservation < 0}
+                onClick={() =>
+                  act({
+                    type: 'setTrainingReservation',
+                    runId: postTrainRun.id,
+                    reservedGpus: Math.max(0, effectiveTrainingReservation),
+                  })
+                }
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {canOperate && !postTrainRun ? (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
             <button className={`chip ${postAutoReserve ? 'pos' : 'dim'}`} type="button" onClick={() => setPostAutoReserve(!postAutoReserve)}>
               AUTO

@@ -1,7 +1,8 @@
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { benchmarkLeaderboard, pricePerfLeaderboard } from '../../engine/_market';
 import type { LeaderboardEntry, RivalStrategy } from '../../engine/types';
 import { money, num, tokens } from '../format';
+import { MarketShareChart } from '../components/MarketShareChart';
 import { useGame } from '../store';
 
 const PERSONALITY: Record<RivalStrategy, string> = {
@@ -16,13 +17,6 @@ export function MarketTab() {
   const benchmark = benchmarkLeaderboard(state);
   const pricePerf = pricePerfLeaderboard(state);
   const subtitle = `GEN ${state.market.benchmarkGeneration} — saturates at ${num(state.market.benchmarkCeiling)}`;
-  const shareDays = dailySeries.filter((day) => day.shares);
-  const shareData = shareDays.map((day) => ({
-    day: day.day,
-    ...Object.fromEntries(day.shares.map((share) => [share.lab, +(share.share * 100).toFixed(2)])),
-  }));
-  const shareLabs = shareDays[0]?.shares ?? [];
-  const rivalColors = ['#ff5c5c', '#ffb454', '#5ccfe6', '#d975d0'];
   const marketShare = lastDay?.marketShare;
   const tam = lastDay?.tam;
 
@@ -46,42 +40,9 @@ export function MarketTab() {
             <div className="dim">YOUR SHARE</div>
           </div>
         </div>
-        {shareData.length === 0 ? (
-          <div className="dim num" style={{ marginTop: 16 }}>
-            run a few days to chart the market
-          </div>
-        ) : (
-          <div style={{ height: 300, marginTop: 12 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={shareData} margin={{ left: 8, right: 20, top: 12, bottom: 8 }}>
-                <CartesianGrid stroke="#1d2635" />
-                <XAxis dataKey="day" stroke="#6b7a90" tick={{ fill: '#6b7a90', fontFamily: 'IBM Plex Mono' }} />
-                <YAxis
-                  stroke="#6b7a90"
-                  tick={{ fill: '#6b7a90', fontFamily: 'IBM Plex Mono' }}
-                  tickFormatter={(value) => `${value}%`}
-                />
-                <Tooltip formatter={(value, name) => [`${Number(value).toFixed(1)}%`, name]} labelFormatter={(label) => `Day ${label}`} />
-                <Legend />
-                {shareLabs.map((share, index) => {
-                  const isPlayer = share.isPlayer || share.lab === 'You';
-                  const rivalIndex = shareLabs.slice(0, index).filter((entry) => !entry.isPlayer && entry.lab !== 'You').length;
-                  return (
-                    <Line
-                      key={share.lab}
-                      type="monotone"
-                      dataKey={share.lab}
-                      name={share.lab}
-                      stroke={isPlayer ? '#3ddc84' : rivalColors[rivalIndex % rivalColors.length]}
-                      strokeWidth={isPlayer ? 2 : 1.5}
-                      dot={false}
-                    />
-                  );
-                })}
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        )}
+        <div style={{ marginTop: 12 }}>
+          <MarketShareChart dailySeries={dailySeries} height={300} />
+        </div>
       </section>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>

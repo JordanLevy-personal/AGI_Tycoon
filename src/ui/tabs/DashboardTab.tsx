@@ -17,6 +17,7 @@ import { TECH_TREE } from '../../engine/data/techTree';
 import type { MetricTrace } from '../../engine/types';
 import { money, num, pct, quarterLabel, signed, tokens } from '../format';
 import { useGame } from '../store';
+import { MarketShareChart } from '../components/MarketShareChart';
 import { WhyPopover } from '../components/WhyPopover';
 
 const COLORS = {
@@ -315,6 +316,16 @@ export function DashboardTab() {
             </ul>
           </section>
         )}
+
+        <section className="panel">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <h2 className="panel-title">Market Share</h2>
+            <span className="num" style={{ color: '#3ddc84' }}>
+              {lastDay?.marketShare === undefined ? '--' : `${(lastDay.marketShare * 100).toFixed(1)}%`}
+            </span>
+          </div>
+          <MarketShareChart dailySeries={dailySeries} height={200} showLegend={false} />
+        </section>
 
         {benchmark.length > 0 ? (
           <section className="panel">

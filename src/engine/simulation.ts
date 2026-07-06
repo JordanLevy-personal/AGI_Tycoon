@@ -17,7 +17,7 @@ import {
   TRUST_PENALTY_UNSERVED,
   TRUST_RECOVERY_NO_OUTAGE,
 } from './constants';
-import { computeDailyServing } from './_demand';
+import { computeDailyServing, dailyDemandTokens, perGpuDailyThroughput } from './_demand';
 import { quarterlyOpex } from './_economy';
 import { drawEvent } from './_events';
 import { computeValuation, maybeGenerateOffer } from './_funding';
@@ -216,6 +216,7 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           kind: 'pretrain',
           modelId: model.id,
           reservedGpus,
+          autoReserve: action.autoReserve,
           targetGpuDays: action.targetGpuDays,
           investedGpuDays: 0,
         });
@@ -233,6 +234,7 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           kind: 'posttrain',
           modelId: model.id,
           reservedGpus: _clampReservation(state, action.reservedGpus, action.type),
+          autoReserve: action.autoReserve,
           targetGpuDays: action.targetGpuDays,
           investedGpuDays: 0,
         });
@@ -276,6 +278,17 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           break;
         }
         run.reservedGpus = _clampReservation(state, action.reservedGpus, action.type);
+        run.autoReserve = false;
+        break;
+      }
+
+      case 'setTrainingAutoReserve': {
+        const run = state.trainingRuns.find((candidate) => candidate.id === action.runId);
+        if (!run) {
+          _warn(state, `setTrainingAutoReserve rejected: unknown run ${action.runId}`);
+          break;
+        }
+        run.autoReserve = action.autoReserve;
         break;
       }
 
@@ -382,13 +395,34 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
 }
 
 function _planReservations(state: GameState): ReservationPlan {
-  const totalReserved = state.trainingRuns.reduce((sum, run) => sum + Math.max(0, run.reservedGpus), 0);
+  const autoRuns = state.trainingRuns.filter((run) => run.autoReserve);
+  const manualReserved = state.trainingRuns.reduce(
+    (sum, run) => sum + (run.autoReserve ? 0 : Math.max(0, run.reservedGpus)),
+    0,
+  );
+  const demandGpus = _servableModels(state).reduce((sum, model) => {
+    const throughput = perGpuDailyThroughput(
+      model,
+      state.research.multipliers.inferenceThroughput,
+    );
+    if (throughput <= 0) {
+      return sum;
+    }
+    return (
+      sum +
+      dailyDemandTokens(model, state.company.hype, state.company.ecosystem) / throughput
+    );
+  }, 0);
+  const idle = Math.max(0, state.company.gpus - manualReserved - demandGpus);
+  const autoReserved = autoRuns.length > 0 ? idle / autoRuns.length : 0;
+  const totalReserved = manualReserved + autoReserved * autoRuns.length;
   const scale = totalReserved > state.company.gpus && totalReserved > 0 ? state.company.gpus / totalReserved : 1;
   const effectiveByRunId = new Map<string, number>();
   let totalEffectiveReserved = 0;
 
   for (const run of state.trainingRuns) {
-    const effective = Math.max(0, run.reservedGpus) * scale;
+    const planned = run.autoReserve ? autoReserved : Math.max(0, run.reservedGpus);
+    const effective = planned * scale;
     effectiveByRunId.set(run.id, effective);
     totalEffectiveReserved += effective;
   }
@@ -435,7 +469,9 @@ function _advanceTraining(
     const investedToday = reservations.effectiveByRunId.get(run.id) ?? 0;
     const advanced = {
       ...run,
-      investedGpuDays: run.investedGpuDays + Math.min(run.reservedGpus, investedToday),
+      investedGpuDays:
+        run.investedGpuDays +
+        (run.autoReserve ? investedToday : Math.min(run.reservedGpus, investedToday)),
     };
 
     if (advanced.investedGpuDays < advanced.targetGpuDays) {

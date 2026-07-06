@@ -48,8 +48,12 @@ export interface TrainingRun {
   kind: 'pretrain' | 'posttrain' | 'distill';
   /** The model being created (pretrain/distill) or improved (posttrain). */
   modelId: string;
-  /** GPUs reserved for this run — adjustable mid-run to speed up/slow down. */
+  /** GPUs reserved for this run — adjustable mid-run to speed up/slow down.
+   * When autoReserve is on, this is the fallback for switching back to manual. */
   reservedGpus: number;
+  /** Auto mode: each day the run soaks up idle GPUs — whatever serving demand
+   * does not need — split evenly among all auto runs. Serving is protected. */
+  autoReserve?: boolean;
   /** Runs complete when investedGpuDays >= targetGpuDays. */
   targetGpuDays: number;
   investedGpuDays: number;
@@ -264,9 +268,17 @@ export type PlayerAction =
       reservedGpus: number;
       /** Parameter count in billions; defaults to REFERENCE_PARAMS_B. */
       paramsB?: number;
+      autoReserve?: boolean;
     }
-  | { type: 'startPosttrain'; modelId: string; reservedGpus: number; targetGpuDays: number }
+  | {
+      type: 'startPosttrain';
+      modelId: string;
+      reservedGpus: number;
+      targetGpuDays: number;
+      autoReserve?: boolean;
+    }
   | { type: 'setTrainingReservation'; runId: string; reservedGpus: number }
+  | { type: 'setTrainingAutoReserve'; runId: string; autoReserve: boolean }
   | { type: 'deploy'; modelId: string; price: number }
   | { type: 'setPrice'; modelId: string; price: number }
   | { type: 'deprecate'; modelId: string }

@@ -51,11 +51,7 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
   let servedTokens = 0;
   const models = demand.map(({ model, demandTokens }) => {
     const demandShare = totalDemand > 0 ? demandTokens / totalDemand : 0;
-    const perGpuDaily =
-      (TOKENS_PER_GPU_QUARTER / DAYS_PER_QUARTER) *
-      (model.stats.efficiency / 50) *
-      input.inferenceThroughput *
-      (REFERENCE_PARAMS_B / model.paramsB);
+    const perGpuDaily = perGpuDailyThroughput(model, input.inferenceThroughput);
     const capacity = input.freeGpus * perGpuDaily * demandShare;
     const served = Math.min(demandTokens, capacity);
     const gpusUsed = perGpuDaily > 0 ? served / perGpuDaily : 0;
@@ -92,6 +88,18 @@ export function dailyDemandTokens(model: ModelEntity, hype: number, ecosystem: n
     (REFERENCE_PRICE / price) ** PRICE_ELASTICITY *
     (1 + (hype / 100) * HYPE_DEMAND_WEIGHT) *
     (1 + (ecosystem / 100) * ECOSYSTEM_DEMAND_WEIGHT)
+  );
+}
+
+export function perGpuDailyThroughput(
+  model: ModelEntity,
+  inferenceThroughput: number,
+): number {
+  return (
+    (TOKENS_PER_GPU_QUARTER / DAYS_PER_QUARTER) *
+    (model.stats.efficiency / 50) *
+    inferenceThroughput *
+    (REFERENCE_PARAMS_B / model.paramsB)
   );
 }
 

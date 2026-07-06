@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { GAME_LENGTH_QUARTERS } from '../engine/constants';
 import { evaluateEnding } from '../engine/endings';
-import { runDay } from '../engine/simulation';
+import { applyActions, runDay } from '../engine/simulation';
 import { createInitialState } from '../engine/state';
 import type {
   DayStats,
@@ -31,11 +31,13 @@ export interface GameStore {
   lastDay?: DayStats;
   dailySeries: DayStats[];
   speed: 0 | 1 | 2 | 4;
-  pendingActions: PlayerAction[];
   checkinOpen: boolean;
   ending?: EndingEvaluation;
-  queueAction: (a: PlayerAction) => void;
-  unqueueAction: (index: number) => void;
+  /** Rolling player-facing notices (action warnings), newest last, cap 20. */
+  notices: string[];
+  /** Apply an action INSTANTLY via engine applyActions; returns its warnings. */
+  act: (action: PlayerAction) => string[];
+  dismissNotice: (index: number) => void;
   pause: () => void;
   resume: () => void;
   setSpeed: (s: 0 | 1 | 2 | 4) => void;
@@ -43,8 +45,9 @@ export interface GameStore {
   newGame: () => void;
 }
 
-const SAVE_KEY = 'agi-tycoon-save-v2';
+const SAVE_KEY = 'agi-tycoon-save-v3';
 const DAILY_SERIES_CAP = 180;
+const NOTICE_CAP = 20;
 const SPEED_MS: Record<Exclude<GameStore['speed'], 0>, number> = {
   1: 300,
   2: 150,
@@ -87,9 +90,9 @@ function _freshGame(): Pick<
   | 'lastDay'
   | 'dailySeries'
   | 'speed'
-  | 'pendingActions'
   | 'checkinOpen'
   | 'ending'
+  | 'notices'
 > {
   rememberedSpeed = 1;
   return {
@@ -99,9 +102,9 @@ function _freshGame(): Pick<
     lastDay: undefined,
     dailySeries: [],
     speed: 0,
-    pendingActions: [],
     checkinOpen: false,
     ending: undefined,
+    notices: [],
   };
 }
 
@@ -111,21 +114,22 @@ function _load(): ReturnType<typeof _freshGame> {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return fresh;
     const saved = JSON.parse(raw) as Partial<ReturnType<typeof _freshGame>>;
+    if (!saved.state?.gpuMarket) return fresh;
     return {
       ...fresh,
       ...saved,
       speed: 0,
-      pendingActions: [],
       checkinOpen: false,
       ending: saved.ending,
       dailySeries: saved.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
+      notices: saved.notices?.slice(-NOTICE_CAP) ?? [],
     };
   } catch {
     return fresh;
   }
 }
 
-function _persist(store: Pick<GameStore, 'state' | 'reports' | 'history' | 'lastDay' | 'dailySeries' | 'ending'>) {
+function _persist(store: Pick<GameStore, 'state' | 'reports' | 'history' | 'lastDay' | 'dailySeries' | 'ending' | 'notices'>) {
   try {
     localStorage.setItem(
       SAVE_KEY,
@@ -136,6 +140,7 @@ function _persist(store: Pick<GameStore, 'state' | 'reports' | 'history' | 'last
         lastDay: store.lastDay,
         dailySeries: store.dailySeries.slice(-DAILY_SERIES_CAP),
         ending: store.ending,
+        notices: store.notices.slice(-NOTICE_CAP),
       }),
     );
   } catch {
@@ -164,7 +169,7 @@ function _tick(get: () => GameStore): void {
     return;
   }
 
-  const result = runDay(store.state, store.pendingActions);
+  const result = runDay(store.state, []);
   const dailySeries = [...store.dailySeries, result.dayStats].slice(-DAILY_SERIES_CAP);
   const nextReports = result.quarterReport ? [...store.reports, result.quarterReport] : store.reports;
   const nextHistory = result.quarterReport
@@ -179,10 +184,10 @@ function _tick(get: () => GameStore): void {
     history: nextHistory,
     lastDay: result.dayStats,
     dailySeries,
-    pendingActions: [],
     checkinOpen: result.quarterReport ? true : store.checkinOpen,
     ending,
     speed: nextSpeed,
+    notices: store.notices,
   };
 
   useGame.setState(next);
@@ -199,10 +204,19 @@ function _tick(get: () => GameStore): void {
 export const useGame = create<GameStore>((set, get) => ({
   ..._load(),
 
-  queueAction: (action) => set({ pendingActions: [...get().pendingActions, action] }),
+  act: (action) => {
+    const result = applyActions(get().state, [action]);
+    const notices = [...get().notices, ...result.warnings].slice(-NOTICE_CAP);
+    set({ state: result.state, notices });
+    _persist({ ...get(), state: result.state, notices });
+    return result.warnings;
+  },
 
-  unqueueAction: (index) =>
-    set({ pendingActions: get().pendingActions.filter((_, itemIndex) => itemIndex !== index) }),
+  dismissNotice: (index) => {
+    const notices = get().notices.filter((_, itemIndex) => itemIndex !== index);
+    set({ notices });
+    _persist({ ...get(), notices });
+  },
 
   pause: () => {
     const speed = get().speed;
@@ -233,36 +247,3 @@ export const useGame = create<GameStore>((set, get) => ({
     _persist(fresh);
   },
 }));
-
-/** Compatibility helper for untouched v1 tabs while they migrate to v2 GPU fields. */
-export function committedCompute(
-  state: GameState,
-  pending: PlayerAction[],
-): {
-  serving: number;
-  training: number;
-  research: number;
-  queued: number;
-  capacity: number;
-} {
-  const training = state.trainingRuns.reduce((total, run) => total + Math.max(0, run.reservedGpus), 0);
-  const research = state.research.budgetPerQuarter > 0 ? 1 : 0;
-  let queued = 0;
-  let capacity = state.company.gpus;
-
-  for (const action of pending) {
-    if (action.type === 'startPretrain' || action.type === 'startPosttrain') {
-      queued += Math.max(0, action.reservedGpus);
-    } else if (action.type === 'buyGpus') {
-      capacity += Math.max(0, action.count);
-    }
-  }
-
-  return {
-    serving: Math.max(0, state.company.gpus - training),
-    training,
-    research,
-    queued,
-    capacity,
-  };
-}

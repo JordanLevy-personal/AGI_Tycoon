@@ -12,6 +12,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { benchmarkLeaderboard } from '../../engine/_market';
+import { TECH_TREE } from '../../engine/data/techTree';
 import type { MetricTrace } from '../../engine/types';
 import { money, num, pct, quarterLabel, signed, tokens } from '../format';
 import { useGame } from '../store';
@@ -46,9 +48,17 @@ function EmptyChart() {
 export function DashboardTab() {
   const history = useGame((store) => store.history);
   const reports = useGame((store) => store.reports);
+  const state = useGame((store) => store.state);
   const lastDay = useGame((store) => store.lastDay);
   const dailySeries = useGame((store) => store.dailySeries);
   const latestReport = reports.at(-1);
+  const benchmark = benchmarkLeaderboard(state).slice(0, 5);
+  const focusedNode = TECH_TREE.find((node) => node.id === state.research.focusNodeId);
+  const nextNode = TECH_TREE.find((node) => node.id === state.research.queue[0]);
+  const researchProgress = focusedNode ? state.research.progress[focusedNode.id] ?? 0 : 0;
+  const researchProgressRatio = focusedNode ? researchProgress / Math.max(1, focusedNode.cost) : 0;
+  const researchIdleWithBudget =
+    state.research.budgetPerQuarter > 0 && !state.research.focusNodeId && state.research.queue.length === 0;
   const [whyTrace, setWhyTrace] = useState<MetricTrace | undefined>();
   const degradationClass = (lastDay?.degradation ?? 0) > 0.3 ? 'neg' : (lastDay?.degradation ?? 0) > 0 ? 'warn' : 'pos';
   const cashTrace = latestReport ? _latestTrace(latestReport.traces, 'cash') : undefined;
@@ -85,6 +95,20 @@ export function DashboardTab() {
               <span className="kpi-label">GPUs</span>
               <strong className="num">
                 {lastDay ? `${num(lastDay.freeGpus)} free / ${num(lastDay.reservedGpus)} reserved` : '--'}
+              </strong>
+            </div>
+            <div>
+              <span className="kpi-label">Rev</span>
+              <strong className="num pos">{lastDay ? money(lastDay.revenueToday) : '--'}</strong>
+            </div>
+            <div>
+              <span className="kpi-label">Cost</span>
+              <strong className="num neg">{lastDay ? money(lastDay.costToday) : '--'}</strong>
+            </div>
+            <div>
+              <span className="kpi-label">Net</span>
+              <strong className={`num ${lastDay ? (lastDay.netToday >= 0 ? 'pos' : 'neg') : ''}`}>
+                {lastDay ? money(lastDay.netToday) : '--'}
               </strong>
             </div>
           </div>
@@ -138,6 +162,28 @@ export function DashboardTab() {
               </ResponsiveContainer>
             )}
           </div>
+        </section>
+
+        <section className="panel">
+          <h2 className="panel-title">RESEARCH</h2>
+          {focusedNode ? (
+            <div style={{ display: 'grid', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                <span>{focusedNode.name}</span>
+                <span className="num dim">
+                  {num(researchProgress)} / {num(focusedNode.cost)}
+                </span>
+              </div>
+              <div className="bar">
+                <div className="bar-fill" style={{ width: `${Math.min(100, Math.max(0, researchProgressRatio) * 100)}%` }} />
+              </div>
+              <div className="num dim">NEXT: {nextNode?.name ?? state.research.queue[0] ?? '--'}</div>
+            </div>
+          ) : state.research.budgetPerQuarter === 0 ? (
+            <div className="dim">No R&amp;D budget</div>
+          ) : (
+            <div className={researchIdleWithBudget ? 'warn' : 'dim'}>{researchIdleWithBudget ? 'PARKED — no focus' : 'No focus'}</div>
+          )}
         </section>
 
         <section className="panel chart-panel">
@@ -252,6 +298,32 @@ export function DashboardTab() {
             </ul>
           </section>
         )}
+
+        {benchmark.length > 0 ? (
+          <section className="panel">
+            <h2 className="panel-title">Benchmark</h2>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>RANK</th>
+                  <th>MODEL</th>
+                  <th className="num">SCORE</th>
+                </tr>
+              </thead>
+              <tbody>
+                {benchmark.map((entry, index) => (
+                  <tr key={`${entry.lab}-${entry.model}`} style={entry.isPlayer ? { color: COLORS.green } : undefined}>
+                    <td className="num">{index + 1}</td>
+                    <td>
+                      {entry.model} {entry.isPlayer ? <span className="chip pos">YOU</span> : null}
+                    </td>
+                    <td className="num">{entry.score.toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ) : null}
 
         <section className="panel">
           <div className="why-popover-header">

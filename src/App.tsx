@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import type { EndingId, MetricTrace, PlayerAction } from './engine/types';
+import type { EndingId, MetricTrace } from './engine/types';
 import { money, num, pct, signed, signedMoney } from './ui/format';
 import { type HistoryPoint, useGame } from './ui/store';
 import { QuarterCheckin } from './ui/components/QuarterCheckin';
@@ -66,37 +66,6 @@ function _historyDelta(history: HistoryPoint[], key: keyof HistoryPoint): number
   return latest[key] - previous[key];
 }
 
-function _describeAction(action: PlayerAction): string {
-  switch (action.type) {
-    case 'startPretrain':
-      return `Pretrain ${action.name} ${num(action.reservedGpus)} GPUs`;
-    case 'startPosttrain':
-      return `Posttrain ${action.modelId} ${num(action.reservedGpus)} GPUs`;
-    case 'setTrainingReservation':
-      return `Reserve ${action.runId} ${num(action.reservedGpus)} GPUs`;
-    case 'deploy':
-      return `Deploy ${action.modelId} @ ${money(action.price)}`;
-    case 'setPrice':
-      return `Price ${action.modelId} ${money(action.price)}`;
-    case 'deprecate':
-      return `Deprecate ${action.modelId}`;
-    case 'releaseOpenWeights':
-      return `Open weights ${action.modelId}`;
-    case 'buyGpus':
-      return `Buy ${num(action.count)} GPUs`;
-    case 'setResearchFocus':
-      return `Research ${action.nodeId}`;
-    case 'setResearchQueue':
-      return `Research queue: ${action.nodeIds.join(' → ') || 'cleared'}`;
-    case 'setResearchBudget':
-      return `Research budget ${money(action.dollarsPerQuarter)}`;
-    case 'distill':
-      return `Distill ${action.name} from ${action.sourceModelId}`;
-    case 'acceptFunding':
-      return 'Accept funding offer';
-  }
-}
-
 function KpiCard({ kpi, onTrace }: { kpi: KpiConfig; onTrace: (metric: KpiMetric) => void }) {
   const clickable = kpi.traceMetric !== undefined;
   const content = (
@@ -123,53 +92,23 @@ function ActionDock() {
   const state = useGame((store) => store.state);
   const lastDay = useGame((store) => store.lastDay);
   const speed = useGame((store) => store.speed);
-  const pendingActions = useGame((store) => store.pendingActions);
   const ending = useGame((store) => store.ending);
   const setSpeed = useGame((store) => store.setSpeed);
   const pause = useGame((store) => store.pause);
   const resume = useGame((store) => store.resume);
-  const unqueueAction = useGame((store) => store.unqueueAction);
-  const [expanded, setExpanded] = useState(false);
   const degradation = lastDay?.degradation ?? 0;
   const healthClass = degradation > 0.3 ? 'neg' : degradation > 0 ? 'warn' : 'pos';
   const healthLabel = degradation > 0 ? `DEGRADED ${pct(degradation)}` : 'OK';
   const year = 2027 + Math.floor((state.quarter - 1) / 4);
   const calendarQuarter = ((state.quarter - 1) % 4) + 1;
-  const queueLabel = pendingActions.length === 1 ? '1 queued' : `${pendingActions.length} queued`;
 
   return (
     <div className="time-dock">
-      {expanded && pendingActions.length > 0 && (
-        <div className="panel queue-panel">
-          <h2 className="panel-title">Queued Actions</h2>
-          <div className="queue-hint">applies next day</div>
-          <ul className="queue-list">
-            {pendingActions.map((action, index) => (
-              <li className="queue-item" key={`${action.type}-${index}`}>
-                <span>{_describeAction(action)}</span>
-                <button
-                  className="btn queue-remove"
-                  type="button"
-                  onClick={() => unqueueAction(index)}
-                  aria-label={`Remove queued action ${index + 1}`}
-                >
-          ✕
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
       <div className="panel time-dock-main">
         <span className="quarter-label">
           Q{calendarQuarter} {year} &middot; D{state.dayOfQuarter}
         </span>
         <span className={`chip service-chip ${healthClass}`}>{healthLabel}</span>
-        {pendingActions.length > 0 && (
-          <button className="chip queue-chip" type="button" onClick={() => setExpanded((value) => !value)}>
-            {queueLabel} · applies next day
-          </button>
-        )}
         <button
           className={`btn icon-button ${speed === 0 ? 'btn-primary' : ''}`}
           type="button"
@@ -210,6 +149,36 @@ function ActionDock() {
         </button>
       </div>
     </div>
+  );
+}
+
+function NoticesStrip() {
+  const notices = useGame((store) => store.notices);
+  const dismissNotice = useGame((store) => store.dismissNotice);
+  const latestNotices = notices.slice(-3);
+  const firstVisibleIndex = notices.length - latestNotices.length;
+
+  if (latestNotices.length === 0) return null;
+
+  return (
+    <section className="notice-strip" aria-label="WIRE: OPS">
+      {latestNotices.map((notice, index) => {
+        const noticeIndex = firstVisibleIndex + index;
+        return (
+          <div className="chip notice-row warn" key={`${noticeIndex}-${notice}`}>
+            <span className="notice-copy">{notice}</span>
+            <button
+              className="notice-dismiss"
+              type="button"
+              onClick={() => dismissNotice(noticeIndex)}
+              aria-label={`Dismiss notice ${noticeIndex + 1}`}
+            >
+              ✕
+            </button>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 
@@ -330,6 +299,12 @@ function App() {
       deltaMoney: true,
     },
     {
+      label: 'TODAY',
+      value: signedMoney(lastDay?.netToday ?? 0),
+      delta: undefined,
+      valueClass: `num ${(lastDay?.netToday ?? 0) >= 0 ? 'pos' : 'neg'}`,
+    },
+    {
       label: 'GPUs',
       value: `${num(freeGpus)} free / ${num(state.company.gpus)} GPUs`,
       delta: undefined,
@@ -388,6 +363,8 @@ function App() {
           />
         ))}
       </section>
+
+      <NoticesStrip />
 
       <nav className="tab-bar" aria-label="Game sections">
         {TABS.map((tab) => (

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { RESEARCH_DOLLARS_PER_POINT } from '../../engine/constants';
 import { TECH_TREE } from '../../engine/data/techTree';
-import type { EconomyMultipliers, PlayerAction, TechEffect, TechNode } from '../../engine/types';
+import type { EconomyMultipliers, TechEffect, TechNode } from '../../engine/types';
 import { money, num } from '../format';
 import { useGame } from '../store';
 
@@ -14,17 +14,23 @@ const COLORS = {
 };
 
 export function ResearchTab() {
-  const { state, pendingActions, queueAction } = useGame();
+  const { state, act } = useGame();
   const [budget, setBudget] = useState(String(state.research.budgetPerQuarter));
   const parsedBudget = Number(budget);
   const pointsPerQuarter = Math.max(0, state.research.budgetPerQuarter) / RESEARCH_DOLLARS_PER_POINT;
   const previewPoints = Number.isFinite(parsedBudget) ? Math.max(0, parsedBudget) / RESEARCH_DOLLARS_PER_POINT : 0;
-  const queuedBudget = pendingActions.some((action: PlayerAction) => action.type === 'setResearchBudget');
+  const idleWithBudget =
+    state.research.budgetPerQuarter > 0 && !state.research.focusNodeId && state.research.queue.length === 0;
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <section className="panel">
         <div className="panel-title">R&amp;D BUDGET</div>
+        {idleWithBudget ? (
+          <div className="warn" style={{ marginBottom: 8 }}>
+            R&amp;D BUDGET PARKED — {money(state.research.budgetPerQuarter)}/qtr allocated, nothing focused. Money is NOT being spent.
+          </div>
+        ) : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
           <label>
             <div className="dim">$/quarter</div>
@@ -33,15 +39,16 @@ export function ResearchTab() {
           <button
             className="btn-primary"
             disabled={!Number.isFinite(parsedBudget) || parsedBudget < 0}
-            onClick={() => queueAction({ type: 'setResearchBudget', dollarsPerQuarter: Math.max(0, parsedBudget) })}
+            onClick={() => act({ type: 'setResearchBudget', dollarsPerQuarter: Math.max(0, parsedBudget) })}
           >
             Set budget
           </button>
-          {queuedBudget ? <span className="chip dim">queued — applies next day</span> : null}
           <span className="num">≈ {num(previewPoints)} points/quarter</span>
           <span className="num dim">cash cost {Number.isFinite(parsedBudget) ? money(Math.max(0, parsedBudget)) : '--'}/qtr</span>
         </div>
       </section>
+
+      <ResearchQueuePanel />
 
       <section className="panel">
         <div className="panel-title">TECH TREE</div>
@@ -55,20 +62,58 @@ export function ResearchTab() {
   );
 }
 
+function ResearchQueuePanel() {
+  const { state, act } = useGame();
+  const nodeById = new Map(TECH_TREE.map((node) => [node.id, node]));
+
+  return (
+    <section className="panel">
+      <div className="panel-title">QUEUE</div>
+      {state.research.queue.length === 0 ? (
+        <div className="dim">Queue empty — research stops after the current node.</div>
+      ) : (
+        <div style={{ display: 'grid', gap: 8 }}>
+          {state.research.queue.map((nodeId, index) => {
+            const node = nodeById.get(nodeId);
+            return (
+              <div key={`${nodeId}-${index}`} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+                <span>
+                  <span className="num dim">{index + 1}.</span> {node?.name ?? nodeId}
+                </span>
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() =>
+                    act({
+                      type: 'setResearchQueue',
+                      nodeIds: state.research.queue.filter((_, itemIndex) => itemIndex !== index),
+                    })
+                  }
+                >
+                  ✕
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function TechCard({ node, pointsPerQuarter }: { node: TechNode; pointsPerQuarter: number }) {
-  const { state, pendingActions, queueAction } = useGame();
+  const { state, act } = useGame();
   const unlocked = state.research.unlocked.includes(node.id);
   const focused = state.research.focusNodeId === node.id;
   const available = node.requires.every((id) => state.research.unlocked.includes(id));
+  const queued = state.research.queue.includes(node.id);
   const progress = state.research.progress[node.id] ?? 0;
   const remaining = Math.max(0, node.cost - progress);
   const eta = pointsPerQuarter > 0 ? Math.ceil(remaining / pointsPerQuarter) : Infinity;
-  const status = unlocked ? 'UNLOCKED' : focused ? 'FOCUS' : available ? 'AVAILABLE' : 'LOCKED';
-  const statusClass = unlocked ? 'pos' : focused ? 'pos' : available ? 'warn' : 'dim';
+  const status = unlocked ? 'UNLOCKED' : focused ? 'FOCUS' : queued ? 'QUEUED' : available ? 'AVAILABLE' : 'LOCKED';
+  const statusClass = unlocked ? 'pos' : focused ? 'pos' : queued ? 'warn' : available ? 'warn' : 'dim';
   const borderColor = unlocked ? COLORS.green : focused ? COLORS.cyan : available ? COLORS.amber : COLORS.grid;
-  const queuedFocus = pendingActions.some(
-    (action: PlayerAction) => action.type === 'setResearchFocus' && action.nodeId === node.id,
-  );
+  const queueNext = queued ? state.research.queue : [...state.research.queue, node.id];
 
   return (
     <div style={{ border: `1px solid ${borderColor}`, borderRadius: 8, padding: 12, background: '#101623', display: 'grid', gap: 8 }}>
@@ -91,13 +136,17 @@ function TechCard({ node, pointsPerQuarter }: { node: TechNode; pointsPerQuarter
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
             <span className="num dim">ETA {Number.isFinite(eta) ? `${eta}Q` : '∞'}</span>
-            {available ? (
-              <button className="btn" onClick={() => queueAction({ type: 'setResearchFocus', nodeId: node.id })}>
-                Set focus
+            <span style={{ display: 'flex', gap: 8 }}>
+              {available ? (
+                <button className="btn" onClick={() => act({ type: 'setResearchFocus', nodeId: node.id })}>
+                  FOCUS
+                </button>
+              ) : null}
+              <button className="btn" disabled={queued || focused} onClick={() => act({ type: 'setResearchQueue', nodeIds: queueNext })}>
+                QUEUE
               </button>
-            ) : null}
+            </span>
           </div>
-          {queuedFocus ? <span className="chip dim">queued — applies next day</span> : null}
         </>
       ) : null}
       {!unlocked && !available ? <div className="dim">requires: {node.requires.join(', ')}</div> : null}

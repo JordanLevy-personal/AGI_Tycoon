@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { GPU_OPEX_PER_QUARTER, GPU_PRICE } from '../../engine/constants';
+import { DAYS_PER_QUARTER, GPU_LEAD_TIME_DAYS, GPU_OPEX_PER_QUARTER } from '../../engine/constants';
 import type { PlayerAction } from '../../engine/types';
 import { money, num, pct, tokens } from '../format';
 import { useGame } from '../store';
@@ -15,15 +15,16 @@ const COLORS = {
 };
 
 export function ComputeTab() {
-  const { state, lastDay, dailySeries, pendingActions, queueAction } = useGame();
+  const { state, lastDay, dailySeries, act } = useGame();
   const [gpuCount, setGpuCount] = useState('10');
   const parsedGpuCount = Number(gpuCount);
-  const fallbackReserved = state.trainingRuns.reduce((sum, run) => sum + run.reservedGpus, 0);
+  const fallbackReserved = state.trainingRuns.reduce((sum, run) => sum + Math.max(0, run.reservedGpus), 0);
   const reserved = lastDay?.reservedGpus ?? fallbackReserved;
   const free = lastDay?.freeGpus ?? Math.max(0, state.company.gpus - fallbackReserved);
   const totalForBar = Math.max(state.company.gpus, reserved + free, 1);
   const degradation = lastDay?.degradation ?? 0;
-  const queuedBuy = pendingActions.some((action: PlayerAction) => action.type === 'buyGpus');
+  const currentAbsoluteDay = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
+  const orderCost = Number.isFinite(parsedGpuCount) ? Math.max(0, parsedGpuCount) * state.gpuMarket.pricePerGpu : 0;
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -58,36 +59,56 @@ export function ComputeTab() {
               const progress = run.targetGpuDays > 0 ? run.investedGpuDays / run.targetGpuDays : 0;
               const remaining = Math.max(0, run.targetGpuDays - run.investedGpuDays);
               const eta = run.reservedGpus > 0 ? Math.ceil(remaining / run.reservedGpus) : Infinity;
-              const hasQueued = pendingActions.some(
-                (action: PlayerAction) => action.type === 'setTrainingReservation' && action.runId === run.id,
-              );
 
-              return <TrainingRunRow key={run.id} runId={run.id} modelName={model?.name ?? run.modelId} kind={run.kind} progress={progress} invested={run.investedGpuDays} target={run.targetGpuDays} reservedGpus={run.reservedGpus} eta={eta} hasQueued={hasQueued} queueAction={queueAction} />;
+              return <TrainingRunRow key={run.id} runId={run.id} modelName={model?.name ?? run.modelId} kind={run.kind} progress={progress} invested={run.investedGpuDays} target={run.targetGpuDays} reservedGpus={run.reservedGpus} eta={eta} act={act} />;
             })}
           </div>
         )}
       </section>
 
       <section className="panel">
-        <div className="panel-title">BUY GPUS</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
+        <div className="panel-title">GPU MARKET</div>
+        <div className="num" style={{ fontSize: 36 }}>
+          {money(state.gpuMarket.pricePerGpu)} /GPU
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+          <span className="num">SUPPLY THIS QTR: {num(state.gpuMarket.availableThisQuarter)}</span>
+          <span className="num dim">LEAD TIME: {GPU_LEAD_TIME_DAYS} DAYS</span>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end', marginTop: 12 }}>
           <label>
             <div className="dim">Count</div>
             <input value={gpuCount} onChange={(event) => setGpuCount(event.target.value)} type="number" min="0" />
           </label>
-          <span className="num">capex {Number.isFinite(parsedGpuCount) ? money(Math.max(0, parsedGpuCount) * GPU_PRICE) : '--'}</span>
+          <span className="num">= {Number.isFinite(parsedGpuCount) ? money(orderCost) : '--'}</span>
           <span className="num dim">
             opex +{Number.isFinite(parsedGpuCount) ? money(Math.max(0, parsedGpuCount) * GPU_OPEX_PER_QUARTER) : '--'}/qtr
           </span>
           <button
             className="btn-primary"
             disabled={!Number.isFinite(parsedGpuCount) || parsedGpuCount <= 0}
-            onClick={() => queueAction({ type: 'buyGpus', count: Math.max(0, parsedGpuCount) })}
+            onClick={() => act({ type: 'buyGpus', count: Math.max(0, parsedGpuCount) })}
           >
-            Queue purchase
+            ORDER GPUS
           </button>
-          {queuedBuy ? <span className="chip dim">queued — applies next day</span> : null}
         </div>
+        <div className="dim" style={{ marginTop: 8 }}>
+          Paid on order · online in {GPU_LEAD_TIME_DAYS} days
+        </div>
+        <div className="panel-title" style={{ marginTop: 12 }}>
+          IN TRANSIT
+        </div>
+        {state.pendingGpuDeliveries.length === 0 ? (
+          <div className="dim">No orders in transit</div>
+        ) : (
+          <div style={{ display: 'grid', gap: 6 }}>
+            {state.pendingGpuDeliveries.map((delivery, index) => (
+              <div className="num" key={`${delivery.arrivesOnDay}-${index}`}>
+                {num(delivery.count)} GPUs · T-{Math.max(0, delivery.arrivesOnDay - currentAbsoluteDay)}d
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="panel">
@@ -129,8 +150,7 @@ function TrainingRunRow({
   target,
   reservedGpus,
   eta,
-  hasQueued,
-  queueAction,
+  act,
 }: {
   runId: string;
   modelName: string;
@@ -140,8 +160,7 @@ function TrainingRunRow({
   target: number;
   reservedGpus: number;
   eta: number;
-  hasQueued: boolean;
-  queueAction: (action: PlayerAction) => void;
+  act: (action: PlayerAction) => string[];
 }) {
   const [reservation, setReservation] = useState(String(reservedGpus));
   const parsedReservation = Number(reservation);
@@ -168,11 +187,10 @@ function TrainingRunRow({
         <button
           className="btn"
           disabled={!Number.isFinite(parsedReservation) || parsedReservation < 0}
-          onClick={() => queueAction({ type: 'setTrainingReservation', runId, reservedGpus: Math.max(0, parsedReservation) })}
+          onClick={() => act({ type: 'setTrainingReservation', runId, reservedGpus: Math.max(0, parsedReservation) })}
         >
           Apply
         </button>
-        {hasQueued ? <span className="chip dim">queued — applies next day</span> : null}
       </div>
     </div>
   );

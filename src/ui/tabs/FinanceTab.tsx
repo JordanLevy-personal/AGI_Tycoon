@@ -1,16 +1,33 @@
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import type { PlayerAction } from '../../engine/types';
+import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { money, pct, quarterLabel } from '../format';
 import { useGame } from '../store';
 
 export function FinanceTab() {
-  const { state, history, pendingActions, queueAction } = useGame();
+  const { state, history, dailySeries, act } = useGame();
   const recent = history.slice(-8);
   const investorFraction = Math.max(0, 1 - state.company.ownershipFraction);
-  const queuedFunding = pendingActions.some((action: PlayerAction) => action.type === 'acceptFunding');
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
+      <section className="panel">
+        <div className="panel-title">DAILY CASH</div>
+        {dailySeries.length === 0 ? (
+          <div className="dim num">no daily cash data yet</div>
+        ) : (
+          <div style={{ height: 220 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={dailySeries} margin={{ left: 8, right: 20, top: 12, bottom: 8 }}>
+                <CartesianGrid stroke="#1d2635" />
+                <XAxis dataKey="day" stroke="#6b7a90" tick={{ fill: '#6b7a90' }} />
+                <YAxis stroke="#6b7a90" tick={{ fill: '#6b7a90' }} tickFormatter={money} />
+                <Tooltip formatter={(value) => money(Number(value))} />
+                <Area type="monotone" dataKey="cash" stroke="#5ccfe6" fill="#5ccfe6" fillOpacity={0.16} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
       <section className="panel">
         <div className="panel-title">P&amp;L</div>
         {recent.length === 0 ? (
@@ -57,10 +74,9 @@ export function FinanceTab() {
               <span className="num">{money(state.pendingOffer.valuation)}</span> valuation{' '}
               {state.pendingOffer.downRound ? <span className="chip neg">DOWN ROUND</span> : null}
             </div>
-            <button className="btn-primary" onClick={() => queueAction({ type: 'acceptFunding' })}>
-              Accept (queued)
+            <button className="btn-primary" onClick={() => act({ type: 'acceptFunding' })}>
+              Accept
             </button>
-            {queuedFunding ? <span className="chip dim">queued — applies next day</span> : null}
           </div>
         ) : (
           <div className="dim">no offers on the table — investors follow hype and fear</div>

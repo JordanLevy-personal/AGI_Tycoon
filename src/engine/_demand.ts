@@ -49,12 +49,19 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
   }));
   const totalDemand = demand.reduce((sum, item) => sum + item.demandTokens, 0);
 
+  // Waterfill: scarcity is one market-wide experience. Solve for a single
+  // service ratio r so no model starves while another's GPUs sit idle —
+  // Σ (r × demand_i / perGpuDaily_i) = freeGpus.
+  const totalGpusNeeded = demand.reduce((sum, { model, demandTokens }) => {
+    const perGpuDaily = perGpuDailyThroughput(model, input.inferenceThroughput);
+    return sum + (perGpuDaily > 0 ? demandTokens / perGpuDaily : 0);
+  }, 0);
+  const serviceRatio = totalGpusNeeded > 0 ? Math.min(1, input.freeGpus / totalGpusNeeded) : 1;
+
   let servedTokens = 0;
   const models = demand.map(({ model, demandTokens }) => {
-    const demandShare = totalDemand > 0 ? demandTokens / totalDemand : 0;
     const perGpuDaily = perGpuDailyThroughput(model, input.inferenceThroughput);
-    const capacity = input.freeGpus * perGpuDaily * demandShare;
-    const served = Math.min(demandTokens, capacity);
+    const served = perGpuDaily > 0 ? serviceRatio * demandTokens : 0;
     const gpusUsed = perGpuDaily > 0 ? served / perGpuDaily : 0;
     const unservedRatio = demandTokens > 0 ? (demandTokens - served) / demandTokens : 0;
     const factors = demandFactors(model, unservedRatio, input.trust, input.tamGrowthPerQuarter);

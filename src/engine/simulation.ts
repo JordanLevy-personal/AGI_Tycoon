@@ -258,6 +258,13 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           _warn(state, `startPosttrain rejected: unknown model ${action.modelId}`);
           break;
         }
+        const alreadyRunning = state.trainingRuns.some(
+          (run) => run.kind === 'posttrain' && run.modelId === action.modelId,
+        );
+        if (alreadyRunning) {
+          _warn(state, `startPosttrain rejected: ${action.modelId} already has a post-train running`);
+          break;
+        }
         state.trainingRuns.push({
           id: _nextRunId(state),
           kind: 'posttrain',

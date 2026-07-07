@@ -98,9 +98,11 @@ function ActionDock() {
   const setSpeed = useGame((store) => store.setSpeed);
   const pause = useGame((store) => store.pause);
   const newGame = useGame((store) => store.newGame);
+  const quickSave = useGame((store) => store.quickSave);
   const degradation = lastDay?.degradation ?? 0;
-  const healthClass = degradation > 0.3 ? 'neg' : degradation > 0 ? 'warn' : 'pos';
-  const healthLabel = degradation > 0 ? `DEGRADED ${pct(degradation)}` : 'OK';
+  const visibleDegradation = degradation >= 0.001 ? degradation : 0;
+  const healthClass = visibleDegradation > 0.3 ? 'neg' : visibleDegradation > 0 ? 'warn' : 'pos';
+  const healthLabel = visibleDegradation > 0 ? `DEGRADED ${pct(visibleDegradation)}` : 'OK';
   const year = 2027 + Math.floor((state.quarter - 1) / 4);
   const calendarQuarter = ((state.quarter - 1) % 4) + 1;
   const onExport = () => {
@@ -173,6 +175,9 @@ function ActionDock() {
         <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={onExport}>
           EXPORT RUN
         </button>
+        <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={quickSave}>
+          SAVE
+        </button>
         <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={onOpenSaves}>
           SAVES
         </button>
@@ -192,6 +197,9 @@ function SaveSlotsModal({ onClose }: { onClose: () => void }) {
   const saveSlot = useGame((store) => store.saveSlot);
   const loadSlot = useGame((store) => store.loadSlot);
   const deleteSlot = useGame((store) => store.deleteSlot);
+  const quicksaveSlots = slots.filter((slot) => slot.id === 'quicksave');
+  const autoSlots = slots.filter((slot) => slot.id.startsWith('auto-'));
+  const manualSlots = slots.filter((slot) => slot.id !== 'quicksave' && !slot.id.startsWith('auto-'));
   const onSave = () => {
     saveSlot(name);
     setName('');
@@ -228,27 +236,59 @@ function SaveSlotsModal({ onClose }: { onClose: () => void }) {
           {slots.length === 0 ? (
             <p className="empty-save-state">No saved runs yet.</p>
           ) : (
-            slots.map((slot) => (
-              <div className="save-row" key={slot.id}>
-                <div className="save-row-copy">
-                  <strong>{slot.name}</strong>
-                  <span className="dim">
-                    Q{slot.quarter} · {money(slot.cash)} · {new Date(slot.savedAt).toLocaleDateString()}
-                  </span>
-                </div>
-                <div className="save-row-actions">
-                  <button className="btn" type="button" onClick={() => onLoad(slot.id)}>
-                    LOAD
-                  </button>
-                  <button className="btn btn-danger" type="button" onClick={() => deleteSlot(slot.id)}>
-                    DELETE
-                  </button>
-                </div>
-              </div>
-            ))
+            <>
+              {quicksaveSlots.map((slot) => (
+                <SaveRow key={slot.id} slot={slot} onLoad={onLoad} onDelete={deleteSlot} />
+              ))}
+              {autoSlots.length > 0 ? (
+                <>
+                  <div className="save-divider dim">AUTO</div>
+                  {autoSlots.map((slot) => (
+                    <SaveRow key={slot.id} slot={slot} onLoad={onLoad} onDelete={deleteSlot} />
+                  ))}
+                </>
+              ) : null}
+              {manualSlots.length > 0 ? (
+                <>
+                  {quicksaveSlots.length > 0 || autoSlots.length > 0 ? <div className="save-divider dim">MANUAL</div> : null}
+                  {manualSlots.map((slot) => (
+                    <SaveRow key={slot.id} slot={slot} onLoad={onLoad} onDelete={deleteSlot} />
+                  ))}
+                </>
+              ) : null}
+            </>
           )}
         </div>
       </section>
+    </div>
+  );
+}
+
+function SaveRow({
+  slot,
+  onLoad,
+  onDelete,
+}: {
+  slot: { id: string; name: string; savedAt: string; quarter: number; cash: number };
+  onLoad: (id: string) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <div className="save-row">
+      <div className="save-row-copy">
+        <strong>{slot.name}</strong>
+        <span className="dim">
+          Q{slot.quarter} · {money(slot.cash)} · {new Date(slot.savedAt).toLocaleDateString()}
+        </span>
+      </div>
+      <div className="save-row-actions">
+        <button className="btn" type="button" onClick={() => onLoad(slot.id)}>
+          LOAD
+        </button>
+        <button className="btn btn-danger" type="button" onClick={() => onDelete(slot.id)}>
+          DELETE
+        </button>
+      </div>
     </div>
   );
 }
@@ -506,6 +546,9 @@ function App() {
       label: 'Trust',
       value: num(state.company.trust),
       delta: _historyDelta(history, 'trust'),
+      sub: lastDay
+        ? `sentiment ${Math.round(lastDay.sentiment)} · momentum ${lastDay.momentum >= 0 ? '+' : ''}${lastDay.momentum.toFixed(2)}`
+        : 'n/a',
       traceMetric: 'trust',
     },
     {

@@ -545,16 +545,22 @@ button:disabled {
 }
 
 .service-chip.pos {
+  min-width: 110px;
+  text-align: center;
   color: var(--green);
   border-color: var(--green-dim);
 }
 
 .service-chip.warn {
+  min-width: 110px;
+  text-align: center;
   color: var(--amber);
   border-color: var(--amber);
 }
 
 .service-chip.neg {
+  min-width: 110px;
+  text-align: center;
   color: var(--red);
   border-color: var(--red-dim);
 }
@@ -677,6 +683,14 @@ button:disabled {
   margin-top: 16px;
 }
 
+.save-divider {
+  padding: 3px 2px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
 .save-row {
   justify-content: space-between;
   padding: 10px;
@@ -708,6 +722,28 @@ button:disabled {
 .empty-save-state {
   margin: 0;
   color: var(--text-dim);
+}
+
+.params-slider-wrap {
+  display: grid;
+  gap: 6px;
+  max-width: 460px;
+}
+
+.params-slider {
+  width: 100%;
+  accent-color: var(--cyan);
+}
+
+.params-slider-ticks {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.params-slider-ticks span {
+  text-align: center;
 }
 
 .checkin-title {

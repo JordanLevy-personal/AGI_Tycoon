@@ -91,6 +91,7 @@ export interface GameStore {
   setCheckinOpen: (open: boolean) => void;
   newGame: () => void;
   saveSlot: (name: string) => void;
+  quickSave: () => void;
   loadSlot: (id: string) => void;
   deleteSlot: (id: string) => void;
 }
@@ -104,6 +105,9 @@ const DAILY_SERIES_CAP = 180;
 const NOTICE_CAP = 20;
 const FEED_CAP = 30;
 const SLOT_CAP = 8;
+const QUICK_SAVE_ID = 'quicksave';
+const AUTO_SAVE_IDS = ['auto-1', 'auto-2', 'auto-3'] as const;
+const RESERVED_SLOT_IDS = new Set<string>([QUICK_SAVE_ID, ...AUTO_SAVE_IDS]);
 const SPEED_MS: Record<Exclude<GameStore['speed'], 0>, number> = {
   1: 300,
   2: 150,
@@ -316,7 +320,7 @@ function _loadSlots(): SaveSlotMeta[] {
           typeof candidate.cash === 'number'
         );
       })
-      .slice(0, SLOT_CAP);
+      .slice(0, SLOT_CAP + 1 + AUTO_SAVE_IDS.length);
   } catch {
     return [];
   }
@@ -324,10 +328,64 @@ function _loadSlots(): SaveSlotMeta[] {
 
 function _persistSlots(slots: SaveSlotMeta[]): void {
   try {
-    localStorage.setItem(SLOT_INDEX_KEY, JSON.stringify(slots.slice(0, SLOT_CAP)));
+    const reserved = slots.filter((slot) => RESERVED_SLOT_IDS.has(slot.id));
+    const manual = slots.filter((slot) => !RESERVED_SLOT_IDS.has(slot.id)).slice(0, SLOT_CAP);
+    localStorage.setItem(SLOT_INDEX_KEY, JSON.stringify([...reserved, ...manual]));
   } catch {
     // Slot index persistence is best-effort.
   }
+}
+
+function _saveReservedSlot(id: string, name: string, store: PersistedGame): SaveSlotMeta {
+  const meta: SaveSlotMeta = {
+    id,
+    name,
+    savedAt: new Date().toISOString(),
+    quarter: store.state.quarter,
+    cash: store.state.company.cash,
+  };
+  try {
+    localStorage.setItem(_slotKey(id), JSON.stringify(_snapshotPayload(store)));
+  } catch {
+    // Slot snapshot persistence is best-effort.
+  }
+  return meta;
+}
+
+function _upsertSlot(slots: SaveSlotMeta[], meta: SaveSlotMeta): SaveSlotMeta[] {
+  return [meta, ...slots.filter((slot) => slot.id !== meta.id)];
+}
+
+function _manualSlotCount(slots: SaveSlotMeta[]): number {
+  return slots.filter((slot) => !RESERVED_SLOT_IDS.has(slot.id)).length;
+}
+
+function _writeQuarterAutosave(store: PersistedGame, slots: SaveSlotMeta[]): SaveSlotMeta[] {
+  for (let index = AUTO_SAVE_IDS.length - 1; index > 0; index -= 1) {
+    const previousId = AUTO_SAVE_IDS[index - 1];
+    const nextId = AUTO_SAVE_IDS[index];
+    const previousRaw = localStorage.getItem(_slotKey(previousId));
+    if (previousRaw) {
+      localStorage.setItem(_slotKey(nextId), previousRaw);
+    } else {
+      localStorage.removeItem(_slotKey(nextId));
+    }
+  }
+  const metaById = new Map(slots.map((slot) => [slot.id, slot]));
+  for (let index = AUTO_SAVE_IDS.length - 1; index > 0; index -= 1) {
+    const previous = metaById.get(AUTO_SAVE_IDS[index - 1]);
+    if (previous) {
+      metaById.set(AUTO_SAVE_IDS[index], { ...previous, id: AUTO_SAVE_IDS[index] });
+    } else {
+      metaById.delete(AUTO_SAVE_IDS[index]);
+    }
+  }
+  metaById.set(AUTO_SAVE_IDS[0], _saveReservedSlot(AUTO_SAVE_IDS[0], `Auto · Q${store.state.quarter}`, store));
+  const orderedAutos = AUTO_SAVE_IDS.flatMap((id) => {
+    const meta = metaById.get(id);
+    return meta ? [meta] : [];
+  });
+  return [...orderedAutos, ...slots.filter((slot) => !AUTO_SAVE_IDS.includes(slot.id as (typeof AUTO_SAVE_IDS)[number]))];
 }
 
 function _slotFallbackName(state: GameState): string {
@@ -424,6 +482,11 @@ function _tick(get: () => GameStore): void {
     _persist(next);
     _persistTelemetry(nextReports);
     _syncTelemetry(nextReports, ending);
+    if (result.quarterReport) {
+      const slots = _writeQuarterAutosave(next, store.slots);
+      _persistSlots(slots);
+      useGame.setState({ slots });
+    }
   }
 
   if (nextSpeed !== store.speed || ending) {
@@ -499,7 +562,7 @@ export const useGame = create<GameStore>((set, get) => ({
 
   saveSlot: (name) => {
     const store = get();
-    if (store.slots.length >= SLOT_CAP) {
+    if (_manualSlotCount(store.slots) >= SLOT_CAP) {
       const notices = _notice(store, 'Save slots full — delete one first.');
       set({ notices });
       _persist({ ...store, notices });
@@ -513,7 +576,7 @@ export const useGame = create<GameStore>((set, get) => ({
       quarter: store.state.quarter,
       cash: store.state.company.cash,
     };
-    const slots = [meta, ...store.slots].slice(0, SLOT_CAP);
+    const slots = _upsertSlot(store.slots, meta);
     try {
       localStorage.setItem(_slotKey(id), JSON.stringify(_snapshotPayload(store)));
     } catch {
@@ -521,6 +584,16 @@ export const useGame = create<GameStore>((set, get) => ({
     }
     _persistSlots(slots);
     set({ slots });
+  },
+
+  quickSave: () => {
+    const store = get();
+    const meta = _saveReservedSlot(QUICK_SAVE_ID, `Quicksave · Q${store.state.quarter}`, store);
+    const slots = _upsertSlot(store.slots, meta);
+    _persistSlots(slots);
+    const notices = _notice(store, 'saved ✓');
+    set({ slots, notices });
+    _persist({ ...store, notices });
   },
 
   loadSlot: (id) => {

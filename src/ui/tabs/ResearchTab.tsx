@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { RESEARCH_DOLLARS_PER_POINT } from '../../engine/constants';
 import { DATA_SOURCES } from '../../engine/data/dataSources';
 import { TECH_TREE } from '../../engine/data/techTree';
-import type { EconomyMultipliers, TechEffect, TechNode } from '../../engine/types';
+import type { EconomyMultipliers, Segment, TechEffect, TechNode } from '../../engine/types';
 import { money, num } from '../format';
 import { useGame } from '../store';
 
@@ -13,6 +13,14 @@ const COLORS = {
   grid: '#1d2635',
   dim: '#6b7a90',
 };
+
+const SEGMENT_COLORS: Record<Segment, string> = {
+  developers: '#5ccfe6',
+  enterprise: '#ffb454',
+  massMarket: '#d975d0',
+};
+
+const SEGMENT_KEYS = Object.keys(SEGMENT_COLORS) as Segment[];
 
 export function ResearchTab() {
   const { state, act } = useGame();
@@ -97,7 +105,23 @@ function DataSourcesPanel() {
                     {source.description}
                   </p>
                 </div>
-                <span className="chip pos">+{Math.round((source.dataQualityFactor - 1) * 100)}% data quality</span>
+                <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <span className="chip pos">+{Math.round((source.dataQualityFactor - 1) * 100)}% data quality</span>
+                  {SEGMENT_KEYS.flatMap((segment) => {
+                    const factor = source.segmentBias?.[segment];
+                    return factor === undefined || Math.abs(factor - 1) < 0.001
+                      ? []
+                      : [
+                          <span
+                            className="chip"
+                            key={segment}
+                            style={{ color: SEGMENT_COLORS[segment], borderColor: SEGMENT_COLORS[segment] }}
+                          >
+                            {segment} +{Math.round((factor - 1) * 100)}%
+                          </span>,
+                        ];
+                  })}
+                </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <span>

@@ -67,6 +67,12 @@ export function MarketTab() {
           {SEGMENT_KEYS.map((segment) => {
             const segmentDemand = lastDay?.segmentDemand?.[segment];
             const share = lastDay && lastDay.demandTokens > 0 && segmentDemand !== undefined ? segmentDemand / lastDay.demandTokens : 0;
+            const segmentMarketPerDay =
+              lastDay && lastDay.tam > 0 ? (lastDay.tam * SEGMENTS[segment].tamShare) / 90 : undefined;
+            const capture =
+              segmentDemand !== undefined && segmentMarketPerDay && segmentMarketPerDay > 0
+                ? (segmentDemand / segmentMarketPerDay) * 100
+                : undefined;
 
             return (
               <div key={segment} style={{ display: 'grid', gap: 8, padding: 12, background: '#0b101a', border: '1px solid #1d2635' }}>
@@ -80,6 +86,7 @@ export function MarketTab() {
                   <span className="num">{segmentDemand === undefined ? '--' : `${tokens(segmentDemand)}/day`}</span>
                   <span className="num dim">{segmentDemand === undefined ? '--' : `${(share * 100).toFixed(0)}%`}</span>
                 </div>
+                <div className="num dim">you serve {capture === undefined ? '--' : capture.toFixed(1)}% of this market</div>
                 <div className="bar" title={`${(share * 100).toFixed(1)}%`}>
                   <div
                     className="bar-fill"

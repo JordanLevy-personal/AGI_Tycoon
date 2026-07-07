@@ -71,6 +71,8 @@ export function DashboardTab() {
     state.research.budgetPerQuarter > 0 && !state.research.focusNodeId && state.research.queue.length === 0;
   const [whyTrace, setWhyTrace] = useState<MetricTrace | undefined>();
   const degradationClass = (lastDay?.degradation ?? 0) > 0.3 ? 'neg' : (lastDay?.degradation ?? 0) > 0 ? 'warn' : 'pos';
+  const momentum = lastDay?.momentum;
+  const sentiment = lastDay?.sentiment;
   const cashTrace = latestReport ? _latestTrace(latestReport.traces, 'cash') : undefined;
   const topCashContributions =
     cashTrace?.contributions
@@ -181,13 +183,22 @@ export function DashboardTab() {
         </section>
 
         <section className="panel">
-          <h2 className="panel-title">MOMENTUM</h2>
+          <div className="panel-title">
+            MOMENTUM
+            <span className={`num ${momentum === undefined ? 'dim' : momentum >= 0 ? 'pos' : 'neg'}`}>
+              {momentum === undefined ? 'n/a' : `${momentum >= 0 ? '+' : ''}${momentum.toFixed(2)}`}
+            </span>
+            <span className="num" style={{ color: '#ffb454' }}>
+              SENTIMENT {sentiment === undefined ? '--' : Math.round(sentiment)}
+            </span>
+          </div>
           {vitalsSeries.length === 0 ? (
             <div className="empty-state num">awaiting daily vitals</div>
           ) : (
             <div style={{ display: 'grid', gap: 10 }}>
               <VitalSparkline label="HYPE" dataKey="hype" color={COLORS.magenta} data={vitalsSeries} value={lastDay?.hype} />
               <VitalSparkline label="TRUST" dataKey="trust" color={COLORS.cyan} data={vitalsSeries} value={lastDay?.trust} />
+              <VitalSparkline label="SENTIMENT" dataKey="sentiment" color="#ffb454" data={vitalsSeries} value={lastDay?.sentiment} />
             </div>
           )}
         </section>
@@ -435,9 +446,9 @@ function VitalSparkline({
   value,
 }: {
   label: string;
-  dataKey: 'hype' | 'trust';
+  dataKey: 'hype' | 'trust' | 'sentiment';
   color: string;
-  data: Array<{ day: number; hype?: number; trust?: number }>;
+  data: Array<{ day: number; hype?: number; trust?: number; sentiment?: number }>;
   value?: number;
 }) {
   return (

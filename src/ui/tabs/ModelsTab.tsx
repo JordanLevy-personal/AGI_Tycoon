@@ -13,6 +13,7 @@ import {
   TOKENS_PER_GPU_QUARTER,
 } from '../../engine/constants';
 import { capabilityFromCompute, posttrainCeiling } from '../../engine/_scaling';
+import { DATA_SOURCES } from '../../engine/data/dataSources';
 import type { DayStats, ModelEntity, ModelStatus, Segment } from '../../engine/types';
 import { money, num, tokens } from '../format';
 import { useGame } from '../store';
@@ -24,8 +25,6 @@ const STATUS_CLASS: Record<ModelStatus, string> = {
   ready: 'dim',
   deprecated: 'neg',
 };
-
-const PARAM_OPTIONS = [3, 10, 40, 120] as const;
 
 const SEGMENT_COLORS: Record<Segment, string> = {
   developers: '#5ccfe6',
@@ -53,6 +52,39 @@ const rememberedPostTrainForm = {
 };
 
 const RENT_RELEASE_NOTE = 'rented GPUs release automatically when the run completes';
+const PARAM_MIN_B = 1;
+const PARAM_MAX_B = 200;
+
+function _paramsFromSlider(value: number): number {
+  return Math.round(10 ** (Math.log10(PARAM_MIN_B) + (value / 100) * (Math.log10(PARAM_MAX_B) - Math.log10(PARAM_MIN_B))));
+}
+
+function _sliderFromParams(paramsB: number): number {
+  return Math.max(
+    0,
+    Math.min(
+      100,
+      ((Math.log10(Math.max(PARAM_MIN_B, paramsB)) - Math.log10(PARAM_MIN_B)) /
+        (Math.log10(PARAM_MAX_B) - Math.log10(PARAM_MIN_B))) *
+        100,
+    ),
+  );
+}
+
+function _ownedSegmentBiasLabels(sourceIds: string[]): string[] {
+  const factors = new Map<Segment, number>();
+  for (const source of DATA_SOURCES) {
+    if (!sourceIds.includes(source.id)) continue;
+    for (const segment of SEGMENT_KEYS) {
+      const factor = source.segmentBias?.[segment];
+      if (factor !== undefined) factors.set(segment, (factors.get(segment) ?? 1) * factor);
+    }
+  }
+  return SEGMENT_KEYS.flatMap((segment) => {
+    const factor = factors.get(segment) ?? 1;
+    return Math.abs(factor - 1) > 0.001 ? [`${segment} +${Math.round((factor - 1) * 100)}%`] : [];
+  });
+}
 
 export function ModelsTab() {
   const { state, lastDay } = useGame();
@@ -616,6 +648,7 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
   const [targetGpuDays, setTargetGpuDaysState] = useState(rememberedTrainForm.targetGpuDays);
   const [reservedGpus, setReservedGpusState] = useState(rememberedTrainForm.reservedGpus);
   const [paramsB, setParamsBState] = useState<number>(rememberedTrainForm.paramsB);
+  const [paramsSlider, setParamsSliderState] = useState(() => _sliderFromParams(rememberedTrainForm.paramsB));
   const [autoReserve, setAutoReserveState] = useState(rememberedTrainForm.autoReserve);
   const [posttrainGpuDays, setPosttrainGpuDaysState] = useState(rememberedTrainForm.posttrainGpuDays);
   const [rentForRun, setRentForRunState] = useState(rememberedTrainForm.rentForRun);
@@ -625,6 +658,7 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
   const parsedRentForRun = Number(rentForRun);
   const paramsCapabilityDelta = SCALING_K * PARAMS_CAPABILITY_EXPONENT * Math.log10(paramsB / REFERENCE_PARAMS_B);
   const gpuCostMultiplier = paramsB / REFERENCE_PARAMS_B;
+  const trainingDataBiases = useMemo(() => _ownedSegmentBiasLabels(state.dataSources), [state.dataSources]);
   const projectedCapability = useMemo(
     () =>
       Number.isFinite(target)
@@ -655,9 +689,11 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
     rememberedTrainForm.rentForRun = value;
     setRentForRunState(value);
   };
-  const setParamsB = (value: number) => {
-    rememberedTrainForm.paramsB = value;
-    setParamsBState(value);
+  const setParamsSlider = (value: number) => {
+    setParamsSliderState(value);
+    const nextParamsB = _paramsFromSlider(value);
+    rememberedTrainForm.paramsB = nextParamsB;
+    setParamsBState(nextParamsB);
   };
   const setAutoReserve = (value: boolean) => {
     rememberedTrainForm.autoReserve = value;
@@ -672,22 +708,31 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
     <section className="panel">
       <div className="panel-title">TRAIN NEW MODEL</div>
       <div style={{ display: 'grid', gap: 12 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {PARAM_OPTIONS.map((option) => (
-            <button
-              key={option}
-              className={`chip ${paramsB === option ? 'pos' : ''}`}
-              type="button"
-              onClick={() => setParamsB(option)}
-            >
-              {option}B
-            </button>
-          ))}
+        <div className="params-slider-wrap">
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'baseline' }}>
+            <span className="dim">Parameters</span>
+            <span className="num">{paramsB}B</span>
+          </div>
+          <input
+            className="params-slider"
+            type="range"
+            min={0}
+            max={100}
+            value={paramsSlider}
+            onChange={(event) => setParamsSlider(Number(event.target.value))}
+          />
+          <div className="params-slider-ticks dim">
+            <span>1B</span>
+            <span>10B</span>
+            <span>40B</span>
+            <span>120B</span>
+          </div>
         </div>
         <div className="dim">
           {num(paramsB)}B · {paramsCapabilityDelta >= 0 ? '+' : ''}
           {paramsCapabilityDelta.toFixed(1)} cap from the same compute · {gpuCostMultiplier.toFixed(1)}× GPUs per token served
         </div>
+        {trainingDataBiases.length > 0 ? <div className="dim">training data favors: {trainingDataBiases.join(' · ')}</div> : null}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
           <label>
             <div className="dim">Name</div>

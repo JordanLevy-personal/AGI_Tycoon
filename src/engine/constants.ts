@@ -7,8 +7,9 @@ export const SCALING_K = 20;
 /** Post-train ceiling = baseCapability * (1 + postTrainHeadroom). */
 export const BASE_POST_TRAIN_HEADROOM = 0.15;
 
-/** Exponential saturation rate of post-train gains per invested compute unit. */
-export const POST_TRAIN_RATE = 0.005;
+/** Exponential saturation rate of post-train gains per invested compute unit.
+ * Halved in the v2.6 balance pass — post-training was OP (playtest evidence). */
+export const POST_TRAIN_RATE = 0.0025;
 
 /** Bench split: capability is ALWAYS (knowledge + alignment) / 2. A fresh
  * pretrain lands alignment at this fraction of the aggregate (knowledge gets
@@ -94,6 +95,10 @@ export const HYPE_ON_MODEL_COMPLETE = 15;
 /** Organic demandBase growth rate per quarter per point of capability edge over 50.
  * Kept moderate so a reliable low-capability utility can survive on trust. */
 export const DEMAND_GROWTH_PER_CAPABILITY = 0.0025;
+
+/** Demand level scales with (capability/50)^this: capable models serve more
+ * tokens at the same price, not just grow faster (v2.6 balance pass). */
+export const CAPABILITY_DEMAND_EXPONENT = 0.5;
 
 /** Demand multiplier from hype: (1 + hype/100 * HYPE_DEMAND_WEIGHT). */
 export const HYPE_DEMAND_WEIGHT = 0.5;
@@ -189,6 +194,11 @@ export const GAME_LENGTH_QUARTERS = 12;
 
 /** Trust rebuilt per quarter of flawless serving (no unserved demand, no deprecations). */
 export const TRUST_RECOVERY_NO_OUTAGE = 2;
+
+/** Uptime only builds trust when the product is credible: no recovery while
+ * the best serving model's capability sits below this bar (v2.6 — AFK play
+ * was drifting into the trustedEnterprise ending on the TAM tailwind). */
+export const TRUST_RECOVERY_MIN_CAPABILITY = 40;
 
 /** Ecosystem points needed for the open-ecosystem victory. */
 export const ECOSYSTEM_WIN_THRESHOLD = 40;

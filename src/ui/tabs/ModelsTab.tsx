@@ -79,7 +79,7 @@ export function ModelsTab() {
                 <th className="num">REV/DAY</th>
                 <th className="num">COST/DAY</th>
                 <th className="num">GPUS/DAY</th>
-                <th className="num">MARGIN/DAY</th>
+                <th className="num">PROFIT/DAY</th>
                 <th className="num">LIFETIME REV</th>
               </tr>
             </thead>
@@ -124,7 +124,9 @@ export function ModelsTab() {
                       {(model.status === 'serving' || model.status === 'openWeights') && daily ? daily.gpusUsed.toFixed(1) : '—'}
                     </td>
                     <td className={`num ${margin === undefined ? 'dim' : margin >= 0 ? 'pos' : 'neg'}`}>
-                      {model.status === 'training' || margin === undefined ? '--' : money(margin)}
+                      {model.status === 'training' || margin === undefined || !daily
+                        ? '--'
+                        : `${money(margin)}${daily.revenue > 0 ? ` (${Math.round((margin / daily.revenue) * 100)}%)` : ''}`}
                     </td>
                     <td className="num">{model.status === 'training' ? '--' : money(model.lifetime.revenue)}</td>
                   </tr>

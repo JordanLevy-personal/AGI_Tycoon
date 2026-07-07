@@ -1,4 +1,5 @@
 import {
+  CAPABILITY_DEMAND_EXPONENT,
   CHURN_PER_UNSERVED,
   DAYS_PER_QUARTER,
   DEMAND_GROWTH_PER_CAPABILITY,
@@ -94,6 +95,7 @@ export function dailyDemandTokens(model: ModelEntity, hype: number, ecosystem: n
   const price = Math.max(model.price, 0.01);
   return (
     (model.demandBase / DAYS_PER_QUARTER) *
+    (Math.max(1, model.stats.capability) / 50) ** CAPABILITY_DEMAND_EXPONENT *
     (REFERENCE_PRICE / price) ** PRICE_ELASTICITY *
     (1 + (hype / 100) * HYPE_DEMAND_WEIGHT) *
     (1 + (ecosystem / 100) * ECOSYSTEM_DEMAND_WEIGHT)

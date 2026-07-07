@@ -114,6 +114,14 @@ describe('runQuarter: serving economics', () => {
     expect(next.models[0].demandBase).toBeLessThan(50_000 * 1.01);
   });
 
+  it('does not rebuild trust while the best serving model is below the credibility bar', () => {
+    const state = makeState({
+      models: [makeModel({ stats: { capability: 30, knowledge: 36, alignment: 24, efficiency: 50, safety: 50 } })],
+    });
+    const { state: next } = runQuarter(state, []);
+    expect(next.company.trust).toBeCloseTo(50, 6); // flawless but not credible
+  });
+
   it('books opex: base plus per-unit compute cost', () => {
     const { state: next, report } = runQuarter(makeState(), []);
     const expectedCash =

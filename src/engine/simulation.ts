@@ -19,7 +19,9 @@ import {
   REFERENCE_PARAMS_B,
   RESEARCH_DOLLARS_PER_POINT,
   RIVAL_DEMAND_SCALE,
+  TAM_START,
   TRUST_PENALTY_UNSERVED,
+  TRUST_RECOVERY_MIN_CAPABILITY,
   TRUST_RECOVERY_NO_OUTAGE,
 } from './constants';
 import { computeDailyServing, dailyDemandTokens, perGpuDailyThroughput } from './_demand';
@@ -765,9 +767,13 @@ function _marketShareStats(
   state: GameState,
   playerTokens: number,
 ): Pick<DayStats, 'marketShare' | 'shares'> {
+  // Rival demand rides the same adoption wave the player does — otherwise
+  // TAM growth hands the player free market share (v2.6 balance pass).
+  const tamFactor = state.market.tamTokens / TAM_START;
   const rivalEntries = state.rivals.map((rival) => {
     const tokens =
       RIVAL_DEMAND_SCALE *
+      tamFactor *
       (rival.capability / 50) *
       (REFERENCE_PRICE / Math.max(rival.price, 0.01)) ** PRICE_ELASTICITY *
       (1 + (rival.hype / 100) * HYPE_DEMAND_WEIGHT);
@@ -801,7 +807,16 @@ function _updateTrust(state: GameState, degradation: number, deprecationToday: n
     return;
   }
 
-  if (deprecationToday === 0 && _servableModels(state).length > 0 && state.company.trust < 100) {
+  const bestServingCapability = Math.max(
+    0,
+    ..._servableModels(state).map((model) => model.stats.capability),
+  );
+  if (
+    deprecationToday === 0 &&
+    _servableModels(state).length > 0 &&
+    bestServingCapability >= TRUST_RECOVERY_MIN_CAPABILITY &&
+    state.company.trust < 100
+  ) {
     const recovery = Math.min(TRUST_RECOVERY_NO_OUTAGE / DAYS_PER_QUARTER, 100 - state.company.trust);
     _mutateTrust(state, 'trustRecovery', 'Trust rebuilt by flawless serving', recovery);
   }

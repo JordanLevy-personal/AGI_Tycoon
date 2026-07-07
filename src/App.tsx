@@ -329,7 +329,19 @@ function EndingOverlay() {
   const history = useGame((store) => store.history);
   const state = useGame((store) => store.state);
   const newGame = useGame((store) => store.newGame);
+  const exportTelemetry = useGame((store) => store.exportTelemetry);
   const latest = history.at(-1);
+  const onExport = () => {
+    const blob = new Blob([exportTelemetry()], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `agi-tycoon-run-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  };
 
   if (!ending) return null;
 
@@ -362,9 +374,14 @@ function EndingOverlay() {
             <span className="kpi-value">#{latest?.pricePerfRank ?? '-'}</span>
           </div>
         </div>
-        <button className="btn btn-primary ending-actions" type="button" onClick={newGame}>
-          New Game
-        </button>
+        <div className="ending-actions" style={{ display: 'flex', gap: 8 }}>
+          <button className="btn" type="button" onClick={onExport}>
+            EXPORT RUN
+          </button>
+          <button className="btn btn-primary" type="button" onClick={newGame}>
+            New Game
+          </button>
+        </div>
       </section>
     </div>
   );

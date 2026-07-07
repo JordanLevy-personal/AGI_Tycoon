@@ -97,7 +97,6 @@ function ActionDock() {
   const exportTelemetry = useGame((store) => store.exportTelemetry);
   const setSpeed = useGame((store) => store.setSpeed);
   const pause = useGame((store) => store.pause);
-  const resume = useGame((store) => store.resume);
   const newGame = useGame((store) => store.newGame);
   const degradation = lastDay?.degradation ?? 0;
   const healthClass = degradation > 0.3 ? 'neg' : degradation > 0 ? 'warn' : 'pos';
@@ -148,8 +147,8 @@ function ActionDock() {
           type="button"
           data-timecontrol="1"
           disabled={ending !== undefined}
-          onClick={resume}
-          aria-label="Resume at 1x"
+          onClick={() => setSpeed(1)}
+          aria-label="Play at 1x"
         >
           ▶
         </button>
@@ -439,6 +438,8 @@ function App() {
       if (!(target instanceof Element)) return false;
       const control = target.closest('input, select, textarea, button');
       if (!(control instanceof HTMLElement) || !root.contains(control)) return false;
+      // Navigation is not a decision: switching tabs never pauses the game.
+      if (control.closest('nav')) return false;
       return control.dataset.timecontrol !== '1';
     };
     const onPointerDown = (event: PointerEvent) => {

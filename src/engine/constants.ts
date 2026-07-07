@@ -131,6 +131,21 @@ export const SENTIMENT_BAD_VALUE_RELEASE = -4; // deployed pricier-per-capabilit
 export const LAUNCH_RAMP_DAYS = 21;     // launch demand arrives slow-fast-slow (sin^2 weights)
 export const OPEN_WEIGHTS_RAMP_DAYS = 10; // the open-weights demand loss drains gradually
 
+/** Demand substitution (v2.7 stage 3): each day this fraction/quarter of
+ * every segment pool re-evaluates and drifts toward the serving model with
+ * the best utility for that segment (appeal x price x bias). Old models decay
+ * unless they defend on price; releasing many models splits demand instead
+ * of multiplying it. */
+export const DEMAND_SWITCH_RATE = 0.35;
+
+/** Sharpness of the switching preference: target share ∝ utility^this. */
+export const DEMAND_SWITCH_SHARPNESS = 2;
+
+/** Rivals racing from behind: quarterly capability growth is multiplied by
+ * (1 + this x max(0, playerBest - rivalCap) / 50) — nobody stays leapfrogged
+ * for long (v2.7 difficulty slice). */
+export const RIVAL_CATCHUP_WEIGHT = 0.8;
+
 /** RL bleeds a little raw knowledge (the alignment tax, a real phenomenon):
  * post-train knowledge gain -= this fraction of the alignment gain. */
 export const ALIGNMENT_TAX = 0.1;
@@ -169,8 +184,8 @@ export const RIVAL_GROWTH: Record<'frontier' | 'cheap' | 'open' | 'enterprise', 
 };
 
 /** Quarters between rival model releases (version bump + headline).
- * Dropped 3 -> 2 in the v2.6 balance pass: the treadmill felt too slow. */
-export const RIVAL_RELEASE_INTERVAL = 2;
+ * 3 -> 2 (v2.6) -> 1 (v2.7): every rival ships every quarter, like you do. */
+export const RIVAL_RELEASE_INTERVAL = 1;
 
 /** Multiplicative quarterly price cut by the cheap archetype. */
 export const CHEAP_RIVAL_PRICE_CUT = 0.95;

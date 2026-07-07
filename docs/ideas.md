@@ -19,6 +19,16 @@ differently. Once demand is segmented:
   differently.
 
 ## Next up (in order)
+0. **Rival agency** (Jordan 2026-07-07) — competitors become AIs with the
+   full player action space: train/deploy/price/rent/research on their own
+   cadence. The real fix for "release every 2 quarters is boring";
+   rubber-banding + interval 1 are the interim slice (shipped v2.7 s3).
+   Related: per-segment rival demand estimates → the aitycoon-style stacked
+   market-share map with capture % per segment (interim capture readout
+   shipped in U-FIX).
+0b. **Compute market alive, daily** — prices drift day-over-day, lead time
+   stretches as supply thins, rent supply/demand curves with rival buyers
+   (Jordan noticed none of this moves intra-quarter yet).
 1. **Market segments** — per-segment demand pools inside the TAM; models
    earn per-segment appeal from knowledge/alignment/price; the Market tab
    shows segment share. Design doc: docs/design/segments.md.

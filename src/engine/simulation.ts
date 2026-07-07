@@ -42,6 +42,7 @@ import {
 import {
   computeDailyServing,
   dailyDemandTokens,
+  demandSwitchingDeltas,
   defaultDemandMix,
   emptySegments,
   normalizeFromTotals,
@@ -117,6 +118,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   const momentumKick = _advanceTraining(next, reservations, events);
   const researchSpend = _advanceResearch(next, events);
   const rampingModelIds = _advanceDemandRamps(next);
+  _switchDemandDaily(next);
   const serving = _serveDaily(next, reservations.freeGpus, rampingModelIds);
   _updateTrust(next, serving.degradation, actionContext.deprecationToday);
   _updateSentimentForServing(next, serving.degradation);
@@ -614,7 +616,11 @@ function _growTamDaily(state: GameState): void {
 }
 
 function _advanceRivalsDaily(state: GameState): void {
-  state.rivals = advanceRivalsDaily(state.rivals);
+  state.rivals = advanceRivalsDaily(
+    state.rivals,
+    _bestPlayerCapability(state),
+    state.dayOfQuarter - 1,
+  );
 }
 
 function _advanceTraining(
@@ -936,6 +942,39 @@ function _advanceDemandRamps(state: GameState): Set<string> {
     }
   }
   return rampingModelIds;
+}
+
+function _switchDemandDaily(state: GameState): void {
+  const models = _servableModels(state);
+  const deltas = demandSwitchingDeltas(models);
+  if (deltas.size === 0) {
+    return;
+  }
+
+  for (const model of models) {
+    const bySegment = emptySegments();
+    const mix = normalizeFromTotals(model.demandMix);
+    for (const segment of _segmentKeys()) {
+      bySegment[segment] = Math.max(
+        0,
+        model.demandBase * mix[segment] + (deltas.get(model.id)?.[segment] ?? 0),
+      );
+    }
+
+    const nextDemandBase = _sumSegments(bySegment);
+    const delta = nextDemandBase - model.demandBase;
+    model.demandBase = nextDemandBase;
+    model.demandMix = nextDemandBase > 0 ? normalizeFromTotals(bySegment) : mix;
+    if (delta !== 0) {
+      _accrueDemand(
+        state,
+        model,
+        'switching',
+        'Users switching between models',
+        delta,
+      );
+    }
+  }
 }
 
 function _remainingRampWeight(day: number, days: number): number {
@@ -1389,6 +1428,11 @@ function _maxBenchmarkCapability(state: GameState): number {
     ..._benchmarkEligibleModels(state).map((model) => model.stats.capability),
   );
   return Math.max(rivalMax, playerMax);
+}
+
+function _bestPlayerCapability(state: GameState): number | undefined {
+  const capabilities = _benchmarkEligibleModels(state).map((model) => model.stats.capability);
+  return capabilities.length > 0 ? Math.max(...capabilities) : undefined;
 }
 
 function _rankHypeBonus(startRank: number, endRank: number): number {

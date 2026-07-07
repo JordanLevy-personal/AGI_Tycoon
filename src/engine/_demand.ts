@@ -2,6 +2,8 @@ import {
   CAPABILITY_DEMAND_EXPONENT,
   CHURN_PER_UNSERVED,
   DAYS_PER_QUARTER,
+  DEMAND_SWITCH_RATE,
+  DEMAND_SWITCH_SHARPNESS,
   DEMAND_GROWTH_PER_CAPABILITY,
   DEMAND_GROWTH_PER_TRUST,
   ECOSYSTEM_DEMAND_WEIGHT,
@@ -50,6 +52,45 @@ export interface DailyServingOutcome {
   degradation: number;
 }
 
+export function demandSwitchingDeltas(models: ModelEntity[]): Map<string, Record<Segment, number>> {
+  const result = new Map<string, Record<Segment, number>>();
+  if (models.length < 2) {
+    return result;
+  }
+
+  for (const model of models) {
+    result.set(model.id, emptySegments());
+  }
+
+  for (const segment of segmentKeys()) {
+    const pools = models.map((model) => ({
+      model,
+      pool: model.demandBase * normalizedDemandMix(model.demandMix)[segment],
+      utility: modelSegmentDemandUtility(model, segment),
+    }));
+    const segmentPool = pools.reduce((sum, item) => sum + item.pool, 0);
+    const minUtility = Math.min(...pools.map((item) => item.utility));
+    const maxUtility = Math.max(...pools.map((item) => item.utility));
+    const targetWeightTotal = pools.reduce(
+      (sum, item) => sum + item.utility ** DEMAND_SWITCH_SHARPNESS,
+      0,
+    );
+
+    if (segmentPool <= 0 || targetWeightTotal <= 0 || maxUtility - minUtility < 1e-12) {
+      continue;
+    }
+
+    for (const item of pools) {
+      const targetShare = item.utility ** DEMAND_SWITCH_SHARPNESS / targetWeightTotal;
+      const move =
+        (DEMAND_SWITCH_RATE / DAYS_PER_QUARTER) * (targetShare * segmentPool - item.pool);
+      result.get(item.model.id)![segment] += move;
+    }
+  }
+
+  return result;
+}
+
 export function computeDailyServing(input: DailyServingInput): DailyServingOutcome {
   const demand = input.models.map((model) => ({
     model,
@@ -69,11 +110,12 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
     return sum + (perGpuDaily > 0 ? demandTokens / perGpuDaily : 0);
   }, 0);
   const serviceRatio = totalGpusNeeded > 0 ? Math.min(1, input.freeGpus / totalGpusNeeded) : 1;
+  const effectiveServiceRatio = serviceRatio > 0.999999 ? 1 : serviceRatio;
 
   let servedTokens = 0;
   const models = demandWithTotals.map(({ model, demandTokens, demandBySegment }) => {
     const perGpuDaily = perGpuDailyThroughput(model, input.inferenceThroughput);
-    const served = perGpuDaily > 0 ? serviceRatio * demandTokens : 0;
+    const served = perGpuDaily > 0 ? effectiveServiceRatio * demandTokens : 0;
     const gpusUsed = perGpuDaily > 0 ? served / perGpuDaily : 0;
     const unservedRatio = demandTokens > 0 ? (demandTokens - served) / demandTokens : 0;
     const evolution = evolveDemand(
@@ -119,7 +161,6 @@ export function dailyDemandBySegment(
   hype: number,
   ecosystem: number,
 ): Record<Segment, number> {
-  const price = Math.max(model.price, 0.01);
   const hypeFactor = 1 + (hype / 100) * HYPE_DEMAND_WEIGHT;
   const ecoFactor = 1 + (ecosystem / 100) * ECOSYSTEM_DEMAND_WEIGHT;
   const mix = normalizedDemandMix(model.demandMix);
@@ -130,20 +171,27 @@ export function dailyDemandBySegment(
   const demand = emptySegments();
 
   for (const segment of segmentKeys()) {
-    const config = SEGMENTS[segment];
-    const score = segmentScore(model, segment);
-    const appeal = (Math.max(1, score) / 50) ** CAPABILITY_DEMAND_EXPONENT;
     demand[segment] =
       ((model.demandBase * mix[segment]) / DAYS_PER_QUARTER) *
       (effectiveDemandBase / Math.max(model.demandBase, 1)) *
-      appeal *
-      (REFERENCE_PRICE / price) ** config.elasticity *
+      modelSegmentDemandUtility(model, segment) *
       hypeFactor *
-      ecoFactor *
-      (model.segmentBias?.[segment] ?? 1);
+      ecoFactor;
   }
 
   return demand;
+}
+
+export function modelSegmentDemandUtility(model: ModelEntity, segment: Segment): number {
+  const config = SEGMENTS[segment];
+  const price = Math.max(model.price, 0.01);
+  const score = segmentScore(model, segment);
+  const appeal = (Math.max(1, score) / 50) ** CAPABILITY_DEMAND_EXPONENT;
+  return (
+    appeal *
+    (REFERENCE_PRICE / price) ** config.elasticity *
+    (model.segmentBias?.[segment] ?? 1)
+  );
 }
 
 export function perGpuDailyThroughput(

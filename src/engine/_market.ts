@@ -3,6 +3,7 @@ import {
   CHEAP_RIVAL_PRICE_CUT,
   DAYS_PER_QUARTER,
   RIVAL_ALIGNMENT_RATIO,
+  RIVAL_CATCHUP_WEIGHT,
   RIVAL_GROWTH,
   RIVAL_KNOWLEDGE_RATIO,
   RIVAL_RELEASE_INTERVAL,
@@ -62,10 +63,17 @@ export function advanceRivals(rivals: Rival[], quarter: number): { rivals: Rival
   return applyRivalReleases(advanceRivalsDaily(rivals), quarter);
 }
 
-export function advanceRivalsDaily(rivals: Rival[]): Rival[] {
+export function advanceRivalsDaily(
+  rivals: Rival[],
+  playerBestCapability?: number,
+  elapsedDaysInQuarter = 0,
+): Rival[] {
   return rivals.map((rival) => ({
     ...rival,
-    capability: rival.capability + RIVAL_GROWTH[rival.strategy] / DAYS_PER_QUARTER,
+    capability:
+      rival.capability +
+      (RIVAL_GROWTH[rival.strategy] / DAYS_PER_QUARTER) *
+        _catchupMultiplier(rival, playerBestCapability, elapsedDaysInQuarter),
     price: rival.strategy === 'cheap' ? rival.price * CHEAP_RIVAL_PRICE_CUT ** (1 / DAYS_PER_QUARTER) : rival.price,
     momentum: rival.momentum * MOMENTUM_DECAY_DAILY,
   }));
@@ -192,6 +200,26 @@ function _pricePerfScore(capability: number, price: number): number {
 
 function _sortLeaderboard(entries: LeaderboardEntry[]): LeaderboardEntry[] {
   return [...entries].sort((a, b) => b.score - a.score);
+}
+
+function _catchupMultiplier(
+  rival: Rival,
+  playerBestCapability: number | undefined,
+  elapsedDaysInQuarter: number,
+): number {
+  if (playerBestCapability === undefined) {
+    return 1;
+  }
+  const baseDailyGrowth = RIVAL_GROWTH[rival.strategy] / DAYS_PER_QUARTER;
+  const elapsedPlainGrowth = Math.max(0, elapsedDaysInQuarter) * baseDailyGrowth;
+  const catchupPerPoint = RIVAL_CATCHUP_WEIGHT / 50;
+  const denominator = 1 - elapsedPlainGrowth * catchupPerPoint;
+  const quarterStartCapability =
+    denominator > 0
+      ? (rival.capability - elapsedPlainGrowth - elapsedPlainGrowth * catchupPerPoint * playerBestCapability) /
+        denominator
+      : rival.capability;
+  return 1 + RIVAL_CATCHUP_WEIGHT * Math.max(0, playerBestCapability - quarterStartCapability) / 50;
 }
 
 function _versionedModelName(modelName: string, version: number): string {

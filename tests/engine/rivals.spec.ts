@@ -34,7 +34,11 @@ describe('initial state market', () => {
 
 describe('rival progression', () => {
   it('grows each rival by its archetype rate every quarter', () => {
+    // No player models: rubber-banding (v2.7) is inert, so the raw
+    // archetype rates are observable. Catch-up math is pinned in
+    // switching.spec.ts.
     const state = makeState({
+      models: [],
       rivals: [
         makeRival({ id: 'r1', strategy: 'frontier', capability: 50 }),
         makeRival({ id: 'r2', name: 'CheapMind', strategy: 'cheap', capability: 30 }),
@@ -64,13 +68,15 @@ describe('rival progression', () => {
     expect(report.headlines.some((h) => h.includes('FrontierMax'))).toBe(true);
   });
 
-  it('does not release before the cadence elapses', () => {
+  it('never double-releases within the same quarter', () => {
+    // Interval 1 (v2.7): rivals ship every quarter, but a lab that already
+    // released this quarter does not release again at its close.
     const state = makeState({
       quarter: 2,
-      rivals: [makeRival({ modelVersion: 1, lastReleaseQuarter: 1 })],
+      rivals: [makeRival({ modelVersion: 2, lastReleaseQuarter: 2 })],
     });
     const { state: next } = runQuarter(state, []);
-    expect(next.rivals[0].modelVersion).toBe(1);
+    expect(next.rivals[0].modelVersion).toBe(2);
   });
 });
 

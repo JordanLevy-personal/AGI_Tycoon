@@ -133,8 +133,9 @@ export const RIVAL_GROWTH: Record<'frontier' | 'cheap' | 'open' | 'enterprise', 
   enterprise: 1.4,
 };
 
-/** Quarters between rival model releases (version bump + headline). */
-export const RIVAL_RELEASE_INTERVAL = 3;
+/** Quarters between rival model releases (version bump + headline).
+ * Dropped 3 -> 2 in the v2.6 balance pass: the treadmill felt too slow. */
+export const RIVAL_RELEASE_INTERVAL = 2;
 
 /** Multiplicative quarterly price cut by the cheap archetype. */
 export const CHEAP_RIVAL_PRICE_CUT = 0.95;

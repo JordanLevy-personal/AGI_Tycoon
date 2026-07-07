@@ -254,7 +254,7 @@ function SaveSlotsModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-function NoticesStrip() {
+function NoticesStrip({ onOpenMarket }: { onOpenMarket: () => void }) {
   const notices = useGame((store) => store.notices);
   const feed = useGame((store) => store.feed);
   const dismissNotice = useGame((store) => store.dismissNotice);
@@ -286,13 +286,27 @@ function NoticesStrip() {
       {latestFeed.length > 0 && (
         <div className="feed-group">
           <div className="feed-rows">
-            {latestFeed.map((item) => (
-              <div className="chip notice-row feed-row" key={`${item.day}-${item.kind}-${item.message}`}>
-                <span className="notice-copy">
-                  D{item.day} · {item.message}
-                </span>
-              </div>
-            ))}
+            {latestFeed.map((item) =>
+              item.kind === 'rivalRelease' ? (
+                <button
+                  className="chip notice-row feed-row"
+                  type="button"
+                  key={`${item.day}-${item.kind}-${item.message}`}
+                  onClick={onOpenMarket}
+                  title="See how it stacks up"
+                >
+                  <span className="notice-copy">
+                    D{item.day} · {item.message} → MARKET
+                  </span>
+                </button>
+              ) : (
+                <div className="chip notice-row feed-row" key={`${item.day}-${item.kind}-${item.message}`}>
+                  <span className="notice-copy">
+                    D{item.day} · {item.message}
+                  </span>
+                </div>
+              ),
+            )}
           </div>
           <button className="notice-dismiss feed-dismiss" type="button" onClick={clearFeed} aria-label="Clear feed">
             ✕
@@ -541,7 +555,7 @@ function App() {
         }}
       />
 
-      <NoticesStrip />
+      <NoticesStrip onOpenMarket={() => setActiveTab('market')} />
 
       <nav className="tab-bar" aria-label="Game sections">
         {TABS.map((tab) => (

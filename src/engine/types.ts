@@ -148,7 +148,12 @@ export interface MarketShareEntry {
 
 /** Something noteworthy that happened during a day — the notification feed.
  * Distinct from warnings (validation failures) and headlines (quarter wire). */
-export type GameEventKind = 'modelReady' | 'gpusOnline' | 'researchComplete' | 'offerReceived';
+export type GameEventKind =
+  | 'modelReady'
+  | 'gpusOnline'
+  | 'researchComplete'
+  | 'offerReceived'
+  | 'rivalRelease';
 
 export interface GameEvent {
   kind: GameEventKind;

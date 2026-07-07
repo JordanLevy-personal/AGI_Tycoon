@@ -861,8 +861,21 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
   const quarter = state.quarter;
   const startRank = state.accrual.startValues.benchmarkRank ?? playerBenchmarkRank(state);
   const rivalResult = applyRivalReleases(state.rivals, quarter);
+  const releasedNames = new Set(
+    state.rivals
+      .filter((rival, index) => rivalResult.rivals[index].modelVersion !== rival.modelVersion)
+      .map((rival) => rival.id),
+  );
   state.rivals = rivalResult.rivals;
   state.accrual.headlines.push(...rivalResult.headlines);
+  for (const rival of rivalResult.rivals) {
+    if (releasedNames.has(rival.id)) {
+      events.push({
+        kind: 'rivalRelease',
+        message: `${rival.name} released ${rival.modelName} — capability ${rival.capability.toFixed(0)}`,
+      });
+    }
+  }
 
   const saturation = checkSaturation(state.market, _maxBenchmarkCapability(state));
   state.market = saturation.market;

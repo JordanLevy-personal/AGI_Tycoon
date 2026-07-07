@@ -341,7 +341,7 @@ export function DashboardTab() {
               <tbody>
                 {benchmark.map((entry, index) => (
                   <tr key={`${entry.lab}-${entry.model}`} style={entry.isPlayer ? { color: COLORS.green } : undefined}>
-                    <td className="num">{index + 1}</td>
+                    <td>{index + 1}</td>
                     <td>
                       {entry.model} {entry.isPlayer ? <span className="chip pos">YOU</span> : null}
                     </td>

@@ -128,6 +128,18 @@ export function QuarterCheckin() {
         <section className="report-section">
           <h3>The Wire</h3>
           <ul className="drawer-list">
+            {report.headlines.some((headline) => headline.includes('released')) ? (
+              <div style={{ marginBottom: 8 }}>
+                <div className="dim">COMPETITION</div>
+                {report.headlines
+                  .filter((headline) => headline.includes('released'))
+                  .map((headline) => (
+                    <div className="warn" key={`comp-${headline}`}>
+                      {headline}
+                    </div>
+                  ))}
+              </div>
+            ) : null}
             {report.headlines.map((headline) => (
               <li className="wire-row" key={headline}>
                 <span className="wire-copy pos">▸ {headline}</span>

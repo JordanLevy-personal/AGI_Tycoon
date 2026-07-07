@@ -110,7 +110,7 @@ function LeaderboardPanel({ title, subtitle, entries }: { title: string; subtitl
           <tbody>
             {entries.map((entry, index) => (
               <tr key={`${entry.lab}-${entry.model}`} style={entry.isPlayer ? { color: '#3ddc84' } : undefined}>
-                <td className="num">{index + 1}</td>
+                <td>{index + 1}</td>
                 <td>
                   {entry.lab} {entry.isPlayer ? <span className="chip pos">YOU</span> : null}
                 </td>

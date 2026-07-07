@@ -30,7 +30,7 @@ export function createInitialState(seed: number): GameState {
         id: 'nova-1',
         name: 'Nova-1',
         status: 'serving',
-        stats: { capability: 30, efficiency: 50, safety: 50 },
+        stats: { capability: 30, knowledge: 36, alignment: 24, efficiency: 50, safety: 50 },
         paramsB: REFERENCE_PARAMS_B,
         baseCapability: 30,
         investedPretrainCompute: 10 ** (30 / SCALING_K),

@@ -10,8 +10,15 @@ export type Segment = 'developers' | 'enterprise' | 'massMarket';
 export type ModelStatus = 'training' | 'ready' | 'serving' | 'openWeights' | 'deprecated';
 
 export interface ModelStats {
-  /** Benchmark capability, ~0-100 scale, driven by the scaling law. */
+  /** Overall benchmark capability, ~0-100 scale, driven by the scaling law.
+   * ALWAYS the aggregate of the split benches: (knowledge + alignment) / 2. */
   capability: number;
+  /** Knowledge bench, ~0-100. Pretraining drives it; raw base models are
+   * knowledge-heavy (1.2x the aggregate at pretrain completion). */
+  knowledge: number;
+  /** Alignment bench, ~0-100. RL post-training drives it; base models start
+   * alignment-light (0.8x the aggregate) and posttrains mostly buy this. */
+  alignment: number;
   /** Serving efficiency, ~0-100. Determines tokens served per compute unit. */
   efficiency: number;
   /** Safety/reliability, ~0-100. Gates enterprise demand, scales incident risk. */
@@ -59,6 +66,13 @@ export interface TrainingRun {
   investedGpuDays: number;
   /** Distill runs: capability the student inherits, fixed at distill time. */
   distillCapability?: number;
+  /** Distill runs: the split benches the student inherits, fixed alongside
+   * distillCapability so the aggregate invariant survives teacher changes. */
+  distillKnowledge?: number;
+  distillAlignment?: number;
+  /** Pretrain runs: when set (> 0), completion auto-starts a posttrain run
+   * on the new model with this GPU-day budget and the same reservation. */
+  chainedPosttrainGpuDays?: number;
 }
 
 /** Daily multiplicative demand forces on one model; 1 = neutral. The UI
@@ -310,6 +324,9 @@ export type PlayerAction =
       /** Parameter count in billions; defaults to REFERENCE_PARAMS_B. */
       paramsB?: number;
       autoReserve?: boolean;
+      /** Pre-allocated post-train compute: when > 0, a posttrain run with
+       * this GPU-day budget auto-chains as soon as the pretrain completes. */
+      posttrainGpuDays?: number;
     }
   | {
       type: 'startPosttrain';

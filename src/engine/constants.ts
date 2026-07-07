@@ -10,6 +10,20 @@ export const BASE_POST_TRAIN_HEADROOM = 0.15;
 /** Exponential saturation rate of post-train gains per invested compute unit. */
 export const POST_TRAIN_RATE = 0.005;
 
+/** Bench split: capability is ALWAYS (knowledge + alignment) / 2. A fresh
+ * pretrain lands alignment at this fraction of the aggregate (knowledge gets
+ * the mirror 2 - ratio): raw base models know a lot but behave badly. */
+export const PRETRAIN_ALIGNMENT_RATIO = 0.8;
+
+/** Fraction of a posttrain's aggregate capability gain that lands on
+ * knowledge; the rest is alignment. RL mostly buys behavior, not smarts. */
+export const POSTTRAIN_KNOWLEDGE_SHARE = 0.15;
+
+/** Rivals publish one capability number; their split boards are derived:
+ * knowledge = capability * 1.05, alignment = capability * 0.95. */
+export const RIVAL_KNOWLEDGE_RATIO = 1.05;
+export const RIVAL_ALIGNMENT_RATIO = 0.95;
+
 /** Days per quarter: the engine ticks daily, reports quarterly. */
 export const DAYS_PER_QUARTER = 90;
 

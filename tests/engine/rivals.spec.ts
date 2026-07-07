@@ -77,7 +77,7 @@ describe('rival progression', () => {
 describe('leaderboards', () => {
   it('ranks all labs by capability, descending, including the player best model', () => {
     const state = makeState({
-      models: [makeModel({ stats: { capability: 40, efficiency: 50, safety: 50 } })],
+      models: [makeModel({ stats: { capability: 40, knowledge: 48, alignment: 32, efficiency: 50, safety: 50 } })],
       rivals: [
         makeRival({ id: 'r1', capability: 60 }),
         makeRival({ id: 'r2', name: 'CheapMind', capability: 30, strategy: 'cheap' }),
@@ -91,7 +91,7 @@ describe('leaderboards', () => {
 
   it('price/performance ranks capability per dollar, letting cheap models beat frontier ones', () => {
     const state = makeState({
-      models: [makeModel({ stats: { capability: 40, efficiency: 50, safety: 50 }, price: 2 })],
+      models: [makeModel({ stats: { capability: 40, knowledge: 48, alignment: 32, efficiency: 50, safety: 50 }, price: 2 })],
       rivals: [makeRival({ capability: 60, price: 20 })],
     });
     const board = pricePerfLeaderboard(state);
@@ -107,7 +107,7 @@ describe('rank-driven hype', () => {
     const state = makeState({
       models: [
         makeModel({
-          stats: { capability: 30, efficiency: 50, safety: 50 },
+          stats: { capability: 30, knowledge: 36, alignment: 24, efficiency: 50, safety: 50 },
           baseCapability: 30,
         }),
       ],

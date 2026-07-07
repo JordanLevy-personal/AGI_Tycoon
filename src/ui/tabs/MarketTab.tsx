@@ -1,5 +1,5 @@
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { benchmarkLeaderboard, pricePerfLeaderboard } from '../../engine/_market';
+import { alignmentLeaderboard, benchmarkLeaderboard, knowledgeLeaderboard } from '../../engine/_market';
 import type { LeaderboardEntry, RivalStrategy } from '../../engine/types';
 import { money, num, tokens } from '../format';
 import { MarketShareChart } from '../components/MarketShareChart';
@@ -15,7 +15,8 @@ const PERSONALITY: Record<RivalStrategy, string> = {
 export function MarketTab() {
   const { state, history, dailySeries, lastDay } = useGame();
   const benchmark = benchmarkLeaderboard(state);
-  const pricePerf = pricePerfLeaderboard(state);
+  const knowledge = knowledgeLeaderboard(state);
+  const alignment = alignmentLeaderboard(state);
   const subtitle = `GEN ${state.market.benchmarkGeneration} — saturates at ${num(state.market.benchmarkCeiling)}`;
   const marketShare = lastDay?.marketShare;
   const tam = lastDay?.tam;
@@ -46,8 +47,9 @@ export function MarketTab() {
       </section>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
-        <LeaderboardPanel title="BENCHMARK" subtitle={subtitle} entries={benchmark} />
-        <LeaderboardPanel title="CAPABILITY / $" subtitle={subtitle} entries={pricePerf} />
+        <LeaderboardPanel title="OVERALL" subtitle={subtitle} entries={benchmark} />
+        <LeaderboardPanel title="KNOWLEDGE" subtitle="what the model knows — pretraining buys it" entries={knowledge} />
+        <LeaderboardPanel title="ALIGNMENT" subtitle="does what users want — RL post-training buys it" entries={alignment} />
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>

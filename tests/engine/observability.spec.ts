@@ -55,7 +55,7 @@ describe('DayModelStats.demandFactors', () => {
 
   it('shows capability pull for an above-average model', () => {
     const state = makeState({
-      models: [makeModel({ stats: { capability: 60, efficiency: 50, safety: 50 } })],
+      models: [makeModel({ stats: { capability: 60, knowledge: 72, alignment: 48, efficiency: 50, safety: 50 } })],
     });
     const { dayStats } = runDay(state, []);
     const expected = (1 + DEMAND_GROWTH_PER_CAPABILITY * 10) ** (1 / DAYS_PER_QUARTER);

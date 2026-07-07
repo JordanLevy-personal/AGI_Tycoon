@@ -13,8 +13,8 @@ import { makeModel, makeRival, makeState } from './fixtures';
 function portfolioState() {
   return makeState({
     models: [
-      makeModel({ id: 'm1', name: 'Nova-1', stats: { capability: 50, efficiency: 50, safety: 50 } }),
-      makeModel({ id: 'm2', name: 'Nova-2', stats: { capability: 60, efficiency: 50, safety: 50 }, price: 5 }),
+      makeModel({ id: 'm1', name: 'Nova-1', stats: { capability: 50, knowledge: 60, alignment: 40, efficiency: 50, safety: 50 } }),
+      makeModel({ id: 'm2', name: 'Nova-2', stats: { capability: 60, knowledge: 72, alignment: 48, efficiency: 50, safety: 50 }, price: 5 }),
     ],
     rivals: [makeRival({ capability: 55 })],
   });

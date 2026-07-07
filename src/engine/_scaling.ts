@@ -1,9 +1,16 @@
 import {
   PARAMS_CAPABILITY_EXPONENT,
   POST_TRAIN_RATE,
+  POSTTRAIN_KNOWLEDGE_SHARE,
+  PRETRAIN_ALIGNMENT_RATIO,
   REFERENCE_PARAMS_B,
   SCALING_K,
 } from './constants';
+
+export interface BenchSplit {
+  knowledge: number;
+  alignment: number;
+}
 
 export function capabilityFromCompute(
   investedCompute: number,
@@ -18,6 +25,24 @@ export function capabilityFromCompute(
   const paramsFactor = (paramsB / REFERENCE_PARAMS_B) ** PARAMS_CAPABILITY_EXPONENT;
   const effectiveCompute = investedCompute * algoEfficiency * dataQuality * paramsFactor;
   return Math.max(0, SCALING_K * Math.log10(effectiveCompute));
+}
+
+/** Split a pretrain's aggregate capability into the two benches so that
+ * (knowledge + alignment) / 2 equals the aggregate exactly. */
+export function pretrainBenchSplit(capability: number): BenchSplit {
+  return {
+    knowledge: capability * (2 - PRETRAIN_ALIGNMENT_RATIO),
+    alignment: capability * PRETRAIN_ALIGNMENT_RATIO,
+  };
+}
+
+/** Distribute a posttrain's aggregate capability gain across the benches;
+ * the per-bench gains sum to 2x the aggregate delta, preserving it exactly. */
+export function posttrainBenchGains(capabilityGain: number): BenchSplit {
+  return {
+    knowledge: 2 * capabilityGain * POSTTRAIN_KNOWLEDGE_SHARE,
+    alignment: 2 * capabilityGain * (1 - POSTTRAIN_KNOWLEDGE_SHARE),
+  };
 }
 
 export function posttrainCeiling(baseCapability: number, headroom: number): number {

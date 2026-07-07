@@ -205,7 +205,7 @@ describe('runQuarter: deployment', () => {
       id: 'm2',
       name: 'Nova-2',
       status: 'ready',
-      stats: { capability: 60, efficiency: 50, safety: 50 },
+      stats: { capability: 60, knowledge: 72, alignment: 48, efficiency: 50, safety: 50 },
       price: 0,
       demandBase: 0,
       releasedQuarter: undefined,

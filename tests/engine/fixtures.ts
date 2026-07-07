@@ -20,7 +20,7 @@ export function makeModel(overrides: Partial<ModelEntity> = {}): ModelEntity {
     id: 'm1',
     name: 'Nova-1',
     status: 'serving',
-    stats: { capability: 50, efficiency: 50, safety: 50 },
+    stats: { capability: 50, knowledge: 60, alignment: 40, efficiency: 50, safety: 50 },
     paramsB: REFERENCE_PARAMS_B,
     baseCapability: 50,
     investedPretrainCompute: 316, // GPU-days ~ 10^(50/20)

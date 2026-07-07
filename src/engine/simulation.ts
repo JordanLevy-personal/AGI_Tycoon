@@ -29,7 +29,12 @@ import { advanceRivalsDaily, applyRivalReleases, checkSaturation, playerBenchmar
 import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
 import { advanceResearchBy, canFocus } from './_research';
 import { findTechNode } from './data/techTree';
-import { capabilityFromCompute, posttrainCapability } from './_scaling';
+import {
+  capabilityFromCompute,
+  posttrainBenchGains,
+  posttrainCapability,
+  pretrainBenchSplit,
+} from './_scaling';
 import { createRng } from './rng';
 import { findDataSource } from './data/dataSources';
 import type {
@@ -248,6 +253,10 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           autoReserve: action.autoReserve,
           targetGpuDays: action.targetGpuDays,
           investedGpuDays: 0,
+          chainedPosttrainGpuDays:
+            action.posttrainGpuDays !== undefined && action.posttrainGpuDays > 0
+              ? action.posttrainGpuDays
+              : undefined,
         });
         break;
       }
@@ -303,6 +312,8 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           targetGpuDays,
           investedGpuDays: 0,
           distillCapability: DISTILL_CAPABILITY_FACTOR * source.stats.capability,
+          distillKnowledge: DISTILL_CAPABILITY_FACTOR * source.stats.knowledge,
+          distillAlignment: DISTILL_CAPABILITY_FACTOR * source.stats.alignment,
         });
         break;
       }
@@ -538,9 +549,12 @@ function _advanceTraining(
         model.dataQuality,
         model.paramsB,
       );
+      const split = pretrainBenchSplit(capability);
       model.status = 'ready';
       model.baseCapability = capability;
       model.stats.capability = capability;
+      model.stats.knowledge = split.knowledge;
+      model.stats.alignment = split.alignment;
       model.investedPretrainCompute = advanced.investedGpuDays;
       _mutateHype(
         state,
@@ -554,12 +568,17 @@ function _advanceTraining(
         message: `${model.name} finished training - ready to deploy`,
         modelId: model.id,
       });
+      _chainPosttrain(state, remaining, advanced, model);
     } else if (advanced.kind === 'posttrain') {
+      const previousCapability = model.stats.capability;
       model.stats.capability = posttrainCapability(
         model.baseCapability,
         state.research.multipliers.postTrainHeadroom,
         model.investedPosttrainCompute + advanced.investedGpuDays,
       );
+      const gains = posttrainBenchGains(model.stats.capability - previousCapability);
+      model.stats.knowledge += gains.knowledge;
+      model.stats.alignment += gains.alignment;
       model.investedPosttrainCompute += advanced.investedGpuDays;
       state.accrual.headlines.push(`${model.name} completed post-training`);
       events.push({
@@ -569,9 +588,12 @@ function _advanceTraining(
       });
     } else {
       const capability = advanced.distillCapability ?? model.stats.capability;
+      const split = pretrainBenchSplit(capability);
       model.status = 'ready';
       model.baseCapability = capability;
       model.stats.capability = capability;
+      model.stats.knowledge = advanced.distillKnowledge ?? split.knowledge;
+      model.stats.alignment = advanced.distillAlignment ?? split.alignment;
       model.stats.efficiency = DISTILL_EFFICIENCY;
       model.investedPretrainCompute = advanced.investedGpuDays;
       state.accrual.headlines.push(`${model.name} completed distillation`);
@@ -584,6 +606,31 @@ function _advanceTraining(
   }
 
   state.trainingRuns = remaining;
+}
+
+/** Pre-allocated post-training: a completing pretrain with a chained budget
+ * immediately rolls its reservation into a posttrain run on the new model. */
+function _chainPosttrain(
+  state: GameState,
+  remaining: TrainingRun[],
+  completedPretrain: TrainingRun,
+  model: ModelEntity,
+): void {
+  const budget = completedPretrain.chainedPosttrainGpuDays ?? 0;
+  if (budget <= 0) {
+    return;
+  }
+
+  remaining.push({
+    id: _nextRunId(state, remaining),
+    kind: 'posttrain',
+    modelId: model.id,
+    reservedGpus: completedPretrain.reservedGpus,
+    autoReserve: completedPretrain.autoReserve,
+    targetGpuDays: budget,
+    investedGpuDays: 0,
+  });
+  state.accrual.headlines.push(`${model.name} moved to post-training`);
 }
 
 function _advanceResearch(state: GameState, events: GameEvent[]): number {
@@ -972,7 +1019,7 @@ function _createTrainingModel(state: GameState, name: string, paramsB: number): 
     id: _nextModelId(state),
     name,
     status: 'training',
-    stats: { capability: 0, efficiency: 50, safety: 50 },
+    stats: { capability: 0, knowledge: 0, alignment: 0, efficiency: 50, safety: 50 },
     paramsB,
     baseCapability: 0,
     investedPretrainCompute: 0,
@@ -995,10 +1042,12 @@ function _nextModelId(state: GameState): string {
   return id;
 }
 
-function _nextRunId(state: GameState): string {
-  let counter = state.trainingRuns.length + 1;
+function _nextRunId(state: GameState, extraRuns: TrainingRun[] = []): string {
+  const taken = (id: string) =>
+    state.trainingRuns.some((run) => run.id === id) || extraRuns.some((run) => run.id === id);
+  let counter = state.trainingRuns.length + extraRuns.length + 1;
   let id = `run-${state.quarter}-${counter}`;
-  while (state.trainingRuns.some((run) => run.id === id)) {
+  while (taken(id)) {
     counter += 1;
     id = `run-${state.quarter}-${counter}`;
   }

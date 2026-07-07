@@ -2,7 +2,9 @@ import {
   BENCHMARK_CEILING_STEP,
   CHEAP_RIVAL_PRICE_CUT,
   DAYS_PER_QUARTER,
+  RIVAL_ALIGNMENT_RATIO,
   RIVAL_GROWTH,
+  RIVAL_KNOWLEDGE_RATIO,
   RIVAL_RELEASE_INTERVAL,
 } from './constants';
 import type { GameState, LeaderboardEntry, MarketState, ModelEntity, Rival } from './types';
@@ -18,6 +20,24 @@ export function benchmarkLeaderboard(state: GameState): LeaderboardEntry[] {
 export function pricePerfLeaderboard(state: GameState): LeaderboardEntry[] {
   const rivalEntries = state.rivals.map((rival) => _rivalPricePerfEntry(rival));
   return _sortLeaderboard([...rivalEntries, ..._playerPricePerfEntries(state.models)]);
+}
+
+export function knowledgeLeaderboard(state: GameState): LeaderboardEntry[] {
+  return _benchLeaderboard(state, (model) => model.stats.knowledge, rivalKnowledge);
+}
+
+export function alignmentLeaderboard(state: GameState): LeaderboardEntry[] {
+  return _benchLeaderboard(state, (model) => model.stats.alignment, rivalAlignment);
+}
+
+/** Rivals publish a single capability number; their split-bench scores are
+ * derived, never stored: knowledge-tilted above, alignment-tilted below. */
+export function rivalKnowledge(rival: Rival): number {
+  return rival.capability * RIVAL_KNOWLEDGE_RATIO;
+}
+
+export function rivalAlignment(rival: Rival): number {
+  return rival.capability * RIVAL_ALIGNMENT_RATIO;
 }
 
 export function playerBenchmarkRank(state: GameState): number {
@@ -84,6 +104,28 @@ export function checkSaturation(market: MarketState, maxCapability: number): { m
   }
 
   return { market: { ...market } };
+}
+
+function _benchLeaderboard(
+  state: GameState,
+  playerScore: (model: ModelEntity) => number,
+  rivalScore: (rival: Rival) => number,
+): LeaderboardEntry[] {
+  const rivalEntries = state.rivals.map((rival) => ({
+    lab: rival.name,
+    model: rival.modelName,
+    score: rivalScore(rival),
+    isPlayer: false,
+  }));
+  const playerEntries = state.models
+    .filter((model) => _BENCHMARK_STATUSES.has(model.status))
+    .map((model) => ({
+      lab: 'You',
+      model: model.name,
+      score: playerScore(model),
+      isPlayer: true,
+    }));
+  return _sortLeaderboard([...rivalEntries, ...playerEntries]);
 }
 
 function _bestPlayerBenchmarkEntry(models: ModelEntity[]): LeaderboardEntry | undefined {

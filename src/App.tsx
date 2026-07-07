@@ -386,14 +386,18 @@ function App() {
   const ActiveComponent = TABS.find((tab) => tab.id === activeTab)?.Component ?? DashboardTab;
   const reservedGpus =
     lastDay?.reservedGpus ?? state.trainingRuns.reduce((total, run) => total + Math.max(0, run.reservedGpus), 0);
-  const totalGpus = state.company.gpus;
+  const rentedGpus = state.company.rentedGpus;
+  const totalGpus = state.company.gpus + rentedGpus;
   const servingGpus = Math.round(lastDay?.gpusServing ?? 0);
   const trainingGpus = Math.round(reservedGpus);
   const idleGpus = lastDay
-    ? Math.max(0, Math.round((lastDay.freeGpus ?? state.company.gpus) - (lastDay.gpusServing ?? 0)))
+    ? Math.max(0, Math.round((lastDay.freeGpus ?? totalGpus) - (lastDay.gpusServing ?? 0)))
     : totalGpus;
   const degradation = lastDay?.degradation ?? 0;
-  const gpuSub = `${num(servingGpus)} serving · ${num(trainingGpus)} training`;
+  const gpuSub =
+    rentedGpus > 0
+      ? `${num(servingGpus)} serving · ${num(trainingGpus)} training · ${num(rentedGpus)} rented`
+      : `${num(servingGpus)} serving · ${num(trainingGpus)} training`;
 
   useEffect(() => {
     const root = appRootRef.current;

@@ -54,6 +54,9 @@ export interface TrainingRun {
   /** Auto mode: each day the run soaks up idle GPUs — whatever serving demand
    * does not need — split evenly among all auto runs. Serving is protected. */
   autoReserve?: boolean;
+  /** GPUs rented specifically for this run (rentGpusForRun); the engine
+   * releases them automatically the day the run completes. */
+  rentedForRun?: number;
   /** Runs complete when investedGpuDays >= targetGpuDays. */
   targetGpuDays: number;
   investedGpuDays: number;
@@ -108,6 +111,8 @@ export interface DayStats {
   netToday: number;
   /** GPUs actually busy serving demand today (sum of per-model gpusUsed). */
   gpusServing: number;
+  /** GPUs rented from hyperscalers at end of day. */
+  rentedGpus: number;
   /** End-of-day company vitals, so daily charts have something to chart. */
   hype: number;
   trust: number;
@@ -208,6 +213,10 @@ export interface Company {
   cash: number;
   /** GPUs owned (H100-equivalents). Training reserves them; the rest auto-serve. */
   gpus: number;
+  /** GPUs rented from hyperscalers: zero capex, online instantly, billed at
+   * GPU_RENT_PER_QUARTER. They join owned GPUs in one fleet for training and
+   * serving; only capex/opex/deliveries stay owned-only. */
+  rentedGpus: number;
   /** Public interest, 0-100, decays each quarter without wins. */
   hype: number;
   /** 0-100. Outages and incidents burn it; safety work rebuilds it. */
@@ -310,6 +319,9 @@ export type PlayerAction =
       /** Parameter count in billions; defaults to REFERENCE_PARAMS_B. */
       paramsB?: number;
       autoReserve?: boolean;
+      /** Rent this many GPUs for the run: added to rentedGpus at action time,
+       * auto-released when the run completes. */
+      rentGpusForRun?: number;
     }
   | {
       type: 'startPosttrain';
@@ -317,6 +329,9 @@ export type PlayerAction =
       reservedGpus: number;
       targetGpuDays: number;
       autoReserve?: boolean;
+      /** Rent this many GPUs for the run: added to rentedGpus at action time,
+       * auto-released when the run completes. */
+      rentGpusForRun?: number;
     }
   | { type: 'setTrainingReservation'; runId: string; reservedGpus: number }
   | { type: 'setTrainingAutoReserve'; runId: string; autoReserve: boolean }
@@ -325,6 +340,7 @@ export type PlayerAction =
   | { type: 'deprecate'; modelId: string }
   | { type: 'releaseOpenWeights'; modelId: string }
   | { type: 'buyGpus'; count: number }
+  | { type: 'setRentedGpus'; count: number }
   | { type: 'setResearchFocus'; nodeId: string }
   | { type: 'setResearchQueue'; nodeIds: string[] }
   | { type: 'acquireDataSource'; sourceId: string }

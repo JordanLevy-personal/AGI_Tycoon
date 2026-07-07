@@ -32,13 +32,17 @@ const rememberedTrainForm = {
   reservedGpus: '50',
   paramsB: REFERENCE_PARAMS_B as number,
   autoReserve: false,
+  rentForRun: '0',
 };
 
 const rememberedPostTrainForm = {
   targetGpuDays: '100',
   reservedGpus: '10',
   autoReserve: false,
+  rentForRun: '0',
 };
+
+const RENT_RELEASE_NOTE = 'rented GPUs release automatically when the run completes';
 
 export function ModelsTab() {
   const { state, lastDay } = useGame();
@@ -49,7 +53,7 @@ export function ModelsTab() {
   const fallbackReserved = state.trainingRuns.reduce((sum, run) => sum + run.reservedGpus, 0);
   const idleNow = lastDay
     ? Math.max(0, Math.round(lastDay.freeGpus - lastDay.gpusServing))
-    : Math.max(0, state.company.gpus - fallbackReserved);
+    : Math.max(0, state.company.gpus + state.company.rentedGpus - fallbackReserved);
   const dailyByModel = new Map((lastDay?.models ?? []).map((modelStats) => [modelStats.modelId, modelStats]));
 
   return (
@@ -141,6 +145,7 @@ function ModelControls({ model }: { model?: ModelEntity }) {
   const [postReservedGpusState, setPostReservedGpusState] = useState(rememberedPostTrainForm.reservedGpus);
   const [postTargetGpuDaysState, setPostTargetGpuDaysState] = useState(rememberedPostTrainForm.targetGpuDays);
   const [postAutoReserveState, setPostAutoReserveState] = useState(rememberedPostTrainForm.autoReserve);
+  const [postRentForRunState, setPostRentForRunState] = useState(rememberedPostTrainForm.rentForRun);
   const [deployPrice, setDeployPrice] = useState(String(model?.price || 10));
   const [trainingReservation, setTrainingReservation] = useState('');
   const [confirmDeprecate, setConfirmDeprecate] = useState(false);
@@ -151,6 +156,7 @@ function ModelControls({ model }: { model?: ModelEntity }) {
   const postAutoReserve = postAutoReserveState;
   const parsedPostReservedGpus = Number(postReservedGpus);
   const parsedPostTargetGpuDays = Number(postTargetGpuDays);
+  const parsedPostRentForRun = Number(postRentForRunState);
   const parsedDeployPrice = Number(deployPrice);
   const parsedTrainingReservation = Number(trainingReservation);
   const disabled = !model;
@@ -177,6 +183,10 @@ function ModelControls({ model }: { model?: ModelEntity }) {
   const setPostAutoReserve = (value: boolean) => {
     rememberedPostTrainForm.autoReserve = value;
     setPostAutoReserveState(value);
+  };
+  const setPostRentForRun = (value: string) => {
+    rememberedPostTrainForm.rentForRun = value;
+    setPostRentForRunState(value);
   };
 
   return (
@@ -349,12 +359,26 @@ function ModelControls({ model }: { model?: ModelEntity }) {
                 min="0"
               />
             </label>
+            <label>
+              <div className="dim">Rent for run</div>
+              <input
+                value={postRentForRunState}
+                onChange={(event) => setPostRentForRun(event.target.value)}
+                type="number"
+                min="0"
+              />
+            </label>
+            {Number.isFinite(parsedPostRentForRun) && parsedPostRentForRun > 0 ? (
+              <span className="dim">{RENT_RELEASE_NOTE}</span>
+            ) : null}
             <button
               className="btn"
               disabled={
                 !Number.isFinite(parsedPostReservedGpus) ||
                 !Number.isFinite(parsedPostTargetGpuDays) ||
+                !Number.isFinite(parsedPostRentForRun) ||
                 parsedPostReservedGpus < 0 ||
+                parsedPostRentForRun < 0 ||
                 (!postAutoReserve && parsedPostReservedGpus <= 0) ||
                 parsedPostTargetGpuDays <= 0
               }
@@ -366,6 +390,7 @@ function ModelControls({ model }: { model?: ModelEntity }) {
                   reservedGpus: Math.max(0, parsedPostReservedGpus),
                   targetGpuDays: Math.max(0, parsedPostTargetGpuDays),
                   autoReserve: postAutoReserve,
+                  ...(parsedPostRentForRun > 0 ? { rentGpusForRun: parsedPostRentForRun } : {}),
                 })
               }
             >
@@ -516,8 +541,10 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
   const [reservedGpus, setReservedGpusState] = useState(rememberedTrainForm.reservedGpus);
   const [paramsB, setParamsBState] = useState<number>(rememberedTrainForm.paramsB);
   const [autoReserve, setAutoReserveState] = useState(rememberedTrainForm.autoReserve);
+  const [rentForRun, setRentForRunState] = useState(rememberedTrainForm.rentForRun);
   const target = Number(targetGpuDays);
   const reserved = Number(reservedGpus);
+  const parsedRentForRun = Number(rentForRun);
   const paramsCapabilityDelta = SCALING_K * PARAMS_CAPABILITY_EXPONENT * Math.log10(paramsB / REFERENCE_PARAMS_B);
   const gpuCostMultiplier = paramsB / REFERENCE_PARAMS_B;
   const projectedCapability = useMemo(
@@ -553,6 +580,10 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
   const setAutoReserve = (value: boolean) => {
     rememberedTrainForm.autoReserve = value;
     setAutoReserveState(value);
+  };
+  const setRentForRun = (value: string) => {
+    rememberedTrainForm.rentForRun = value;
+    setRentForRunState(value);
   };
 
   return (
@@ -598,14 +629,23 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
             />
           </label>
           {autoReserve ? <span className="dim">soaking idle GPUs</span> : null}
+          <label>
+            <div className="dim">Rent for run</div>
+            <input value={rentForRun} onChange={(event) => setRentForRun(event.target.value)} type="number" min="0" />
+          </label>
+          {Number.isFinite(parsedRentForRun) && parsedRentForRun > 0 ? (
+            <span className="dim">{RENT_RELEASE_NOTE}</span>
+          ) : null}
           <button
             className="btn-primary"
             disabled={
               !name.trim() ||
               !Number.isFinite(target) ||
               !Number.isFinite(reserved) ||
+              !Number.isFinite(parsedRentForRun) ||
               target <= 0 ||
               reserved < 0 ||
+              parsedRentForRun < 0 ||
               (!autoReserve && reserved <= 0)
             }
             onClick={() =>
@@ -616,6 +656,7 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
                 reservedGpus: Math.max(0, reserved),
                 paramsB,
                 autoReserve,
+                ...(parsedRentForRun > 0 ? { rentGpusForRun: parsedRentForRun } : {}),
               })
             }
           >

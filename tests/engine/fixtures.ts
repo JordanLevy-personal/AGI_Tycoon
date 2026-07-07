@@ -39,6 +39,7 @@ export function makeCompany(overrides: Partial<Company> = {}): Company {
   return {
     cash: 25_000_000,
     gpus: 100,
+    rentedGpus: 0,
     hype: 0,
     trust: 50,
     ownershipFraction: 1,

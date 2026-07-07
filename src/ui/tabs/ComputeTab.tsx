@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { DAYS_PER_QUARTER, GPU_LEAD_TIME_DAYS, GPU_OPEX_PER_QUARTER } from '../../engine/constants';
+import {
+  DAYS_PER_QUARTER,
+  GPU_LEAD_TIME_DAYS,
+  GPU_OPEX_PER_QUARTER,
+  GPU_RENT_PER_QUARTER,
+} from '../../engine/constants';
 import { TECH_TREE } from '../../engine/data/techTree';
 import type { PlayerAction } from '../../engine/types';
 import { money, num, pct, tokens } from '../format';
@@ -13,17 +18,22 @@ const COLORS = {
   cyan: '#5ccfe6',
   grid: '#1d2635',
   dim: '#6b7a90',
+  rented: '#d975d0',
 };
 
 export function ComputeTab() {
   const { state, lastDay, dailySeries, act } = useGame();
   const [gpuCount, setGpuCount] = useState('10');
+  const [rentCount, setRentCount] = useState(() => String(state.company.rentedGpus));
   const parsedGpuCount = Number(gpuCount);
+  const parsedRentCount = Number(rentCount);
   const fallbackReserved = state.trainingRuns.reduce((sum, run) => sum + Math.max(0, run.reservedGpus), 0);
   const reserved = lastDay?.reservedGpus ?? fallbackReserved;
   const serving = lastDay?.gpusServing ?? 0;
-  const idle = Math.max(0, state.company.gpus - reserved - serving);
-  const totalForBar = Math.max(state.company.gpus, reserved + serving + idle, 1);
+  const rented = state.company.rentedGpus;
+  const fleet = state.company.gpus + rented;
+  const idle = Math.max(0, fleet - reserved - serving);
+  const totalForBar = Math.max(fleet, reserved + serving + idle, 1);
   const degradation = lastDay?.degradation ?? 0;
   const currentAbsoluteDay = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
   const orderCost = Number.isFinite(parsedGpuCount) ? Math.max(0, parsedGpuCount) * state.gpuMarket.pricePerGpu : 0;
@@ -39,7 +49,7 @@ export function ComputeTab() {
       <section className="panel">
         <div className="panel-title">GPU POOL</div>
         <div className="num" style={{ fontSize: 44 }}>
-          {num(state.company.gpus)} GPUs
+          {num(fleet)} GPUs
         </div>
         <div className="bar" style={{ display: 'flex' }}>
           <div style={{ width: `${(reserved / totalForBar) * 100}%`, background: COLORS.amber, height: '100%' }} />
@@ -54,6 +64,11 @@ export function ComputeTab() {
             serving {num(Math.round(serving))}
           </span>
           <span className="num dim">idle {num(Math.round(idle))}</span>
+          {rented > 0 ? (
+            <span className="num" style={{ color: COLORS.rented }}>
+              (+{num(rented)} rented)
+            </span>
+          ) : null}
         </div>
         <div className="dim">
           {throughputMultiplier.toFixed(2)}× tokens per GPU from research
@@ -136,6 +151,33 @@ export function ComputeTab() {
             ))}
           </div>
         )}
+      </section>
+
+      <section className="panel">
+        <div className="panel-title">RENT COMPUTE</div>
+        <div className="num" style={{ fontSize: 36, color: rented > 0 ? COLORS.rented : undefined }}>
+          {num(rented)} rented
+        </div>
+        <div className="dim">$15.0K /GPU/qtr · online instantly</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end', marginTop: 12 }}>
+          <label>
+            <div className="dim">Rented GPUs</div>
+            <input value={rentCount} onChange={(event) => setRentCount(event.target.value)} type="number" min="0" />
+          </label>
+          <span className="num dim">
+            = {Number.isFinite(parsedRentCount) ? money(Math.max(0, parsedRentCount) * GPU_RENT_PER_QUARTER) : '--'}/qtr
+          </span>
+          <button
+            className="btn-primary"
+            disabled={!Number.isFinite(parsedRentCount) || parsedRentCount < 0}
+            onClick={() => act({ type: 'setRentedGpus', count: Math.max(0, parsedRentCount) })}
+          >
+            APPLY
+          </button>
+        </div>
+        <div className="dim" style={{ marginTop: 8 }}>
+          own: $60K once + $6K/qtr · rent: $15K/qtr — owning wins past ~7 quarters
+        </div>
       </section>
 
       <section className="panel">

@@ -7,6 +7,7 @@ import {
   GPU_LEAD_TIME_DAYS,
   GPU_PRICE_DRIFT,
   GPU_PRICE_SCARCITY,
+  GPU_RENT_PER_QUARTER,
   GPU_SUPPLY_GROWTH,
   HYPE_DECAY,
   HYPE_DEMAND_WEIGHT,
@@ -93,6 +94,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   _updateTrust(next, serving.degradation, actionContext.deprecationToday);
   _decayHype(next);
   const opex = _bookOpex(next);
+  const rent = _bookRent(next);
   const dataLicenses = _bookDataLicenses(next);
 
   const dayStats: DayStats = {
@@ -104,9 +106,10 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     reservedGpus: reservations.totalEffectiveReserved,
     cash: next.company.cash,
     revenueToday: serving.revenueToday,
-    costToday: opex + researchSpend + dataLicenses,
-    netToday: serving.revenueToday - opex - researchSpend - dataLicenses,
+    costToday: opex + rent + researchSpend + dataLicenses,
+    netToday: serving.revenueToday - opex - rent - researchSpend - dataLicenses,
     gpusServing: serving.gpusServing,
+    rentedGpus: next.company.rentedGpus,
     hype: next.company.hype,
     trust: next.company.trust,
     ecosystem: next.company.ecosystem,
@@ -179,6 +182,15 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         });
         break;
 
+      case 'setRentedGpus':
+        if (action.count < 0) {
+          _warn(state, 'setRentedGpus rejected: count must be non-negative');
+          break;
+        }
+        // The whole point of renting: the fleet changes the moment you click.
+        state.company.rentedGpus = action.count;
+        break;
+
       case 'setPrice': {
         const model = _findModel(state, action.modelId);
         if (!model || (model.status !== 'serving' && model.status !== 'openWeights')) {
@@ -243,6 +255,8 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
 
       case 'startPretrain': {
         const model = _createTrainingModel(state, action.name, action.paramsB ?? REFERENCE_PARAMS_B);
+        // Rent BEFORE clamping so the reservation can count the new capacity.
+        const rentedForRun = _rentForRun(state, action.rentGpusForRun, action.type);
         const reservedGpus = _clampReservation(state, action.reservedGpus, action.type);
         state.models.push(model);
         state.trainingRuns.push({
@@ -251,6 +265,7 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           modelId: model.id,
           reservedGpus,
           autoReserve: action.autoReserve,
+          rentedForRun,
           targetGpuDays: action.targetGpuDays,
           investedGpuDays: 0,
           chainedPosttrainGpuDays:
@@ -274,12 +289,14 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           _warn(state, `startPosttrain rejected: ${action.modelId} already has a post-train running`);
           break;
         }
+        const rentedForRun = _rentForRun(state, action.rentGpusForRun, action.type);
         state.trainingRuns.push({
           id: _nextRunId(state),
           kind: 'posttrain',
           modelId: model.id,
           reservedGpus: _clampReservation(state, action.reservedGpus, action.type),
           autoReserve: action.autoReserve,
+          rentedForRun,
           targetGpuDays: action.targetGpuDays,
           investedGpuDays: 0,
         });
@@ -442,6 +459,7 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
 }
 
 function _planReservations(state: GameState): ReservationPlan {
+  const fleet = _fleetGpus(state);
   const autoRuns = state.trainingRuns.filter((run) => run.autoReserve);
   const manualReserved = state.trainingRuns.reduce(
     (sum, run) => sum + (run.autoReserve ? 0 : Math.max(0, run.reservedGpus)),
@@ -460,10 +478,10 @@ function _planReservations(state: GameState): ReservationPlan {
       dailyDemandTokens(model, state.company.hype, state.company.ecosystem) / throughput
     );
   }, 0);
-  const idle = Math.max(0, state.company.gpus - manualReserved - demandGpus);
+  const idle = Math.max(0, fleet - manualReserved - demandGpus);
   const autoReserved = autoRuns.length > 0 ? idle / autoRuns.length : 0;
   const totalReserved = manualReserved + autoReserved * autoRuns.length;
-  const scale = totalReserved > state.company.gpus && totalReserved > 0 ? state.company.gpus / totalReserved : 1;
+  const scale = totalReserved > fleet && totalReserved > 0 ? fleet / totalReserved : 1;
   const effectiveByRunId = new Map<string, number>();
   let totalEffectiveReserved = 0;
 
@@ -477,7 +495,7 @@ function _planReservations(state: GameState): ReservationPlan {
   return {
     effectiveByRunId,
     totalEffectiveReserved,
-    freeGpus: Math.max(0, state.company.gpus - totalEffectiveReserved),
+    freeGpus: Math.max(0, fleet - totalEffectiveReserved),
   };
 }
 
@@ -541,6 +559,8 @@ function _advanceTraining(
     if (!model) {
       continue;
     }
+
+    _releaseRunRentals(state, advanced, model.name);
 
     if (advanced.kind === 'pretrain') {
       const capability = capabilityFromCompute(
@@ -793,9 +813,19 @@ function _decayHype(state: GameState): void {
 }
 
 function _bookOpex(state: GameState): number {
+  // Owned GPUs only: rented GPUs carry no opex, just the rent line below.
   const dailyOpex = quarterlyOpex(state.company.gpus) / DAYS_PER_QUARTER;
   _mutateCash(state, 'opex', 'Operating expenses', -dailyOpex);
   return dailyOpex;
+}
+
+function _bookRent(state: GameState): number {
+  if (state.company.rentedGpus <= 0) {
+    return 0;
+  }
+  const dailyRent = (state.company.rentedGpus * GPU_RENT_PER_QUARTER) / DAYS_PER_QUARTER;
+  _mutateCash(state, 'rent', 'Hyperscaler rent', -dailyRent);
+  return dailyRent;
 }
 
 function _bookDataLicenses(state: GameState): number {
@@ -1007,11 +1037,43 @@ function _warn(state: GameState, warning: string): void {
 
 function _clampReservation(state: GameState, requested: number, action: string): number {
   const normalized = Math.max(0, requested);
-  const clamped = Math.min(normalized, state.company.gpus);
+  const clamped = Math.min(normalized, _fleetGpus(state));
   if (clamped !== normalized) {
-    _warn(state, `${action} reservation clamped to owned GPUs`);
+    _warn(state, `${action} reservation clamped to the GPU fleet (owned + rented)`);
   }
   return clamped;
+}
+
+/** The fleet every reservation and serving decision sees: owned + rented.
+ * Only capex, opex, and deliveries stay owned-only. */
+function _fleetGpus(state: GameState): number {
+  return state.company.gpus + state.company.rentedGpus;
+}
+
+/** Rent GPUs for one training run at action time. Returns the count the run
+ * must release on completion, or undefined when nothing was rented. */
+function _rentForRun(
+  state: GameState,
+  requested: number | undefined,
+  action: string,
+): number | undefined {
+  if (requested === undefined || requested === 0) {
+    return undefined;
+  }
+  if (requested < 0) {
+    _warn(state, `${action} rentGpusForRun ignored: must be non-negative`);
+    return undefined;
+  }
+  state.company.rentedGpus += requested;
+  return requested;
+}
+
+function _releaseRunRentals(state: GameState, run: TrainingRun, modelName: string): void {
+  if (!run.rentedForRun) {
+    return;
+  }
+  state.company.rentedGpus = Math.max(0, state.company.rentedGpus - run.rentedForRun);
+  state.accrual.headlines.push(`Released ${run.rentedForRun} rented GPUs after ${modelName}`);
 }
 
 function _createTrainingModel(state: GameState, name: string, paramsB: number): ModelEntity {

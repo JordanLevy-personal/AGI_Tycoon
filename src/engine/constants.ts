@@ -57,6 +57,12 @@ export const DISTILL_PARAMS_FACTOR = 0.25;
 /** $ per owned GPU per quarter (power, ops, depreciation). */
 export const GPU_OPEX_PER_QUARTER = 6_000;
 
+/** $ per rented GPU per quarter (hyperscaler rate). Zero capex and online
+ * instantly, versus owning at $60K capex + $6K/qtr opex + a 15-day lead —
+ * breakeven ≈ 7 quarters ($60K / ($15K − $6K)), so rent for bursts, own for
+ * the long haul. */
+export const GPU_RENT_PER_QUARTER = 15_000;
+
 /** $ of R&D budget that buys one research point. $300K/qtr ≈ 25 pts/qtr. */
 export const RESEARCH_DOLLARS_PER_POINT = 12_000;
 

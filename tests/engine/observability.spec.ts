@@ -58,8 +58,12 @@ describe('DayModelStats.demandFactors', () => {
       models: [makeModel({ stats: { capability: 60, knowledge: 72, alignment: 48, efficiency: 50, safety: 50 } })],
     });
     const { dayStats } = runDay(state, []);
-    const expected = (1 + DEMAND_GROWTH_PER_CAPABILITY * 10) ** (1 / DAYS_PER_QUARTER);
-    expect(dayStats.models[0].demandFactors.capability).toBeCloseTo(expected, 8);
+    // v2.7: growth is per segment (weighted by segment demand); pin direction
+    // and a sane band rather than the old single-score closed form.
+    const factor = dayStats.models[0].demandFactors.capability;
+    const upperBound = (1 + DEMAND_GROWTH_PER_CAPABILITY * 14.8) ** (1 / DAYS_PER_QUARTER);
+    expect(factor).toBeGreaterThan(1);
+    expect(factor).toBeLessThanOrEqual(upperBound + 1e-9);
   });
 
   it('shows trust pull when trust is above 50', () => {

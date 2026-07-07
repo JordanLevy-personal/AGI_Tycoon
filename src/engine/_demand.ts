@@ -7,12 +7,12 @@ import {
   ECOSYSTEM_DEMAND_WEIGHT,
   GPU_OPEX_PER_QUARTER,
   HYPE_DEMAND_WEIGHT,
-  PRICE_ELASTICITY,
   REFERENCE_PARAMS_B,
   REFERENCE_PRICE,
+  SEGMENTS,
   TOKENS_PER_GPU_QUARTER,
 } from './constants';
-import type { DemandFactors, ModelEntity } from './types';
+import type { DemandFactors, ModelEntity, Segment } from './types';
 
 export interface DailyServingInput {
   models: ModelEntity[];
@@ -34,6 +34,8 @@ export interface DailyModelServing {
   cost: number;
   demandFactors: DemandFactors;
   nextDemandBase: number;
+  nextDemandMix: Record<Segment, number>;
+  demandBySegment: Record<Segment, number>;
 }
 
 export interface DailyServingOutcome {
@@ -46,28 +48,30 @@ export interface DailyServingOutcome {
 export function computeDailyServing(input: DailyServingInput): DailyServingOutcome {
   const demand = input.models.map((model) => ({
     model,
-    demandTokens: dailyDemandTokens(model, input.hype, input.ecosystem),
+    demandBySegment: dailyDemandBySegment(model, input.hype, input.ecosystem),
   }));
-  const totalDemand = demand.reduce((sum, item) => sum + item.demandTokens, 0);
+  const demandWithTotals = demand.map((item) => ({
+    ...item,
+    demandTokens: sumSegments(item.demandBySegment),
+  }));
+  const totalDemand = demandWithTotals.reduce((sum, item) => sum + item.demandTokens, 0);
 
   // Waterfill: scarcity is one market-wide experience. Solve for a single
   // service ratio r so no model starves while another's GPUs sit idle —
   // Σ (r × demand_i / perGpuDaily_i) = freeGpus.
-  const totalGpusNeeded = demand.reduce((sum, { model, demandTokens }) => {
+  const totalGpusNeeded = demandWithTotals.reduce((sum, { model, demandTokens }) => {
     const perGpuDaily = perGpuDailyThroughput(model, input.inferenceThroughput);
     return sum + (perGpuDaily > 0 ? demandTokens / perGpuDaily : 0);
   }, 0);
   const serviceRatio = totalGpusNeeded > 0 ? Math.min(1, input.freeGpus / totalGpusNeeded) : 1;
 
   let servedTokens = 0;
-  const models = demand.map(({ model, demandTokens }) => {
+  const models = demandWithTotals.map(({ model, demandTokens, demandBySegment }) => {
     const perGpuDaily = perGpuDailyThroughput(model, input.inferenceThroughput);
     const served = perGpuDaily > 0 ? serviceRatio * demandTokens : 0;
     const gpusUsed = perGpuDaily > 0 ? served / perGpuDaily : 0;
     const unservedRatio = demandTokens > 0 ? (demandTokens - served) / demandTokens : 0;
-    const factors = demandFactors(model, unservedRatio, input.trust, input.tamGrowthPerQuarter);
-    const nextDemandBase =
-      model.demandBase * factors.churn * factors.capability * factors.trust * factors.adoption;
+    const evolution = evolveDemand(model, unservedRatio, input.trust, input.tamGrowthPerQuarter);
     servedTokens += served;
 
     return {
@@ -78,8 +82,10 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
       revenue: served * model.price,
       gpusUsed,
       cost: (gpusUsed * GPU_OPEX_PER_QUARTER) / DAYS_PER_QUARTER,
-      demandFactors: factors,
-      nextDemandBase,
+      demandFactors: evolution.factors,
+      nextDemandBase: evolution.nextDemandBase,
+      nextDemandMix: evolution.nextDemandMix,
+      demandBySegment,
     };
   });
 
@@ -92,14 +98,34 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
 }
 
 export function dailyDemandTokens(model: ModelEntity, hype: number, ecosystem: number): number {
+  return sumSegments(dailyDemandBySegment(model, hype, ecosystem));
+}
+
+export function dailyDemandBySegment(
+  model: ModelEntity,
+  hype: number,
+  ecosystem: number,
+): Record<Segment, number> {
   const price = Math.max(model.price, 0.01);
-  return (
-    (model.demandBase / DAYS_PER_QUARTER) *
-    (Math.max(1, model.stats.capability) / 50) ** CAPABILITY_DEMAND_EXPONENT *
-    (REFERENCE_PRICE / price) ** PRICE_ELASTICITY *
-    (1 + (hype / 100) * HYPE_DEMAND_WEIGHT) *
-    (1 + (ecosystem / 100) * ECOSYSTEM_DEMAND_WEIGHT)
-  );
+  const hypeFactor = 1 + (hype / 100) * HYPE_DEMAND_WEIGHT;
+  const ecoFactor = 1 + (ecosystem / 100) * ECOSYSTEM_DEMAND_WEIGHT;
+  const mix = normalizedDemandMix(model.demandMix);
+  const demand = emptySegments();
+
+  for (const segment of segmentKeys()) {
+    const config = SEGMENTS[segment];
+    const score = segmentScore(model, segment);
+    const appeal = (Math.max(1, score) / 50) ** CAPABILITY_DEMAND_EXPONENT;
+    demand[segment] =
+      ((model.demandBase * mix[segment]) / DAYS_PER_QUARTER) *
+      appeal *
+      (REFERENCE_PRICE / price) ** config.elasticity *
+      hypeFactor *
+      ecoFactor *
+      (model.segmentBias?.[segment] ?? 1);
+  }
+
+  return demand;
 }
 
 export function perGpuDailyThroughput(
@@ -120,8 +146,51 @@ export function evolveDemandBase(
   trust: number,
   tamGrowthPerQuarter = 0,
 ): number {
-  const factors = demandFactors(model, unservedRatio, trust, tamGrowthPerQuarter);
-  return model.demandBase * factors.churn * factors.capability * factors.trust * factors.adoption;
+  return evolveDemand(model, unservedRatio, trust, tamGrowthPerQuarter).nextDemandBase;
+}
+
+export function evolveDemand(
+  model: ModelEntity,
+  unservedRatio: number,
+  trust: number,
+  tamGrowthPerQuarter = 0,
+): {
+  nextDemandBase: number;
+  nextDemandMix: Record<Segment, number>;
+  factors: DemandFactors;
+} {
+  const mix = normalizedDemandMix(model.demandMix);
+  const churn = 1 - (CHURN_PER_UNSERVED * unservedRatio) / DAYS_PER_QUARTER;
+  const trustGrowth =
+    (1 + DEMAND_GROWTH_PER_TRUST * (trust - 50)) ** (1 / DAYS_PER_QUARTER);
+  const adoption = (1 + tamGrowthPerQuarter) ** (1 / DAYS_PER_QUARTER);
+  const nextBySegment = emptySegments();
+  let nextDemandBase = 0;
+  let weightedGrowth = 0;
+  let poolTotal = 0;
+
+  for (const segment of segmentKeys()) {
+    const pool = model.demandBase * mix[segment];
+    const growth =
+      (1 + DEMAND_GROWTH_PER_CAPABILITY * (segmentScore(model, segment) - 50)) **
+      (1 / DAYS_PER_QUARTER);
+    const next = pool * churn * growth * trustGrowth * adoption;
+    nextBySegment[segment] = next;
+    nextDemandBase += next;
+    weightedGrowth += pool * growth;
+    poolTotal += pool;
+  }
+
+  return {
+    nextDemandBase,
+    nextDemandMix: nextDemandBase > 0 ? normalizeFromTotals(nextBySegment) : mix,
+    factors: {
+      churn,
+      capability: poolTotal > 0 ? weightedGrowth / poolTotal : 1,
+      trust: trustGrowth,
+      adoption,
+    },
+  };
 }
 
 export function demandFactors(
@@ -130,17 +199,48 @@ export function demandFactors(
   trust: number,
   tamGrowthPerQuarter = 0,
 ): DemandFactors {
-  const churn = 1 - (CHURN_PER_UNSERVED * unservedRatio) / DAYS_PER_QUARTER;
-  const capabilityGrowth =
-    (1 + DEMAND_GROWTH_PER_CAPABILITY * (model.stats.capability - 50)) **
-    (1 / DAYS_PER_QUARTER);
-  const trustGrowth =
-    (1 + DEMAND_GROWTH_PER_TRUST * (trust - 50)) ** (1 / DAYS_PER_QUARTER);
-  const adoption = (1 + tamGrowthPerQuarter) ** (1 / DAYS_PER_QUARTER);
+  return evolveDemand(model, unservedRatio, trust, tamGrowthPerQuarter).factors;
+}
+
+export function defaultDemandMix(): Record<Segment, number> {
+  return { developers: 0.3, enterprise: 0.3, massMarket: 0.4 };
+}
+
+export function normalizedDemandMix(
+  mix: Record<Segment, number> | undefined,
+): Record<Segment, number> {
+  return normalizeFromTotals(mix ?? defaultDemandMix());
+}
+
+export function normalizeFromTotals(values: Record<Segment, number>): Record<Segment, number> {
+  const total = sumSegments(values);
+  if (total <= 0) {
+    return defaultDemandMix();
+  }
+
   return {
-    churn,
-    capability: capabilityGrowth,
-    trust: trustGrowth,
-    adoption,
+    developers: values.developers / total,
+    enterprise: values.enterprise / total,
+    massMarket: values.massMarket / total,
   };
+}
+
+export function emptySegments(): Record<Segment, number> {
+  return { developers: 0, enterprise: 0, massMarket: 0 };
+}
+
+export function segmentScore(model: ModelEntity, segment: Segment): number {
+  const config = SEGMENTS[segment];
+  return (
+    config.knowledgeWeight * model.stats.knowledge +
+    config.alignmentWeight * model.stats.alignment
+  );
+}
+
+function sumSegments(values: Record<Segment, number>): number {
+  return segmentKeys().reduce((sum, segment) => sum + values[segment], 0);
+}
+
+function segmentKeys(): Segment[] {
+  return Object.keys(SEGMENTS) as Segment[];
 }

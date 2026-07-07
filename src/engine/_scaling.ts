@@ -1,4 +1,5 @@
 import {
+  ALIGNMENT_TAX,
   PARAMS_CAPABILITY_EXPONENT,
   POST_TRAIN_RATE,
   POSTTRAIN_KNOWLEDGE_SHARE,
@@ -39,9 +40,10 @@ export function pretrainBenchSplit(capability: number): BenchSplit {
 /** Distribute a posttrain's aggregate capability gain across the benches;
  * the per-bench gains sum to 2x the aggregate delta, preserving it exactly. */
 export function posttrainBenchGains(capabilityGain: number): BenchSplit {
+  const alignmentGain = 2 * capabilityGain * (1 - POSTTRAIN_KNOWLEDGE_SHARE);
   return {
-    knowledge: 2 * capabilityGain * POSTTRAIN_KNOWLEDGE_SHARE,
-    alignment: 2 * capabilityGain * (1 - POSTTRAIN_KNOWLEDGE_SHARE),
+    knowledge: 2 * capabilityGain * POSTTRAIN_KNOWLEDGE_SHARE - ALIGNMENT_TAX * alignmentGain,
+    alignment: alignmentGain,
   };
 }
 

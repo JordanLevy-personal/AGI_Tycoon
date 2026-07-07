@@ -359,6 +359,7 @@ function _migrateSave(state: GameState): void {
       model.stats.knowledge = model.stats.capability * 1.2;
       model.stats.alignment = model.stats.capability * 0.8;
     }
+    model.demandMix = model.demandMix ?? { developers: 0.3, enterprise: 0.3, massMarket: 0.4 };
   }
 }
 

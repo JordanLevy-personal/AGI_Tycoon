@@ -22,6 +22,7 @@ export const DATA_SOURCES: DataSource[] = [
     cost: 2_000_000,
     feePerQuarter: 100_000,
     dataQualityFactor: 1.15,
+    segmentBias: { developers: 1.25 },
     description:
       'Permissively-licensed repositories with commit history. Code is the densest reasoning data there is. (Future: developer segment.)',
   },
@@ -31,6 +32,7 @@ export const DATA_SOURCES: DataSource[] = [
     cost: 3_000_000,
     feePerQuarter: 250_000,
     dataQualityFactor: 1.12,
+    segmentBias: { enterprise: 1.2 },
     description:
       'Licensed books and news with clean provenance — the corpus enterprise counsel signs off on. (Future: enterprise trust.)',
   },
@@ -40,6 +42,7 @@ export const DATA_SOURCES: DataSource[] = [
     cost: 1_500_000,
     feePerQuarter: 50_000,
     dataQualityFactor: 1.1,
+    segmentBias: { developers: 1.1 },
     description:
       'Papers, preprints, and reviews. Long-form technical reasoning your competitors scrape badly. (Future: research segment.)',
   },
@@ -49,6 +52,7 @@ export const DATA_SOURCES: DataSource[] = [
     cost: 1_000_000,
     feePerQuarter: 150_000,
     dataQualityFactor: 1.1,
+    segmentBias: { massMarket: 1.2 },
     description:
       'Consented user conversations from serving traffic — the feedback loop every lab wants and few disclose. (Future: consumer segment.)',
   },

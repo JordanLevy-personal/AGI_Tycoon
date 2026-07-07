@@ -222,9 +222,9 @@ describe('runQuarter: deployment', () => {
     state.company.hype = 40;
     const { state: next } = runQuarter(state, [{ type: 'deploy', modelId: 'm2', price: 10 }]);
     const deployed = next.models.find((m) => m.id === 'm2');
-    // LAUNCH_DEMAND_BASE * (1 + 40/100) * (60/50), before this quarter's
-    // serving growth factors (neutral here: cap-60 growth applies after).
-    const seeded = LAUNCH_DEMAND_BASE * 1.4 * 1.2;
+    // v2.7 segments: seed_s = LAUNCH x hype x (segment score / 50) x tamShare.
+    // K 72 / A 48 => scores 64.8 / 56.4 / 54 => Sum tamShare x score/50 = 1.1592.
+    const seeded = LAUNCH_DEMAND_BASE * 1.4 * 1.1592;
     expect(deployed?.demandBase).toBeGreaterThanOrEqual(seeded * 0.99);
   });
 });

@@ -96,9 +96,25 @@ export const HYPE_ON_MODEL_COMPLETE = 15;
  * Kept moderate so a reliable low-capability utility can survive on trust. */
 export const DEMAND_GROWTH_PER_CAPABILITY = 0.0025;
 
-/** Demand level scales with (capability/50)^this: capable models serve more
- * tokens at the same price, not just grow faster (v2.6 balance pass). */
+/** Demand level scales with (segment score/50)^this: appealing models serve
+ * more tokens at the same price, not just grow faster. */
 export const CAPABILITY_DEMAND_EXPONENT = 0.5;
+
+/** The demand segments (v2.7). Each weights knowledge vs alignment
+ * differently and has its own price elasticity; tamShare splits the TAM.
+ * Segment score = wK*knowledge + wA*alignment; appeal = (score/50)^CDE. */
+export const SEGMENTS: Record<
+  import('./types').Segment,
+  { tamShare: number; knowledgeWeight: number; alignmentWeight: number; elasticity: number }
+> = {
+  developers: { tamShare: 0.3, knowledgeWeight: 0.7, alignmentWeight: 0.3, elasticity: 1.5 },
+  enterprise: { tamShare: 0.3, knowledgeWeight: 0.35, alignmentWeight: 0.65, elasticity: 0.7 },
+  massMarket: { tamShare: 0.4, knowledgeWeight: 0.25, alignmentWeight: 0.75, elasticity: 1.8 },
+};
+
+/** RL bleeds a little raw knowledge (the alignment tax, a real phenomenon):
+ * post-train knowledge gain -= this fraction of the alignment gain. */
+export const ALIGNMENT_TAX = 0.1;
 
 /** Demand multiplier from hype: (1 + hype/100 * HYPE_DEMAND_WEIGHT). */
 export const HYPE_DEMAND_WEIGHT = 0.5;

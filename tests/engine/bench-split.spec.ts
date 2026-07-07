@@ -7,6 +7,7 @@ import {
 } from '../../src/engine/_market';
 import { capabilityFromCompute, posttrainCapability } from '../../src/engine/_scaling';
 import {
+  ALIGNMENT_TAX,
   BASE_POST_TRAIN_HEADROOM,
   DISTILL_CAPABILITY_FACTOR,
   POSTTRAIN_KNOWLEDGE_SHARE,
@@ -55,7 +56,7 @@ describe('bench split: pretrain completion', () => {
 });
 
 describe('bench split: posttrain completion', () => {
-  // Fixture model: capability 50 (knowledge 60 / alignment 40), base 50.
+  // Fixture model: capability 50 (knowledge 50 / alignment 50), base 50.
   function posttrainedState(): { model: ModelEntity; delta: number } {
     const { state } = runQuarter(makeState(), [
       { type: 'startPosttrain', modelId: 'm1', reservedGpus: 30, targetGpuDays: 90 },
@@ -65,19 +66,19 @@ describe('bench split: posttrain completion', () => {
     return { model, delta: newCapability - 50 };
   }
 
-  it('leaves the posttrain capability curve unchanged', () => {
+  it('applies the curve minus the alignment tax to the aggregate', () => {
     const { model, delta } = posttrainedState();
     expect(delta).toBeGreaterThan(0);
-    expect(model.stats.capability).toBeCloseTo(50 + delta, 6);
+    const taxed = delta * (1 - ALIGNMENT_TAX * (1 - POSTTRAIN_KNOWLEDGE_SHARE));
+    expect(model.stats.capability).toBeCloseTo(50 + taxed, 6);
   });
 
-  it('routes the gain mostly to alignment, only slightly to knowledge', () => {
+  it('routes the gain mostly to alignment; knowledge pays the tax', () => {
     const { model, delta } = posttrainedState();
-    expect(model.stats.knowledge).toBeCloseTo(60 + 2 * delta * POSTTRAIN_KNOWLEDGE_SHARE, 6);
-    expect(model.stats.alignment).toBeCloseTo(
-      40 + 2 * delta * (1 - POSTTRAIN_KNOWLEDGE_SHARE),
-      6,
-    );
+    const alignmentGain = 2 * delta * (1 - POSTTRAIN_KNOWLEDGE_SHARE);
+    const knowledgeGain = 2 * delta * POSTTRAIN_KNOWLEDGE_SHARE - ALIGNMENT_TAX * alignmentGain;
+    expect(model.stats.knowledge).toBeCloseTo(50 + knowledgeGain, 6);
+    expect(model.stats.alignment).toBeCloseTo(50 + alignmentGain, 6);
   });
 
   it('preserves the aggregate invariant after posttraining', () => {
@@ -102,8 +103,8 @@ describe('bench split: distillation', () => {
 
   it('inherits the teacher benches scaled by the distill factor', () => {
     const student = distilledState();
-    expect(student.stats.knowledge).toBeCloseTo(60 * DISTILL_CAPABILITY_FACTOR, 6);
-    expect(student.stats.alignment).toBeCloseTo(40 * DISTILL_CAPABILITY_FACTOR, 6);
+    expect(student.stats.knowledge).toBeCloseTo(50 * DISTILL_CAPABILITY_FACTOR, 6);
+    expect(student.stats.alignment).toBeCloseTo(50 * DISTILL_CAPABILITY_FACTOR, 6);
   });
 
   it('keeps the aggregate identical to the stored distill capability', () => {
@@ -179,8 +180,12 @@ describe('pre-allocated post-training (chained pretrain -> posttrain)', () => {
     const delta = posttrainCapability(base, BASE_POST_TRAIN_HEADROOM, 60) - base;
     const knowledgeGain = model.stats.knowledge - base * (2 - PRETRAIN_ALIGNMENT_RATIO);
     const alignmentGain = model.stats.alignment - base * PRETRAIN_ALIGNMENT_RATIO;
-    expect(knowledgeGain).toBeCloseTo(2 * delta * POSTTRAIN_KNOWLEDGE_SHARE, 6);
-    expect(alignmentGain).toBeCloseTo(2 * delta * (1 - POSTTRAIN_KNOWLEDGE_SHARE), 6);
+    const expectedAlignment = 2 * delta * (1 - POSTTRAIN_KNOWLEDGE_SHARE);
+    expect(alignmentGain).toBeCloseTo(expectedAlignment, 6);
+    expect(knowledgeGain).toBeCloseTo(
+      2 * delta * POSTTRAIN_KNOWLEDGE_SHARE - ALIGNMENT_TAX * expectedAlignment,
+      6,
+    );
     expect(alignmentGain).toBeGreaterThan(knowledgeGain);
     expectAggregate(model);
   });

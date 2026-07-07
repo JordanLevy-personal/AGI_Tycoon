@@ -40,6 +40,7 @@ export function createInitialState(seed: number): GameState {
         algoEfficiency: 1,
         price: REFERENCE_PRICE,
         demandBase: 100_000,
+        demandMix: { developers: 0.3, enterprise: 0.3, massMarket: 0.4 },
         releasedQuarter: 0,
         lifetime: { revenue: 0, cost: 0 },
       },

@@ -19,12 +19,21 @@ import {
   REFERENCE_PARAMS_B,
   RESEARCH_DOLLARS_PER_POINT,
   RIVAL_DEMAND_SCALE,
+  SEGMENTS,
   TAM_START,
   TRUST_PENALTY_UNSERVED,
   TRUST_RECOVERY_MIN_CAPABILITY,
   TRUST_RECOVERY_NO_OUTAGE,
 } from './constants';
-import { computeDailyServing, dailyDemandTokens, perGpuDailyThroughput } from './_demand';
+import {
+  computeDailyServing,
+  dailyDemandTokens,
+  defaultDemandMix,
+  emptySegments,
+  normalizeFromTotals,
+  perGpuDailyThroughput,
+  segmentScore,
+} from './_demand';
 import { quarterlyOpex } from './_economy';
 import { drawEvent } from './_events';
 import { computeValuation, maybeGenerateOffer } from './_funding';
@@ -53,6 +62,7 @@ import type {
   QuarterReport,
   QuarterResult,
   Rng,
+  Segment,
   TrainingRun,
 } from './types';
 
@@ -117,6 +127,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     ecosystem: next.company.ecosystem,
     tam: next.market.tamTokens,
     ..._marketShareStats(next, serving.demandTokens),
+    segmentDemand: serving.segmentDemand,
     models: serving.models,
   };
 
@@ -373,11 +384,18 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         model.status = 'serving';
         model.price = action.price;
         model.releasedQuarter = state.quarter;
-        const launchDemand =
-          LAUNCH_DEMAND_BASE *
-          (1 + state.company.hype / 100) *
-          (model.stats.capability / 50);
+        const seeds = emptySegments();
+        for (const segment of _segmentKeys()) {
+          const score = segmentScore(model, segment);
+          seeds[segment] =
+            LAUNCH_DEMAND_BASE *
+            (1 + state.company.hype / 100) *
+            (score / 50) *
+            SEGMENTS[segment].tamShare;
+        }
+        const launchDemand = _sumSegments(seeds);
         model.demandBase = launchDemand;
+        model.demandMix = normalizeFromTotals(seeds);
         _accrueDemand(state, model, 'launch', `Launch adoption for ${model.name}`, launchDemand);
         break;
       }
@@ -400,6 +418,7 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
 
         model.status = 'deprecated';
         model.demandBase = 0;
+        model.demandMix = normalizeFromTotals(model.demandMix);
         _accrueDemand(state, model, 'deprecation', `Deprecated ${model.name}`, removedDemand);
 
         if (remainingDemand > 0) {
@@ -431,6 +450,7 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         const outcome = openReleaseOutcome(model);
         model.status = 'openWeights';
         model.demandBase = outcome.retainedDemandBase;
+        model.demandMix = normalizeFromTotals(model.demandMix);
         _mutateHype(state, 'openRelease', `Open release hype for ${model.name}`, outcome.hypeSpike);
         _mutateEcosystem(
           state,
@@ -610,6 +630,7 @@ function _advanceTraining(
       const gains = posttrainBenchGains(model.stats.capability - previousCapability);
       model.stats.knowledge += gains.knowledge;
       model.stats.alignment += gains.alignment;
+      model.stats.capability = (model.stats.knowledge + model.stats.alignment) / 2;
       model.investedPosttrainCompute += advanced.investedGpuDays;
       state.accrual.headlines.push(`${model.name} completed post-training`);
       events.push({
@@ -714,6 +735,7 @@ function _serveDaily(
   revenueToday: number;
   gpusServing: number;
   models: DayStats['models'];
+  segmentDemand: DayStats['segmentDemand'];
 } {
   const models = _servableModels(state);
   const outcome = computeDailyServing({
@@ -742,6 +764,7 @@ function _serveDaily(
 
     const demandDelta = modelOutcome.nextDemandBase - model.demandBase;
     model.demandBase = modelOutcome.nextDemandBase;
+    model.demandMix = modelOutcome.nextDemandMix;
     if (demandDelta !== 0) {
       _accrueDemand(
         state,
@@ -753,6 +776,13 @@ function _serveDaily(
     }
   }
 
+  const segmentDemand = emptySegments();
+  for (const model of outcome.models) {
+    for (const segment of _segmentKeys()) {
+      segmentDemand[segment] += model.demandBySegment[segment];
+    }
+  }
+
   return {
     demandTokens: outcome.demandTokens,
     servedTokens: outcome.servedTokens,
@@ -760,6 +790,7 @@ function _serveDaily(
     degradation: outcome.degradation,
     revenueToday: outcome.models.reduce((sum, model) => sum + model.revenue, 0),
     gpusServing: outcome.models.reduce((sum, model) => sum + model.gpusUsed, 0),
+    segmentDemand,
     models: outcome.models.map((model) => ({
       modelId: model.modelId,
       demandTokens: model.demandTokens,
@@ -768,6 +799,7 @@ function _serveDaily(
       gpusUsed: model.gpusUsed,
       cost: model.cost,
       demandFactors: model.demandFactors,
+      demandBySegment: model.demandBySegment,
     })),
   };
 }
@@ -1114,6 +1146,7 @@ function _releaseRunRentals(state: GameState, run: TrainingRun, modelName: strin
 }
 
 function _createTrainingModel(state: GameState, name: string, paramsB: number): ModelEntity {
+  const segmentBias = _trainingSegmentBias(state);
   return {
     id: _nextModelId(state),
     name,
@@ -1127,8 +1160,35 @@ function _createTrainingModel(state: GameState, name: string, paramsB: number): 
     algoEfficiency: state.research.multipliers.algoEfficiency,
     price: 0,
     demandBase: 0,
+    demandMix: defaultDemandMix(),
+    segmentBias,
     lifetime: { revenue: 0, cost: 0 },
   };
+}
+
+function _trainingSegmentBias(state: GameState): Partial<Record<Segment, number>> | undefined {
+  const bias = _segmentKeys().reduce(
+    (acc, segment) => ({ ...acc, [segment]: 1 }),
+    {} as Record<Segment, number>,
+  );
+  let hasBias = false;
+
+  for (const sourceId of state.dataSources) {
+    const source = findDataSource(sourceId);
+    if (!source?.segmentBias) {
+      continue;
+    }
+    hasBias = true;
+    for (const segment of _segmentKeys()) {
+      bias[segment] *= source.segmentBias[segment] ?? 1;
+    }
+  }
+
+  if (!hasBias) {
+    return undefined;
+  }
+
+  return bias;
 }
 
 function _nextModelId(state: GameState): string {
@@ -1204,6 +1264,14 @@ function _sumContributions(contributions: Contribution[]): number {
   return contributions.reduce((sum, contribution) => sum + contribution.amount, 0);
 }
 
+function _sumSegments(values: Record<Segment, number>): number {
+  return _segmentKeys().reduce((sum, segment) => sum + values[segment], 0);
+}
+
+function _segmentKeys(): Segment[] {
+  return Object.keys(SEGMENTS) as Segment[];
+}
+
 function _cloneState(state: GameState): GameState {
   return {
     ...state,
@@ -1211,6 +1279,8 @@ function _cloneState(state: GameState): GameState {
     models: state.models.map((model) => ({
       ...model,
       stats: { ...model.stats },
+      demandMix: { ...model.demandMix },
+      segmentBias: model.segmentBias ? { ...model.segmentBias } : undefined,
       lifetime: { ...model.lifetime },
     })),
     trainingRuns: state.trainingRuns.map((run) => ({ ...run })),

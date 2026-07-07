@@ -20,7 +20,9 @@ export function makeModel(overrides: Partial<ModelEntity> = {}): ModelEntity {
     id: 'm1',
     name: 'Nova-1',
     status: 'serving',
-    stats: { capability: 50, knowledge: 60, alignment: 40, efficiency: 50, safety: 50 },
+    // Balanced K/A keeps every segment score at exactly 50: appeal 1,
+    // price factors 1 — the quiet fixture stays numerically quiet.
+    stats: { capability: 50, knowledge: 50, alignment: 50, efficiency: 50, safety: 50 },
     paramsB: REFERENCE_PARAMS_B,
     baseCapability: 50,
     investedPretrainCompute: 316, // GPU-days ~ 10^(50/20)
@@ -29,6 +31,7 @@ export function makeModel(overrides: Partial<ModelEntity> = {}): ModelEntity {
     algoEfficiency: 1,
     price: REFERENCE_PRICE,
     demandBase: 50_000,
+    demandMix: { developers: 0.3, enterprise: 0.3, massMarket: 0.4 },
     releasedQuarter: 0,
     lifetime: { revenue: 0, cost: 0 },
     ...overrides,

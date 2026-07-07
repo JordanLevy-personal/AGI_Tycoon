@@ -43,9 +43,15 @@ export interface ModelEntity {
   algoEfficiency: number;
   /** API price in $ per 1M tokens. */
   price: number;
-  /** Accumulated adoption: M tokens/quarter demanded at the reference price.
-   * Serving capacity is automatic — every non-reserved GPU serves demand. */
+  /** Accumulated adoption: M tokens/quarter demanded at the reference price,
+   * TOTAL across segments. Serving capacity is automatic. */
   demandBase: number;
+  /** How demandBase splits across segments (fractions summing to 1).
+   * Drifts daily toward the segments this model appeals to. */
+  demandMix: Record<Segment, number>;
+  /** Per-segment appeal multipliers captured at train time from owned data
+   * sources (codeArchive -> developers, publisherDeal -> enterprise, ...). */
+  segmentBias?: Partial<Record<Segment, number>>;
   releasedQuarter?: number;
   lifetime: { revenue: number; cost: number };
 }
@@ -103,6 +109,8 @@ export interface DayModelStats {
   /** Share of GPU opex attributable to serving this model today. */
   cost: number;
   demandFactors: DemandFactors;
+  /** Today's demand tokens split by segment. */
+  demandBySegment: Record<Segment, number>;
 }
 
 /** Live per-day serving snapshot for the real-time UI. */
@@ -137,6 +145,8 @@ export interface DayStats {
   marketShare: number;
   /** Full share-of-market breakdown across labs (sums to 1). */
   shares: MarketShareEntry[];
+  /** Today's total player demand tokens per segment (sums to demandTokens). */
+  segmentDemand: Record<Segment, number>;
   models: DayModelStats[];
 }
 
@@ -200,6 +210,8 @@ export interface DataSource {
   feePerQuarter: number;
   /** Multiplies research.multipliers.dataQuality on acquisition. */
   dataQualityFactor: number;
+  /** Appeal multipliers for models trained AFTER acquisition. */
+  segmentBias?: Partial<Record<Segment, number>>;
   description: string;
 }
 

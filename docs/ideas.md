@@ -5,23 +5,23 @@ Living backlog. Consult at the start of every working session; move items to
 moment they come up so nothing is lost between sessions.
 
 ## In flight
-- **Compute market: rent vs own** (feat/compute-market) — hyperscaler rental:
-  no capex, no lead time, ~$15K/GPU/qtr vs owning ($60K + $6K/qtr, 15-day
-  delivery). Rent-for-a-training-run flow with auto-release on completion.
-- **Benchmark split: knowledge vs alignment** (feat/bench-split) — pretrain
-  drives KNOWLEDGE, RL post-training drives ALIGNMENT (and knowledge only
-  slightly); the existing capability bench becomes the aggregate
-  (= (knowledge + alignment) / 2, preserving every current number). Pretrains
-  can pre-allocate post-train compute that auto-chains on completion.
+- **v2.6 integration awaiting Jordan's test-drive** (feat/v2.6-integration,
+  worktree ../AGI_Tycoon-v26): compute rent-vs-own, knowledge/alignment
+  bench split, balance first pass (capability^0.5 demand, post-train rate
+  halved, rival demand rides TAM, trust-recovery credibility bar >= cap 40),
+  PROFIT/DAY with %, EXPORT RUN on the ending screen.
+- **Auto-telemetry to SQLite** — dev-server plugin collects every run into
+  telemetry/runs.db automatically (no manual export).
 
 ## Next up
 - **Market segments / multi-dimensional demand** — developers, enterprise,
   massMarket segments weighting knowledge/alignment/latency differently;
   data sources bias models toward segments (the cards already carry hooks).
-- **Balance pass** — evidence from playtest 2026-07-06: net/day negative the
-  whole run (−$22K→−$12K) while share climbed 21%→53% (winning doesn't pay);
-  60-day action lull D18–D78; pace "feels too slow". Tune after next
-  telemetry export (post-waterfill).
+- **Balance pass, round 2** — validate the v2.6 first pass against Jordan's
+  next run (auto-telemetry). Remaining evidence: winning-doesn't-pay
+  (net/day negative all run), 60-day action lull D18–D78, "too easy to
+  reach frontier" (may need scaling-law or rival-growth tuning beyond the
+  post-train nerf).
 
 ## Queued
 - **GPU generations + VRAM + latency bench** — multiple GPU generations,

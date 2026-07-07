@@ -63,19 +63,21 @@ describe('pretrain and distill park params on the model', () => {
     expect(state.models.find((m) => m.name === 'Plain')?.paramsB).toBe(REFERENCE_PARAMS_B);
   });
 
-  it('distills reserve a sane fleet slice, never one GPU per GPU-day', () => {
+  it('distills default to AUTO instead of swallowing the fleet', () => {
     // Frontier teacher: 30k GPU-days invested => 3k GPU-day distill used to
-    // swallow the entire fleet as its reservation.
+    // reserve one GPU per GPU-day (the whole fleet). Now: auto-reserve —
+    // soak idle GPUs, serving protected.
     const state = makeState({
       models: [makeModel({ paramsB: 40, investedPretrainCompute: 30_000 })],
     });
     state.research.unlocked = ['rlhfStack', 'distillation'];
-    const { state: next } = runDay(state, [
+    const { state: next, dayStats } = runDay(state, [
       { type: 'distill', sourceModelId: 'm1', name: 'Mini' },
     ]);
     const run = next.trainingRuns[0];
     expect(run.targetGpuDays).toBeCloseTo(3_000, 3);
-    expect(run.reservedGpus).toBeLessThanOrEqual(25); // 25% of the 100-GPU fleet
+    expect(run.autoReserve).toBe(true);
+    expect(dayStats.degradation).toBe(0); // serving stays protected
   });
 
   it('distilled students shrink to the params factor of their teacher', () => {

@@ -128,7 +128,7 @@ export const cheapPolicy: Policy = (state, quarter) => {
     !state.models.some((m) => m.name === 'Mini') &&
     !state.trainingRuns.some((r) => r.kind === 'distill');
   if (canDistill) {
-    actions.push({ type: 'distill', sourceModelId: base.id, name: 'Mini' });
+    actions.push({ type: 'distill', sourceModelId: base.id, name: 'Mini', reservedGpus: 60 });
   }
   const mini = state.models.find((m) => m.name === 'Mini' && m.status === 'ready');
   if (mini) {

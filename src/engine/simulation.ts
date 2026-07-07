@@ -322,16 +322,18 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         model.stats.efficiency = DISTILL_EFFICIENCY;
         model.stats.safety = source.stats.safety;
         const targetGpuDays = DISTILL_COMPUTE_FRACTION * source.investedPretrainCompute;
-        // Distills reserve a sane slice of the fleet, NOT one GPU per GPU-day
-        // (a frontier teacher used to swallow the entire fleet — playtest bug).
-        const requestedGpus = action.reservedGpus ?? Math.min(targetGpuDays, Math.ceil(_fleetGpus(state) * 0.25));
+        // Distills default to AUTO: soak idle GPUs with serving protected,
+        // like any other run. (They used to reserve one GPU per GPU-day and
+        // swallow the fleet.) An explicit reservation opts out of auto.
+        const distillAuto = action.autoReserve ?? action.reservedGpus === undefined;
+        const requestedGpus = action.reservedGpus ?? 0;
         state.models.push(model);
         state.trainingRuns.push({
           id: _nextRunId(state),
           kind: 'distill',
           modelId: model.id,
           reservedGpus: _clampReservation(state, requestedGpus, action.type),
-          autoReserve: action.autoReserve,
+          autoReserve: distillAuto,
           targetGpuDays,
           investedGpuDays: 0,
           distillCapability: DISTILL_CAPABILITY_FACTOR * source.stats.capability,

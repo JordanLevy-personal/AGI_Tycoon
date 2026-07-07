@@ -4,63 +4,69 @@ Living backlog. Consult at the start of every working session; move items to
 "In flight" when started and delete when shipped. Add new ideas here the
 moment they come up so nothing is lost between sessions.
 
-## In flight
-- **v2.6 integration awaiting Jordan's test-drive** (feat/v2.6-integration,
-  worktree ../AGI_Tycoon-v26): compute rent-vs-own, knowledge/alignment
-  bench split, balance first pass (capability^0.5 demand, post-train rate
-  halved, rival demand rides TAM, trust-recovery credibility bar >= cap 40),
-  PROFIT/DAY with %, EXPORT RUN on the ending screen.
-- **Auto-telemetry to SQLite** — dev-server plugin collects every run into
-  telemetry/runs.db automatically (no manual export).
+## The organizing bet (2026-07-06, Jordan + Fable)
+**Market segmentation is the base everything branches from.** Demand stops
+being one number and becomes per-segment (developers / enterprise /
+massMarket), each weighting knowledge, alignment, price, and (later) latency
+differently. Once demand is segmented:
+- post-training becomes an interesting decision (aim a model at a market,
+  not "click for more number"), with the **alignment tax** (RL bleeds a
+  little knowledge — approved: "anything that captures real-life phenomena");
+- **data sources** bias models toward segments (cards already carry hooks);
+- **momentum & sentiment** attach naturally as per-lab adoption dynamics;
+- **marketing budgets** later buy segment awareness;
+- **GPU generations/latency** later matter because segments price latency
+  differently.
 
-## Next up
-- **Post-train as an interesting decision (design session with Jordan)** —
-  today it is a free button: tiny GPU cost, pure capability upside ("not an
-  interesting decision" — Sid Meier test failed). Directions to explore:
-  (a) fold into SEGMENTS — post-training aims a model at a market
-  (knowledge sells to developers/research, alignment to consumer/enterprise)
-  instead of buying free aggregate; (b) alignment tax — RL pushes alignment
-  up but bleeds a little knowledge (real phenomenon), so maxing has a cost;
-  (c) post-train compute requirement scaled way up (~30-50% of pretrain for
-  the full ceiling). Probably (a)+(b) together.
-- **Difficulty overhaul** — frontier training is too fast, rivals never
-  catch up, nothing pushes archetype choice ("I just always go frontier").
-  Levers: compute constrained EARLY (fewer starting GPUs, tighter supply,
-  pricier), scaling law steepened so frontier costs real compute, rival
-  rubber-banding / reactive releases and price wars, archetype-specific
-  pressures (frontier burn vs cheap margin vs enterprise trust demands).
-- **Dynamic rent autoscale** — a toggle: automatically rent hyperscaler
-  GPUs beyond the owned fleet whenever serving demand needs them (burst
-  autoscaling at the rent premium).
-- **Compute market alive** — rivals visibly buy/rent compute, prices climb
-  day over day with demand, lead times stretch as supply thins.
-- **Claude playtest** — Fable plays a full run and files mechanical/UI
-  findings (Jordan's request 2026-07-06).
-- **Market segments / multi-dimensional demand** — developers, enterprise,
-  massMarket segments weighting knowledge/alignment/latency differently;
-  data sources bias models toward segments (the cards already carry hooks).
-- **Balance pass, round 2** — validate the v2.6 first pass against Jordan's
-  next run (auto-telemetry). Remaining evidence: winning-doesn't-pay
-  (net/day negative all run), 60-day action lull D18–D78, "too easy to
-  reach frontier" (may need scaling-law or rival-growth tuning beyond the
-  post-train nerf).
+## Next up (in order)
+1. **Market segments** — per-segment demand pools inside the TAM; models
+   earn per-segment appeal from knowledge/alignment/price; the Market tab
+   shows segment share. Design doc: docs/design/segments.md.
+2. **Demand dynamics: momentum + sentiment** (Jordan: "should be
+   implemented sooner")
+   - Launch demand ramps in gradually (gaussian-ish S-curve over ~2-3 weeks),
+     no more day-one demand cliffs in either direction.
+   - Per-lab **momentum**: a velocity term on demand growth that snowballs
+     with wins (releases, rank gains, degradation-free streaks) and decays;
+     labs can gain/lose momentum semi-independently of capability; a capable
+     model from an unknown lab takes time to catch on (marketing will later
+     accelerate this).
+   - **Sentiment score** (broader than ecosystem): most actions move it —
+     price hikes after deployment hurt, price cuts help, effective serving
+     helps, bad price-to-performance at release hurts, open releases help.
+     Sentiment feeds demand growth and momentum.
+3. **Training-run depth + teach the scaling laws**
+   - Chinchilla in the UI: show the actual math (compute-optimal
+     params/tokens ratios) as an in-game explainer; the projection becomes a
+     **capability RANGE, not an exact number** (predictable from data,
+     architecture, params — vaguely, like real life).
+   - Dataset selection per pretrain (which owned data sources feed this run,
+     affecting capability mix and segment bias).
+   - Later: live loss curves during training runs.
+4. **Difficulty overhaul** — compute constrained EARLY (fewer starting GPUs,
+   tighter supply, pricier), scaling law steepened so frontier costs real
+   compute, rival rubber-banding / reactive releases and price wars,
+   archetype-specific pressures. Evidence: "I just always go frontier."
+5. **Claude playtest** — Fable plays a full run and files mechanical/UI
+   findings before the next balance pass.
 
 ## Queued
-- **GPU generations + VRAM + latency bench** — multiple GPU generations,
-  latency bench from model size vs the GPUs it's served on, VRAM gating for
-  hosting larger models, per-model hardware allocation. (Jordan 2026-07-06:
-  "a bit more complicated, put in our ideas queue".)
-- **Dynamic compute market** — rent prices move with demand/supply; rival
-  labs buy/rent from the same pools; demand/supply curves per market.
-- **Alignment gameplay hooks** — alignment feeding trust recovery, enterprise
-  demand gating, or incident risk (today it is bench-only).
-- **Mid-game decision pressure** — events, mid-quarter rival releases, demand
-  shocks, GPU price spikes to fill the action lull.
-- **Navigation overhaul** — Jordan: "navigation still sucks"; rethink tab
-  layout / information architecture after the feature set stabilizes.
-- **Subscription plans + rate limits** — post-MVP monetization layer
-  (deliberately cut from MVP).
-- **TAM eras via events** — adoption booms/winters that swing
-  tamGrowthPerQuarter.
-- **Flavor pass** — headlines, investor memos, ending epilogues
-  (taste-gated: Fable writes copy).
+- **Dynamic rent autoscale** — toggle: automatically rent hyperscaler GPUs
+  beyond the owned fleet whenever serving demand needs them.
+- **Compute market alive** — rivals visibly buy/rent compute, prices climb
+  day over day with demand, lead times stretch as supply thins.
+- **Marketing budget** — advertising a model can matter more than its
+  capability; buys segment awareness and momentum.
+- **GPU generations + VRAM + latency bench** — hardware generations with
+  different VRAM/tokens-per-second; VRAM gates hosting large models;
+  latency becomes a tracked bench that segments price differently.
+- **Loss curves** — live training-run loss visualization.
+- **Balance pass, round 2** — winning-doesn't-pay (net/day negative all
+  run), 60-day action lull, validate v2.6 pass via telemetry/runs.db.
+- **Alignment gameplay hooks** — beyond the bench: trust recovery, incident
+  risk, enterprise gating (partially superseded by segments).
+- **Mid-game decision pressure** — events, demand shocks, GPU price spikes.
+- **Navigation overhaul** — rethink tab layout / information architecture.
+- **Subscription plans + rate limits** — post-MVP monetization layer.
+- **TAM eras via events** — adoption booms/winters swinging tamGrowthPerQuarter.
+- **Flavor pass** — headlines, investor memos, ending epilogues.

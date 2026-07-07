@@ -41,6 +41,7 @@ export interface SaveSlotMeta {
 }
 
 interface TelemetrySession {
+  runId: string;
   startedAt: string;
   seed: number;
   days: Array<{
@@ -53,6 +54,7 @@ interface TelemetrySession {
     gpusServing: number;
     freeGpus: number;
     reservedGpus: number;
+    rentedGpus: number;
     hype: number;
     trust: number;
     marketShare: number;
@@ -114,6 +116,7 @@ let telemetrySession: TelemetrySession;
 
 function _createTelemetrySession(state: GameState): TelemetrySession {
   return {
+    runId: crypto.randomUUID(),
     startedAt: new Date().toISOString(),
     seed: state.seed,
     days: [],
@@ -134,6 +137,7 @@ function _dayTelemetry(dayStats: DayStats): TelemetrySession['days'][number] {
     gpusServing: dayStats.gpusServing,
     freeGpus: dayStats.freeGpus,
     reservedGpus: dayStats.reservedGpus,
+    rentedGpus: dayStats.rentedGpus,
     hype: dayStats.hype,
     trust: dayStats.trust,
     marketShare: dayStats.marketShare,
@@ -149,6 +153,15 @@ function _persistTelemetry(reports: QuarterReport[]): void {
   }
 }
 
+function _syncTelemetry(reports: QuarterReport[], ending?: EndingEvaluation): void {
+  void fetch('/__telemetry', {
+    method: 'POST',
+    body: JSON.stringify({ ...telemetrySession, reports, ending }),
+    headers: { 'content-type': 'application/json' },
+    keepalive: true,
+  }).catch(() => {});
+}
+
 function _loadTelemetry(state: GameState): TelemetrySession {
   try {
     const raw = localStorage.getItem(TELEMETRY_KEY);
@@ -158,6 +171,7 @@ function _loadTelemetry(state: GameState): TelemetrySession {
       return _createTelemetrySession(state);
     }
     return {
+      runId: saved.runId ?? crypto.randomUUID(),
       startedAt: saved.startedAt ?? new Date().toISOString(),
       seed: state.seed,
       days: saved.days ?? [],
@@ -383,6 +397,7 @@ function _tick(get: () => GameStore): void {
   if (result.quarterReport || ending) {
     _persist(next);
     _persistTelemetry(nextReports);
+    _syncTelemetry(nextReports, ending);
   }
 
   if (nextSpeed !== store.speed || ending) {

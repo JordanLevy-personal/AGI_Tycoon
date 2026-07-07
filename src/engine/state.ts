@@ -25,6 +25,8 @@ export function createInitialState(seed: number): GameState {
       ownershipFraction: 1,
       valuation: 25_000_000,
       ecosystem: 0,
+      sentiment: 50,
+      momentum: 0,
     },
     models: [
       {
@@ -69,6 +71,7 @@ export function createInitialState(seed: number): GameState {
         capability: 45,
         price: 25,
         hype: 60,
+        momentum: 0,
         lastReleaseQuarter: 0,
       },
       {
@@ -80,6 +83,7 @@ export function createInitialState(seed: number): GameState {
         capability: 28,
         price: 4,
         hype: 30,
+        momentum: 0,
         lastReleaseQuarter: 0,
       },
       {
@@ -91,6 +95,7 @@ export function createInitialState(seed: number): GameState {
         capability: 35,
         price: 8,
         hype: 45,
+        momentum: 0,
         lastReleaseQuarter: 0,
       },
     ],

@@ -9,10 +9,11 @@ import {
   PARAMS_CAPABILITY_EXPONENT,
   REFERENCE_PARAMS_B,
   SCALING_K,
+  SEGMENTS,
   TOKENS_PER_GPU_QUARTER,
 } from '../../engine/constants';
 import { capabilityFromCompute, posttrainCeiling } from '../../engine/_scaling';
-import type { DayStats, ModelEntity, ModelStatus } from '../../engine/types';
+import type { DayStats, ModelEntity, ModelStatus, Segment } from '../../engine/types';
 import { money, num, tokens } from '../format';
 import { useGame } from '../store';
 
@@ -25,6 +26,14 @@ const STATUS_CLASS: Record<ModelStatus, string> = {
 };
 
 const PARAM_OPTIONS = [3, 10, 40, 120] as const;
+
+const SEGMENT_COLORS: Record<Segment, string> = {
+  developers: '#5ccfe6',
+  enterprise: '#ffb454',
+  massMarket: '#d975d0',
+};
+
+const SEGMENT_KEYS = Object.keys(SEGMENTS) as Segment[];
 
 const rememberedTrainForm = {
   name: '',
@@ -226,6 +235,8 @@ function ModelControls({ model }: { model?: ModelEntity }) {
             }
           />
         ) : null}
+
+        {model ? <ModelDemandMix model={model} /> : null}
 
         {model?.status === 'serving' ? <MarketPulse modelId={model.id} lastDay={lastDay} /> : null}
 
@@ -526,7 +537,8 @@ function DeployControls({
 }
 
 function MarketPulse({ modelId, lastDay }: { modelId: string; lastDay?: DayStats | null }) {
-  const factors = lastDay?.models.find((model) => model.modelId === modelId)?.demandFactors;
+  const daily = lastDay?.models.find((model) => model.modelId === modelId);
+  const factors = daily?.demandFactors;
   const epsilon = 1e-9;
   const chips: Array<{ label: string; className: string }> = [];
 
@@ -539,6 +551,12 @@ function MarketPulse({ modelId, lastDay }: { modelId: string; lastDay?: DayStats
     if (factors.adoption !== undefined && factors.adoption > 1 + epsilon) chips.push({ label: 'RIDING ADOPTION', className: 'pos' });
   }
 
+  if (daily) {
+    const total = SEGMENT_KEYS.reduce((sum, segment) => sum + daily.demandBySegment[segment], 0);
+    const favorite = SEGMENT_KEYS.find((segment) => total > 0 && daily.demandBySegment[segment] / total > 0.5);
+    if (favorite) chips.push({ label: `${favorite.toUpperCase()} FAVORITE`, className: 'dim' });
+  }
+
   if (chips.length === 0) chips.push({ label: 'STEADY', className: 'dim' });
 
   return (
@@ -548,6 +566,46 @@ function MarketPulse({ modelId, lastDay }: { modelId: string; lastDay?: DayStats
           {chip.label}
         </span>
       ))}
+    </div>
+  );
+}
+
+function ModelDemandMix({ model }: { model: ModelEntity }) {
+  const topSegment = SEGMENT_KEYS.reduce((best, segment) =>
+    (model.demandMix[segment] ?? 0) > (model.demandMix[best] ?? 0) ? segment : best,
+  );
+  const topShare = model.demandMix[topSegment] ?? 0;
+
+  return (
+    <div style={{ display: 'grid', gap: 6 }}>
+      <div className="dim">MIX</div>
+      <div className="bar" style={{ display: 'flex' }}>
+        {SEGMENT_KEYS.map((segment) => {
+          const share = Math.max(0, model.demandMix[segment] ?? 0);
+          return (
+            <div
+              key={segment}
+              title={`${segment}: ${(share * 100).toFixed(1)}%`}
+              style={{ width: `${share * 100}%`, background: SEGMENT_COLORS[segment], height: '100%' }}
+            />
+          );
+        })}
+      </div>
+      <div className="dim">strongest with {topSegment} ({(topShare * 100).toFixed(0)}%)</div>
+      {model.segmentBias ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {SEGMENT_KEYS.flatMap((segment) => {
+            const bias = model.segmentBias?.[segment];
+            return bias && bias !== 1 ? (
+              <span key={segment} className="chip pos">
+                {segment} +{Math.round((bias - 1) * 100)}% (data)
+              </span>
+            ) : (
+              []
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 }

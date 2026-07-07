@@ -53,6 +53,10 @@ export interface ModelEntity {
    * sources (codeArchive -> developers, publisherDeal -> enterprise, ...). */
   segmentBias?: Partial<Record<Segment, number>>;
   releasedQuarter?: number;
+  /** In-flight gradual demand change (launch ramp-in / open-weights ramp-out):
+   * `remaining` (can be negative) transfers into demandBase over `days` with
+   * a slow-fast-slow schedule; `day` counts days elapsed. */
+  demandRamp?: { remaining: number; day: number; days: number };
   lifetime: { revenue: number; cost: number };
 }
 
@@ -96,6 +100,10 @@ export interface DemandFactors {
   trust: number;
   /** > 1 while the TAM grows: the AI-adoption tailwind every lab rides. */
   adoption: number;
+  /** > 1 when public sentiment is above 50. */
+  sentiment: number;
+  /** > 1 when the lab has positive momentum. */
+  momentum: number;
 }
 
 /** Per-model slice of a day's serving, for live margin displays. */
@@ -139,6 +147,8 @@ export interface DayStats {
   hype: number;
   trust: number;
   ecosystem: number;
+  sentiment: number;
+  momentum: number;
   /** TAM in M tokens/quarter after today's growth. */
   tam: number;
   /** Player share of today's estimated market demand, 0..1. */
@@ -257,6 +267,12 @@ export interface Company {
   valuation: number;
   /** Ecosystem adoption (0+): grown by open-weights releases, boosts all demand. */
   ecosystem: number;
+  /** Public sentiment 0-100 (50 neutral). Actions move it: price hikes hurt,
+   * cuts help, degradation sours it, open releases charm it. Feeds demand. */
+  sentiment: number;
+  /** Momentum -1..1: the velocity of the lab's story. Kicks on releases and
+   * rank gains, decays daily, drifts with sentiment. Feeds demand growth. */
+  momentum: number;
 }
 
 export type RivalStrategy = 'frontier' | 'cheap' | 'open' | 'enterprise';
@@ -271,6 +287,7 @@ export interface Rival {
   capability: number;
   price: number;
   hype: number;
+  momentum: number;
   lastReleaseQuarter: number;
 }
 

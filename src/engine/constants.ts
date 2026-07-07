@@ -112,6 +112,25 @@ export const SEGMENTS: Record<
   massMarket: { tamShare: 0.4, knowledgeWeight: 0.25, alignmentWeight: 0.75, elasticity: 1.8 },
 };
 
+/** Demand dynamics (v2.7 stage 2). Sentiment 50 and momentum 0 are exactly
+ * neutral, so the quiet fixture stays numerically quiet. */
+export const SENTIMENT_DEMAND_GROWTH = 0.004; // per point above/below 50, quarterly
+export const MOMENTUM_DEMAND_WEIGHT = 0.15;   // quarterly growth at momentum 1
+export const MOMENTUM_DECAY_DAILY = 0.97;
+export const MOMENTUM_ON_RELEASE = 0.3;       // player pretrain completes / rival releases
+export const MOMENTUM_ON_RANK_GAIN = 0.2;     // benchmark rank improved at quarter close
+export const MOMENTUM_SENTIMENT_DRIFT = 0.005; // per day while sentiment > 60 (mirror < 40)
+export const MOMENTUM_ON_DEGRADED_DAY = -0.01;
+export const MOMENTUM_RIVAL_SHARE_WEIGHT = 0.3; // rival share weight x (1 + momentum * this)
+export const SENTIMENT_PRICE_HIKE = 2;  // points lost per +10% price on a serving model
+export const SENTIMENT_PRICE_CUT = 1;   // points gained per -10% price
+export const SENTIMENT_DEGRADATION_DAY = 0.1; // points lost per day x degradation
+export const SENTIMENT_OPEN_RELEASE = 5;
+export const SENTIMENT_DEPRECATION = -3;
+export const SENTIMENT_BAD_VALUE_RELEASE = -4; // deployed pricier-per-capability than every rival
+export const LAUNCH_RAMP_DAYS = 21;     // launch demand arrives slow-fast-slow (sin^2 weights)
+export const OPEN_WEIGHTS_RAMP_DAYS = 10; // the open-weights demand loss drains gradually
+
 /** RL bleeds a little raw knowledge (the alignment tax, a real phenomenon):
  * post-train knowledge gain -= this fraction of the alignment gain. */
 export const ALIGNMENT_TAX = 0.1;

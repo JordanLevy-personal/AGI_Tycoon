@@ -14,12 +14,26 @@ import {
   HYPE_ON_MODEL_COMPLETE,
   HYPE_RANK_BONUS,
   LAUNCH_DEMAND_BASE,
+  LAUNCH_RAMP_DAYS,
+  MOMENTUM_DECAY_DAILY,
+  MOMENTUM_ON_DEGRADED_DAY,
+  MOMENTUM_ON_RANK_GAIN,
+  MOMENTUM_ON_RELEASE,
+  MOMENTUM_RIVAL_SHARE_WEIGHT,
+  MOMENTUM_SENTIMENT_DRIFT,
+  OPEN_WEIGHTS_RAMP_DAYS,
   PRICE_ELASTICITY,
   REFERENCE_PRICE,
   REFERENCE_PARAMS_B,
   RESEARCH_DOLLARS_PER_POINT,
   RIVAL_DEMAND_SCALE,
   SEGMENTS,
+  SENTIMENT_BAD_VALUE_RELEASE,
+  SENTIMENT_DEGRADATION_DAY,
+  SENTIMENT_DEPRECATION,
+  SENTIMENT_OPEN_RELEASE,
+  SENTIMENT_PRICE_CUT,
+  SENTIMENT_PRICE_HIKE,
   TAM_START,
   TRUST_PENALTY_UNSERVED,
   TRUST_RECOVERY_MIN_CAPABILITY,
@@ -100,10 +114,13 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   _growTamDaily(next);
   _advanceRivalsDaily(next);
   const reservations = _planReservations(next);
-  _advanceTraining(next, reservations, events);
+  const momentumKick = _advanceTraining(next, reservations, events);
   const researchSpend = _advanceResearch(next, events);
-  const serving = _serveDaily(next, reservations.freeGpus);
+  const rampingModelIds = _advanceDemandRamps(next);
+  const serving = _serveDaily(next, reservations.freeGpus, rampingModelIds);
   _updateTrust(next, serving.degradation, actionContext.deprecationToday);
+  _updateSentimentForServing(next, serving.degradation);
+  _updateMomentum(next, serving.degradation, momentumKick);
   _decayHype(next);
   const opex = _bookOpex(next);
   const rent = _bookRent(next);
@@ -125,6 +142,8 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     hype: next.company.hype,
     trust: next.company.trust,
     ecosystem: next.company.ecosystem,
+    sentiment: next.company.sentiment,
+    momentum: next.company.momentum,
     tam: next.market.tamTokens,
     ..._marketShareStats(next, serving.demandTokens),
     segmentDemand: serving.segmentDemand,
@@ -158,6 +177,7 @@ function _snapshotQuarterStart(state: GameState): void {
     hype: state.company.hype,
     trust: state.company.trust,
     ecosystem: state.company.ecosystem,
+    sentiment: state.company.sentiment,
     gpus: state.company.gpus,
     gpuSupply: state.gpuMarket.availableThisQuarter,
     valuation: state.company.valuation,
@@ -210,7 +230,25 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           _warn(state, `setPrice rejected: unknown model ${action.modelId}`);
           break;
         }
+        const oldPrice = model.price;
         model.price = action.price;
+        if (oldPrice > 0 && action.price > oldPrice) {
+          const increasePct = ((action.price - oldPrice) / oldPrice) * 100;
+          _mutateSentiment(
+            state,
+            'priceChange',
+            `Sentiment penalty from ${model.name} price hike`,
+            -SENTIMENT_PRICE_HIKE * (increasePct / 10),
+          );
+        } else if (oldPrice > 0 && action.price < oldPrice) {
+          const decreasePct = ((oldPrice - action.price) / oldPrice) * 100;
+          _mutateSentiment(
+            state,
+            'priceChange',
+            `Sentiment lift from ${model.name} price cut`,
+            SENTIMENT_PRICE_CUT * (decreasePct / 10),
+          );
+        }
         break;
       }
 
@@ -394,9 +432,17 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
             SEGMENTS[segment].tamShare;
         }
         const launchDemand = _sumSegments(seeds);
-        model.demandBase = launchDemand;
+        model.demandBase = 0;
         model.demandMix = normalizeFromTotals(seeds);
-        _accrueDemand(state, model, 'launch', `Launch adoption for ${model.name}`, launchDemand);
+        model.demandRamp = _foldRamp(model.demandRamp, launchDemand, LAUNCH_RAMP_DAYS);
+        if (_isBadValueRelease(state, model)) {
+          _mutateSentiment(
+            state,
+            'badValueRelease',
+            `Sentiment penalty from weak value release for ${model.name}`,
+            SENTIMENT_BAD_VALUE_RELEASE,
+          );
+        }
         break;
       }
 
@@ -437,6 +483,12 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
 
         deprecationToday += outcome.trustPenalty;
         _mutateTrust(state, 'deprecation', 'Trust penalty from deprecation', -outcome.trustPenalty);
+        _mutateSentiment(
+          state,
+          'deprecation',
+          `Sentiment penalty from deprecating ${model.name}`,
+          SENTIMENT_DEPRECATION,
+        );
         break;
       }
 
@@ -449,8 +501,12 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         const previousDemandBase = model.demandBase;
         const outcome = openReleaseOutcome(model);
         model.status = 'openWeights';
-        model.demandBase = outcome.retainedDemandBase;
         model.demandMix = normalizeFromTotals(model.demandMix);
+        model.demandRamp = _foldRamp(
+          model.demandRamp,
+          -(previousDemandBase - outcome.retainedDemandBase),
+          OPEN_WEIGHTS_RAMP_DAYS,
+        );
         _mutateHype(state, 'openRelease', `Open release hype for ${model.name}`, outcome.hypeSpike);
         _mutateEcosystem(
           state,
@@ -458,12 +514,11 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           `Open release ecosystem for ${model.name}`,
           outcome.ecosystemGain,
         );
-        _accrueDemand(
+        _mutateSentiment(
           state,
-          model,
           'openRelease',
-          `API demand retained for ${model.name}`,
-          outcome.retainedDemandBase - previousDemandBase,
+          `Sentiment lift from open release for ${model.name}`,
+          SENTIMENT_OPEN_RELEASE,
         );
         break;
       }
@@ -566,8 +621,9 @@ function _advanceTraining(
   state: GameState,
   reservations: ReservationPlan,
   events: GameEvent[],
-): void {
+): number {
   const remaining: TrainingRun[] = [];
+  let momentumKick = 0;
 
   for (const run of state.trainingRuns) {
     const investedToday = reservations.effectiveByRunId.get(run.id) ?? 0;
@@ -619,6 +675,7 @@ function _advanceTraining(
         message: `${model.name} finished training - ready to deploy`,
         modelId: model.id,
       });
+      momentumKick += MOMENTUM_ON_RELEASE;
       _chainPosttrain(state, remaining, advanced, model);
     } else if (advanced.kind === 'posttrain') {
       const previousCapability = model.stats.capability;
@@ -654,10 +711,12 @@ function _advanceTraining(
         message: `${model.name} finished training - ready to deploy`,
         modelId: model.id,
       });
+      momentumKick += MOMENTUM_ON_RELEASE;
     }
   }
 
   state.trainingRuns = remaining;
+  return momentumKick;
 }
 
 /** Pre-allocated post-training: a completing pretrain with a chained budget
@@ -728,6 +787,7 @@ function _advanceResearch(state: GameState, events: GameEvent[]): number {
 function _serveDaily(
   state: GameState,
   freeGpus: number,
+  suppressDemandEvolutionIds = new Set<string>(),
 ): {
   demandTokens: number;
   servedTokens: number;
@@ -744,8 +804,11 @@ function _serveDaily(
     hype: state.company.hype,
     ecosystem: state.company.ecosystem,
     trust: state.company.trust,
+    sentiment: state.company.sentiment,
+    momentum: state.company.momentum,
     inferenceThroughput: state.research.multipliers.inferenceThroughput,
     tamGrowthPerQuarter: state.market.tamGrowthPerQuarter,
+    suppressDemandEvolutionIds,
   });
 
   for (const modelOutcome of outcome.models) {
@@ -817,7 +880,8 @@ function _marketShareStats(
       tamFactor *
       (rival.capability / 50) *
       (REFERENCE_PRICE / Math.max(rival.price, 0.01)) ** PRICE_ELASTICITY *
-      (1 + (rival.hype / 100) * HYPE_DEMAND_WEIGHT);
+      (1 + (rival.hype / 100) * HYPE_DEMAND_WEIGHT) *
+      (1 + rival.momentum * MOMENTUM_RIVAL_SHARE_WEIGHT);
     return {
       lab: rival.name,
       tokens,
@@ -841,7 +905,56 @@ function _marketShareStats(
   };
 }
 
-function _updateTrust(state: GameState, degradation: number, deprecationToday: number): void {
+function _advanceDemandRamps(state: GameState): Set<string> {
+  const rampingModelIds = new Set<string>();
+  for (const model of _servableModels(state)) {
+    const ramp = model.demandRamp;
+    if (!ramp) {
+      continue;
+    }
+    rampingModelIds.add(model.id);
+
+    const nextDay = ramp.day + 1;
+    const transfer =
+      nextDay >= ramp.days
+        ? ramp.remaining
+        : ramp.remaining * (_rampWeight(nextDay, ramp.days) / _remainingRampWeight(nextDay, ramp.days));
+    model.demandBase = Math.max(0, model.demandBase + transfer);
+    _accrueDemand(
+      state,
+      model,
+      transfer >= 0 ? 'launch' : 'openRelease',
+      transfer >= 0 ? `Launch adoption for ${model.name}` : `Open release demand shift for ${model.name}`,
+      transfer,
+    );
+
+    const remaining = ramp.remaining - transfer;
+    if (nextDay >= ramp.days) {
+      model.demandRamp = undefined;
+    } else {
+      model.demandRamp = { ...ramp, remaining, day: nextDay };
+    }
+  }
+  return rampingModelIds;
+}
+
+function _remainingRampWeight(day: number, days: number): number {
+  let total = 0;
+  for (let cursor = day; cursor <= days; cursor += 1) {
+    total += _rampWeight(cursor, days);
+  }
+  return total;
+}
+
+function _rampWeight(day: number, days: number): number {
+  return Math.sin((Math.PI * day) / (days + 1)) ** 2;
+}
+
+function _updateTrust(
+  state: GameState,
+  degradation: number,
+  deprecationToday: number,
+): void {
   if (degradation > 0) {
     const penalty = (TRUST_PENALTY_UNSERVED * degradation) / DAYS_PER_QUARTER;
     _mutateTrust(state, 'unservedDemand', 'Trust penalty from unmet demand', -penalty);
@@ -861,6 +974,32 @@ function _updateTrust(state: GameState, degradation: number, deprecationToday: n
     const recovery = Math.min(TRUST_RECOVERY_NO_OUTAGE / DAYS_PER_QUARTER, 100 - state.company.trust);
     _mutateTrust(state, 'trustRecovery', 'Trust rebuilt by flawless serving', recovery);
   }
+}
+
+function _updateSentimentForServing(state: GameState, degradation: number): void {
+  if (degradation <= 0) {
+    return;
+  }
+  _mutateSentiment(
+    state,
+    'degradation',
+    'Sentiment penalty from degraded serving',
+    -SENTIMENT_DEGRADATION_DAY * degradation,
+  );
+}
+
+function _updateMomentum(state: GameState, degradation: number, kick: number): void {
+  const drift =
+    state.company.sentiment > 60
+      ? MOMENTUM_SENTIMENT_DRIFT
+      : state.company.sentiment < 40
+        ? -MOMENTUM_SENTIMENT_DRIFT
+        : 0;
+  const degraded = degradation > 0 ? MOMENTUM_ON_DEGRADED_DAY : 0;
+  state.company.momentum = Math.min(
+    1,
+    Math.max(-1, state.company.momentum * MOMENTUM_DECAY_DAILY + drift + degraded + kick),
+  );
 }
 
 function _decayHype(state: GameState): void {
@@ -928,6 +1067,7 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
   const rankBonus = _rankHypeBonus(startRank, endRank);
   if (rankBonus !== 0) {
     _mutateHype(state, 'benchmarkRank', 'Benchmark rank improvement hype', rankBonus);
+    state.company.momentum = Math.min(1, Math.max(-1, state.company.momentum + MOMENTUM_ON_RANK_GAIN));
   }
 
   _applyEvent(state, rng);
@@ -1026,6 +1166,8 @@ function _metricValue(state: GameState, metric: string): number {
       return state.company.trust;
     case 'ecosystem':
       return state.company.ecosystem;
+    case 'sentiment':
+      return state.company.sentiment;
     case 'gpus':
       return state.company.gpus;
     case 'valuation':
@@ -1053,6 +1195,12 @@ function _mutateTrust(state: GameState, source: string, label: string, amount: n
   const before = state.company.trust;
   state.company.trust = Math.min(100, Math.max(0, before + amount));
   _accrue(state, 'trust', source, label, state.company.trust - before);
+}
+
+function _mutateSentiment(state: GameState, source: string, label: string, amount: number): void {
+  const before = state.company.sentiment;
+  state.company.sentiment = Math.min(100, Math.max(0, before + amount));
+  _accrue(state, 'sentiment', source, label, state.company.sentiment - before);
 }
 
 function _mutateEcosystem(state: GameState, source: string, label: string, amount: number): void {
@@ -1254,6 +1402,29 @@ function _modelDemandMetric(modelId: string): string {
   return `model:${modelId}:demandBase`;
 }
 
+function _foldRamp(
+  current: ModelEntity['demandRamp'],
+  amount: number,
+  days: number,
+): ModelEntity['demandRamp'] {
+  if (!current) {
+    return { remaining: amount, day: 0, days };
+  }
+  return {
+    remaining: current.remaining + amount,
+    day: current.day,
+    days: Math.max(current.days, days),
+  };
+}
+
+function _isBadValueRelease(state: GameState, model: ModelEntity): boolean {
+  if (state.rivals.length === 0 || model.price <= 0) {
+    return false;
+  }
+  const value = model.stats.capability / model.price;
+  return state.rivals.every((rival) => rival.capability / Math.max(rival.price, 0.01) > value);
+}
+
 function _sourceTotal(state: GameState, metric: string, source: string): number {
   return (state.accrual.contributions[metric] ?? [])
     .filter((contribution) => contribution.source === source)
@@ -1280,6 +1451,7 @@ function _cloneState(state: GameState): GameState {
       ...model,
       stats: { ...model.stats },
       demandMix: { ...model.demandMix },
+      demandRamp: model.demandRamp ? { ...model.demandRamp } : undefined,
       segmentBias: model.segmentBias ? { ...model.segmentBias } : undefined,
       lifetime: { ...model.lifetime },
     })),

@@ -32,7 +32,7 @@ describe('applyActions: instant, pure action application', () => {
     const deployed = next.models.find((m) => m.id === 'm2');
     expect(deployed?.status).toBe('serving');
     expect(deployed?.price).toBe(8);
-    expect(deployed?.demandBase).toBeGreaterThan(0);
+    expect(deployed?.demandRamp?.remaining ?? 0).toBeGreaterThan(0); // launch demand ramps in
     expect(warnings).toEqual([]);
   });
 

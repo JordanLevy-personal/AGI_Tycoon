@@ -13,8 +13,9 @@ import {
   YAxis,
 } from 'recharts';
 import { benchmarkLeaderboard } from '../../engine/_market';
+import { SEGMENTS } from '../../engine/constants';
 import { TECH_TREE } from '../../engine/data/techTree';
-import type { MetricTrace } from '../../engine/types';
+import type { DayStats, MetricTrace, Segment } from '../../engine/types';
 import { money, num, pct, quarterLabel, signed, tokens } from '../format';
 import { useGame } from '../store';
 import { MarketShareChart } from '../components/MarketShareChart';
@@ -31,6 +32,14 @@ const COLORS = {
   cyan: '#5ccfe6',
   magenta: '#d975d0',
 };
+
+const SEGMENT_COLORS: Record<Segment, string> = {
+  developers: '#5ccfe6',
+  enterprise: '#ffb454',
+  massMarket: '#d975d0',
+};
+
+const SEGMENT_KEYS = Object.keys(SEGMENTS) as Segment[];
 
 function _latestTrace(traces: MetricTrace[], metric: string): MetricTrace | undefined {
   return traces.find((trace) => trace.metric === metric);
@@ -118,6 +127,7 @@ export function DashboardTab() {
               <strong className="num">{lastDay?.marketShare === undefined ? '--' : `${(lastDay.marketShare * 100).toFixed(1)}%`}</strong>
             </div>
           </div>
+          <TodaySegmentBar lastDay={lastDay} />
           <div className="chart-wrap today-chart">
             {dailySeries.length === 0 ? (
               <EmptyChart />
@@ -378,6 +388,41 @@ export function DashboardTab() {
       </div>
 
       {whyTrace && <WhyPopover trace={whyTrace} onClose={() => setWhyTrace(undefined)} />}
+    </div>
+  );
+}
+
+function TodaySegmentBar({ lastDay }: { lastDay?: DayStats | null }) {
+  const total = lastDay?.demandTokens ?? 0;
+
+  return (
+    <div style={{ display: 'grid', gap: 6, marginTop: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+        <span className="panel-title">WHO&apos;S BUYING</span>
+        <span className="dim num">{lastDay ? tokens(total) : '--'}/day</span>
+      </div>
+      <div className="bar" style={{ display: 'flex', height: 7 }}>
+        {SEGMENT_KEYS.map((segment) => {
+          const share = total > 0 ? (lastDay?.segmentDemand[segment] ?? 0) / total : 0;
+          return (
+            <div
+              key={segment}
+              title={`${segment}: ${(share * 100).toFixed(1)}%`}
+              style={{ width: `${share * 100}%`, background: SEGMENT_COLORS[segment], height: '100%' }}
+            />
+          );
+        })}
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+        {SEGMENT_KEYS.map((segment) => {
+          const share = total > 0 ? ((lastDay?.segmentDemand[segment] ?? 0) / total) * 100 : 0;
+          return (
+            <span key={segment} className="dim num" style={{ fontSize: 10 }}>
+              <span style={{ color: SEGMENT_COLORS[segment] }}>■</span> {segment} {share.toFixed(0)}%
+            </span>
+          );
+        })}
+      </div>
     </div>
   );
 }

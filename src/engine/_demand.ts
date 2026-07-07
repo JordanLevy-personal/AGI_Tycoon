@@ -7,9 +7,11 @@ import {
   ECOSYSTEM_DEMAND_WEIGHT,
   GPU_OPEX_PER_QUARTER,
   HYPE_DEMAND_WEIGHT,
+  MOMENTUM_DEMAND_WEIGHT,
   REFERENCE_PARAMS_B,
   REFERENCE_PRICE,
   SEGMENTS,
+  SENTIMENT_DEMAND_GROWTH,
   TOKENS_PER_GPU_QUARTER,
 } from './constants';
 import type { DemandFactors, ModelEntity, Segment } from './types';
@@ -20,8 +22,11 @@ export interface DailyServingInput {
   hype: number;
   ecosystem: number;
   trust: number;
+  sentiment: number;
+  momentum: number;
   inferenceThroughput: number;
   tamGrowthPerQuarter: number;
+  suppressDemandEvolutionIds?: Set<string>;
 }
 
 export interface DailyModelServing {
@@ -71,7 +76,15 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
     const served = perGpuDaily > 0 ? serviceRatio * demandTokens : 0;
     const gpusUsed = perGpuDaily > 0 ? served / perGpuDaily : 0;
     const unservedRatio = demandTokens > 0 ? (demandTokens - served) / demandTokens : 0;
-    const evolution = evolveDemand(model, unservedRatio, input.trust, input.tamGrowthPerQuarter);
+    const evolution = evolveDemand(
+      model,
+      unservedRatio,
+      input.trust,
+      input.tamGrowthPerQuarter,
+      input.sentiment,
+      input.momentum,
+    );
+    const suppressEvolution = input.suppressDemandEvolutionIds?.has(model.id) ?? false;
     servedTokens += served;
 
     return {
@@ -83,8 +96,8 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
       gpusUsed,
       cost: (gpusUsed * GPU_OPEX_PER_QUARTER) / DAYS_PER_QUARTER,
       demandFactors: evolution.factors,
-      nextDemandBase: evolution.nextDemandBase,
-      nextDemandMix: evolution.nextDemandMix,
+      nextDemandBase: suppressEvolution ? model.demandBase : evolution.nextDemandBase,
+      nextDemandMix: suppressEvolution ? model.demandMix : evolution.nextDemandMix,
       demandBySegment,
     };
   });
@@ -110,6 +123,10 @@ export function dailyDemandBySegment(
   const hypeFactor = 1 + (hype / 100) * HYPE_DEMAND_WEIGHT;
   const ecoFactor = 1 + (ecosystem / 100) * ECOSYSTEM_DEMAND_WEIGHT;
   const mix = normalizedDemandMix(model.demandMix);
+  const effectiveDemandBase =
+    model.status === 'openWeights' && model.demandRamp && model.demandRamp.remaining < 0
+      ? Math.max(0, model.demandBase + model.demandRamp.remaining)
+      : model.demandBase;
   const demand = emptySegments();
 
   for (const segment of segmentKeys()) {
@@ -118,6 +135,7 @@ export function dailyDemandBySegment(
     const appeal = (Math.max(1, score) / 50) ** CAPABILITY_DEMAND_EXPONENT;
     demand[segment] =
       ((model.demandBase * mix[segment]) / DAYS_PER_QUARTER) *
+      (effectiveDemandBase / Math.max(model.demandBase, 1)) *
       appeal *
       (REFERENCE_PRICE / price) ** config.elasticity *
       hypeFactor *
@@ -145,8 +163,11 @@ export function evolveDemandBase(
   unservedRatio: number,
   trust: number,
   tamGrowthPerQuarter = 0,
+  sentiment = 50,
+  momentum = 0,
 ): number {
-  return evolveDemand(model, unservedRatio, trust, tamGrowthPerQuarter).nextDemandBase;
+  return evolveDemand(model, unservedRatio, trust, tamGrowthPerQuarter, sentiment, momentum)
+    .nextDemandBase;
 }
 
 export function evolveDemand(
@@ -154,6 +175,8 @@ export function evolveDemand(
   unservedRatio: number,
   trust: number,
   tamGrowthPerQuarter = 0,
+  sentiment = 50,
+  momentum = 0,
 ): {
   nextDemandBase: number;
   nextDemandMix: Record<Segment, number>;
@@ -164,6 +187,9 @@ export function evolveDemand(
   const trustGrowth =
     (1 + DEMAND_GROWTH_PER_TRUST * (trust - 50)) ** (1 / DAYS_PER_QUARTER);
   const adoption = (1 + tamGrowthPerQuarter) ** (1 / DAYS_PER_QUARTER);
+  const sentimentEdge = sentiment > 60 || sentiment < 40 ? sentiment - 50 : 0;
+  const sentimentGrowth = (1 + SENTIMENT_DEMAND_GROWTH * sentimentEdge) ** (1 / DAYS_PER_QUARTER);
+  const momentumGrowth = (1 + momentum * MOMENTUM_DEMAND_WEIGHT) ** (1 / DAYS_PER_QUARTER);
   const nextBySegment = emptySegments();
   let nextDemandBase = 0;
   let weightedGrowth = 0;
@@ -174,7 +200,7 @@ export function evolveDemand(
     const growth =
       (1 + DEMAND_GROWTH_PER_CAPABILITY * (segmentScore(model, segment) - 50)) **
       (1 / DAYS_PER_QUARTER);
-    const next = pool * churn * growth * trustGrowth * adoption;
+    const next = pool * churn * growth * trustGrowth * adoption * sentimentGrowth * momentumGrowth;
     nextBySegment[segment] = next;
     nextDemandBase += next;
     weightedGrowth += pool * growth;
@@ -189,6 +215,8 @@ export function evolveDemand(
       capability: poolTotal > 0 ? weightedGrowth / poolTotal : 1,
       trust: trustGrowth,
       adoption,
+      sentiment: sentimentGrowth,
+      momentum: momentumGrowth,
     },
   };
 }
@@ -198,8 +226,10 @@ export function demandFactors(
   unservedRatio: number,
   trust: number,
   tamGrowthPerQuarter = 0,
+  sentiment = 50,
+  momentum = 0,
 ): DemandFactors {
-  return evolveDemand(model, unservedRatio, trust, tamGrowthPerQuarter).factors;
+  return evolveDemand(model, unservedRatio, trust, tamGrowthPerQuarter, sentiment, momentum).factors;
 }
 
 export function defaultDemandMix(): Record<Segment, number> {

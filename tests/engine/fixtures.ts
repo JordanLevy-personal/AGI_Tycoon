@@ -48,6 +48,8 @@ export function makeCompany(overrides: Partial<Company> = {}): Company {
     ownershipFraction: 1,
     valuation: 25_000_000,
     ecosystem: 0,
+    sentiment: 50,
+    momentum: 0,
     ...overrides,
   };
 }
@@ -101,6 +103,7 @@ export function makeRival(overrides: Partial<Rival> = {}): Rival {
     capability: 55,
     price: 25,
     hype: 50,
+    momentum: 0,
     lastReleaseQuarter: 0,
     ...overrides,
   };

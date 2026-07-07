@@ -1,6 +1,7 @@
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { alignmentLeaderboard, benchmarkLeaderboard, knowledgeLeaderboard } from '../../engine/_market';
-import type { LeaderboardEntry, RivalStrategy } from '../../engine/types';
+import { SEGMENTS } from '../../engine/constants';
+import type { LeaderboardEntry, RivalStrategy, Segment } from '../../engine/types';
 import { money, num, tokens } from '../format';
 import { MarketShareChart } from '../components/MarketShareChart';
 import { useGame } from '../store';
@@ -11,6 +12,20 @@ const PERSONALITY: Record<RivalStrategy, string> = {
   open: 'gives it away',
   enterprise: 'sells trust',
 };
+
+const SEGMENT_COLORS: Record<Segment, string> = {
+  developers: '#5ccfe6',
+  enterprise: '#ffb454',
+  massMarket: '#d975d0',
+};
+
+const SEGMENT_LINES: Record<Segment, string> = {
+  developers: 'pays for knowledge · price-hunts',
+  enterprise: 'pays for alignment · price-insensitive',
+  massMarket: 'wants aligned + cheap · most elastic',
+};
+
+const SEGMENT_KEYS = Object.keys(SEGMENTS) as Segment[];
 
 export function MarketTab() {
   const { state, history, dailySeries, lastDay } = useGame();
@@ -43,6 +58,37 @@ export function MarketTab() {
         </div>
         <div style={{ marginTop: 12 }}>
           <MarketShareChart dailySeries={dailySeries} height={300} />
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-title">SEGMENTS</div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
+          {SEGMENT_KEYS.map((segment) => {
+            const segmentDemand = lastDay?.segmentDemand?.[segment];
+            const share = lastDay && lastDay.demandTokens > 0 && segmentDemand !== undefined ? segmentDemand / lastDay.demandTokens : 0;
+
+            return (
+              <div key={segment} style={{ display: 'grid', gap: 8, padding: 12, background: '#0b101a', border: '1px solid #1d2635' }}>
+                <div>
+                  <div className="panel-title" style={{ color: SEGMENT_COLORS[segment] }}>
+                    {segment.toUpperCase()}
+                  </div>
+                  <div className="dim">{SEGMENT_LINES[segment]}</div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'baseline' }}>
+                  <span className="num">{segmentDemand === undefined ? '--' : `${tokens(segmentDemand)}/day`}</span>
+                  <span className="num dim">{segmentDemand === undefined ? '--' : `${(share * 100).toFixed(0)}%`}</span>
+                </div>
+                <div className="bar" title={`${(share * 100).toFixed(1)}%`}>
+                  <div
+                    className="bar-fill"
+                    style={{ width: `${Math.max(0, Math.min(100, share * 100))}%`, background: SEGMENT_COLORS[segment] }}
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 

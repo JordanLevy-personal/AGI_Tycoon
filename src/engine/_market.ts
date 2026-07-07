@@ -6,6 +6,8 @@ import {
   RIVAL_GROWTH,
   RIVAL_KNOWLEDGE_RATIO,
   RIVAL_RELEASE_INTERVAL,
+  MOMENTUM_DECAY_DAILY,
+  MOMENTUM_ON_RELEASE,
 } from './constants';
 import type { GameState, LeaderboardEntry, MarketState, ModelEntity, Rival } from './types';
 
@@ -65,6 +67,7 @@ export function advanceRivalsDaily(rivals: Rival[]): Rival[] {
     ...rival,
     capability: rival.capability + RIVAL_GROWTH[rival.strategy] / DAYS_PER_QUARTER,
     price: rival.strategy === 'cheap' ? rival.price * CHEAP_RIVAL_PRICE_CUT ** (1 / DAYS_PER_QUARTER) : rival.price,
+    momentum: rival.momentum * MOMENTUM_DECAY_DAILY,
   }));
 }
 
@@ -79,6 +82,7 @@ export function applyRivalReleases(rivals: Rival[], quarter: number): { rivals: 
       modelVersion,
       modelName: released ? _versionedModelName(rival.modelName, modelVersion) : rival.modelName,
       lastReleaseQuarter: released ? quarter : rival.lastReleaseQuarter,
+      momentum: released ? rival.momentum + MOMENTUM_ON_RELEASE : rival.momentum,
     };
 
     if (released) {

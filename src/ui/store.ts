@@ -347,6 +347,8 @@ function _notice(store: GameStore, message: string): string[] {
  * predates the bench split) instead of crashing the render or wiping runs. */
 function _migrateSave(state: GameState): void {
   state.company.rentedGpus = state.company.rentedGpus ?? 0;
+  state.company.sentiment = state.company.sentiment ?? 50;
+  state.company.momentum = state.company.momentum ?? 0;
   state.dataSources = state.dataSources ?? [];
   state.pendingGpuDeliveries = state.pendingGpuDeliveries ?? [];
   state.research.queue = state.research.queue ?? [];
@@ -360,6 +362,9 @@ function _migrateSave(state: GameState): void {
       model.stats.alignment = model.stats.capability * 0.8;
     }
     model.demandMix = model.demandMix ?? { developers: 0.3, enterprise: 0.3, massMarket: 0.4 };
+  }
+  for (const rival of state.rivals) {
+    rival.momentum = rival.momentum ?? 0;
   }
 }
 

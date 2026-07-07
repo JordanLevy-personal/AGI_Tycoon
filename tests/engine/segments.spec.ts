@@ -107,7 +107,9 @@ describe('segmented demand', () => {
       (sum, seg) => sum + LAUNCH_DEMAND_BASE * 1.4 * (score(seg, 72, 48) / 50) * SEGMENTS[seg].tamShare,
       0,
     );
-    expect(deployed.demandBase).toBeCloseTo(expectedTotal, 3);
+    // v2.7 stage 2: the seed arrives via the launch ramp, not instantly.
+    expect((deployed.demandRamp?.remaining ?? 0) + deployed.demandBase).toBeCloseTo(expectedTotal, 3);
+    expect(deployed.demandBase).toBeLessThan(expectedTotal * 0.2);
     expect(deployed.demandMix.developers).toBeGreaterThan(NEUTRAL_MIX.developers);
     expect(SEGS.reduce((acc, seg) => acc + deployed.demandMix[seg], 0)).toBeCloseTo(1, 6);
   });

@@ -248,6 +248,7 @@ function _load(): ReturnType<typeof _freshGame> {
     if (!raw) return fresh;
     const saved = JSON.parse(raw) as Partial<ReturnType<typeof _freshGame>>;
     if (!saved.state?.gpuMarket) return fresh;
+    _migrateSave(saved.state);
     return {
       ...fresh,
       ...saved,
@@ -340,6 +341,25 @@ function _slotFallbackName(state: GameState): string {
 
 function _notice(store: GameStore, message: string): string[] {
   return [...store.notices, message].slice(-NOTICE_CAP);
+}
+
+/** Patch saves from older builds in place (e.g. a Safari profile whose save
+ * predates the bench split) instead of crashing the render or wiping runs. */
+function _migrateSave(state: GameState): void {
+  state.company.rentedGpus = state.company.rentedGpus ?? 0;
+  state.dataSources = state.dataSources ?? [];
+  state.pendingGpuDeliveries = state.pendingGpuDeliveries ?? [];
+  state.research.queue = state.research.queue ?? [];
+  if (state.market.tamTokens === undefined) {
+    state.market.tamTokens = 1_000_000;
+    state.market.tamGrowthPerQuarter = 0.08;
+  }
+  for (const model of state.models) {
+    if (model.stats.knowledge === undefined) {
+      model.stats.knowledge = model.stats.capability * 1.2;
+      model.stats.alignment = model.stats.capability * 0.8;
+    }
+  }
 }
 
 function _stopTickLoop(): void {

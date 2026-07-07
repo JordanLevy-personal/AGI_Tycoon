@@ -322,12 +322,16 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         model.stats.efficiency = DISTILL_EFFICIENCY;
         model.stats.safety = source.stats.safety;
         const targetGpuDays = DISTILL_COMPUTE_FRACTION * source.investedPretrainCompute;
+        // Distills reserve a sane slice of the fleet, NOT one GPU per GPU-day
+        // (a frontier teacher used to swallow the entire fleet — playtest bug).
+        const requestedGpus = action.reservedGpus ?? Math.min(targetGpuDays, Math.ceil(_fleetGpus(state) * 0.25));
         state.models.push(model);
         state.trainingRuns.push({
           id: _nextRunId(state),
           kind: 'distill',
           modelId: model.id,
-          reservedGpus: _clampReservation(state, targetGpuDays, action.type),
+          reservedGpus: _clampReservation(state, requestedGpus, action.type),
+          autoReserve: action.autoReserve,
           targetGpuDays,
           investedGpuDays: 0,
           distillCapability: DISTILL_CAPABILITY_FACTOR * source.stats.capability,
@@ -545,11 +549,14 @@ function _advanceTraining(
 
   for (const run of state.trainingRuns) {
     const investedToday = reservations.effectiveByRunId.get(run.id) ?? 0;
+    // The final day invests only what the run still needs — no overshoot.
     const advanced = {
       ...run,
-      investedGpuDays:
+      investedGpuDays: Math.min(
+        run.targetGpuDays,
         run.investedGpuDays +
-        (run.autoReserve ? investedToday : Math.min(run.reservedGpus, investedToday)),
+          (run.autoReserve ? investedToday : Math.min(run.reservedGpus, investedToday)),
+      ),
     };
 
     if (advanced.investedGpuDays < advanced.targetGpuDays) {

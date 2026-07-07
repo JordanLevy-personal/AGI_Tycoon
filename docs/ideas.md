@@ -14,6 +14,28 @@ moment they come up so nothing is lost between sessions.
   telemetry/runs.db automatically (no manual export).
 
 ## Next up
+- **Post-train as an interesting decision (design session with Jordan)** —
+  today it is a free button: tiny GPU cost, pure capability upside ("not an
+  interesting decision" — Sid Meier test failed). Directions to explore:
+  (a) fold into SEGMENTS — post-training aims a model at a market
+  (knowledge sells to developers/research, alignment to consumer/enterprise)
+  instead of buying free aggregate; (b) alignment tax — RL pushes alignment
+  up but bleeds a little knowledge (real phenomenon), so maxing has a cost;
+  (c) post-train compute requirement scaled way up (~30-50% of pretrain for
+  the full ceiling). Probably (a)+(b) together.
+- **Difficulty overhaul** — frontier training is too fast, rivals never
+  catch up, nothing pushes archetype choice ("I just always go frontier").
+  Levers: compute constrained EARLY (fewer starting GPUs, tighter supply,
+  pricier), scaling law steepened so frontier costs real compute, rival
+  rubber-banding / reactive releases and price wars, archetype-specific
+  pressures (frontier burn vs cheap margin vs enterprise trust demands).
+- **Dynamic rent autoscale** — a toggle: automatically rent hyperscaler
+  GPUs beyond the owned fleet whenever serving demand needs them (burst
+  autoscaling at the rent premium).
+- **Compute market alive** — rivals visibly buy/rent compute, prices climb
+  day over day with demand, lead times stretch as supply thins.
+- **Claude playtest** — Fable plays a full run and files mechanical/UI
+  findings (Jordan's request 2026-07-06).
 - **Market segments / multi-dimensional demand** — developers, enterprise,
   massMarket segments weighting knowledge/alignment/latency differently;
   data sources bias models toward segments (the cards already carry hooks).

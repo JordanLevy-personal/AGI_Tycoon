@@ -367,7 +367,7 @@ export type PlayerAction =
   | { type: 'setResearchQueue'; nodeIds: string[] }
   | { type: 'acquireDataSource'; sourceId: string }
   | { type: 'setResearchBudget'; dollarsPerQuarter: number }
-  | { type: 'distill'; sourceModelId: string; name: string }
+  | { type: 'distill'; sourceModelId: string; name: string; reservedGpus?: number; autoReserve?: boolean }
   | { type: 'acceptFunding' };
 
 // ---------------------------------------------------------------------------

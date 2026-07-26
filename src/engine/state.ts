@@ -11,6 +11,7 @@ import {
   TAM_GROWTH_PER_QUARTER,
   TAM_START,
 } from './constants';
+import { emptyQuarterFinanceLedger } from './_funding';
 import type {
   Company,
   GameState,
@@ -175,6 +176,9 @@ function createRival(id: string, strategy: RivalStrategy): Rival {
     },
     pendingGpuDeliveries: [],
     dataSources: [],
+    finance: {
+      current: emptyQuarterFinanceLedger(1),
+    },
     decision: {
       policyId: `${strategy}-policy-v2`,
       cadenceDays: setup.cadenceDays,
@@ -188,7 +192,11 @@ function createRival(id: string, strategy: RivalStrategy): Rival {
 
 /** Upgrade the pre-agency scalar rival shape at the pure engine boundary.
  * Published values are preserved exactly; migration never grants progress. */
-export function normalizeRival(rival: Rival): Rival {
+export function normalizeRival(
+  rival: Rival,
+  quarter = 1,
+  dayOfQuarter = 1,
+): Rival {
   const setup = RIVAL_SETUPS[rival.strategy];
   const company = rival.company
     ? {
@@ -243,6 +251,34 @@ export function normalizeRival(rival: Rival): Rival {
         activeProgram: rival.strategy,
         marketMemory: [],
       };
+  const finance = rival.finance
+    ? {
+        current:
+          rival.finance.current?.quarter === quarter
+            ? {
+                ...rival.finance.current,
+                complete:
+                  rival.finance.current.complete ?? true,
+              }
+            : emptyQuarterFinanceLedger(
+                quarter,
+                dayOfQuarter === 1,
+              ),
+        lastClosed: rival.finance.lastClosed
+          ? {
+              ...rival.finance.lastClosed,
+              offer: rival.finance.lastClosed.offer
+                ? { ...rival.finance.lastClosed.offer }
+                : undefined,
+            }
+          : undefined,
+      }
+    : {
+        current: emptyQuarterFinanceLedger(
+          quarter,
+          dayOfQuarter === 1,
+        ),
+      };
 
   return {
     ...rival,
@@ -261,6 +297,7 @@ export function normalizeRival(rival: Rival): Rival {
     })),
     dataSources: [...(rival.dataSources ?? [])],
     pendingOffer: rival.pendingOffer ? { ...rival.pendingOffer } : undefined,
+    finance,
     lastDayStats: rival.lastDayStats
       ? {
           ...rival.lastDayStats,
@@ -282,6 +319,9 @@ export function normalizeRival(rival: Rival): Rival {
         : undefined,
       operatingResponse: decision.operatingResponse
         ? { ...decision.operatingResponse }
+        : undefined,
+      capitalResponse: decision.capitalResponse
+        ? { ...decision.capitalResponse }
         : undefined,
     },
   };

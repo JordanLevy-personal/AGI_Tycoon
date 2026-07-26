@@ -236,6 +236,18 @@ export function makeRival(
       ? { ...overrides.pendingOffer }
       : undefined,
     lastRoundValuation: overrides.lastRoundValuation,
+    finance:
+      overrides.finance ?? {
+        current: {
+          quarter: 1,
+          complete: true,
+          revenue: 0,
+          opex: 0,
+          research: 0,
+          rent: 0,
+          dataLicenses: 0,
+        },
+      },
     decision:
       overrides.decision ?? {
         policyId: `${strategy}-policy-v1`,

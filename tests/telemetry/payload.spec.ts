@@ -10,7 +10,10 @@ import {
   type TelemetrySessionInput,
   type TelemetryTerminalState,
 } from '../../src/telemetry/payload';
-import type { EndingEvaluation } from '../../src/engine/types';
+import type {
+  ActorQuarterFinanceStats,
+  EndingEvaluation,
+} from '../../src/engine/types';
 
 const EMPTY_CURSOR: TelemetryCursor = {
   days: 0,
@@ -143,8 +146,47 @@ function makeRivalDecision(
     operatingEvidenceDay: 90,
     operatingRationale:
       'EnterpriseAI protects serving compute and unit economics.',
+    fundingRuleId: 'distressed-offer-accept',
+    fundingEvidenceDay: 90,
+    fundingEvidenceQuarter: 1,
+    fundingRunwayQuarters: 1.5,
+    fundingRationale:
+      'EnterpriseAI accepts its standing offer with 1.5 quarters of runway.',
     rationale:
       'EnterpriseAI trails the benchmark leader and funds a frontier catch-up program.',
+    ...overrides,
+  };
+}
+
+function makeActorQuarterFinance(
+  overrides: Partial<ActorQuarterFinanceStats> = {},
+): ActorQuarterFinanceStats {
+  return {
+    quarter: 1,
+    actorId: 'rival-enterprise',
+    actorKind: 'rival',
+    labName: 'EnterpriseAI',
+    strategyId: 'enterprise',
+    closedDay: 90,
+    revenue: 6_000_000,
+    opex: 2_000_000,
+    research: 1_000_000,
+    rent: 500_000,
+    dataLicenses: 250_000,
+    recurringCostsTotal: 3_750_000,
+    realizedNet: 2_250_000,
+    netBurn: 0,
+    runwayQuarters: null,
+    valuation: 210_000_000,
+    cash: 12_000_000,
+    offer: {
+      amount: 31_500_000,
+      equityFraction: 0.15,
+      valuation: 210_000_000,
+      downRound: false,
+    },
+    ownershipFraction: 0.85,
+    lastRoundValuation: 180_000_000,
     ...overrides,
   };
 }
@@ -181,7 +223,11 @@ const baseSession: TelemetrySessionInput = {
     },
   ],
   events: [{ day: 1, kind: 'gpusOnline', message: '5 GPUs ordered.' }],
-  reports: [{ quarter: 1, headlines: ['The race begins.'] }],
+  reports: [{
+    quarter: 1,
+    headlines: ['The race begins.'],
+    actorFinance: [makeActorQuarterFinance()],
+  }],
   rivalDecisions: [
     makeRivalDecision(),
     makeRivalDecision({
@@ -217,6 +263,15 @@ describe('buildTelemetryDelta', () => {
       { ...baseSession.actions[0], seq: 0 },
       { ...baseSession.actions[1], seq: 1 },
     ]);
+    expect(result.payload.reports[0].actorFinance).toEqual(
+      baseSession.reports[0].actorFinance,
+    );
+    expect(result.payload.reports[0].actorFinance).not.toBe(
+      baseSession.reports[0].actorFinance,
+    );
+    expect(result.payload.reports[0].actorFinance?.[0].offer).not.toBe(
+      baseSession.reports[0].actorFinance?.[0].offer,
+    );
     expect(result.cursor).toEqual({
       days: 1,
       actions: 2,
@@ -349,6 +404,12 @@ describe('buildTelemetryDelta', () => {
       operatingEvidenceDay: 90,
       operatingRationale:
         'EnterpriseAI protects serving compute and unit economics.',
+      fundingRuleId: 'distressed-offer-accept',
+      fundingEvidenceDay: 90,
+      fundingEvidenceQuarter: 1,
+      fundingRunwayQuarters: 1.5,
+      fundingRationale:
+        'EnterpriseAI accepts its standing offer with 1.5 quarters of runway.',
       rationale:
         'EnterpriseAI trails the benchmark leader and funds a frontier catch-up program.',
     });

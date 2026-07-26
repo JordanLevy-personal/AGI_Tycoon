@@ -37,6 +37,7 @@ import type {
   PlayerAction,
   QuarterReport,
 } from '../engine/types';
+import { playerQuarterFinancials } from './quarterFinance';
 import { advanceTickBatch } from './tickBatch';
 
 export interface HistoryPoint {
@@ -407,21 +408,13 @@ function _loadTelemetry(state: GameState): TelemetrySession {
 }
 
 function _historyPoint(state: GameState, report: QuarterReport): HistoryPoint {
-  const cash = report.traces.find((trace) => trace.metric === 'cash');
-  const revenue =
-    cash?.contributions
-      .filter((contribution) => contribution.source.startsWith('serving:') || contribution.source === 'funding')
-      .reduce((total, contribution) => total + contribution.amount, 0) ?? 0;
-  const burn =
-    cash?.contributions
-      .filter((contribution) => contribution.amount < 0)
-      .reduce((total, contribution) => total - contribution.amount, 0) ?? 0;
+  const financials = playerQuarterFinancials(report);
 
   return {
     quarter: report.quarter,
     cash: state.company.cash,
-    revenue,
-    burn,
+    revenue: financials.revenue,
+    burn: financials.recurringCostsTotal,
     trust: state.company.trust,
     hype: state.company.hype,
     ecosystem: state.company.ecosystem,
@@ -662,7 +655,11 @@ function _migrateSave(state: GameState): void {
     model.demandMix = model.demandMix ?? { developers: 0.3, enterprise: 0.3, massMarket: 0.4 };
   }
   state.rivals = state.rivals.map((rival) =>
-    normalizeRival({ ...rival, momentum: rival.momentum ?? 0 }),
+    normalizeRival(
+      { ...rival, momentum: rival.momentum ?? 0 },
+      state.quarter,
+      state.dayOfQuarter,
+    ),
   );
 }
 

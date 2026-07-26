@@ -21,6 +21,10 @@ import {
   selectRivalServiceResponse,
   type RivalServiceResponse,
 } from './RivalServiceResponse';
+import {
+  selectRivalFundingResponse,
+  type RivalFundingResponse,
+} from './RivalFundingResponse';
 
 /**
  * The bounded information a rival policy receives at a decision point.
@@ -57,6 +61,16 @@ export interface RivalPlan extends RivalCorePlan {
   operating: Pick<
     RivalServiceResponse,
     'ruleId' | 'evidenceDay' | 'rationale'
+  > & {
+    acted: boolean;
+  };
+  funding: Pick<
+    RivalFundingResponse,
+    | 'ruleId'
+    | 'evidenceDay'
+    | 'evidenceQuarter'
+    | 'runwayQuarters'
+    | 'rationale'
   > & {
     acted: boolean;
   };
@@ -795,7 +809,16 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
       ),
     currentResearchFocusNodeId: rival.research.focusNodeId,
   });
+  const fundingPlan = selectRivalFundingResponse({
+    day: observation.day,
+    quarter: observation.quarter,
+    strategy: rival.strategy,
+    cash: rival.company.cash,
+    pendingOffer: rival.pendingOffer,
+    priorQuarter: rival.finance.lastClosed,
+  });
   const actions = composeRivalActions([
+    { source: 'funding', actions: fundingPlan.actions },
     { source: 'service', actions: servicePlan.actions },
     { source: 'core', actions: corePlan.actions },
     { source: 'program', actions: program },
@@ -807,11 +830,14 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
       : '';
   const operatingRationale =
     servicePlan.actions.length > 0 ? servicePlan.rationale : '';
+  const fundingRationale =
+    rival.pendingOffer ? fundingPlan.rationale : '';
 
   return {
     actions,
     rationale: [
       responseRationale,
+      fundingRationale,
       operatingRationale,
       corePlan.rationale,
       programNote(program),
@@ -840,6 +866,20 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
         ? { evidenceDay: servicePlan.evidenceDay }
         : {}),
       rationale: servicePlan.rationale,
+    },
+    funding: {
+      ruleId: fundingPlan.ruleId,
+      acted: fundingPlan.actions.length > 0,
+      ...(fundingPlan.evidenceDay !== undefined
+        ? { evidenceDay: fundingPlan.evidenceDay }
+        : {}),
+      ...(fundingPlan.evidenceQuarter !== undefined
+        ? { evidenceQuarter: fundingPlan.evidenceQuarter }
+        : {}),
+      ...(fundingPlan.runwayQuarters !== undefined
+        ? { runwayQuarters: fundingPlan.runwayQuarters }
+        : {}),
+      rationale: fundingPlan.rationale,
     },
   };
 }

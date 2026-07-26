@@ -627,11 +627,66 @@ commitments, success requirements, or selected-guide grades.
   pricing, training protection, and efficiency based on settled economics,
   with player-facing evidence and no prescribed strategy outcome.
 
+## Cycle 11 — quarter-backed capital and autonomous financing
+
+- Added one shared, pure quarter-finance settlement for player and rivals.
+  Revenue and all four recurring streams (opex, research, GPU rent, and data
+  licenses) now determine realized net, burn, runway, valuation, and offers.
+  This fixes the prior player bug where rent and licenses left cash every day
+  but were omitted from funding runway. Capex, data purchases, and funding are
+  intentionally excluded from recurring burn.
+- Every rival now carries a persisted current-quarter ledger and a JSON-safe
+  prior-quarter summary. D90 revenue and costs book before settlement; the
+  ledger then resets to Q+1. Old saves normalize to an empty ledger for their
+  actual current quarter without inventing prior performance. If a legacy save
+  starts mid-quarter, that partial book is explicitly ineligible for valuation,
+  offers, policy evidence, and telemetry; the next full quarter settles
+  normally.
+- Added a pure `RivalFundingResponse` planner. A rival holds profitable,
+  non-burning, or at-least-three-quarter-runway offers and accepts only when
+  cash is exhausted or a causal prior-quarter book shows less than three
+  quarters of runway. Financing is composed at the highest survival priority,
+  but all effects still execute through the same canonical `acceptFunding`
+  action as the player: cash, dilution, last-round valuation, and offer
+  clearing have one implementation.
+- Capital is visible as business state, not a strategy score. Market cards now
+  show current valuation, founder ownership, settled runway, exact quarter
+  revenue/cost/net, pending terms, and the latest hold/accept judgment with its
+  evidence quarter. Rival offers produce no event card or popup. Advisory
+  focus checks remain switchable guideposts and never gate success or failure.
+- The player's check-in guidance and Finance P&L now consume the same canonical
+  player finance row as the offer engine. GPU purchases, data acquisitions, and
+  funding remain visible in the detailed cash trace but no longer masquerade as
+  recurring burn or serving revenue and distort runway advice.
+- Added normalized `actor_quarter_finance` SQLite telemetry (five actor rows
+  per close), plus funding rule/evidence/runway/rationale on rival decisions.
+  Catalog version 7 documents the exact analysis contract. A deterministic
+  distressed fixture proves D90 cannot accept its just-created offer and D91
+  can accept it canonically; a healthy hype-driven fixture proves offers can
+  be held.
+- Same-seed passive comparison versus Cycle 10 is intentionally unchanged
+  before accepted capital: final shares remain player/Frontier/Cheap/Open/
+  Enterprise 1.63/14.22/38.24/34.24/11.68%, with the same rival cash, trust,
+  and Q12 service results. The natural run contains healthy offer reviews but
+  zero accepted financing actions.
+- Fresh in-app browser playtesting with events off reached Q3 after two full
+  quarters. Q1 remained 5.7/12.8/40.8/30.0/10.7%; the compact cards exposed
+  FrontierMax's $102.7M valuation, 27.5-quarter runway, and $15.4M offer, then
+  visibly explained its D92 hold without changing 100% founder ownership.
+  There were no rival offer popups and zero console warnings or errors.
+  Post-review smoke run `62235eb1-83bf-496f-a864-56ad7b428359` rechecked the
+  final player P&L wording and all four capital cards through D90.
+- SQLite run `2a1525f3-d3b3-4a6f-ac64-cbe76bc94b14` contains ten exact
+  actor-quarter rows across Q1-Q2 and 21 adequate-runway hold reviews. It has
+  zero revenue, recurring-cost, component-sum, realized-net, burn, or causal
+  evidence violations; zero rival offer events; and zero natural-run funding
+  acceptances.
+- Automated validation passes 470/470 tests across 62 files, production build,
+  lint, catalog parsing, and diff checks. The only warnings remain the existing
+  784.64 KiB bundle-size notice and unused `makeModel` test-helper warning.
+
 ## TODO
 
-- Give rivals quarter-backed runway and valuation books, generate funding
-  offers from realized revenue and all recurring costs, and accept them through
-  the canonical `acceptFunding` action only under genuine runway pressure.
 - Add longer-horizon rent-versus-buy planning once the daily compute market can
   reflect rival demand, then continue hybrid/full-run browser comparisons
   without restoring hidden subsidies or turning advisory guideposts into

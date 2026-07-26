@@ -184,6 +184,8 @@ function RivalCard({
     .join(' · ');
   const marketResponse = rival.decision.marketResponse;
   const operatingResponse = rival.decision.operatingResponse;
+  const capitalResponse = rival.decision.capitalResponse;
+  const finance = rival.finance.lastClosed;
   const isResponding = rival.decision.activeProgram !== rival.strategy;
   const idleGpus = operations
     ? Math.max(0, operations.freeGpus - operations.gpusServing)
@@ -281,6 +283,24 @@ function RivalCard({
           <div className="num">{rival.dataSources.length} data</div>
           <div className="dim">{rival.research.unlocked.length} R&amp;D</div>
         </div>
+        <div>
+          <div className="dim">VALUE</div>
+          <div className="num">{money(rival.company.valuation)}</div>
+        </div>
+        <div>
+          <div className="dim">FOUNDER</div>
+          <div className="num">{pct(rival.company.ownershipFraction)}</div>
+        </div>
+        <div>
+          <div className="dim">RUNWAY</div>
+          <div className="num">
+            {!finance
+              ? '--'
+              : finance.runwayQuarters === null
+                ? 'not burning'
+                : `${finance.runwayQuarters.toFixed(1)} qtrs`}
+          </div>
+        </div>
       </div>
 
       <div
@@ -335,6 +355,87 @@ function RivalCard({
       {dataProgram ? (
         <div className="dim">
           DATA · {dataProgram}
+        </div>
+      ) : null}
+
+      {finance ? (
+        <div
+          style={{
+            display: 'grid',
+            gap: 5,
+            padding: 10,
+            background: '#10141c',
+            border: '1px solid #30394a',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              gap: 8,
+              alignItems: 'baseline',
+            }}
+          >
+            <div className="panel-title">CAPITAL</div>
+            <div className="num dim">
+              Q{finance.quarter} books · D{finance.closedDay}
+            </div>
+          </div>
+          <div
+            className={`num ${finance.realizedNet >= 0 ? 'pos' : 'neg'}`}
+          >
+            {finance.realizedNet >= 0 ? 'PROFIT ' : 'BURN '}
+            {money(Math.abs(finance.realizedNet))}
+          </div>
+          <div className="dim">
+            {money(finance.revenue)} revenue · {money(finance.recurringCostsTotal)} recurring cost
+          </div>
+          {rival.pendingOffer ? (
+            <div className="num warn">
+              OFFER {money(rival.pendingOffer.amount)} for{' '}
+              {pct(rival.pendingOffer.equityFraction)} at{' '}
+              {money(rival.pendingOffer.valuation)}
+              {rival.pendingOffer.downRound ? ' · DOWN ROUND' : ''}
+            </div>
+          ) : (
+            <div className="dim">No pending financing offer</div>
+          )}
+        </div>
+      ) : null}
+
+      {capitalResponse ? (
+        <div
+          style={{
+            display: 'grid',
+            gap: 5,
+            padding: 10,
+            background:
+              capitalResponse.outcome === 'accepted'
+                ? '#102018'
+                : '#17150f',
+            border:
+              capitalResponse.outcome === 'accepted'
+                ? '1px solid #2f6849'
+                : '1px solid #5b5129',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              gap: 8,
+              alignItems: 'baseline',
+            }}
+          >
+            <div className="panel-title">CAPITAL RESPONSE</div>
+            <div className="num dim">
+              {capitalResponse.evidenceQuarter !== undefined
+                ? `evidence Q${capitalResponse.evidenceQuarter}`
+                : 'cash evidence'}
+            </div>
+          </div>
+          <div>{capitalResponse.summary}</div>
+          <div className="dim">{capitalResponse.evidence}</div>
         </div>
       ) : null}
 

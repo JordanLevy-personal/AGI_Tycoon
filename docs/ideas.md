@@ -33,9 +33,12 @@ differently. The next depth comes from:
    cost consequences as the player. Strategy-specific service recovery is now
    shipped too: profitable unmet demand adds bounded rental capacity, while
    uneconomic outages protect serving, repair price, and prefer inference
-   efficiency through canonical actions. Remaining agency work is
-   quarter-backed runway/financing decisions and longer-horizon rent-versus-buy
-   planning, without turning strategies into scripted success paths.
+   efficiency through canonical actions. Quarter-backed valuation, runway,
+   offers, founder dilution, and distressed autonomous funding acceptance are
+   now shipped through the same canonical action path as the player. Remaining
+   agency work is longer-horizon rent-versus-buy planning and a genuinely
+   shared compute market, without turning strategies into scripted success
+   paths.
 
 ## Next up (in order)
 0b. **Compute market alive, daily** — prices drift day-over-day, lead time

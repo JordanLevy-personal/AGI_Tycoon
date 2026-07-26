@@ -1,6 +1,10 @@
 import type { PlayerAction } from '../types';
 
-export type RivalActionSource = 'service' | 'core' | 'program';
+export type RivalActionSource =
+  | 'funding'
+  | 'service'
+  | 'core'
+  | 'program';
 
 export interface RivalActionGroup {
   readonly source: RivalActionSource;
@@ -11,6 +15,7 @@ export interface RivalActionGroup {
 export const RIVAL_ACTION_PRIORITY: Readonly<
   Record<RivalActionSource, number>
 > = Object.freeze({
+  funding: 400,
   service: 300,
   core: 200,
   program: 100,
@@ -63,6 +68,8 @@ export function actionControlSlot(
   action: PlayerAction,
 ): string | undefined {
   switch (action.type) {
+    case 'acceptFunding':
+      return 'funding:accept';
     case 'setRentedGpus':
       return 'compute:rental';
     case 'buyGpus':

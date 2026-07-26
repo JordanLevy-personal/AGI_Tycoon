@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "updatedAt": "2026-07-26",
   "purpose": "Canonical catalog of current AGI Tycoon playtest telemetry and planned records for comparing evidence-backed autonomous rival decisions, human-equivalent actions, run configuration, and emergent outcomes.",
   "reviewPolicy": {
@@ -375,7 +375,7 @@
     {
       "name": "rivalDecisions",
       "source": "DayResult.rivalDecisions -> src/ui/store.ts TelemetrySession.rivalDecisions -> telemetry/plugin.ts rival_decisions table",
-      "rationale": "Records each autonomous controller review separately from the canonical actions it caused, preserving stable identity, temporary program selection, and causal market and operating evidence.",
+      "rationale": "Records each autonomous controller review separately from the canonical actions it caused, preserving stable identity, temporary program selection, and causal market, operating, and funding evidence.",
       "implemented": true,
       "fields": [
         {
@@ -454,6 +454,41 @@
           "source": "RivalDecisionTelemetry.operatingRationale -> rival_decisions.operating_rationale",
           "implemented": true,
           "rationale": "Explains the operating classification independently of market-program selection and without assigning a strategy grade."
+        },
+        {
+          "name": "fundingRuleId",
+          "type": "nullable-string",
+          "source": "RivalDecisionTelemetry.fundingRuleId -> rival_decisions.funding_rule_id",
+          "implemented": true,
+          "rationale": "Classifies whether the controller had no actionable offer, held an offer with sufficient runway, or selected canonical funding acceptance under genuine runway pressure."
+        },
+        {
+          "name": "fundingEvidenceDay",
+          "type": "nullable-integer",
+          "source": "RivalDecisionTelemetry.fundingEvidenceDay -> rival_decisions.funding_evidence_day",
+          "implemented": true,
+          "rationale": "Points to the completed quarter-close day whose realized books informed the funding decision, keeping the evidence causally earlier than the action."
+        },
+        {
+          "name": "fundingEvidenceQuarter",
+          "type": "nullable-integer",
+          "source": "RivalDecisionTelemetry.fundingEvidenceQuarter -> rival_decisions.funding_evidence_quarter",
+          "implemented": true,
+          "rationale": "Joins the controller decision to the specific completed-quarter finance settlement and report it evaluated."
+        },
+        {
+          "name": "fundingRunwayQuarters",
+          "type": "nullable-number",
+          "source": "RivalDecisionTelemetry.fundingRunwayQuarters -> rival_decisions.funding_runway_quarters",
+          "implemented": true,
+          "rationale": "Preserves the finite cash-to-net-burn runway used by the funding selector so acceptance thresholds can be audited without parsing rationale text."
+        },
+        {
+          "name": "fundingRationale",
+          "type": "nullable-string",
+          "source": "RivalDecisionTelemetry.fundingRationale -> rival_decisions.funding_rationale",
+          "implemented": true,
+          "rationale": "Explains the factual funding classification independently of market and operating responses, without assigning a success score or required strategy."
         },
         {
           "name": "rationale",
@@ -610,6 +645,189 @@
           "source": "QuarterReport.pricePerfRank",
           "implemented": true,
           "rationale": "Tracks the player's efficiency position at each quarter close."
+        },
+        {
+          "name": "actorFinance",
+          "type": "ActorQuarterFinanceStats-array",
+          "source": "QuarterReport.actorFinance -> TelemetryReportRecord.actorFinance -> quarter_reports.report JSON",
+          "implemented": true,
+          "rationale": "Preserves the complete player and rival finance settlements inside the raw report while the normalized actorQuarterFinance entity supports direct analysis."
+        }
+      ]
+    },
+    {
+      "name": "actorQuarterFinance",
+      "source": "QuarterReport.actorFinance -> TelemetryReportRecord.actorFinance -> telemetry/plugin.ts actor_quarter_finance table",
+      "rationale": "Normalizes each company's completed-quarter revenue, recurring costs, runway, valuation, offer, and dilution state so funding decisions can be audited against exact realized books.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "runId",
+          "type": "uuid",
+          "source": "containing TelemetrySession.runId -> actor_quarter_finance.run_id",
+          "implemented": true,
+          "rationale": "Joins the settlement to its run, controller decisions, canonical actions, and terminal outcome."
+        },
+        {
+          "name": "quarter",
+          "type": "integer",
+          "source": "ActorQuarterFinanceStats.quarter -> actor_quarter_finance.quarter",
+          "implemented": true,
+          "rationale": "Places the settlement on the completed-quarter timeline and joins it to the containing report."
+        },
+        {
+          "name": "actorId",
+          "type": "string",
+          "source": "ActorQuarterFinanceStats.actorId -> actor_quarter_finance.actor_id",
+          "implemented": true,
+          "rationale": "Attributes the books to the stable player or rival identity."
+        },
+        {
+          "name": "actorKind",
+          "type": "enum:player|rival",
+          "source": "ActorQuarterFinanceStats.actorKind -> actor_quarter_finance.actor_kind",
+          "implemented": true,
+          "rationale": "Supports player-versus-autonomous-company comparisons without inferring identity from names."
+        },
+        {
+          "name": "labName",
+          "type": "string",
+          "source": "ActorQuarterFinanceStats.labName -> actor_quarter_finance.lab_name",
+          "implemented": true,
+          "rationale": "Provides the player-facing company label for reports and investigation."
+        },
+        {
+          "name": "strategyId",
+          "type": "nullable-enum:frontier|cheap|open|enterprise",
+          "source": "ActorQuarterFinanceStats.strategyId -> actor_quarter_finance.strategy_id",
+          "implemented": true,
+          "rationale": "Preserves a rival's stable strategic identity without assigning one to the player."
+        },
+        {
+          "name": "closedDay",
+          "type": "integer",
+          "source": "ActorQuarterFinanceStats.closedDay -> actor_quarter_finance.closed_day",
+          "implemented": true,
+          "rationale": "Identifies the causal day when these books became available to later controller decisions."
+        },
+        {
+          "name": "revenue",
+          "type": "number",
+          "source": "ActorQuarterFinanceStats.revenue -> actor_quarter_finance.revenue",
+          "implemented": true,
+          "rationale": "Stores realized serving revenue used by shared valuation and runway settlement."
+        },
+        {
+          "name": "opex",
+          "type": "number",
+          "source": "ActorQuarterFinanceStats.opex -> actor_quarter_finance.opex",
+          "implemented": true,
+          "rationale": "Stores recurring owned-fleet and company operating expense."
+        },
+        {
+          "name": "research",
+          "type": "number",
+          "source": "ActorQuarterFinanceStats.research -> actor_quarter_finance.research",
+          "implemented": true,
+          "rationale": "Stores realized research spending included in runway burn."
+        },
+        {
+          "name": "rent",
+          "type": "number",
+          "source": "ActorQuarterFinanceStats.rent -> actor_quarter_finance.rent",
+          "implemented": true,
+          "rationale": "Stores recurring compute-rental expense included in runway burn."
+        },
+        {
+          "name": "dataLicenses",
+          "type": "number",
+          "source": "ActorQuarterFinanceStats.dataLicenses -> actor_quarter_finance.data_licenses",
+          "implemented": true,
+          "rationale": "Stores recurring data-license fees included in runway burn."
+        },
+        {
+          "name": "recurringCostsTotal",
+          "type": "number",
+          "source": "ActorQuarterFinanceStats.recurringCostsTotal -> actor_quarter_finance.recurring_costs_total",
+          "implemented": true,
+          "rationale": "Provides the reconciled sum of opex, research, rent, and data licenses."
+        },
+        {
+          "name": "realizedNet",
+          "type": "number",
+          "source": "ActorQuarterFinanceStats.realizedNet -> actor_quarter_finance.realized_net",
+          "implemented": true,
+          "rationale": "Stores revenue minus all recurring costs before financing."
+        },
+        {
+          "name": "netBurn",
+          "type": "number",
+          "source": "ActorQuarterFinanceStats.netBurn -> actor_quarter_finance.net_burn",
+          "implemented": true,
+          "rationale": "Stores the non-negative recurring deficit used by the funding offer and runway rules."
+        },
+        {
+          "name": "runwayQuarters",
+          "type": "nullable-number",
+          "source": "ActorQuarterFinanceStats.runwayQuarters -> actor_quarter_finance.runway_quarters",
+          "implemented": true,
+          "rationale": "Stores cash divided by net burn; null means the company was not burning and therefore had unbounded runway."
+        },
+        {
+          "name": "valuation",
+          "type": "number",
+          "source": "ActorQuarterFinanceStats.valuation -> actor_quarter_finance.valuation",
+          "implemented": true,
+          "rationale": "Stores the shared revenue-and-hype valuation marked at quarter close."
+        },
+        {
+          "name": "cash",
+          "type": "number",
+          "source": "ActorQuarterFinanceStats.cash -> actor_quarter_finance.cash",
+          "implemented": true,
+          "rationale": "Preserves cash at settlement before any later canonical funding acceptance."
+        },
+        {
+          "name": "offerAmount",
+          "type": "nullable-number",
+          "source": "ActorQuarterFinanceStats.offer.amount -> actor_quarter_finance.offer_amount",
+          "implemented": true,
+          "rationale": "Stores the exact proceeds available from the standing offer, when one was generated."
+        },
+        {
+          "name": "offerEquityFraction",
+          "type": "nullable-number",
+          "source": "ActorQuarterFinanceStats.offer.equityFraction -> actor_quarter_finance.offer_equity_fraction",
+          "implemented": true,
+          "rationale": "Stores the dilution term required to audit ownership changes after acceptance."
+        },
+        {
+          "name": "offerValuation",
+          "type": "nullable-number",
+          "source": "ActorQuarterFinanceStats.offer.valuation -> actor_quarter_finance.offer_valuation",
+          "implemented": true,
+          "rationale": "Stores the valuation attached to the standing offer and later last-round state."
+        },
+        {
+          "name": "offerDownRound",
+          "type": "nullable-boolean",
+          "source": "ActorQuarterFinanceStats.offer.downRound -> actor_quarter_finance.offer_down_round",
+          "implemented": true,
+          "rationale": "Identifies whether the offer valuation was below the company's prior accepted round."
+        },
+        {
+          "name": "ownershipFraction",
+          "type": "number",
+          "source": "ActorQuarterFinanceStats.ownershipFraction -> actor_quarter_finance.ownership_fraction",
+          "implemented": true,
+          "rationale": "Preserves ownership before any later acceptance so the dilution effect can be reconciled."
+        },
+        {
+          "name": "lastRoundValuation",
+          "type": "nullable-number",
+          "source": "ActorQuarterFinanceStats.lastRoundValuation -> actor_quarter_finance.last_round_valuation",
+          "implemented": true,
+          "rationale": "Stores the latest accepted valuation used to classify a generated offer as a down round."
         }
       ]
     },

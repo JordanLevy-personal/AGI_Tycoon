@@ -1,5 +1,6 @@
 import type {
   ActorDayStats,
+  ActorQuarterFinanceStats,
   EndingEvaluation,
   MarketShareEntry,
   PlayerAction,
@@ -66,6 +67,7 @@ export interface TelemetryEventRecord {
 
 export interface TelemetryReportRecord {
   quarter: number;
+  actorFinance?: ActorQuarterFinanceStats[];
 }
 
 /** Why an autonomous rival selected or retained a strategic program. */
@@ -80,6 +82,11 @@ export interface TelemetryRivalDecisionRecord {
   operatingRuleId?: string;
   operatingEvidenceDay?: number;
   operatingRationale?: string;
+  fundingRuleId?: string;
+  fundingEvidenceDay?: number;
+  fundingEvidenceQuarter?: number;
+  fundingRunwayQuarters?: number;
+  fundingRationale?: string;
   rationale: string;
 }
 

@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import type { Plugin } from 'vite';
 import type {
+  ActorQuarterFinanceStats,
   EndingEvaluation,
   MarketShareEntry,
   RivalStrategy,
@@ -99,7 +100,11 @@ interface TelemetrySession {
   days: TelemetryDay[];
   actions: TelemetryAction[];
   events: TelemetryEvent[];
-  reports?: Array<{ quarter: number; [key: string]: unknown }>;
+  reports?: Array<{
+    quarter: number;
+    actorFinance?: ActorQuarterFinanceStats[];
+    [key: string]: unknown;
+  }>;
   rivalDecisions?: Array<{
     day: number;
     actorId: string;
@@ -111,6 +116,11 @@ interface TelemetrySession {
     operatingRuleId?: string;
     operatingEvidenceDay?: number;
     operatingRationale?: string;
+    fundingRuleId?: string;
+    fundingEvidenceDay?: number;
+    fundingEvidenceQuarter?: number;
+    fundingRunwayQuarters?: number;
+    fundingRationale?: string;
     rationale: string;
   }>;
   terminalState?: {
@@ -236,6 +246,33 @@ export function telemetrySink(): Plugin {
           report TEXT,
           PRIMARY KEY(run_id, quarter)
         );
+        CREATE TABLE IF NOT EXISTS actor_quarter_finance(
+          run_id TEXT,
+          quarter INTEGER,
+          actor_id TEXT,
+          actor_kind TEXT,
+          lab_name TEXT,
+          strategy_id TEXT,
+          closed_day INTEGER,
+          revenue REAL,
+          opex REAL,
+          research REAL,
+          rent REAL,
+          data_licenses REAL,
+          recurring_costs_total REAL,
+          realized_net REAL,
+          net_burn REAL,
+          runway_quarters REAL,
+          valuation REAL,
+          cash REAL,
+          offer_amount REAL,
+          offer_equity_fraction REAL,
+          offer_valuation REAL,
+          offer_down_round INTEGER,
+          ownership_fraction REAL,
+          last_round_valuation REAL,
+          PRIMARY KEY(run_id, quarter, actor_id)
+        );
         CREATE TABLE IF NOT EXISTS rival_decisions(
           run_id TEXT,
           day INTEGER,
@@ -248,6 +285,11 @@ export function telemetrySink(): Plugin {
           operating_rule_id TEXT,
           operating_evidence_day INTEGER,
           operating_rationale TEXT,
+          funding_rule_id TEXT,
+          funding_evidence_day INTEGER,
+          funding_evidence_quarter INTEGER,
+          funding_runway_quarters REAL,
+          funding_rationale TEXT,
           rationale TEXT,
           PRIMARY KEY(run_id, day, actor_id)
         );
@@ -268,6 +310,11 @@ export function telemetrySink(): Plugin {
         'ALTER TABLE rival_decisions ADD COLUMN operating_rule_id TEXT',
         'ALTER TABLE rival_decisions ADD COLUMN operating_evidence_day INTEGER',
         'ALTER TABLE rival_decisions ADD COLUMN operating_rationale TEXT',
+        'ALTER TABLE rival_decisions ADD COLUMN funding_rule_id TEXT',
+        'ALTER TABLE rival_decisions ADD COLUMN funding_evidence_day INTEGER',
+        'ALTER TABLE rival_decisions ADD COLUMN funding_evidence_quarter INTEGER',
+        'ALTER TABLE rival_decisions ADD COLUMN funding_runway_quarters REAL',
+        'ALTER TABLE rival_decisions ADD COLUMN funding_rationale TEXT',
       ]) {
         try {
           db.exec(statement);
@@ -343,12 +390,30 @@ export function telemetrySink(): Plugin {
         INSERT OR REPLACE INTO quarter_reports(run_id, quarter, report)
         VALUES (@run_id, @quarter, @report)
       `);
+      const upsertActorQuarterFinance = db.prepare(`
+        INSERT OR REPLACE INTO actor_quarter_finance(
+          run_id, quarter, actor_id, actor_kind, lab_name, strategy_id,
+          closed_day, revenue, opex, research, rent, data_licenses,
+          recurring_costs_total, realized_net, net_burn, runway_quarters,
+          valuation, cash, offer_amount, offer_equity_fraction, offer_valuation,
+          offer_down_round, ownership_fraction, last_round_valuation
+        )
+        VALUES (
+          @run_id, @quarter, @actor_id, @actor_kind, @lab_name, @strategy_id,
+          @closed_day, @revenue, @opex, @research, @rent, @data_licenses,
+          @recurring_costs_total, @realized_net, @net_burn, @runway_quarters,
+          @valuation, @cash, @offer_amount, @offer_equity_fraction, @offer_valuation,
+          @offer_down_round, @ownership_fraction, @last_round_valuation
+        )
+      `);
       const upsertRivalDecision = db.prepare(`
         INSERT OR REPLACE INTO rival_decisions(
           run_id, day, actor_id,
           core_strategy, previous_program, active_program,
           response_rule_id, evidence_day,
           operating_rule_id, operating_evidence_day, operating_rationale,
+          funding_rule_id, funding_evidence_day, funding_evidence_quarter,
+          funding_runway_quarters, funding_rationale,
           rationale
         )
         VALUES (
@@ -356,6 +421,8 @@ export function telemetrySink(): Plugin {
           @core_strategy, @previous_program, @active_program,
           @response_rule_id, @evidence_day,
           @operating_rule_id, @operating_evidence_day, @operating_rationale,
+          @funding_rule_id, @funding_evidence_day, @funding_evidence_quarter,
+          @funding_runway_quarters, @funding_rationale,
           @rationale
         )
       `);
@@ -457,6 +524,37 @@ export function telemetrySink(): Plugin {
             quarter: report.quarter,
             report: JSON.stringify(report),
           });
+          for (const actor of report.actorFinance ?? []) {
+            upsertActorQuarterFinance.run({
+              run_id: session.runId,
+              quarter: actor.quarter,
+              actor_id: actor.actorId,
+              actor_kind: actor.actorKind,
+              lab_name: actor.labName,
+              strategy_id: actor.strategyId ?? null,
+              closed_day: actor.closedDay,
+              revenue: actor.revenue,
+              opex: actor.opex,
+              research: actor.research,
+              rent: actor.rent,
+              data_licenses: actor.dataLicenses,
+              recurring_costs_total: actor.recurringCostsTotal,
+              realized_net: actor.realizedNet,
+              net_burn: actor.netBurn,
+              runway_quarters: actor.runwayQuarters,
+              valuation: actor.valuation,
+              cash: actor.cash,
+              offer_amount: actor.offer?.amount ?? null,
+              offer_equity_fraction:
+                actor.offer?.equityFraction ?? null,
+              offer_valuation: actor.offer?.valuation ?? null,
+              offer_down_round:
+                actor.offer ? Number(actor.offer.downRound) : null,
+              ownership_fraction: actor.ownershipFraction,
+              last_round_valuation:
+                actor.lastRoundValuation ?? null,
+            });
+          }
         }
         for (const decision of session.rivalDecisions ?? []) {
           upsertRivalDecision.run({
@@ -472,6 +570,13 @@ export function telemetrySink(): Plugin {
             operating_evidence_day:
               decision.operatingEvidenceDay ?? null,
             operating_rationale: decision.operatingRationale ?? null,
+            funding_rule_id: decision.fundingRuleId ?? null,
+            funding_evidence_day: decision.fundingEvidenceDay ?? null,
+            funding_evidence_quarter:
+              decision.fundingEvidenceQuarter ?? null,
+            funding_runway_quarters:
+              decision.fundingRunwayQuarters ?? null,
+            funding_rationale: decision.fundingRationale ?? null,
             rationale: decision.rationale,
           });
         }

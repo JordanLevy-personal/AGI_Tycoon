@@ -3,6 +3,7 @@ import type { LeaderboardEntry, MetricTrace } from '../../engine/types';
 import { buildQuarterDecision } from '../../engine/guidance/decisionAdvisor';
 import type { NavigationTarget } from '../../engine/guidance/types';
 import { money, num, quarterLabel, signed } from '../format';
+import { playerQuarterFinancials } from '../quarterFinance';
 import { useGame } from '../store';
 
 function _trace(reportTraces: MetricTrace[], metric: string): MetricTrace | undefined {
@@ -13,18 +14,6 @@ function _valueClass(amount: number): string {
   if (amount > 0) return 'pos';
   if (amount < 0) return 'neg';
   return 'dim';
-}
-
-function _cashTotals(trace: MetricTrace | undefined): { revenue: number; burn: number; net: number } {
-  const revenue =
-    trace?.contributions
-      .filter((contribution) => contribution.source.startsWith('serving:') || contribution.source === 'funding')
-      .reduce((total, contribution) => total + contribution.amount, 0) ?? 0;
-  const burn =
-    trace?.contributions
-      .filter((contribution) => contribution.amount < 0)
-      .reduce((total, contribution) => total - contribution.amount, 0) ?? 0;
-  return { revenue, burn, net: revenue - burn };
 }
 
 function TraceSection({ trace }: { trace: MetricTrace }) {
@@ -84,12 +73,10 @@ export function QuarterCheckin({
 
   if (!checkinOpen || !report) return null;
 
-  const cashTrace = _trace(report.traces, 'cash');
-  const totals = _cashTotals(cashTrace);
-  const netBurn = totals.burn - totals.revenue;
+  const totals = playerQuarterFinancials(report);
   const runwayQuarters =
-    netBurn > 0
-      ? Math.max(0, Math.floor(state.company.cash / netBurn))
+    totals.runwayQuarters !== null
+      ? Math.max(0, Math.floor(totals.runwayQuarters))
       : undefined;
   const decision = buildQuarterDecision({
     focus: guidanceFocus,
@@ -147,11 +134,17 @@ export function QuarterCheckin({
             </div>
             <div>
               <span>Burn</span>
-              <strong className="num neg">{money(totals.burn)}</strong>
+              <strong className="num neg">
+                {money(totals.recurringCostsTotal)}
+              </strong>
             </div>
             <div>
               <span>Net</span>
-              <strong className={`num ${_valueClass(totals.net)}`}>{money(totals.net)}</strong>
+              <strong
+                className={`num ${_valueClass(totals.realizedNet)}`}
+              >
+                {money(totals.realizedNet)}
+              </strong>
             </div>
             <div>
               <span>Cash</span>

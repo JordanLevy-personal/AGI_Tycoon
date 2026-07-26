@@ -48,7 +48,11 @@ import {
 } from './_demand';
 import { quarterlyOpex } from './_economy';
 import { drawEvent, resolveEvent } from './_events';
-import { computeValuation, maybeGenerateOffer } from './_funding';
+import {
+  accrueQuarterFinance,
+  emptyQuarterFinanceLedger,
+  settleQuarterFinance,
+} from './_funding';
 import {
   benchmarkLeaderboard,
   checkSaturation,
@@ -77,6 +81,7 @@ import { normalizeRival } from './state';
 import type {
   ActorActionOutcome,
   ActorDayStats,
+  ActorQuarterFinanceStats,
   Contribution,
   DayResult,
   DayStats,
@@ -86,6 +91,7 @@ import type {
   ModelEntity,
   PlayerAction,
   QuarterAccrual,
+  QuarterFinanceSummary,
   QuarterReport,
   QuarterResult,
   Rival,
@@ -150,7 +156,11 @@ export function applyRivalActions(
     };
   }
 
-  const rival = normalizeRival(next.rivals[rivalIndex]);
+  const rival = normalizeRival(
+    next.rivals[rivalIndex],
+    next.quarter,
+    next.dayOfQuarter,
+  );
   const shell = _rivalShell(next, rival);
   _snapshotQuarterStart(shell);
   const warningStart = shell.accrual.warnings.length;
@@ -802,7 +812,11 @@ function _advanceRivalAgents(
   const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
 
   state.rivals = state.rivals.map((rawRival) => {
-    let rival = normalizeRival(rawRival);
+    let rival = normalizeRival(
+      rawRival,
+      state.quarter,
+      state.dayOfQuarter,
+    );
     const shell = _rivalShell(state, rival);
     const trustBefore = rival.company.trust;
     let decision = { ...rival.decision };
@@ -810,6 +824,9 @@ function _advanceRivalAgents(
     let deprecationToday = 0;
 
     if (day >= decision.nextDecisionDay) {
+      const fundingOffer = rival.pendingOffer
+        ? { ...rival.pendingOffer }
+        : undefined;
       const plan = planRivalDecision({
         day,
         quarter: state.quarter,
@@ -831,6 +848,16 @@ function _advanceRivalAgents(
         plan.operating.evidenceDay < day
           ? plan.operating.evidenceDay
           : undefined;
+      const fundingEvidenceDay =
+        plan.funding.evidenceDay !== undefined &&
+        plan.funding.evidenceDay < day
+          ? plan.funding.evidenceDay
+          : undefined;
+      const fundingAccepted = todayActions.some(
+        (entry) =>
+          entry.outcome === 'accepted' &&
+          entry.action.type === 'acceptFunding',
+      );
       rivalDecisions.push({
         day,
         actorId: rival.id,
@@ -844,6 +871,18 @@ function _advanceRivalAgents(
           ? { operatingEvidenceDay }
           : {}),
         operatingRationale: plan.operating.rationale,
+        fundingRuleId: plan.funding.ruleId,
+        ...(fundingEvidenceDay !== undefined
+          ? { fundingEvidenceDay }
+          : {}),
+        ...(plan.funding.evidenceQuarter !== undefined
+          ? { fundingEvidenceQuarter: plan.funding.evidenceQuarter }
+          : {}),
+        ...(typeof plan.funding.runwayQuarters === 'number' &&
+        Number.isFinite(plan.funding.runwayQuarters)
+          ? { fundingRunwayQuarters: plan.funding.runwayQuarters }
+          : {}),
+        fundingRationale: plan.funding.rationale,
         rationale: plan.response.rationale,
       });
       const operatingBook =
@@ -872,6 +911,29 @@ function _advanceRivalAgents(
               evidenceDay: operatingBook.day,
             }
           : decision.operatingResponse,
+        capitalResponse: fundingOffer
+          ? {
+              ruleId: plan.funding.ruleId,
+              outcome: fundingAccepted ? 'accepted' : 'held',
+              summary: plan.funding.rationale,
+              evidence:
+                `${fundingAccepted ? 'Raised' : 'Held'} ` +
+                `$${Math.round(fundingOffer.amount).toLocaleString('en-US')} ` +
+                `for ${(fundingOffer.equityFraction * 100).toFixed(0)}% at ` +
+                `$${Math.round(fundingOffer.valuation).toLocaleString('en-US')} valuation · ` +
+                `${(shell.company.ownershipFraction * 100).toFixed(1)}% founder ownership`,
+              ...(fundingEvidenceDay !== undefined
+                ? { evidenceDay: fundingEvidenceDay }
+                : {}),
+              ...(plan.funding.evidenceQuarter !== undefined
+                ? { evidenceQuarter: plan.funding.evidenceQuarter }
+                : {}),
+              runwayQuarters:
+                plan.funding.runwayQuarters ??
+                rival.finance.lastClosed?.runwayQuarters ??
+                null,
+            }
+          : decision.capitalResponse,
         lastRationale: plan.rationale,
       };
       if (
@@ -927,8 +989,22 @@ function _advanceRivalAgents(
     const rent = _bookRent(shell);
     const dataLicenses = _bookDataLicenses(shell);
     const costToday = opex + rent + researchSpend + dataLicenses;
+    const revenueToday = serving.models.reduce(
+      (sum, model) => sum + model.revenue,
+      0,
+    );
 
     rival = _syncRivalResources(operatingRival, shell, decision);
+    rival.finance = {
+      ...rival.finance,
+      current: accrueQuarterFinance(rival.finance.current, {
+        revenue: revenueToday,
+        opex,
+        research: researchSpend,
+        rent,
+        dataLicenses,
+      }),
+    };
     rival.lastDayStats = {
       day,
       actorId: rival.id,
@@ -939,14 +1015,9 @@ function _advanceRivalAgents(
       demandTokens: serving.demandTokens,
       servedTokens: serving.servedTokens,
       segmentDemand: { ...serving.segmentDemand },
-      revenueToday: serving.models.reduce(
-        (sum, model) => sum + model.revenue,
-        0,
-      ),
+      revenueToday,
       costToday,
-      netToday:
-        serving.models.reduce((sum, model) => sum + model.revenue, 0) -
-        costToday,
+      netToday: revenueToday - costToday,
       degradation: serving.degradation,
       ownedGpus: rival.company.gpus,
       rentedGpus: rival.company.rentedGpus,
@@ -961,6 +1032,13 @@ function _advanceRivalAgents(
       sentiment: rival.company.sentiment,
       momentum: rival.company.momentum,
     };
+    if (state.dayOfQuarter === DAYS_PER_QUARTER) {
+      rival = _closeRivalQuarterFinance(
+        rival,
+        state.quarter,
+        day,
+      );
+    }
 
     for (const entry of todayActions) {
       const action = entry.action;
@@ -988,6 +1066,76 @@ function _advanceRivalAgents(
   });
 
   return { actorActions, rivalDecisions };
+}
+
+/** Close only the rival's finance books. Market, benchmark, events, and player
+ * quarter lifecycle remain owned by `_closeQuarter`. */
+function _closeRivalQuarterFinance(
+  rival: Rival,
+  quarter: number,
+  closedDay: number,
+): Rival {
+  const ledger =
+    rival.finance.current.quarter === quarter
+      ? rival.finance.current
+      : emptyQuarterFinanceLedger(quarter, false);
+  if (!ledger.complete) {
+    return {
+      ...rival,
+      finance: {
+        current: emptyQuarterFinanceLedger(quarter + 1),
+        lastClosed: rival.finance.lastClosed,
+      },
+    };
+  }
+  const settlement = settleQuarterFinance({
+    quarterRevenue: ledger.revenue,
+    recurringCosts: {
+      opex: ledger.opex,
+      research: ledger.research,
+      rent: ledger.rent,
+      dataLicenses: ledger.dataLicenses,
+    },
+    hype: rival.company.hype,
+    cash: rival.company.cash,
+    lastRoundValuation: rival.lastRoundValuation,
+  });
+  const book = {
+    quarter: ledger.quarter,
+    revenue: ledger.revenue,
+    opex: ledger.opex,
+    research: ledger.research,
+    rent: ledger.rent,
+    dataLicenses: ledger.dataLicenses,
+  };
+  const summary: QuarterFinanceSummary = {
+    ...book,
+    closedDay,
+    recurringCostsTotal: settlement.recurringCostsTotal,
+    realizedNet: settlement.realizedNet,
+    netBurn: settlement.netBurn,
+    runwayQuarters: settlement.runwayQuarters,
+    valuation: settlement.valuation,
+    cash: rival.company.cash,
+    ownershipFraction: rival.company.ownershipFraction,
+    lastRoundValuation: rival.lastRoundValuation,
+    offer: settlement.offer ? { ...settlement.offer } : undefined,
+  };
+
+  return {
+    ...rival,
+    company: {
+      ...rival.company,
+      valuation: settlement.valuation,
+    },
+    pendingOffer: settlement.offer
+      ? { ...settlement.offer }
+      : undefined,
+    finance: {
+      current: emptyQuarterFinanceLedger(quarter + 1),
+      lastClosed: summary,
+    },
+  };
 }
 
 /**
@@ -1668,24 +1816,32 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
       contribution.source.startsWith('serving:'),
     ) ?? [],
   );
-  const newValuation = computeValuation(quarterRevenue, state.company.hype);
+  const recurringCosts = {
+    opex: Math.max(0, -_sourceTotal(state, 'cash', 'opex')),
+    research: Math.max(0, -_sourceTotal(state, 'cash', 'research')),
+    rent: Math.max(0, -_sourceTotal(state, 'cash', 'rent')),
+    dataLicenses: Math.max(
+      0,
+      -_sourceTotal(state, 'cash', 'dataLicenses'),
+    ),
+  };
+  const settlement = settleQuarterFinance({
+    quarterRevenue,
+    recurringCosts,
+    hype: state.company.hype,
+    cash: state.company.cash,
+    lastRoundValuation: state.lastRoundValuation,
+  });
   _mutateValuation(
     state,
     'valuationUpdate',
     'Valuation marked to revenue and hype',
-    newValuation - state.company.valuation,
+    settlement.valuation - state.company.valuation,
   );
 
-  const opex = _sourceTotal(state, 'cash', 'opex');
-  const research = _sourceTotal(state, 'cash', 'research');
-  const netBurn = Math.max(0, -opex + -research - quarterRevenue);
-  state.pendingOffer = maybeGenerateOffer(
-    state.company.valuation,
-    state.company.hype,
-    state.company.cash,
-    netBurn,
-    state.lastRoundValuation,
-  );
+  state.pendingOffer = settlement.offer
+    ? { ...settlement.offer }
+    : undefined;
   if (state.pendingOffer) {
     events.push({
       kind: 'offerReceived',
@@ -1693,6 +1849,42 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
     });
   }
 
+  const playerFinance: ActorQuarterFinanceStats = {
+    actorId: 'player',
+    actorKind: 'player',
+    labName: 'You',
+    quarter,
+    closedDay: quarter * DAYS_PER_QUARTER,
+    revenue: quarterRevenue,
+    ...recurringCosts,
+    recurringCostsTotal: settlement.recurringCostsTotal,
+    realizedNet: settlement.realizedNet,
+    netBurn: settlement.netBurn,
+    runwayQuarters: settlement.runwayQuarters,
+    valuation: settlement.valuation,
+    cash: state.company.cash,
+    ownershipFraction: state.company.ownershipFraction,
+    lastRoundValuation: state.lastRoundValuation,
+    offer: settlement.offer ? { ...settlement.offer } : undefined,
+  };
+  const rivalFinance = state.rivals.flatMap(
+    (rival): ActorQuarterFinanceStats[] => {
+      const summary = rival.finance.lastClosed;
+      if (!summary || summary.quarter !== quarter) {
+        return [];
+      }
+      return [
+        {
+          ...summary,
+          actorId: rival.id,
+          actorKind: 'rival',
+          labName: rival.name,
+          strategyId: rival.strategy,
+          offer: summary.offer ? { ...summary.offer } : undefined,
+        },
+      ];
+    },
+  );
   const report: QuarterReport = {
     quarter,
     traces: _buildTraces(state),
@@ -1700,6 +1892,7 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
     warnings: [...state.accrual.warnings],
     benchmarkRank: endRank,
     pricePerfRank: playerPricePerfRank(state),
+    actorFinance: [playerFinance, ...rivalFinance],
   };
 
   state.quarter += 1;
@@ -2063,7 +2256,13 @@ function _cloneState(state: GameState): GameState {
       unlocked: [...state.research.unlocked],
       multipliers: { ...state.research.multipliers },
     },
-    rivals: state.rivals.map((rival) => normalizeRival(rival)),
+    rivals: state.rivals.map((rival) =>
+      normalizeRival(
+        rival,
+        state.quarter,
+        state.dayOfQuarter,
+      ),
+    ),
     market: { ...state.market },
     gpuMarket: { ...state.gpuMarket },
     pendingGpuDeliveries: state.pendingGpuDeliveries.map((delivery) => ({ ...delivery })),

@@ -352,6 +352,65 @@ export interface RivalOperatingResponse {
   evidenceDay: number;
 }
 
+/** Latest visible financing judgment made by an autonomous rival. Capital is
+ * an operating resource, not a strategy grade or an ending requirement. */
+export interface RivalCapitalResponse {
+  ruleId: string;
+  outcome: 'accepted' | 'held';
+  summary: string;
+  evidence: string;
+  evidenceDay?: number;
+  evidenceQuarter?: number;
+  /** `null` means the settled quarter was non-burning. */
+  runwayQuarters: number | null;
+}
+
+/** Exact recurring operating books for one quarter. Capex, acquisitions, and
+ * funding are deliberately excluded because they are not runway burn. */
+export interface QuarterFinanceBook {
+  quarter: number;
+  revenue: number;
+  opex: number;
+  research: number;
+  rent: number;
+  dataLicenses: number;
+}
+
+/** In-progress rival book. A legacy save loaded after D1 is intentionally
+ * incomplete and cannot become causal funding evidence at its first close. */
+export interface QuarterFinanceLedger extends QuarterFinanceBook {
+  complete: boolean;
+}
+
+/** Persisted, replay-safe evidence available only after the quarter closes. */
+export interface QuarterFinanceSummary extends QuarterFinanceBook {
+  closedDay: number;
+  recurringCostsTotal: number;
+  realizedNet: number;
+  netBurn: number;
+  /** `null` is the JSON-safe representation of unbounded runway. */
+  runwayQuarters: number | null;
+  valuation: number;
+  cash: number;
+  ownershipFraction: number;
+  lastRoundValuation?: number;
+  offer?: FundingOffer;
+}
+
+export interface RivalFinanceState {
+  current: QuarterFinanceLedger;
+  lastClosed?: QuarterFinanceSummary;
+}
+
+/** One normalized quarter-finance telemetry row for either the human or an
+ * autonomous rival. */
+export interface ActorQuarterFinanceStats extends QuarterFinanceSummary {
+  actorId: string;
+  actorKind: 'player' | 'rival';
+  labName: string;
+  strategyId?: RivalStrategy;
+}
+
 /** Persisted scheduler state for an autonomous rival controller. The policy is
  * pure; this small record is the only memory it needs between daily ticks. */
 export interface RivalDecisionState {
@@ -367,6 +426,7 @@ export interface RivalDecisionState {
   marketMemory: RivalMarketMemory;
   marketResponse?: RivalMarketResponse;
   operatingResponse?: RivalOperatingResponse;
+  capitalResponse?: RivalCapitalResponse;
   /** Player-facing explanation of the most recent decision opportunity. */
   lastRationale?: string;
 }
@@ -383,6 +443,11 @@ export interface RivalDecisionTelemetry {
   operatingRuleId?: string;
   operatingEvidenceDay?: number;
   operatingRationale?: string;
+  fundingRuleId?: string;
+  fundingEvidenceDay?: number;
+  fundingEvidenceQuarter?: number;
+  fundingRunwayQuarters?: number;
+  fundingRationale?: string;
   rationale: string;
 }
 
@@ -411,6 +476,7 @@ export interface Rival {
   dataSources: string[];
   pendingOffer?: FundingOffer;
   lastRoundValuation?: number;
+  finance: RivalFinanceState;
   decision: RivalDecisionState;
   /** Most recently settled daily operating result, for policy and save/load. */
   lastDayStats?: ActorDayStats;
@@ -567,6 +633,8 @@ export interface QuarterReport {
   benchmarkRank: number;
   /** 1-based rank of the player's best model on capability-per-dollar. */
   pricePerfRank: number;
+  /** Exact shared quarter books for the player and every rival. */
+  actorFinance: ActorQuarterFinanceStats[];
 }
 
 export interface QuarterResult {

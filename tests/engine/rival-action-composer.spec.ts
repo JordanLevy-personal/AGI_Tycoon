@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  RIVAL_ACTION_PRIORITY,
   actionControlSlot,
   composeRivalActions,
   type RivalActionGroup,
@@ -7,6 +8,49 @@ import {
 import type { PlayerAction } from '../../src/engine/types';
 
 describe('rival action composer', () => {
+  it('gives funding highest priority while retaining lower-priority action groups', () => {
+    const groups: RivalActionGroup[] = [
+      {
+        source: 'program',
+        actions: [
+          {
+            type: 'setResearchQueue',
+            nodeIds: ['quantization'],
+          },
+        ],
+      },
+      {
+        source: 'core',
+        actions: [
+          { type: 'acceptFunding' },
+          { type: 'deploy', modelId: 'ready', price: 20 },
+        ],
+      },
+      {
+        source: 'service',
+        actions: [{ type: 'setRentedGpus', count: 80 }],
+      },
+      {
+        source: 'funding',
+        actions: [{ type: 'acceptFunding' }],
+      },
+    ];
+
+    expect(RIVAL_ACTION_PRIORITY.funding).toBe(400);
+    expect(actionControlSlot({ type: 'acceptFunding' })).toBe(
+      'funding:accept',
+    );
+    expect(composeRivalActions(groups)).toEqual([
+      { type: 'acceptFunding' },
+      { type: 'setRentedGpus', count: 80 },
+      { type: 'deploy', modelId: 'ready', price: 20 },
+      {
+        type: 'setResearchQueue',
+        nodeIds: ['quantization'],
+      },
+    ]);
+  });
+
   it('lets service actions win conflicts while preserving every surviving action in stable order', () => {
     const groups: RivalActionGroup[] = [
       {

@@ -31,6 +31,34 @@ export interface DailyServingInput {
   suppressDemandEvolutionIds?: Set<string>;
 }
 
+/** One model's requested serving load, independent of how demand was created.
+ * Player demand and autonomous-rival demand both pass through this seam. */
+export interface ServingCapacityRequest {
+  modelId: string;
+  demandTokens: number;
+  perGpuDaily: number;
+  price: number;
+}
+
+/** Capacity-constrained realization of one model's requested load. */
+export interface ServingCapacityAllocation {
+  modelId: string;
+  demandTokens: number;
+  servedTokens: number;
+  unservedTokens: number;
+  unservedRatio: number;
+  revenue: number;
+  gpusUsed: number;
+  cost: number;
+}
+
+export interface ServingCapacityOutcome {
+  models: ServingCapacityAllocation[];
+  demandTokens: number;
+  servedTokens: number;
+  degradation: number;
+}
+
 export interface DailyModelServing {
   modelId: string;
   demandTokens: number;
@@ -91,6 +119,69 @@ export function demandSwitchingDeltas(models: ModelEntity[]): Map<string, Record
   return result;
 }
 
+/**
+ * Resolve finite inference capacity against already-estimated model demand.
+ *
+ * This deliberately does not know where demand came from or mutate a model.
+ * A single market-wide service ratio waterfills capacity across every request,
+ * preventing one model from starving while another's serving GPUs sit idle.
+ */
+export function allocateServingCapacity(
+  requests: readonly ServingCapacityRequest[],
+  freeGpus: number,
+): ServingCapacityOutcome {
+  const normalizedFreeGpus = Math.max(0, freeGpus);
+  const totalDemand = requests.reduce(
+    (sum, request) => sum + Math.max(0, request.demandTokens),
+    0,
+  );
+  const totalGpusNeeded = requests.reduce((sum, request) => {
+    const demandTokens = Math.max(0, request.demandTokens);
+    return sum + (request.perGpuDaily > 0 ? demandTokens / request.perGpuDaily : 0);
+  }, 0);
+  const serviceRatio =
+    totalGpusNeeded > 0
+      ? Math.min(1, normalizedFreeGpus / totalGpusNeeded)
+      : 1;
+  const effectiveServiceRatio = serviceRatio > 0.999999 ? 1 : serviceRatio;
+  let servedTokens = 0;
+
+  const models = requests.map((request) => {
+    const demandTokens = Math.max(0, request.demandTokens);
+    const served =
+      request.perGpuDaily > 0
+        ? effectiveServiceRatio * demandTokens
+        : 0;
+    const gpusUsed =
+      request.perGpuDaily > 0
+        ? served / request.perGpuDaily
+        : 0;
+    const unservedTokens = Math.max(0, demandTokens - served);
+    const unservedRatio =
+      demandTokens > 0 ? unservedTokens / demandTokens : 0;
+    servedTokens += served;
+
+    return {
+      modelId: request.modelId,
+      demandTokens,
+      servedTokens: served,
+      unservedTokens,
+      unservedRatio,
+      revenue: served * request.price,
+      gpusUsed,
+      cost: (gpusUsed * GPU_OPEX_PER_QUARTER) / DAYS_PER_QUARTER,
+    };
+  });
+
+  return {
+    models,
+    demandTokens: totalDemand,
+    servedTokens,
+    degradation:
+      totalDemand > 0 ? (totalDemand - servedTokens) / totalDemand : 0,
+  };
+}
+
 export function computeDailyServing(input: DailyServingInput): DailyServingOutcome {
   const demand = input.models.map((model) => ({
     model,
@@ -100,24 +191,28 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
     ...item,
     demandTokens: sumSegments(item.demandBySegment),
   }));
-  const totalDemand = demandWithTotals.reduce((sum, item) => sum + item.demandTokens, 0);
 
-  // Waterfill: scarcity is one market-wide experience. Solve for a single
-  // service ratio r so no model starves while another's GPUs sit idle —
-  // Σ (r × demand_i / perGpuDaily_i) = freeGpus.
-  const totalGpusNeeded = demandWithTotals.reduce((sum, { model, demandTokens }) => {
-    const perGpuDaily = perGpuDailyThroughput(model, input.inferenceThroughput);
-    return sum + (perGpuDaily > 0 ? demandTokens / perGpuDaily : 0);
-  }, 0);
-  const serviceRatio = totalGpusNeeded > 0 ? Math.min(1, input.freeGpus / totalGpusNeeded) : 1;
-  const effectiveServiceRatio = serviceRatio > 0.999999 ? 1 : serviceRatio;
-
-  let servedTokens = 0;
+  const capacity = allocateServingCapacity(
+    demandWithTotals.map(({ model, demandTokens }) => ({
+      modelId: model.id,
+      demandTokens,
+      perGpuDaily: perGpuDailyThroughput(
+        model,
+        input.inferenceThroughput,
+      ),
+      price: model.price,
+    })),
+    input.freeGpus,
+  );
+  const capacityByModel = new Map(
+    capacity.models.map((model) => [model.modelId, model] as const),
+  );
   const models = demandWithTotals.map(({ model, demandTokens, demandBySegment }) => {
-    const perGpuDaily = perGpuDailyThroughput(model, input.inferenceThroughput);
-    const served = perGpuDaily > 0 ? effectiveServiceRatio * demandTokens : 0;
-    const gpusUsed = perGpuDaily > 0 ? served / perGpuDaily : 0;
-    const unservedRatio = demandTokens > 0 ? (demandTokens - served) / demandTokens : 0;
+    const allocation = capacityByModel.get(model.id);
+    const served = allocation?.servedTokens ?? 0;
+    const gpusUsed = allocation?.gpusUsed ?? 0;
+    const unservedRatio =
+      allocation?.unservedRatio ?? (demandTokens > 0 ? 1 : 0);
     const evolution = evolveDemand(
       model,
       unservedRatio,
@@ -127,16 +222,15 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
       input.momentum,
     );
     const suppressEvolution = input.suppressDemandEvolutionIds?.has(model.id) ?? false;
-    servedTokens += served;
 
     return {
       modelId: model.id,
       demandTokens,
       servedTokens: served,
       unservedRatio,
-      revenue: served * model.price,
+      revenue: allocation?.revenue ?? 0,
       gpusUsed,
-      cost: (gpusUsed * GPU_OPEX_PER_QUARTER) / DAYS_PER_QUARTER,
+      cost: allocation?.cost ?? 0,
       demandFactors: evolution.factors,
       nextDemandBase: suppressEvolution ? model.demandBase : evolution.nextDemandBase,
       nextDemandMix: suppressEvolution ? model.demandMix : evolution.nextDemandMix,
@@ -146,9 +240,9 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
 
   return {
     models,
-    demandTokens: totalDemand,
-    servedTokens,
-    degradation: totalDemand > 0 ? (totalDemand - servedTokens) / totalDemand : 0,
+    demandTokens: capacity.demandTokens,
+    servedTokens: capacity.servedTokens,
+    degradation: capacity.degradation,
   };
 }
 

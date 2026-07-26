@@ -503,11 +503,74 @@ commitments, success requirements, or selected-guide grades.
   program, perform its real actions, explain the response, and return to core.
   This is autonomous adaptation rather than a hidden difficulty modifier.
 
+## Cycle 9 — shared serving economics and rival operating books
+
+- Extracted a pure `allocateServingCapacity` seam from the player's existing
+  waterfill allocator. Player and rival demand now pass through the same
+  capacity, throughput, fulfilled-token, inference-cost, and realized-revenue
+  arithmetic without coupling the calibrated rival market estimator to the
+  player's stateful demand-growth model.
+- Extended `RivalMarketEstimate` with deterministic per-model, per-segment
+  requested demand and added a pure `RivalOperations` adapter. Each autonomous
+  lab now turns its actual portfolio demand into served tokens, revenue,
+  inference utilization, and degradation. Simulation books that revenue into
+  cash and model lifetime results, then applies the same outage trust,
+  sentiment, momentum, hype decay, opex, rental, research, and data-license
+  consequences used by the player.
+- Added one comparable `ActorDayStats` operating book for the player and every
+  rival: requested and served demand, service degradation, revenue, cost, net,
+  owned/rented/training/serving compute, cash, trust movement, sentiment, and
+  momentum. The Market cards expose a compact `LIVE OPERATIONS` panel with
+  service level, compute allocation, realized daily revenue/net, and factual
+  trust movement. These are state observations, not strategy grades.
+- Added `TelemetryDayRecord.actorStats` and a normalized SQLite `actor_days`
+  table keyed by run, day, and actor. The existing `days` table remains a
+  backwards-compatible player summary, while actor rows make every lab's
+  operating result directly queryable. The telemetry catalog is now version 5.
+- Automated validation passes 400/400 tests across 51 files, production build,
+  lint, telemetry-catalog parsing, and diff checks. The only warnings remain
+  the existing 770.47 KiB bundle-size notice and unused `makeModel` test-helper
+  warning.
+- The four deterministic player probes remain solvent, retain four distinct
+  emergent crowns, and now finish in a healthier competitive band: frontier
+  19.2% share and rank #1, efficient utility 21.7%, open ecosystem 12.2%, and
+  trusted enterprise 13.2%. Their ending checks remain observational evidence;
+  none is a required path or success gate. Passive play still ends rank #5 at
+  1.77% share.
+- All four rivals now earn real serving revenue and remain solvent through the
+  1,080-day passive probe. FrontierMax books $102.1M and finishes with $126.7M
+  cash; CheapMind books $12.7M and finishes with $18.9M; OpenForge books
+  $66.3M and finishes with $76.6M; EnterpriseAI books $69.2M and finishes with
+  $87.4M. Capacity pressure is no longer cosmetic: CheapMind reaches trust 0
+  and OpenForge trust 31 after severe outages, while the well-provisioned
+  FrontierMax and EnterpriseAI finish at trust 79 and 95.
+- A fresh in-app browser core run with events off made the new tradeoff
+  immediately legible. At D90 CheapMind served 66.4% of 7.1B requested tokens,
+  lost 0.056 trust that day, and booked $7.7K revenue against $40K cost.
+  FrontierMax, OpenForge, and EnterpriseAI served 100%. Compared with Cycle 8,
+  CheapMind's D90 share fell from 65.1% to 61.6%, while player/Frontier/Open/
+  Enterprise rose from 3.2/7.5/17.3/6.9% to 3.6/8.2/19.0/7.6%. The compact
+  four-card operating view remained readable and the browser console produced
+  zero warnings or errors.
+- SQLite run `196f6b10-066b-4105-9adf-6fe090129bb1` persisted 450
+  `actor_days` rows: five actors for every day through D90. Across the full
+  run there are zero `net != revenue - cost` violations, zero cases where
+  serving GPUs exceed free GPUs, and zero degradation-reconciliation
+  violations.
+- Comparison verdict: Cycle 8 rivals paid operating costs but received
+  unbounded market demand, no serving revenue, no outages, and no reliability
+  consequences. Cycle 9 makes the same strategic actions produce a real
+  business to operate. It also exposes the next concrete autonomy gap:
+  CheapMind and OpenForge can keep following fixed capacity plans while service
+  collapses, so the controller must next reason about service, unit economics,
+  runway, and financing rather than merely observing them.
+
 ## TODO
 
-- Give autonomous rivals operating parity for serving capacity, realized
-  revenue, service degradation, and trust consequences so their strategic
-  choices face the same business pressure as the player.
-- Continue with several hybrid/full-run strategy comparisons. Keep strategy
-  checks advisory and switchable, and broaden response inputs beyond share
-  erosion only when the new signal maps to an understandable market problem.
+- Make rival controllers react to their own service and operating books through
+  canonical choices: rent/buy/efficiency for profitable unmet demand, price or
+  training restraint for bad unit economics, and funding when runway requires
+  it. Keep strategy-specific service targets instead of one optimal script.
+- Continue hybrid/full-run browser comparisons and tune the long-run cheap/open
+  dominance without restoring hidden rival subsidies or turning player
+  guideposts into outcome requirements.

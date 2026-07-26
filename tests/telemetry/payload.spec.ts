@@ -67,6 +67,63 @@ function makeDay(
         isPlayer: false,
       },
     ],
+    actorStats: [
+      {
+        day,
+        actorId: 'player',
+        actorKind: 'player',
+        labName: 'Nova Labs',
+        cash,
+        demandTokens: 40,
+        servedTokens: 38.4,
+        segmentDemand: {
+          developers: 12,
+          enterprise: 12,
+          massMarket: 16,
+        },
+        revenueToday: 420_000,
+        costToday: 350_000,
+        netToday: 70_000,
+        degradation: 0.04,
+        ownedGpus: 50,
+        rentedGpus: 0,
+        reservedGpus: 15,
+        freeGpus: 35,
+        gpusServing: 21,
+        trust: 53,
+        trustDelta: -0.1,
+        sentiment: 49.9,
+        momentum: -0.01,
+      },
+      {
+        day,
+        actorId: 'rival-enterprise',
+        actorKind: 'rival',
+        labName: 'EnterpriseAI',
+        strategyId: 'enterprise',
+        cash: 30_000_000,
+        demandTokens: 60,
+        servedTokens: 60,
+        segmentDemand: {
+          developers: 18,
+          enterprise: 30,
+          massMarket: 12,
+        },
+        revenueToday: 600_000,
+        costToday: 260_000,
+        netToday: 340_000,
+        degradation: 0,
+        ownedGpus: 80,
+        rentedGpus: 10,
+        reservedGpus: 25,
+        freeGpus: 65,
+        gpusServing: 30,
+        trust: 72,
+        trustDelta: 0.02,
+        sentiment: 55,
+        momentum: 0.2,
+      },
+    ],
     ...overrides,
   };
 }
@@ -197,6 +254,42 @@ describe('buildTelemetryDelta', () => {
     session.days[0].shares[0].segmentShares.enterprise = 0;
     expect(playerShare.demandTokens).toBe(40);
     expect(playerShare.segmentShares.enterprise).toBe(0.3);
+  });
+
+  it('carries actor operating books once per daily cursor and deep-clones them', () => {
+    const session = structuredClone(baseSession);
+
+    const first = buildTelemetryDelta(session, EMPTY_CURSOR);
+    const player = first.payload.days[0].actorStats[0];
+    const enterprise = first.payload.days[0].actorStats[1];
+
+    expect(first.payload.days[0].actorStats).toEqual(
+      session.days[0].actorStats,
+    );
+    expect(player).toMatchObject({
+      actorId: 'player',
+      actorKind: 'player',
+      servedTokens: 38.4,
+      degradation: 0.04,
+      trustDelta: -0.1,
+    });
+    expect(enterprise).toMatchObject({
+      actorId: 'rival-enterprise',
+      actorKind: 'rival',
+      strategyId: 'enterprise',
+      revenueToday: 600_000,
+      netToday: 340_000,
+    });
+    expect(first.payload.days[0].actorStats).not.toBe(
+      session.days[0].actorStats,
+    );
+    expect(enterprise).not.toBe(session.days[0].actorStats[1]);
+
+    session.days[0].actorStats[1].cash = 0;
+    expect(enterprise.cash).toBe(30_000_000);
+
+    const afterFirst = buildTelemetryDelta(session, first.cursor);
+    expect(afterFirst.payload.days).toEqual([]);
   });
 
   it('carries the complete advisory-focus history and event mode on every delta', () => {

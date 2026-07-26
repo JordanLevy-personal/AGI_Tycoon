@@ -261,6 +261,12 @@ export function normalizeRival(rival: Rival): Rival {
     })),
     dataSources: [...(rival.dataSources ?? [])],
     pendingOffer: rival.pendingOffer ? { ...rival.pendingOffer } : undefined,
+    lastDayStats: rival.lastDayStats
+      ? {
+          ...rival.lastDayStats,
+          segmentDemand: { ...rival.lastDayStats.segmentDemand },
+        }
+      : undefined,
     decision: {
       ...decision,
       modelCounter: Math.max(decision.modelCounter, rival.modelVersion),

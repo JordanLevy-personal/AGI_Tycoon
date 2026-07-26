@@ -121,6 +121,41 @@ export interface DayModelStats {
   demandBySegment: Record<Segment, number>;
 }
 
+/**
+ * One lab's realized operating result for a simulation day. Player and rival
+ * rows deliberately share this shape so telemetry and UI can compare the same
+ * capacity, service-quality, and cash consequences without strategy-specific
+ * scoring.
+ */
+export interface ActorDayStats {
+  day: number;
+  actorId: string;
+  actorKind: 'player' | 'rival';
+  labName: string;
+  strategyId?: RivalStrategy;
+  /** Cash after today's books closed. */
+  cash: number;
+  /** Requested and actually fulfilled competitive demand, in M tokens/day. */
+  demandTokens: number;
+  servedTokens: number;
+  /** Requested demand split by customer segment; sums to demandTokens. */
+  segmentDemand: Record<Segment, number>;
+  revenueToday: number;
+  costToday: number;
+  netToday: number;
+  /** 0 = all requested demand served; 1 = none served. */
+  degradation: number;
+  ownedGpus: number;
+  rentedGpus: number;
+  reservedGpus: number;
+  freeGpus: number;
+  gpusServing: number;
+  trust: number;
+  trustDelta: number;
+  sentiment: number;
+  momentum: number;
+}
+
 /** Live per-day serving snapshot for the real-time UI. */
 export interface DayStats {
   /** Absolute day index since game start (1-based). */
@@ -158,6 +193,8 @@ export interface DayStats {
   /** Today's total player demand tokens per segment (sums to demandTokens). */
   segmentDemand: Record<Segment, number>;
   models: DayModelStats[];
+  /** Comparable realized operating books for the player and every rival. */
+  actorStats: ActorDayStats[];
 }
 
 export interface MarketShareEntry {
@@ -363,6 +400,8 @@ export interface Rival {
   pendingOffer?: FundingOffer;
   lastRoundValuation?: number;
   decision: RivalDecisionState;
+  /** Most recently settled daily operating result, for policy and save/load. */
+  lastDayStats?: ActorDayStats;
 }
 
 export interface MarketState {

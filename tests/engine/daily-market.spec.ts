@@ -126,14 +126,22 @@ describe('DayStats: daily vitals and market share', () => {
   it('splits share against the rival portfolio and company demand estimate', () => {
     const rival = makeRival({ capability: 55, price: 25, hype: 50 });
     const state = makeState({ rivals: [rival] });
-    const { state: next, dayStats } = runDay(state, []);
-    // Share resolution consumes the pure estimator at END-OF-DAY rival and
-    // market state, including any benchmark-leader multiplier.
-    const benchmarkLeaderLab = benchmarkLeaderboard(next)[0]?.lab;
+    // Rival demand is fixed from the opening operating state, then today's
+    // service quality changes trust and tomorrow's estimate. This avoids
+    // charging current customers for an outage before it has happened.
+    const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
     const rivalEstimate = estimateRivalDemand(
-      next.rivals[0],
-      next.market,
+      state.rivals[0],
+      state.market,
       benchmarkLeaderLab,
+    );
+    const { dayStats } = runDay(state, []);
+    const rivalOperations = dayStats.actorStats.find(
+      (entry) => entry.actorId === rival.id,
+    );
+    expect(rivalOperations?.demandTokens).toBeCloseTo(
+      rivalEstimate.tokens,
+      8,
     );
     const playerTokens = dayStats.demandTokens;
     const expectedShare =

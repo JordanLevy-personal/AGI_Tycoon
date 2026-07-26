@@ -27,9 +27,13 @@ differently. The next depth comes from:
    temporary, evidence-backed cross-strategy responses are now implemented:
    core identity stays stable, active programs can react to completed share
    erosion for a bounded window, and every response is visible and
-   actor-attributed. Remaining work is to validate and tune full-run response
-   frequency, then broaden the rule set to runway and service evidence without
-   turning strategies into scripted success paths.
+   actor-attributed. Shared serving settlement and normalized actor-day
+   operating books are also shipped: competitors now earn only realized
+   revenue, face compute shortfalls, and take the same outage/trust and daily
+   cost consequences as the player. Remaining work is to let policies act on
+   that service, unit-economics, runway, and financing evidence, then tune
+   full-run response frequency without turning strategies into scripted
+   success paths.
 
 ## Next up (in order)
 0b. **Compute market alive, daily** — prices drift day-over-day, lead time

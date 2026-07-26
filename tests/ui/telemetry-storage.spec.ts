@@ -47,6 +47,47 @@ afterEach(() => {
 });
 
 describe('per-tab telemetry persistence', () => {
+  it('exports one comparable actor operating row for the player and every rival', async () => {
+    vi.useFakeTimers();
+    const { useGame } = await import('../../src/ui/store');
+
+    useGame.getState().setSpeed(1);
+    await vi.advanceTimersByTimeAsync(300);
+    useGame.getState().pause();
+
+    const payload = JSON.parse(useGame.getState().exportTelemetry()) as {
+      days: Array<{
+        day: number;
+        actorStats: Array<{
+          actorId: string;
+          actorKind: 'player' | 'rival';
+          revenueToday: number;
+          netToday: number;
+          degradation: number;
+          trustDelta: number;
+        }>;
+      }>;
+    };
+    const actorStats = payload.days[0]?.actorStats ?? [];
+
+    expect(actorStats).toHaveLength(5);
+    expect(new Set(actorStats.map((entry) => entry.actorId))).toEqual(
+      new Set(['player', ...useGame.getState().state.rivals.map((rival) => rival.id)]),
+    );
+    expect(actorStats.filter((entry) => entry.actorKind === 'player')).toHaveLength(
+      1,
+    );
+    expect(actorStats.filter((entry) => entry.actorKind === 'rival')).toHaveLength(
+      4,
+    );
+    for (const entry of actorStats) {
+      expect(entry.revenueToday).toBeTypeOf('number');
+      expect(entry.netToday).toBeTypeOf('number');
+      expect(entry.degradation).toBeTypeOf('number');
+      expect(entry.trustDelta).toBeTypeOf('number');
+    }
+  });
+
   it('survives a reload in one tab without writing the shared save storage', async () => {
     const { useGame } = await import('../../src/ui/store');
     useGame.getState().setGuidanceFocus('enterprise');

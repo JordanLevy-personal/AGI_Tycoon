@@ -15,7 +15,10 @@ import {
   TRUST_WIN_THRESHOLD,
   TRUSTED_LAB_SHARE_MULTIPLIER,
 } from '../constants';
-import { modelSegmentDemandUtility } from '../_demand';
+import {
+  emptySegments,
+  modelSegmentDemandUtility,
+} from '../_demand';
 import type {
   MarketState,
   ModelEntity,
@@ -50,7 +53,15 @@ export interface RivalMarketFactors {
 export interface RivalMarketEstimate {
   tokens: number;
   tokensBySegment: Record<Segment, number>;
+  /** Requested demand assigned to the strongest offer for each segment. */
+  modelDemand: RivalModelDemandAllocation[];
   factors: RivalMarketFactors;
+}
+
+export interface RivalModelDemandAllocation {
+  modelId: string;
+  demandTokens: number;
+  demandBySegment: Record<Segment, number>;
 }
 
 /**
@@ -75,6 +86,29 @@ function servablePortfolio(rival: Rival): ModelEntity[] {
 
   const published = rival.models.find((model) => model.name === rival.modelName);
   return published ? [published] : [];
+}
+
+function strongestPortfolioModel(
+  portfolio: readonly ModelEntity[],
+  segment: Segment,
+): ModelEntity | undefined {
+  let strongest: ModelEntity | undefined;
+  let strongestUtility = Number.NEGATIVE_INFINITY;
+
+  for (const model of portfolio) {
+    const utility = modelSegmentDemandUtility(model, segment);
+    if (
+      utility > strongestUtility ||
+      (utility === strongestUtility &&
+        strongest !== undefined &&
+        model.id.localeCompare(strongest.id) < 0)
+    ) {
+      strongest = model;
+      strongestUtility = utility;
+    }
+  }
+
+  return strongest;
 }
 
 function boundedLevelFactor(value: number): number {
@@ -102,15 +136,22 @@ function referenceUtility(segment: Segment): number {
 export const portfolioRivalMarketEstimator: RivalMarketEstimator = {
   estimate(rival, context) {
     const portfolio = servablePortfolio(rival);
+    const strongestBySegment = Object.fromEntries(
+      segmentKeys().map((segment) => [
+        segment,
+        strongestPortfolioModel(portfolio, segment),
+      ]),
+    ) as Record<Segment, ModelEntity | undefined>;
     const rawSegmentUtility = Object.fromEntries(
       segmentKeys().map((segment) => [
         segment,
         SEGMENTS[segment].tamShare *
-          (portfolio.reduce(
-            (best, model) =>
-              Math.max(best, modelSegmentDemandUtility(model, segment)),
-            0,
-          ) /
+          ((strongestBySegment[segment]
+            ? modelSegmentDemandUtility(
+                strongestBySegment[segment],
+                segment,
+              )
+            : 0) /
             referenceUtility(segment)),
       ]),
     ) as Record<Segment, number>;
@@ -164,8 +205,29 @@ export const portfolioRivalMarketEstimator: RivalMarketEstimator = {
       (sum, segment) => sum + tokensBySegment[segment],
       0,
     );
+    const demandByModel = new Map<
+      string,
+      RivalModelDemandAllocation
+    >();
+    for (const segment of segmentKeys()) {
+      const model = strongestBySegment[segment];
+      if (!model) {
+        continue;
+      }
+      const allocation = demandByModel.get(model.id) ?? {
+        modelId: model.id,
+        demandTokens: 0,
+        demandBySegment: emptySegments(),
+      };
+      allocation.demandTokens += tokensBySegment[segment];
+      allocation.demandBySegment[segment] += tokensBySegment[segment];
+      demandByModel.set(model.id, allocation);
+    }
+    const modelDemand = [...demandByModel.values()].sort((left, right) =>
+      left.modelId.localeCompare(right.modelId),
+    );
 
-    return { tokens, tokensBySegment, factors };
+    return { tokens, tokensBySegment, modelDemand, factors };
   },
 };
 

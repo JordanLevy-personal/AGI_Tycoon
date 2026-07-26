@@ -30,6 +30,12 @@ type PassiveRun = {
   state: GameState;
   finalDay: DayResult;
   rivalActions: ActorActionOutcome[];
+  actorStats: PassiveActorStats[];
+};
+
+type PassiveActorStats = {
+  actorId: string;
+  revenueToday: number;
 };
 
 type StrategyCase = {
@@ -62,11 +68,19 @@ function runPassiveGame(seed = BALANCE_SEED): PassiveRun {
   };
   let finalDay: DayResult | undefined;
   const rivalActions: ActorActionOutcome[] = [];
+  const actorStats: PassiveActorStats[] = [];
 
   for (let index = 0; index < FULL_RUN_DAYS; index += 1) {
     finalDay = runDay(state, []);
     rivalActions.push(
       ...finalDay.actorActions.filter((entry) => entry.origin === 'rival'),
+    );
+    actorStats.push(
+      ...(
+        finalDay.dayStats as typeof finalDay.dayStats & {
+          actorStats?: PassiveActorStats[];
+        }
+      ).actorStats?.filter((entry) => entry.actorId !== 'player') ?? [],
     );
     state = finalDay.state;
   }
@@ -75,7 +89,7 @@ function runPassiveGame(seed = BALANCE_SEED): PassiveRun {
     throw new Error('The 1080-day balance run did not close Q12');
   }
 
-  return { state, finalDay, rivalActions };
+  return { state, finalDay, rivalActions, actorStats };
 }
 
 function rivalByName(run: PassiveRun, name: string): Rival {
@@ -164,6 +178,18 @@ describe('Cycle 2 balance contracts', () => {
       expect(
         rival.company.cash,
         `${rival.name} finished with ${(rival.company.cash / 1_000_000).toFixed(2)}M cash`,
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  it('makes every autonomous rival earn realized serving revenue over the full run', () => {
+    for (const rival of passive.state.rivals) {
+      const revenue = passive.actorStats
+        .filter((entry) => entry.actorId === rival.id)
+        .reduce((sum, entry) => sum + entry.revenueToday, 0);
+      expect(
+        revenue,
+        `${rival.name} completed Q12 without booking any serving revenue`,
       ).toBeGreaterThan(0);
     }
   });

@@ -3,13 +3,14 @@ import { alignmentLeaderboard, benchmarkLeaderboard, knowledgeLeaderboard } from
 import { SEGMENTS } from '../../engine/constants';
 import { findDataSource } from '../../engine/data/dataSources';
 import type {
+  ActorDayStats,
   LeaderboardEntry,
   MarketShareEntry,
   Rival,
   RivalStrategy,
   Segment,
 } from '../../engine/types';
-import { money, num, tokens } from '../format';
+import { money, num, pct, signed, signedMoney, tokens } from '../format';
 import { MarketShareChart } from '../components/MarketShareChart';
 import { useGame } from '../store';
 
@@ -120,6 +121,9 @@ export function MarketTab() {
             key={rival.id}
             rival={rival}
             market={lastDay?.shares.find((entry) => entry.actorId === rival.id)}
+            operations={lastDay?.actorStats?.find(
+              (entry) => entry.actorId === rival.id,
+            )}
           />
         ))}
       </div>
@@ -155,9 +159,11 @@ export function MarketTab() {
 function RivalCard({
   rival,
   market,
+  operations,
 }: {
   rival: Rival;
   market?: MarketShareEntry;
+  operations?: ActorDayStats;
 }) {
   const activeRun = rival.trainingRuns[0];
   const trainingModel = activeRun
@@ -178,6 +184,28 @@ function RivalCard({
     .join(' · ');
   const marketResponse = rival.decision.marketResponse;
   const isResponding = rival.decision.activeProgram !== rival.strategy;
+  const idleGpus = operations
+    ? Math.max(0, operations.freeGpus - operations.gpusServing)
+    : undefined;
+  const trustReason = !operations
+    ? 'awaiting first operating day'
+    : operations.degradation > 0
+      ? 'outage pressure'
+      : operations.trustDelta > 0
+        ? 'uptime / action gain'
+        : operations.trustDelta < 0
+          ? 'non-service loss'
+          : 'flat';
+  const trustConsequence = operations
+    ? `${signed(operations.trustDelta)} today`
+    : 'awaiting tick';
+  const trustClass = !operations
+    ? 'dim'
+    : operations.trustDelta > 0
+      ? 'pos'
+      : operations.trustDelta < 0
+        ? 'neg'
+        : 'dim';
 
   return (
     <section className="panel" style={{ display: 'grid', gap: 10 }}>
@@ -230,7 +258,10 @@ function RivalCard({
         </div>
         <div>
           <div className="dim">TRUST</div>
-          <div className="num">{num(rival.company.trust)}</div>
+          <div className="num">{num(operations?.trust ?? rival.company.trust)}</div>
+          <div className={`dim ${trustClass}`} title={trustReason}>
+            {trustConsequence}
+          </div>
         </div>
         <div>
           <div className="dim">ECOSYSTEM</div>
@@ -249,6 +280,55 @@ function RivalCard({
           <div className="num">{rival.dataSources.length} data</div>
           <div className="dim">{rival.research.unlocked.length} R&amp;D</div>
         </div>
+      </div>
+
+      <div
+        style={{
+          display: 'grid',
+          gap: 8,
+          padding: 10,
+          background: '#0b101a',
+          border: '1px solid #1d2635',
+        }}
+      >
+        <div className="panel-title">LIVE OPERATIONS</div>
+        {operations ? (
+          <>
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span className="dim">SERVICE</span>
+                <span className={`num ${operations.degradation > 0 ? 'warn' : 'pos'}`}>
+                  {pct(1 - operations.degradation)} served
+                </span>
+              </div>
+              <div className="dim">
+                {tokens(operations.servedTokens)} / {tokens(operations.demandTokens)} demand
+              </div>
+            </div>
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span className="dim">COMPUTE</span>
+                <span className="num">{num(operations.gpusServing)} serving</span>
+              </div>
+              <div className="dim">
+                {num(idleGpus ?? 0)} idle · {num(operations.reservedGpus)} training
+              </div>
+            </div>
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span className="dim">REVENUE</span>
+                <span className="num pos">{money(operations.revenueToday)}/day</span>
+              </div>
+              <div
+                className={`num ${operations.netToday >= 0 ? 'pos' : 'neg'}`}
+              >
+                NET {signedMoney(operations.netToday)}/day
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="dim">Awaiting first operating day</div>
+        )}
       </div>
 
       {dataProgram ? (

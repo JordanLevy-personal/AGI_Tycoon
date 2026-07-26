@@ -1,4 +1,5 @@
 import type {
+  ActorDayStats,
   EndingEvaluation,
   MarketShareEntry,
   PlayerAction,
@@ -43,6 +44,8 @@ export interface TelemetryDayRecord {
   tam: number;
   /** Full per-lab competitive snapshot for rival/player comparison. */
   shares: MarketShareEntry[];
+  /** Realized, directly comparable operating books for every live lab. */
+  actorStats: ActorDayStats[];
 }
 
 export interface TelemetryActionOutcome {

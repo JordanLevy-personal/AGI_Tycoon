@@ -25,6 +25,30 @@ describe('telemetry SQLite source contract', () => {
     );
   });
 
+  it('creates a normalized actor-day table for comparable realized operations', () => {
+    expect(pluginSource).toMatch(
+      /CREATE TABLE IF NOT EXISTS actor_days\([\s\S]*?run_id TEXT,[\s\S]*?day INTEGER,[\s\S]*?actor_id TEXT,[\s\S]*?actor_kind TEXT,[\s\S]*?lab_name TEXT,[\s\S]*?strategy_id TEXT,[\s\S]*?cash REAL,[\s\S]*?demand_tokens REAL,[\s\S]*?served_tokens REAL,[\s\S]*?revenue REAL,[\s\S]*?cost REAL,[\s\S]*?net REAL,[\s\S]*?degradation REAL,[\s\S]*?owned_gpus REAL,[\s\S]*?rented_gpus REAL,[\s\S]*?reserved_gpus REAL,[\s\S]*?free_gpus REAL,[\s\S]*?gpus_serving REAL,[\s\S]*?trust REAL,[\s\S]*?trust_delta REAL,[\s\S]*?sentiment REAL,[\s\S]*?momentum REAL,[\s\S]*?PRIMARY KEY\(run_id, day, actor_id\)/,
+    );
+  });
+
+  it('upserts every nested actor operating row under its run/day/actor identity', () => {
+    expect(pluginSource).toMatch(
+      /INSERT OR REPLACE INTO actor_days\([\s\S]*?run_id, day, actor_id, actor_kind, lab_name, strategy_id,[\s\S]*?cash, demand_tokens, served_tokens, revenue, cost, net, degradation,[\s\S]*?owned_gpus, rented_gpus, reserved_gpus, free_gpus, gpus_serving,[\s\S]*?trust, trust_delta, sentiment, momentum[\s\S]*?\)[\s\S]*?VALUES[\s\S]*?@run_id, @day, @actor_id, @actor_kind, @lab_name, @strategy_id/,
+    );
+    expect(pluginSource).toContain(
+      'for (const actor of day.actorStats ?? [])',
+    );
+    expect(pluginSource).toContain('day: actor.day');
+    expect(pluginSource).toContain('actor_id: actor.actorId');
+    expect(pluginSource).toContain('demand_tokens: actor.demandTokens');
+    expect(pluginSource).toContain('served_tokens: actor.servedTokens');
+    expect(pluginSource).toContain('revenue: actor.revenueToday');
+    expect(pluginSource).toContain('cost: actor.costToday');
+    expect(pluginSource).toContain('net: actor.netToday');
+    expect(pluginSource).toContain('gpus_serving: actor.gpusServing');
+    expect(pluginSource).toContain('trust_delta: actor.trustDelta');
+  });
+
   it('creates an idempotent rival-decision table with factual evidence fields', () => {
     expect(pluginSource).toMatch(
       /CREATE TABLE IF NOT EXISTS rival_decisions\([\s\S]*?run_id TEXT,[\s\S]*?day INTEGER,[\s\S]*?actor_id TEXT,[\s\S]*?core_strategy TEXT,[\s\S]*?previous_program TEXT,[\s\S]*?active_program TEXT,[\s\S]*?response_rule_id TEXT,[\s\S]*?evidence_day INTEGER,[\s\S]*?rationale TEXT,[\s\S]*?PRIMARY KEY\(run_id, day, actor_id\)/,

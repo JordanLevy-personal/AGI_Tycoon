@@ -191,6 +191,10 @@ function _dayTelemetry(dayStats: DayStats): TelemetrySession['days'][number] {
     marketShare: dayStats.marketShare,
     tam: dayStats.tam,
     shares: dayStats.shares.map((entry) => ({ ...entry })),
+    actorStats: (dayStats.actorStats ?? []).map((entry) => ({
+      ...entry,
+      segmentDemand: { ...entry.segmentDemand },
+    })),
   };
 }
 
@@ -382,6 +386,12 @@ function _loadTelemetry(state: GameState): TelemetrySession {
         ...day,
         shares: Array.isArray(day.shares)
           ? day.shares.map((entry) => ({ ...entry }))
+          : [],
+        actorStats: Array.isArray(day.actorStats)
+          ? day.actorStats.map((entry) => ({
+              ...entry,
+              segmentDemand: { ...entry.segmentDemand },
+            }))
           : [],
       })),
       actions,

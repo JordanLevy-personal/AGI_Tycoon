@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "updatedAt": "2026-07-26",
   "purpose": "Canonical catalog of current AGI Tycoon playtest telemetry and planned records for comparing evidence-backed autonomous rival decisions, human-equivalent actions, run configuration, and emergent outcomes.",
   "reviewPolicy": {
@@ -92,134 +92,155 @@
     },
     {
       "name": "actorDailyStates",
-      "source": "telemetry/plugin.ts days table and planned actor-aware daily snapshots",
-      "rationale": "Extends the current player-only daily economics into one comparable lab snapshot per human or autonomous actor per day.",
+      "source": "DayStats.actorStats -> TelemetryDayRecord.actorStats -> telemetry/plugin.ts actor_days table",
+      "rationale": "Stores one directly comparable realized operating snapshot per human or autonomous lab per day without treating any strategy as a required path or outcome grade.",
       "implemented": true,
       "fields": [
         {
           "name": "runId",
           "type": "uuid",
-          "source": "days.run_id",
+          "source": "containing TelemetrySession.runId -> actor_days.run_id",
           "implemented": true,
           "rationale": "Joins the daily snapshot to its run."
         },
         {
           "name": "day",
           "type": "integer",
-          "source": "TelemetryDay.day -> days.day",
+          "source": "ActorDayStats.day -> actor_days.day",
           "implemented": true,
           "rationale": "Places the snapshot on the shared simulation timeline."
         },
         {
           "name": "actorId",
           "type": "string",
-          "source": "planned canonical actor identity",
-          "implemented": false,
+          "source": "ActorDayStats.actorId -> actor_days.actor_id",
+          "implemented": true,
           "rationale": "Distinguishes the player lab from each autonomous rival without relying on display names."
         },
         {
           "name": "actorKind",
-          "type": "enum:human|agent",
-          "source": "planned actor controller metadata",
-          "implemented": false,
+          "type": "enum:player|rival",
+          "source": "ActorDayStats.actorKind -> actor_days.actor_kind",
+          "implemented": true,
           "rationale": "Separates human-controlled and autonomous-agent outcomes in balance analysis."
         },
         {
           "name": "labName",
           "type": "string",
-          "source": "planned actor lab state",
-          "implemented": false,
+          "source": "ActorDayStats.labName -> actor_days.lab_name",
+          "implemented": true,
           "rationale": "Provides the player-facing lab label for readable reports."
         },
         {
           "name": "strategyId",
-          "type": "string",
-          "source": "planned autonomous-agent strategy configuration",
-          "implemented": false,
-          "rationale": "Lets playtests compare frontier, efficiency, open-weights, enterprise, and future strategy implementations."
+          "type": "nullable enum:frontier|cheap|open|enterprise",
+          "source": "ActorDayStats.strategyId -> actor_days.strategy_id",
+          "implemented": true,
+          "rationale": "Identifies an autonomous rival's stable core strategy. Player rows remain null because guidance is advisory and the player can mix or switch strategies freely."
         },
         {
           "name": "cash",
           "type": "number",
-          "source": "TelemetryDay.cash -> days.cash",
+          "source": "ActorDayStats.cash -> actor_days.cash",
           "implemented": true,
-          "rationale": "Current player-only field; future actor rows make runway and bankruptcy pressure comparable across labs."
+          "rationale": "Makes runway and bankruptcy pressure directly comparable across labs after the day's books close."
+        },
+        {
+          "name": "demandTokens",
+          "type": "number",
+          "source": "ActorDayStats.demandTokens -> actor_days.demand_tokens",
+          "implemented": true,
+          "rationale": "Records requested demand before capacity constraints so service degradation can be recomputed rather than inferred from market-share estimates."
+        },
+        {
+          "name": "servedTokens",
+          "type": "number",
+          "source": "ActorDayStats.servedTokens -> actor_days.served_tokens",
+          "implemented": true,
+          "rationale": "Records demand actually fulfilled and therefore eligible to produce realized serving revenue."
         },
         {
           "name": "revenue",
           "type": "number",
-          "source": "TelemetryDay.revenueToday -> days.revenue",
+          "source": "ActorDayStats.revenueToday -> actor_days.revenue",
           "implemented": true,
-          "rationale": "Current player-only daily serving revenue."
+          "rationale": "Daily serving revenue realized from fulfilled demand rather than estimated competitive demand."
         },
         {
           "name": "cost",
           "type": "number",
-          "source": "TelemetryDay.costToday -> days.cost",
+          "source": "ActorDayStats.costToday -> actor_days.cost",
           "implemented": true,
-          "rationale": "Current player-only daily operating cost."
+          "rationale": "Daily operating cost under the same owned compute, rental, research, and data-license rules."
         },
         {
           "name": "net",
           "type": "number",
-          "source": "TelemetryDay.netToday -> days.net",
+          "source": "ActorDayStats.netToday -> actor_days.net",
           "implemented": true,
-          "rationale": "Current player-only daily operating profit or burn."
+          "rationale": "Daily operating profit or burn, reconciled as revenue minus cost."
         },
         {
           "name": "degradation",
           "type": "number",
-          "source": "TelemetryDay.degradation -> days.degradation",
+          "source": "ActorDayStats.degradation -> actor_days.degradation",
           "implemented": true,
-          "rationale": "Current player-only fraction of demand left unserved."
+          "rationale": "Fraction of requested demand left unserved under the actor's actual inference capacity."
         },
         {
           "name": "gpusServing",
           "type": "number",
-          "source": "TelemetryDay.gpusServing -> days.gpus_serving",
+          "source": "ActorDayStats.gpusServing -> actor_days.gpus_serving",
           "implemented": true,
-          "rationale": "Current player-only compute used for inference."
+          "rationale": "Compute actually used for inference."
         },
         {
           "name": "freeGpus",
           "type": "number",
-          "source": "TelemetryDay.freeGpus -> days.free_gpus",
+          "source": "ActorDayStats.freeGpus -> actor_days.free_gpus",
           "implemented": true,
-          "rationale": "Current player-only owned compute not reserved for training."
+          "rationale": "Owned and rented compute available to serving after training reservations."
         },
         {
           "name": "reservedGpus",
           "type": "number",
-          "source": "TelemetryDay.reservedGpus -> days.reserved_gpus",
+          "source": "ActorDayStats.reservedGpus -> actor_days.reserved_gpus",
           "implemented": true,
-          "rationale": "Current player-only compute reserved across active training runs."
+          "rationale": "Compute reserved across active training runs."
         },
         {
           "name": "rentedGpus",
           "type": "number",
-          "source": "TelemetryDay.rentedGpus -> days.rented_gpus",
+          "source": "ActorDayStats.rentedGpus -> actor_days.rented_gpus",
           "implemented": true,
-          "rationale": "Current player-only hyperscaler capacity at the end of the day."
+          "rationale": "Hyperscaler capacity at the end of the day."
         },
         {
           "name": "hype",
           "type": "number",
-          "source": "TelemetryDay.hype -> days.hype",
-          "implemented": true,
-          "rationale": "Current player-only public-interest state."
+          "source": "planned actor operating snapshot",
+          "implemented": false,
+          "rationale": "Would make public-interest effects comparable across all actors; the legacy days table retains the player-only value."
         },
         {
           "name": "trust",
           "type": "number",
-          "source": "TelemetryDay.trust -> days.trust",
+          "source": "ActorDayStats.trust -> actor_days.trust",
           "implemented": true,
-          "rationale": "Current player-only reliability reputation."
+          "rationale": "End-of-day reliability reputation after service consequences resolve."
+        },
+        {
+          "name": "trustDelta",
+          "type": "number",
+          "source": "ActorDayStats.trustDelta -> actor_days.trust_delta",
+          "implemented": true,
+          "rationale": "Makes the day's service and action consequence legible without requiring analysts to infer it across missing or partial daily rows."
         },
         {
           "name": "ownedGpus",
           "type": "number",
-          "source": "planned actor company state",
-          "implemented": false,
+          "source": "ActorDayStats.ownedGpus -> actor_days.owned_gpus",
+          "implemented": true,
           "rationale": "Captures the durable compute base that drives capex and capacity strategy."
         },
         {
@@ -246,15 +267,15 @@
         {
           "name": "sentiment",
           "type": "number",
-          "source": "planned actor company state",
-          "implemented": false,
+          "source": "ActorDayStats.sentiment -> actor_days.sentiment",
+          "implemented": true,
           "rationale": "Explains adoption changes caused by pricing, reliability, and open releases."
         },
         {
           "name": "momentum",
           "type": "number",
-          "source": "planned actor company state",
-          "implemented": false,
+          "source": "ActorDayStats.momentum -> actor_days.momentum",
+          "implemented": true,
           "rationale": "Captures the velocity of each lab's market narrative."
         },
         {

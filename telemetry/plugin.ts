@@ -6,6 +6,7 @@ import type { Plugin } from 'vite';
 import type {
   EndingEvaluation,
   MarketShareEntry,
+  RivalStrategy,
 } from '../src/engine/types.js';
 
 interface Statement {
@@ -41,6 +42,31 @@ interface TelemetryDay {
   marketShare: number;
   tam: number;
   shares?: MarketShareEntry[];
+  actorStats?: TelemetryActorDay[];
+}
+
+interface TelemetryActorDay {
+  day: number;
+  actorId: string;
+  actorKind: 'player' | 'rival';
+  labName: string;
+  strategyId?: RivalStrategy;
+  cash: number;
+  demandTokens: number;
+  servedTokens: number;
+  revenueToday: number;
+  costToday: number;
+  netToday: number;
+  degradation: number;
+  ownedGpus: number;
+  rentedGpus: number;
+  reservedGpus: number;
+  freeGpus: number;
+  gpusServing: number;
+  trust: number;
+  trustDelta: number;
+  sentiment: number;
+  momentum: number;
 }
 
 interface TelemetryAction {
@@ -158,6 +184,31 @@ export function telemetrySink(): Plugin {
           market_shares TEXT,
           PRIMARY KEY(run_id, day)
         );
+        CREATE TABLE IF NOT EXISTS actor_days(
+          run_id TEXT,
+          day INTEGER,
+          actor_id TEXT,
+          actor_kind TEXT,
+          lab_name TEXT,
+          strategy_id TEXT,
+          cash REAL,
+          demand_tokens REAL,
+          served_tokens REAL,
+          revenue REAL,
+          cost REAL,
+          net REAL,
+          degradation REAL,
+          owned_gpus REAL,
+          rented_gpus REAL,
+          reserved_gpus REAL,
+          free_gpus REAL,
+          gpus_serving REAL,
+          trust REAL,
+          trust_delta REAL,
+          sentiment REAL,
+          momentum REAL,
+          PRIMARY KEY(run_id, day, actor_id)
+        );
         CREATE TABLE IF NOT EXISTS actions(
           run_id TEXT,
           day INTEGER,
@@ -258,6 +309,20 @@ export function telemetrySink(): Plugin {
           @run_id, @day, @seq, @actor_id, @origin, @action, @status, @reason, @warnings
         )
       `);
+      const upsertActorDay = db.prepare(`
+        INSERT OR REPLACE INTO actor_days(
+          run_id, day, actor_id, actor_kind, lab_name, strategy_id,
+          cash, demand_tokens, served_tokens, revenue, cost, net, degradation,
+          owned_gpus, rented_gpus, reserved_gpus, free_gpus, gpus_serving,
+          trust, trust_delta, sentiment, momentum
+        )
+        VALUES (
+          @run_id, @day, @actor_id, @actor_kind, @lab_name, @strategy_id,
+          @cash, @demand_tokens, @served_tokens, @revenue, @cost, @net,
+          @degradation, @owned_gpus, @rented_gpus, @reserved_gpus, @free_gpus,
+          @gpus_serving, @trust, @trust_delta, @sentiment, @momentum
+        )
+      `);
       const deleteEventsFromDay = db.prepare(
         'DELETE FROM events WHERE run_id = ? AND day >= ?',
       );
@@ -321,6 +386,32 @@ export function telemetrySink(): Plugin {
             tam: day.tam,
             market_shares: JSON.stringify(day.shares ?? []),
           });
+          for (const actor of day.actorStats ?? []) {
+            upsertActorDay.run({
+              run_id: session.runId,
+              day: actor.day,
+              actor_id: actor.actorId,
+              actor_kind: actor.actorKind,
+              lab_name: actor.labName,
+              strategy_id: actor.strategyId ?? null,
+              cash: actor.cash,
+              demand_tokens: actor.demandTokens,
+              served_tokens: actor.servedTokens,
+              revenue: actor.revenueToday,
+              cost: actor.costToday,
+              net: actor.netToday,
+              degradation: actor.degradation,
+              owned_gpus: actor.ownedGpus,
+              rented_gpus: actor.rentedGpus,
+              reserved_gpus: actor.reservedGpus,
+              free_gpus: actor.freeGpus,
+              gpus_serving: actor.gpusServing,
+              trust: actor.trust,
+              trust_delta: actor.trustDelta,
+              sentiment: actor.sentiment,
+              momentum: actor.momentum,
+            });
+          }
         }
         for (const action of session.actions) {
           upsertAction.run({

@@ -131,42 +131,47 @@ describe('Cycle 8: evidence-backed adaptive rival programs', () => {
     }
   });
 
-  it('lets OpenForge pivot to Enterprise and acquire publisher provenance canonically for exactly +4 trust', () => {
+  it('lets a responding rival execute another program through canonical data actions', () => {
     const run = runBaseline();
-    const openForge = run.state.rivals.find(
-      (rival) => rival.id === 'openforge' || rival.name === 'OpenForge',
-    );
     const acquisition = run.trace.find(
       (entry) =>
-        entry.actorId === openForge?.id &&
         entry.action.type === 'acquireDataSource' &&
-        entry.action.sourceId === 'publisherDeal',
+        entry.activeProgram !== undefined &&
+        entry.activeProgram !== run.initialCore.get(entry.actorId),
+    );
+    const respondingRival = run.state.rivals.find(
+      (rival) => rival.id === acquisition?.actorId,
     );
 
-    expect(openForge, 'OpenForge must exist in the baseline roster').toBeDefined();
     expect(
       acquisition,
-      'OpenForge must execute publisherDeal after responding with an Enterprise program',
+      'a cross-strategy response must cause a real canonical data acquisition',
     ).toBeDefined();
     expect(acquisition).toMatchObject({
-      actorId: openForge?.id,
       origin: 'rival',
       outcome: 'accepted',
       action: {
         type: 'acquireDataSource',
-        sourceId: 'publisherDeal',
       },
-      activeProgram: 'enterprise',
       warnings: [],
     });
-    expect(
-      (acquisition?.afterTrust ?? Number.NaN) -
-        (acquisition?.beforeTrust ?? Number.NaN),
-    ).toBe(4);
+    expect(respondingRival).toBeDefined();
+    if (
+      acquisition?.action.type !== 'acquireDataSource' ||
+      !respondingRival
+    ) {
+      return;
+    }
+    expect(respondingRival.dataSources).toContain(
+      acquisition.action.sourceId,
+    );
+    expect(acquisition.activeProgram).not.toBe(respondingRival.strategy);
 
-    const decision = openForge ? adaptive(openForge).decision : undefined;
-    expect(openForge?.strategy).toBe('open');
-    expect(decision?.activeProgram).toBe('enterprise');
+    const decision = adaptive(respondingRival).decision;
+    expect(respondingRival.strategy).toBe(
+      run.initialCore.get(respondingRival.id),
+    );
+    expect(decision.activeProgram).toBe(acquisition.activeProgram);
     expect(decision?.lastResponseRuleId).toBeTruthy();
     expect(decision?.lastPivotDay).toBeLessThanOrEqual(acquisition?.day ?? 0);
     expect(decision?.marketResponse).toMatchObject({

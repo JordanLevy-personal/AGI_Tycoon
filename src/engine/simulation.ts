@@ -63,6 +63,7 @@ import {
 } from './ai/RivalMarketMemory';
 import { planRivalDecision } from './ai/RivalPolicy';
 import { estimateRivalDemand } from './ai/RivalMarket';
+import { computeRivalServing } from './ai/RivalOperations';
 import { findTechNode } from './data/techTree';
 import {
   capabilityFromCompute,
@@ -75,6 +76,7 @@ import { findDataSource } from './data/dataSources';
 import { normalizeRival } from './state';
 import type {
   ActorActionOutcome,
+  ActorDayStats,
   Contribution,
   DayResult,
   DayStats,
@@ -171,6 +173,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   next.accrual = _cloneAccrual(state.accrual);
   const day = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
   const events: GameEvent[] = [];
+  const playerTrustBefore = next.company.trust;
 
   _snapshotQuarterStart(next);
   const actionContext = _applyActions(next, actions, 'player', 'player');
@@ -190,6 +193,41 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   const opex = _bookOpex(next);
   const rent = _bookRent(next);
   const dataLicenses = _bookDataLicenses(next);
+  const costToday = opex + rent + researchSpend + dataLicenses;
+  const marketStats = _marketShareStats(
+    next,
+    serving.demandTokens,
+    serving.segmentDemand,
+  );
+  const playerActorStats: ActorDayStats = {
+    day,
+    actorId: 'player',
+    actorKind: 'player',
+    labName: 'You',
+    cash: next.company.cash,
+    demandTokens: serving.demandTokens,
+    servedTokens: serving.servedTokens,
+    segmentDemand: { ...serving.segmentDemand },
+    revenueToday: serving.revenueToday,
+    costToday,
+    netToday: serving.revenueToday - costToday,
+    degradation: serving.degradation,
+    ownedGpus: next.company.gpus,
+    rentedGpus: next.company.rentedGpus,
+    reservedGpus: reservations.totalEffectiveReserved,
+    freeGpus: reservations.freeGpus,
+    gpusServing: serving.gpusServing,
+    trust: next.company.trust,
+    trustDelta: next.company.trust - playerTrustBefore,
+    sentiment: next.company.sentiment,
+    momentum: next.company.momentum,
+  };
+  const actorStats = [
+    playerActorStats,
+    ...next.rivals.flatMap((rival) =>
+      rival.lastDayStats?.day === day ? [{ ...rival.lastDayStats }] : [],
+    ),
+  ];
 
   const dayStats: DayStats = {
     day,
@@ -200,8 +238,8 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     reservedGpus: reservations.totalEffectiveReserved,
     cash: next.company.cash,
     revenueToday: serving.revenueToday,
-    costToday: opex + rent + researchSpend + dataLicenses,
-    netToday: serving.revenueToday - opex - rent - researchSpend - dataLicenses,
+    costToday,
+    netToday: serving.revenueToday - costToday,
     gpusServing: serving.gpusServing,
     rentedGpus: next.company.rentedGpus,
     hype: next.company.hype,
@@ -210,13 +248,10 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     sentiment: next.company.sentiment,
     momentum: next.company.momentum,
     tam: next.market.tamTokens,
-    ..._marketShareStats(
-      next,
-      serving.demandTokens,
-      serving.segmentDemand,
-    ),
+    ...marketStats,
     segmentDemand: serving.segmentDemand,
     models: serving.models,
+    actorStats,
   };
   _recordRivalMarketEvidence(next, dayStats);
 
@@ -742,12 +777,18 @@ function _advanceRivalAgents(
   const actorActions: ActorActionOutcome[] = [];
   const rivalDecisions: RivalDecisionTelemetry[] = [];
   const playerBestCapability = _bestPlayerCapability(state) ?? 0;
+  // Customer demand is priced against the benchmark leader known at the
+  // opening of the day. A release earns the leader multiplier on the next
+  // tick, avoiding actor-order advantages inside this map.
+  const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
 
   state.rivals = state.rivals.map((rawRival) => {
     let rival = normalizeRival(rawRival);
     const shell = _rivalShell(state, rival);
+    const trustBefore = rival.company.trust;
     let decision = { ...rival.decision };
     let todayActions: ActorActionOutcome[] = [];
+    let deprecationToday = 0;
 
     if (day >= decision.nextDecisionDay) {
       const plan = planRivalDecision({
@@ -758,6 +799,7 @@ function _advanceRivalAgents(
         rival,
       });
       const context = _applyActions(shell, plan.actions, rival.id, 'rival');
+      deprecationToday = context.deprecationToday;
       todayActions = context.actorActions;
       actorActions.push(...todayActions);
       const evidenceDay =
@@ -799,17 +841,80 @@ function _advanceRivalAgents(
     _receiveDeliveries(shell, day, rivalEvents);
     const reservations = _planReservations(shell);
     const momentumKick = _advanceTraining(shell, reservations, rivalEvents);
-    _advanceResearch(shell, rivalEvents);
-    _updateMomentum(shell, 0, momentumKick);
-    _bookOpex(shell);
-    _bookRent(shell);
-    _bookDataLicenses(shell);
-
-    rival = _projectRivalActions(
+    const researchSpend = _advanceResearch(shell, rivalEvents);
+    const operatingRival = _projectRivalActions(
       _syncRivalResources(rival, shell, decision),
       todayActions,
       state.quarter,
     );
+    const requestedDemand = estimateRivalDemand(
+      operatingRival,
+      state.market,
+      benchmarkLeaderLab,
+    );
+    const serving = computeRivalServing(
+      operatingRival,
+      requestedDemand,
+      reservations.freeGpus,
+    );
+    for (const modelOutcome of serving.models) {
+      const model = shell.models.find(
+        (candidate) => candidate.id === modelOutcome.modelId,
+      );
+      if (!model) {
+        continue;
+      }
+      _mutateCash(
+        shell,
+        `serving:${model.id}`,
+        `Revenue from ${model.name}`,
+        modelOutcome.revenue,
+      );
+      model.lifetime.revenue += modelOutcome.revenue;
+      model.lifetime.cost += modelOutcome.cost;
+    }
+    _updateTrust(shell, serving.degradation, deprecationToday);
+    _updateSentimentForServing(shell, serving.degradation);
+    _updateMomentum(shell, serving.degradation, momentumKick);
+    _decayHype(shell);
+    const opex = _bookOpex(shell);
+    const rent = _bookRent(shell);
+    const dataLicenses = _bookDataLicenses(shell);
+    const costToday = opex + rent + researchSpend + dataLicenses;
+
+    rival = _syncRivalResources(operatingRival, shell, decision);
+    rival.lastDayStats = {
+      day,
+      actorId: rival.id,
+      actorKind: 'rival',
+      labName: rival.name,
+      strategyId: rival.strategy,
+      cash: rival.company.cash,
+      demandTokens: serving.demandTokens,
+      servedTokens: serving.servedTokens,
+      segmentDemand: { ...serving.segmentDemand },
+      revenueToday: serving.models.reduce(
+        (sum, model) => sum + model.revenue,
+        0,
+      ),
+      costToday,
+      netToday:
+        serving.models.reduce((sum, model) => sum + model.revenue, 0) -
+        costToday,
+      degradation: serving.degradation,
+      ownedGpus: rival.company.gpus,
+      rentedGpus: rival.company.rentedGpus,
+      reservedGpus: reservations.totalEffectiveReserved,
+      freeGpus: reservations.freeGpus,
+      gpusServing: serving.models.reduce(
+        (sum, model) => sum + model.gpusUsed,
+        0,
+      ),
+      trust: rival.company.trust,
+      trustDelta: rival.company.trust - trustBefore,
+      sentiment: rival.company.sentiment,
+      momentum: rival.company.momentum,
+    };
 
     for (const entry of todayActions) {
       const action = entry.action;
@@ -1237,7 +1342,13 @@ function _marketShareStats(
   playerSegments: Record<Segment, number>,
 ): Pick<DayStats, 'marketShare' | 'shares'> {
   const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
+  const day =
+    (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
   const rivalEntries = state.rivals.map((rival) => {
+    const operating =
+      rival.lastDayStats?.day === day
+        ? rival.lastDayStats
+        : undefined;
     const estimate = estimateRivalDemand(
       rival,
       state.market,
@@ -1247,8 +1358,12 @@ function _marketShareStats(
       lab: rival.name,
       actorId: rival.id,
       strategy: rival.strategy,
-      tokens: estimate.tokens,
-      tokensBySegment: estimate.tokensBySegment,
+      // Share tracks requested customer demand, just like the player row.
+      // Capacity shortfalls reduce tomorrow's estimate through today's trust,
+      // sentiment, and momentum damage rather than erasing current customers.
+      tokens: operating?.demandTokens ?? estimate.tokens,
+      tokensBySegment:
+        operating?.segmentDemand ?? estimate.tokensBySegment,
       isPlayer: false,
     };
   });

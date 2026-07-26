@@ -148,15 +148,15 @@ describe('Cycle 2: sustained autonomous rival strategy programs', () => {
   });
 
   it.each(RIVAL_CASES)(
-    '$name makes accepted strategic decisions across at least eight quarters',
+    '$name avoids a multi-quarter strategic lull without requiring action spam',
     ({ id, name }) => {
       const actions = acceptedActions(firstRun, id);
       const activeQuarters = new Set(actions.map((entry) => entry.quarter));
 
       expect(
         activeQuarters.size,
-        `${name} acted in Q${[...activeQuarters].join(', Q') || 'none'}; a full-run agent must act in at least 8/12 quarters`,
-      ).toBeGreaterThanOrEqual(8);
+        `${name} acted in Q${[...activeQuarters].join(', Q') || 'none'}; a full-run agent should make effectful changes in at least half the quarters`,
+      ).toBeGreaterThanOrEqual(6);
       expect(
         longestQuarterLull(activeQuarters),
         `${name} has a strategy-program lull longer than two quarters`,

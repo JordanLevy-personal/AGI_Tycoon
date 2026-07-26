@@ -10,11 +10,17 @@ import type {
   RivalStrategy,
   TrainingRun,
 } from '../types';
+import { composeRivalActions } from './RivalActionComposer';
 import { latestCompletedShareLoss } from './RivalMarketMemory';
 import {
   selectRivalResponse,
   type RivalResponseState,
 } from './RivalResponse';
+import {
+  RIVAL_SERVICE_DOCTRINES,
+  selectRivalServiceResponse,
+  type RivalServiceResponse,
+} from './RivalServiceResponse';
 
 /**
  * The bounded information a rival policy receives at a decision point.
@@ -47,6 +53,12 @@ export interface RivalPlan extends RivalCorePlan {
     lastResponseEvidenceDay?: number;
     marketResponse?: Rival['decision']['marketResponse'];
     rationale: string;
+  };
+  operating: Pick<
+    RivalServiceResponse,
+    'ruleId' | 'evidenceDay' | 'rationale'
+  > & {
+    acted: boolean;
   };
 }
 
@@ -419,18 +431,17 @@ function programActions(
     program.rentalCap,
     program.rentalBase + (quarter - 1) * program.rentalGrowthPerQuarter,
   );
-  if (rival.company.rentedGpus !== targetRental) {
+  // Program reviews establish a floor. A later service response may add
+  // profitable capacity; the static program must not undo that recovery on
+  // the next healthy review.
+  if (rival.company.rentedGpus < targetRental) {
     actions.push({ type: 'setRentedGpus', count: targetRental });
   }
 
   return actions;
 }
 
-function withProgram(
-  program: PlayerAction[],
-  core: PlayerAction[],
-  rationale: string,
-): RivalCorePlan {
+function programNote(program: readonly PlayerAction[]): string {
   const programStreams = new Set<string>();
   for (const action of program) {
     if (
@@ -448,20 +459,18 @@ function withProgram(
       programStreams.add('compute capacity');
     }
   }
-  const programNote =
+  return (
     programStreams.size > 0
-      ? ` Program review advances its ${[...programStreams].join(', ')}.`
-      : '';
-  return plan([...program, ...core], `${rationale}${programNote}`);
+      ? `Program review advances its ${[...programStreams].join(', ')}.`
+      : ''
+  );
 }
 
 function idleTrainingRationale(
   rival: Rival,
   strategy: string,
-  program: PlayerAction[],
 ): RivalCorePlan {
-  return withProgram(
-    program,
+  return plan(
     [],
     `${rival.name} stays on its ${strategy} course while the active training run advances.`,
   );
@@ -471,15 +480,13 @@ function noComputePlan(
   rival: Rival,
   desiredRental: number,
   strategy: string,
-  program: PlayerAction[],
 ): RivalCorePlan {
   const target = Math.max(rival.company.rentedGpus, desiredRental);
   const computeActions: PlayerAction[] =
     target === rival.company.rentedGpus
       ? []
       : [{ type: 'setRentedGpus', count: target }];
-  return withProgram(
-    program,
+  return plan(
     computeActions,
     `${rival.name} rents compute so its ${strategy} program can begin at the next review.`,
   );
@@ -490,31 +497,27 @@ const frontierPolicy: RivalPolicy = {
   strategy: 'frontier',
   plan(observation) {
     const { rival } = observation;
-    const program = programActions(observation, activeProgram(observation));
     const ready = bestReadyModel(rival);
     if (ready) {
       const posttrain = startPosttrain(rival, ready, FRONTIER_TRAINING);
       if (posttrain) {
-        return withProgram(
-          program,
+        return plan(
           [posttrain],
           `${rival.name} post-trains ${ready.name} before exposing its new frontier model to the market.`,
         );
       }
       const premiumPrice = Math.max(18, Math.round(ready.stats.capability * 0.5 * 100) / 100);
-      return withProgram(
-        program,
+      return plan(
         [{ type: 'deploy', modelId: ready.id, price: premiumPrice }],
         `${rival.name} ships ${ready.name} at a frontier premium after completing its compute-backed run.`,
       );
     }
 
     if (hasAnyActiveTraining(rival.trainingRuns)) {
-      return idleTrainingRationale(rival, 'frontier-scale', program);
+      return idleTrainingRationale(rival, 'frontier-scale');
     }
     if (!needsAnotherPretrain(observation, FRONTIER_TRAINING)) {
-      return withProgram(
-        program,
+      return plan(
         [],
         `${rival.name} holds its frontier position while waiting for a capability threat worth another major run.`,
       );
@@ -522,10 +525,9 @@ const frontierPolicy: RivalPolicy = {
 
     const action = startPretrain(observation, FRONTIER_TRAINING);
     if (!action) {
-      return noComputePlan(rival, 48, 'frontier-scale', program);
+      return noComputePlan(rival, 48, 'frontier-scale');
     }
-    return withProgram(
-      program,
+    return plan(
       [action],
       `${rival.name} commits most of its fleet to ${action.name}, aiming to stay ahead of the capability frontier.`,
     );
@@ -548,38 +550,25 @@ const cheapPolicy: RivalPolicy = {
   strategy: 'cheap',
   plan(observation) {
     const { rival } = observation;
-    const program = programActions(observation, activeProgram(observation));
     const ready = bestReadyModel(rival);
     if (ready) {
       const posttrain = startPosttrain(rival, ready, CHEAP_TRAINING);
       if (posttrain) {
-        return withProgram(
-          program,
+        return plan(
           [posttrain],
           `${rival.name} tunes ${ready.name} for a better capability-per-dollar release.`,
         );
       }
-      return withProgram(
-        program,
+      return plan(
         [{ type: 'deploy', modelId: ready.id, price: cheapPrice(ready) }],
         `${rival.name} deploys ${ready.name} with a price-to-performance bid for the mass market.`,
       );
     }
 
     const serving = newestServingModel(rival);
-    if (serving) {
-      const targetPrice = cheapPrice(serving);
-      if (serving.price > targetPrice + 0.005) {
-        return withProgram(
-          program,
-          [{ type: 'setPrice', modelId: serving.id, price: targetPrice }],
-          `${rival.name} cuts ${serving.name} to $${targetPrice.toFixed(2)} per million tokens to pressure higher-priced labs.`,
-        );
-      }
-    }
 
     if (hasAnyActiveTraining(rival.trainingRuns)) {
-      return idleTrainingRationale(rival, 'cost-efficient', program);
+      return idleTrainingRationale(rival, 'cost-efficient');
     }
 
     if (
@@ -587,8 +576,7 @@ const cheapPolicy: RivalPolicy = {
       rival.research.unlocked.includes('distillation') &&
       !rival.models.some((model) => model.paramsB < REFERENCE_PARAMS_B)
     ) {
-      return withProgram(
-        program,
+      return plan(
         [
           {
             type: 'distill',
@@ -601,8 +589,7 @@ const cheapPolicy: RivalPolicy = {
     }
 
     if (!needsAnotherPretrain(observation, CHEAP_TRAINING)) {
-      return withProgram(
-        program,
+      return plan(
         [],
         `${rival.name} holds its value lead and waits for the market to justify another efficient training run.`,
       );
@@ -610,10 +597,9 @@ const cheapPolicy: RivalPolicy = {
 
     const action = startPretrain(observation, CHEAP_TRAINING);
     if (!action) {
-      return noComputePlan(rival, 24, 'cost-efficient', program);
+      return noComputePlan(rival, 24, 'cost-efficient');
     }
-    return withProgram(
-      program,
+    return plan(
       [action],
       `${rival.name} starts the compute-efficient ${action.name} program while protecting serving capacity.`,
     );
@@ -625,20 +611,17 @@ const openPolicy: RivalPolicy = {
   strategy: 'open',
   plan(observation) {
     const { rival } = observation;
-    const program = programActions(observation, activeProgram(observation));
     const ready = bestReadyModel(rival);
     if (ready) {
       const posttrain = startPosttrain(rival, ready, OPEN_TRAINING);
       if (posttrain) {
-        return withProgram(
-          program,
+        return plan(
           [posttrain],
           `${rival.name} aligns ${ready.name} before making the next open release durable and useful.`,
         );
       }
       const price = Math.round(Math.max(5, ready.stats.capability * 0.18) * 100) / 100;
-      return withProgram(
-        program,
+      return plan(
         [
           { type: 'deploy', modelId: ready.id, price },
           { type: 'releaseOpenWeights', modelId: ready.id },
@@ -649,19 +632,17 @@ const openPolicy: RivalPolicy = {
 
     const serving = newestServingModel(rival);
     if (serving) {
-      return withProgram(
-        program,
+      return plan(
         [{ type: 'releaseOpenWeights', modelId: serving.id }],
         `${rival.name} releases ${serving.name}'s serving weights to turn adoption into an ecosystem moat.`,
       );
     }
 
     if (hasAnyActiveTraining(rival.trainingRuns)) {
-      return idleTrainingRationale(rival, 'open-ecosystem', program);
+      return idleTrainingRationale(rival, 'open-ecosystem');
     }
     if (!needsAnotherPretrain(observation, OPEN_TRAINING)) {
-      return withProgram(
-        program,
+      return plan(
         [],
         `${rival.name} lets its open ecosystem compound until a stronger model is needed.`,
       );
@@ -669,10 +650,9 @@ const openPolicy: RivalPolicy = {
 
     const action = startPretrain(observation, OPEN_TRAINING);
     if (!action) {
-      return noComputePlan(rival, 32, 'open-ecosystem', program);
+      return noComputePlan(rival, 32, 'open-ecosystem');
     }
-    return withProgram(
-      program,
+    return plan(
       [action],
       `${rival.name} trains ${action.name} as the next foundation for its open ecosystem.`,
     );
@@ -684,31 +664,27 @@ const enterprisePolicy: RivalPolicy = {
   strategy: 'enterprise',
   plan(observation) {
     const { rival } = observation;
-    const program = programActions(observation, activeProgram(observation));
     const ready = bestReadyModel(rival);
     if (ready) {
       const posttrain = startPosttrain(rival, ready, ENTERPRISE_TRAINING);
       if (posttrain) {
-        return withProgram(
-          program,
+        return plan(
           [posttrain],
           `${rival.name} safety-tunes ${ready.name} before its enterprise launch.`,
         );
       }
       const price = Math.round(Math.max(20, ready.stats.capability * 0.42) * 100) / 100;
-      return withProgram(
-        program,
+      return plan(
         [{ type: 'deploy', modelId: ready.id, price }],
         `${rival.name} deploys ${ready.name} at an enterprise price backed by its reliability program.`,
       );
     }
 
     if (hasAnyActiveTraining(rival.trainingRuns)) {
-      return idleTrainingRationale(rival, 'enterprise-reliability', program);
+      return idleTrainingRationale(rival, 'enterprise-reliability');
     }
     if (!needsAnotherPretrain(observation, ENTERPRISE_TRAINING)) {
-      return withProgram(
-        program,
+      return plan(
         [],
         `${rival.name} protects service quality while waiting for an enterprise capability gap.`,
       );
@@ -716,10 +692,9 @@ const enterprisePolicy: RivalPolicy = {
 
     const action = startPretrain(observation, ENTERPRISE_TRAINING);
     if (!action) {
-      return noComputePlan(rival, 32, 'enterprise-reliability', program);
+      return noComputePlan(rival, 32, 'enterprise-reliability');
     }
-    return withProgram(
-      program,
+    return plan(
       [action],
       `${rival.name} begins ${action.name} without sacrificing its enterprise serving reserve.`,
     );
@@ -797,19 +772,50 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
       activeProgram: selection.strategy,
     },
   };
-  const corePlan = getRivalPolicy(rival.strategy).plan({
+  const plannedObservation = {
     ...observation,
     rival: plannedRival,
+  };
+  const program = programActions(
+    plannedObservation,
+    activeProgram(plannedObservation),
+  );
+  const corePlan = getRivalPolicy(rival.strategy).plan(plannedObservation);
+  const serviceDoctrine = RIVAL_SERVICE_DOCTRINES[rival.strategy];
+  const servicePlan = selectRivalServiceResponse({
+    day: observation.day,
+    strategy: rival.strategy,
+    currentRentedGpus: rival.company.rentedGpus,
+    evidence: rival.lastDayStats,
+    servingModel: newestServingModel(rival),
+    trainingRuns: rival.trainingRuns,
+    eligibleResearchNodeIds:
+      serviceDoctrine.inferenceResearchPriority.filter(
+        (nodeId) => canFocus(nodeId, rival.research.unlocked).ok,
+      ),
+    currentResearchFocusNodeId: rival.research.focusNodeId,
   });
+  const actions = composeRivalActions([
+    { source: 'service', actions: servicePlan.actions },
+    { source: 'core', actions: corePlan.actions },
+    { source: 'program', actions: program },
+  ]);
   const responseRationale = changedProgram
     ? selection.rationale
     : selection.mode === 'recovery'
       ? marketResponse?.summary ?? selection.rationale
       : '';
+  const operatingRationale =
+    servicePlan.actions.length > 0 ? servicePlan.rationale : '';
 
   return {
-    ...corePlan,
-    rationale: [responseRationale, corePlan.rationale]
+    actions,
+    rationale: [
+      responseRationale,
+      operatingRationale,
+      corePlan.rationale,
+      programNote(program),
+    ]
       .filter(Boolean)
       .join(' '),
     response: {
@@ -826,6 +832,14 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
         selection.state.lastEvaluatedEvidenceDay,
       marketResponse,
       rationale: selection.rationale,
+    },
+    operating: {
+      ruleId: servicePlan.ruleId,
+      acted: servicePlan.actions.length > 0,
+      ...(servicePlan.evidenceDay !== undefined
+        ? { evidenceDay: servicePlan.evidenceDay }
+        : {}),
+      rationale: servicePlan.rationale,
     },
   };
 }

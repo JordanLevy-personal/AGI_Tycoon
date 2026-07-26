@@ -108,6 +108,9 @@ interface TelemetrySession {
     activeProgram: string;
     responseRuleId: string;
     evidenceDay?: number;
+    operatingRuleId?: string;
+    operatingEvidenceDay?: number;
+    operatingRationale?: string;
     rationale: string;
   }>;
   terminalState?: {
@@ -242,6 +245,9 @@ export function telemetrySink(): Plugin {
           active_program TEXT,
           response_rule_id TEXT,
           evidence_day INTEGER,
+          operating_rule_id TEXT,
+          operating_evidence_day INTEGER,
+          operating_rationale TEXT,
           rationale TEXT,
           PRIMARY KEY(run_id, day, actor_id)
         );
@@ -259,6 +265,9 @@ export function telemetrySink(): Plugin {
         'ALTER TABLE actions ADD COLUMN status TEXT',
         'ALTER TABLE actions ADD COLUMN reason TEXT',
         'ALTER TABLE days ADD COLUMN market_shares TEXT',
+        'ALTER TABLE rival_decisions ADD COLUMN operating_rule_id TEXT',
+        'ALTER TABLE rival_decisions ADD COLUMN operating_evidence_day INTEGER',
+        'ALTER TABLE rival_decisions ADD COLUMN operating_rationale TEXT',
       ]) {
         try {
           db.exec(statement);
@@ -338,12 +347,16 @@ export function telemetrySink(): Plugin {
         INSERT OR REPLACE INTO rival_decisions(
           run_id, day, actor_id,
           core_strategy, previous_program, active_program,
-          response_rule_id, evidence_day, rationale
+          response_rule_id, evidence_day,
+          operating_rule_id, operating_evidence_day, operating_rationale,
+          rationale
         )
         VALUES (
           @run_id, @day, @actor_id,
           @core_strategy, @previous_program, @active_program,
-          @response_rule_id, @evidence_day, @rationale
+          @response_rule_id, @evidence_day,
+          @operating_rule_id, @operating_evidence_day, @operating_rationale,
+          @rationale
         )
       `);
 
@@ -455,6 +468,10 @@ export function telemetrySink(): Plugin {
             active_program: decision.activeProgram,
             response_rule_id: decision.responseRuleId,
             evidence_day: decision.evidenceDay ?? null,
+            operating_rule_id: decision.operatingRuleId ?? null,
+            operating_evidence_day:
+              decision.operatingEvidenceDay ?? null,
+            operating_rationale: decision.operatingRationale ?? null,
             rationale: decision.rationale,
           });
         }

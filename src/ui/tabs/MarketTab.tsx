@@ -183,6 +183,7 @@ function RivalCard({
     .map((sourceId) => findDataSource(sourceId)?.name ?? sourceId)
     .join(' · ');
   const marketResponse = rival.decision.marketResponse;
+  const operatingResponse = rival.decision.operatingResponse;
   const isResponding = rival.decision.activeProgram !== rival.strategy;
   const idleGpus = operations
     ? Math.max(0, operations.freeGpus - operations.gpusServing)
@@ -378,6 +379,34 @@ function RivalCard({
           </div>
           <div>{marketResponse.summary}</div>
           <div className="dim">{marketResponse.evidence}</div>
+        </div>
+      ) : null}
+
+      {operatingResponse ? (
+        <div
+          style={{
+            display: 'grid',
+            gap: 5,
+            padding: 10,
+            background: '#15170f',
+            border: '1px solid #4b5225',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              gap: 8,
+              alignItems: 'baseline',
+            }}
+          >
+            <div className="panel-title">LATEST OPERATING RESPONSE</div>
+            <div className="num dim">
+              evidence D{operatingResponse.evidenceDay}
+            </div>
+          </div>
+          <div>{operatingResponse.summary}</div>
+          <div className="dim">{operatingResponse.evidence}</div>
         </div>
       ) : null}
 

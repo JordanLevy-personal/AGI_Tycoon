@@ -51,13 +51,16 @@ describe('telemetry SQLite source contract', () => {
 
   it('creates an idempotent rival-decision table with factual evidence fields', () => {
     expect(pluginSource).toMatch(
-      /CREATE TABLE IF NOT EXISTS rival_decisions\([\s\S]*?run_id TEXT,[\s\S]*?day INTEGER,[\s\S]*?actor_id TEXT,[\s\S]*?core_strategy TEXT,[\s\S]*?previous_program TEXT,[\s\S]*?active_program TEXT,[\s\S]*?response_rule_id TEXT,[\s\S]*?evidence_day INTEGER,[\s\S]*?rationale TEXT,[\s\S]*?PRIMARY KEY\(run_id, day, actor_id\)/,
+      /CREATE TABLE IF NOT EXISTS rival_decisions\([\s\S]*?run_id TEXT,[\s\S]*?day INTEGER,[\s\S]*?actor_id TEXT,[\s\S]*?core_strategy TEXT,[\s\S]*?previous_program TEXT,[\s\S]*?active_program TEXT,[\s\S]*?response_rule_id TEXT,[\s\S]*?evidence_day INTEGER,[\s\S]*?operating_rule_id TEXT,[\s\S]*?operating_evidence_day INTEGER,[\s\S]*?operating_rationale TEXT,[\s\S]*?rationale TEXT,[\s\S]*?PRIMARY KEY\(run_id, day, actor_id\)/,
+    );
+    expect(pluginSource).toContain(
+      'ALTER TABLE rival_decisions ADD COLUMN operating_rule_id TEXT',
     );
   });
 
   it('upserts each rival decision under its stable run/day/actor identity', () => {
     expect(pluginSource).toMatch(
-      /INSERT OR REPLACE INTO rival_decisions\([\s\S]*?run_id, day, actor_id,[\s\S]*?core_strategy, previous_program, active_program,[\s\S]*?response_rule_id, evidence_day, rationale[\s\S]*?\)[\s\S]*?VALUES[\s\S]*?@run_id, @day, @actor_id,[\s\S]*?@core_strategy, @previous_program, @active_program,[\s\S]*?@response_rule_id, @evidence_day, @rationale/,
+      /INSERT OR REPLACE INTO rival_decisions\([\s\S]*?run_id, day, actor_id,[\s\S]*?core_strategy, previous_program, active_program,[\s\S]*?response_rule_id, evidence_day,[\s\S]*?operating_rule_id, operating_evidence_day, operating_rationale,[\s\S]*?rationale[\s\S]*?\)[\s\S]*?VALUES[\s\S]*?@run_id, @day, @actor_id,[\s\S]*?@core_strategy, @previous_program, @active_program,[\s\S]*?@response_rule_id, @evidence_day,[\s\S]*?@operating_rule_id, @operating_evidence_day, @operating_rationale,[\s\S]*?@rationale/,
     );
     expect(pluginSource).toContain(
       'for (const decision of session.rivalDecisions ?? [])',
@@ -73,6 +76,15 @@ describe('telemetry SQLite source contract', () => {
       'response_rule_id: decision.responseRuleId',
     );
     expect(pluginSource).toContain('evidence_day: decision.evidenceDay');
+    expect(pluginSource).toContain(
+      'operating_rule_id: decision.operatingRuleId',
+    );
+    expect(pluginSource).toContain(
+      'decision.operatingEvidenceDay ?? null',
+    );
+    expect(pluginSource).toContain(
+      'operating_rationale: decision.operatingRationale',
+    );
     expect(pluginSource).toContain('rationale: decision.rationale');
   });
 });

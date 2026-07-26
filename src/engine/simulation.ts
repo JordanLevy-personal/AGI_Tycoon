@@ -326,8 +326,12 @@ function _applyActions(
     const warningStart = state.accrual.warnings.length;
     switch (action.type) {
       case 'buyGpus':
-        if (action.count <= 0) {
+        if (Number.isInteger(action.count) && action.count <= 0) {
           _warn(state, 'buyGpus rejected: count must be positive');
+          break;
+        }
+        if (!_isFiniteNonNegativeInteger(action.count)) {
+          _warn(state, 'buyGpus rejected: count must be a finite positive integer');
           break;
         }
         const currentAbsoluteDay = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
@@ -347,8 +351,12 @@ function _applyActions(
         break;
 
       case 'setRentedGpus':
-        if (action.count < 0) {
+        if (Number.isInteger(action.count) && action.count < 0) {
           _warn(state, 'setRentedGpus rejected: count must be non-negative');
+          break;
+        }
+        if (!_isFiniteNonNegativeInteger(action.count)) {
+          _warn(state, 'setRentedGpus rejected: count must be a finite non-negative integer');
           break;
         }
         // The whole point of renting: the fleet changes the moment you click.
@@ -359,6 +367,10 @@ function _applyActions(
         const model = _findModel(state, action.modelId);
         if (!model || (model.status !== 'serving' && model.status !== 'openWeights')) {
           _warn(state, `setPrice rejected: unknown model ${action.modelId}`);
+          break;
+        }
+        if (!Number.isFinite(action.price) || action.price <= 0) {
+          _warn(state, 'setPrice rejected: price must be a finite positive number');
           break;
         }
         const oldPrice = model.price;
@@ -535,6 +547,13 @@ function _applyActions(
         const run = state.trainingRuns.find((candidate) => candidate.id === action.runId);
         if (!run) {
           _warn(state, `setTrainingReservation rejected: unknown run ${action.runId}`);
+          break;
+        }
+        if (!_isFiniteNonNegativeInteger(action.reservedGpus)) {
+          _warn(
+            state,
+            'setTrainingReservation rejected: reservation must be a finite non-negative integer',
+          );
           break;
         }
         run.reservedGpus = _clampReservation(state, action.reservedGpus, action.type);
@@ -807,6 +826,11 @@ function _advanceRivalAgents(
         plan.response.evidenceDay < day
           ? plan.response.evidenceDay
           : undefined;
+      const operatingEvidenceDay =
+        plan.operating.evidenceDay !== undefined &&
+        plan.operating.evidenceDay < day
+          ? plan.operating.evidenceDay
+          : undefined;
       rivalDecisions.push({
         day,
         actorId: rival.id,
@@ -815,8 +839,19 @@ function _advanceRivalAgents(
         activeProgram: plan.response.activeProgram,
         responseRuleId: plan.response.ruleId,
         ...(evidenceDay !== undefined ? { evidenceDay } : {}),
+        operatingRuleId: plan.operating.ruleId,
+        ...(operatingEvidenceDay !== undefined
+          ? { operatingEvidenceDay }
+          : {}),
+        operatingRationale: plan.operating.rationale,
         rationale: plan.response.rationale,
       });
+      const operatingBook =
+        plan.operating.acted &&
+        operatingEvidenceDay !== undefined &&
+        rival.lastDayStats?.day === operatingEvidenceDay
+          ? rival.lastDayStats
+          : undefined;
       decision = {
         ...decision,
         nextDecisionDay: day + Math.max(1, decision.cadenceDays),
@@ -826,6 +861,17 @@ function _advanceRivalAgents(
         lastResponseEvidenceDay:
           plan.response.lastResponseEvidenceDay,
         marketResponse: plan.response.marketResponse,
+        operatingResponse: operatingBook
+          ? {
+              ruleId: plan.operating.ruleId,
+              summary: plan.operating.rationale,
+              evidence:
+                `${((1 - operatingBook.degradation) * 100).toFixed(0)}% served · ` +
+                `$${Math.round(operatingBook.revenueToday).toLocaleString('en-US')} revenue · ` +
+                `${operatingBook.netToday >= 0 ? '+' : '-'}$${Math.round(Math.abs(operatingBook.netToday)).toLocaleString('en-US')} net/day`,
+              evidenceDay: operatingBook.day,
+            }
+          : decision.operatingResponse,
         lastRationale: plan.rationale,
       };
       if (
@@ -1795,6 +1841,10 @@ function _accrue(
 
 function _warn(state: GameState, warning: string): void {
   state.accrual.warnings.push(warning);
+}
+
+function _isFiniteNonNegativeInteger(value: number): boolean {
+  return Number.isFinite(value) && Number.isInteger(value) && value >= 0;
 }
 
 function _clampReservation(state: GameState, requested: number, action: string): number {

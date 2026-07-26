@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "updatedAt": "2026-07-26",
   "purpose": "Canonical catalog of current AGI Tycoon playtest telemetry and planned records for comparing evidence-backed autonomous rival decisions, human-equivalent actions, run configuration, and emergent outcomes.",
   "reviewPolicy": {
@@ -375,7 +375,7 @@
     {
       "name": "rivalDecisions",
       "source": "DayResult.rivalDecisions -> src/ui/store.ts TelemetrySession.rivalDecisions -> telemetry/plugin.ts rival_decisions table",
-      "rationale": "Records each autonomous controller review separately from the canonical actions it caused, preserving the stable core identity, temporary program selection, and earlier evidence that justified the response.",
+      "rationale": "Records each autonomous controller review separately from the canonical actions it caused, preserving stable identity, temporary program selection, and causal market and operating evidence.",
       "implemented": true,
       "fields": [
         {
@@ -435,11 +435,32 @@
           "rationale": "Points to the earlier market day the decision could causally inspect. A Dn decision never cites Dn or later evidence; quarter-close D90 becomes available on D91."
         },
         {
+          "name": "operatingRuleId",
+          "type": "nullable-string",
+          "source": "RivalDecisionTelemetry.operatingRuleId -> rival_decisions.operating_rule_id",
+          "implemented": true,
+          "rationale": "Classifies the service review as causal-evidence hold, healthy service, unsaturated outage, profitable capacity recovery, or unprofitable service repair."
+        },
+        {
+          "name": "operatingEvidenceDay",
+          "type": "nullable-integer",
+          "source": "RivalDecisionTelemetry.operatingEvidenceDay -> rival_decisions.operating_evidence_day",
+          "implemented": true,
+          "rationale": "Points to the settled earlier actor-day operating book used by the service selector; it is always earlier than the decision day."
+        },
+        {
+          "name": "operatingRationale",
+          "type": "nullable-string",
+          "source": "RivalDecisionTelemetry.operatingRationale -> rival_decisions.operating_rationale",
+          "implemented": true,
+          "rationale": "Explains the operating classification independently of market-program selection and without assigning a strategy grade."
+        },
+        {
           "name": "rationale",
           "type": "string",
           "source": "RivalDecisionTelemetry.rationale -> rival_decisions.rationale",
           "implemented": true,
-          "rationale": "Retains the factual controller explanation shown alongside the rival's current agent intent."
+          "rationale": "Retains the factual market-program explanation separately from the operating response."
         }
       ]
     },

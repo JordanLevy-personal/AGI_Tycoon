@@ -139,6 +139,10 @@ function makeRivalDecision(
     activeProgram: 'frontier',
     responseRuleId: 'benchmark-deficit',
     evidenceDay: 90,
+    operatingRuleId: 'unprofitable-service-repair',
+    operatingEvidenceDay: 90,
+    operatingRationale:
+      'EnterpriseAI protects serving compute and unit economics.',
     rationale:
       'EnterpriseAI trails the benchmark leader and funds a frontier catch-up program.',
     ...overrides,
@@ -341,6 +345,10 @@ describe('buildTelemetryDelta', () => {
       activeProgram: 'frontier',
       responseRuleId: 'benchmark-deficit',
       evidenceDay: 90,
+      operatingRuleId: 'unprofitable-service-repair',
+      operatingEvidenceDay: 90,
+      operatingRationale:
+        'EnterpriseAI protects serving compute and unit economics.',
       rationale:
         'EnterpriseAI trails the benchmark leader and funds a frontier catch-up program.',
     });

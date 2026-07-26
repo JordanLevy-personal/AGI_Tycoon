@@ -344,6 +344,14 @@ export interface RivalMarketResponse {
   evidenceDay: number;
 }
 
+/** Most recent effectful response to the rival's own settled service book. */
+export interface RivalOperatingResponse {
+  ruleId: string;
+  summary: string;
+  evidence: string;
+  evidenceDay: number;
+}
+
 /** Persisted scheduler state for an autonomous rival controller. The policy is
  * pure; this small record is the only memory it needs between daily ticks. */
 export interface RivalDecisionState {
@@ -358,6 +366,7 @@ export interface RivalDecisionState {
   lastResponseEvidenceDay?: number;
   marketMemory: RivalMarketMemory;
   marketResponse?: RivalMarketResponse;
+  operatingResponse?: RivalOperatingResponse;
   /** Player-facing explanation of the most recent decision opportunity. */
   lastRationale?: string;
 }
@@ -371,6 +380,9 @@ export interface RivalDecisionTelemetry {
   activeProgram: RivalStrategy;
   responseRuleId: string;
   evidenceDay?: number;
+  operatingRuleId?: string;
+  operatingEvidenceDay?: number;
+  operatingRationale?: string;
   rationale: string;
 }
 

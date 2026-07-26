@@ -196,10 +196,17 @@ describe('Cycle 2 balance contracts', () => {
 
   it.each(STRATEGIES)(
     '$name strategy remains solvent, earns its distinct crown, and holds 5%-40% Q12 share',
-    ({ policy, crown }) => {
+    ({ name, policy, crown }) => {
       const run = playGame(policy);
       const finalQuarter = run.log.at(-1);
       const ending = endingFor(run);
+      if (DEBUG) {
+        console.log(
+          `${name}: share=${((finalQuarter?.marketShare ?? 0) * 100).toFixed(3)}% ` +
+            `cash=${(run.state.company.cash / 1_000_000).toFixed(3)}M ` +
+            `primary=${ending.primary ?? 'none'}`,
+        );
+      }
 
       expect(run.state.company.cash).toBeGreaterThan(0);
       expect(ending.primary).toBe(crown);

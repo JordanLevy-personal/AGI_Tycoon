@@ -30,10 +30,12 @@ differently. The next depth comes from:
    actor-attributed. Shared serving settlement and normalized actor-day
    operating books are also shipped: competitors now earn only realized
    revenue, face compute shortfalls, and take the same outage/trust and daily
-   cost consequences as the player. Remaining work is to let policies act on
-   that service, unit-economics, runway, and financing evidence, then tune
-   full-run response frequency without turning strategies into scripted
-   success paths.
+   cost consequences as the player. Strategy-specific service recovery is now
+   shipped too: profitable unmet demand adds bounded rental capacity, while
+   uneconomic outages protect serving, repair price, and prefer inference
+   efficiency through canonical actions. Remaining agency work is
+   quarter-backed runway/financing decisions and longer-horizon rent-versus-buy
+   planning, without turning strategies into scripted success paths.
 
 ## Next up (in order)
 0b. **Compute market alive, daily** — prices drift day-over-day, lead time

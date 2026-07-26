@@ -77,6 +77,9 @@ export interface TelemetryRivalDecisionRecord {
   activeProgram: string;
   responseRuleId: string;
   evidenceDay?: number;
+  operatingRuleId?: string;
+  operatingEvidenceDay?: number;
+  operatingRationale?: string;
   rationale: string;
 }
 

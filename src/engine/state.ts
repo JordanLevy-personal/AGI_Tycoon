@@ -280,6 +280,9 @@ export function normalizeRival(rival: Rival): Rival {
       marketResponse: decision.marketResponse
         ? { ...decision.marketResponse }
         : undefined,
+      operatingResponse: decision.operatingResponse
+        ? { ...decision.operatingResponse }
+        : undefined,
     },
   };
 }

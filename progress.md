@@ -565,12 +565,74 @@ commitments, success requirements, or selected-guide grades.
   collapses, so the controller must next reason about service, unit economics,
   runway, and financing rather than merely observing them.
 
+## Cycle 10 — autonomous service recovery and conflict-safe decisions
+
+- Added a pure `RivalServiceResponse` selector with a small doctrine registry
+  for frontier, cheap, open, and enterprise operators. Every review consumes
+  only a settled earlier actor-day book. Degradation below 5% or service with
+  headroom is a hold; saturated demand whose realized revenue per serving GPU
+  covers at least 1.10x daily rental cost receives one bounded,
+  strategy-specific rental step.
+- Uneconomic outages now produce a different canonical plan: keep rentals
+  bounded, switch any manual training allocation to serving-protecting auto
+  reserve, make a price repair capped at 5-15% by doctrine, and select an
+  eligible inference-efficiency research focus. Price changes are rounded down
+  to cents so the step never exceeds its doctrine cap. This is a response to
+  live unit economics, not a hidden bonus or one universal AI script.
+- Added a pure `RivalActionComposer` with one responsibility: arbitrate setting
+  conflicts while leaving validation and mutation to the shared executor.
+  Service/survival actions outrank core plans, which outrank reusable program
+  scaffolding; at most one rental, purchase, per-model price, research control,
+  or per-run training-allocation command survives. Program reviews establish a
+  capacity floor and can no longer undo a profitable service expansion.
+- Hardened the canonical player/rival executor against non-finite, fractional,
+  and out-of-range price, GPU-count, and manual-reservation inputs. The same
+  action produces the same accepted/rejected outcome for either actor.
+- The Market card retains a factual `LATEST OPERATING RESPONSE` with its causal
+  evidence day and settled service/revenue/net observation. Decision telemetry
+  now stores operating rule, evidence day, and rationale separately from
+  market-program pivots; SQLite migrations add the three columns and the data
+  catalog advances to version 6. This remains explanation, never a strategy
+  score or run grade.
+- Full-run seed-7 comparison versus Cycle 9:
+  - CheapMind improves from 35.4% Q12 degradation and trust 0 to 0%
+    degradation and trust 50.4; cash rises from $18.9M to $21.3M after 14
+    accepted price repairs, without renting beyond its 60-GPU program cap.
+  - OpenForge recognizes profitable unmet demand, expands past its 90-GPU
+    static cap to 226 rentals, and improves from 32.0% Q12 degradation/trust
+    31 to 3.7%/trust 54.0; cash rises from $76.6M to $86.3M.
+  - FrontierMax and EnterpriseAI remain at 100% Q12 service. The passive player
+    remains rank #5 at 1.63% share. The final five-actor market is distributed
+    across roughly 1.6/14.2/38.2/34.2/11.7%, rather than one rival converging on
+    a dominant script.
+- The four offline player probes remain solvent and retain four distinct
+  emergent crowns at 14.5% frontier, 19.5% efficient utility, 10.6% open, and
+  12.7% enterprise share. These probes check that the systems support different
+  approaches; they are not runtime paths, commitments, or success gates.
+- Fresh in-app browser comparison with events off reached D90 with 100% service
+  for all four rivals. CheapMind visibly retained its D27 unit-economics
+  response (`92% served · $8.5K revenue · -$31.5K net/day`), then reached 100%
+  service, trust 54, and $2.78/M pricing. The Q1 market moved from Cycle
+  9's player/Frontier/Cheap/Open/Enterprise split of
+  3.6/8.2/61.6/19.0/7.6% to 5.7/12.8/40.8/30.0/10.7%. The browser console
+  contained zero warnings or errors.
+- Automated validation passes 437/437 tests across 56 files, production build,
+  lint, catalog parsing, and diff checks. Existing warnings remain the
+  775.74 KiB bundle-size notice and unused `makeModel` test-helper warning.
+  SQLite run `a783d869-e5d4-45c3-8c1c-6c08fd387c64` contains 450 actor-day
+  rows, four causal CheapMind repair reviews, and zero cash-book,
+  serving-capacity, or operating-evidence causality violations.
+- Comparison verdict: Cycle 9 made rival outages real but left companies
+  observing their own collapse. Cycle 10 makes them choose among capacity,
+  pricing, training protection, and efficiency based on settled economics,
+  with player-facing evidence and no prescribed strategy outcome.
+
 ## TODO
 
-- Make rival controllers react to their own service and operating books through
-  canonical choices: rent/buy/efficiency for profitable unmet demand, price or
-  training restraint for bad unit economics, and funding when runway requires
-  it. Keep strategy-specific service targets instead of one optimal script.
-- Continue hybrid/full-run browser comparisons and tune the long-run cheap/open
-  dominance without restoring hidden rival subsidies or turning player
-  guideposts into outcome requirements.
+- Give rivals quarter-backed runway and valuation books, generate funding
+  offers from realized revenue and all recurring costs, and accept them through
+  the canonical `acceptFunding` action only under genuine runway pressure.
+- Add longer-horizon rent-versus-buy planning once the daily compute market can
+  reflect rival demand, then continue hybrid/full-run browser comparisons
+  without restoring hidden subsidies or turning advisory guideposts into
+  outcome requirements.

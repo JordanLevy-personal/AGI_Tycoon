@@ -1,0 +1,290 @@
+import {
+  DAYS_PER_QUARTER,
+  GPU_RENT_PER_QUARTER,
+} from '../constants';
+import type {
+  ActorDayStats,
+  PlayerAction,
+  RivalStrategy,
+} from '../types';
+
+export const SERVICE_OUTAGE_THRESHOLD = 0.05;
+export const SERVICE_SATURATION_THRESHOLD = 0.98;
+export const PROFITABLE_RENT_MULTIPLIER = 1.1;
+
+/**
+ * The smallest settled operating record needed to distinguish an outage from
+ * unused capacity and to test whether one more rented GPU can pay for itself.
+ */
+export type RivalServiceEvidence = Pick<
+  ActorDayStats,
+  | 'day'
+  | 'demandTokens'
+  | 'degradation'
+  | 'revenueToday'
+  | 'freeGpus'
+  | 'gpusServing'
+>;
+
+export interface RivalServiceModel {
+  id: string;
+  price: number;
+}
+
+export interface RivalServiceTrainingRun {
+  id: string;
+  autoReserve?: boolean;
+}
+
+/**
+ * A narrow, immutable decision boundary. The caller is responsible for
+ * supplying eligible research nodes, keeping tech-tree validation outside this
+ * operating policy and inside the canonical action pipeline.
+ */
+export interface RivalServiceResponseInput {
+  day: number;
+  strategy: RivalStrategy;
+  currentRentedGpus: number;
+  evidence?: RivalServiceEvidence;
+  servingModel?: RivalServiceModel;
+  trainingRuns: readonly RivalServiceTrainingRun[];
+  eligibleResearchNodeIds: readonly string[];
+  currentResearchFocusNodeId?: string;
+}
+
+export interface RivalServiceDoctrine {
+  strategy: RivalStrategy;
+  /** Largest instant rental increase this strategy tolerates at one review. */
+  maximumRentalStep: number;
+  /** Bounded price repair when serving another token would lose money. */
+  priceRepairFraction: number;
+  /** Strategy-specific preference among currently eligible efficiency work. */
+  inferenceResearchPriority: readonly string[];
+}
+
+export type RivalServiceResponseRule =
+  | 'no-causal-evidence'
+  | 'healthy-service'
+  | 'outage-not-saturated'
+  | 'profitable-capacity-recovery'
+  | 'unprofitable-service-repair';
+
+export interface RivalServiceResponse {
+  actions: PlayerAction[];
+  ruleId: RivalServiceResponseRule;
+  evidenceDay?: number;
+  rationale: string;
+}
+
+export const RIVAL_SERVICE_DOCTRINES: Readonly<
+  Record<RivalStrategy, RivalServiceDoctrine>
+> = {
+  frontier: {
+    strategy: 'frontier',
+    maximumRentalStep: 32,
+    priceRepairFraction: 0.05,
+    inferenceResearchPriority: [
+      'moe',
+      'quantization',
+      'speculativeDecoding',
+      'longContext',
+    ],
+  },
+  cheap: {
+    strategy: 'cheap',
+    maximumRentalStep: 8,
+    priceRepairFraction: 0.15,
+    inferenceResearchPriority: [
+      'quantization',
+      'speculativeDecoding',
+      'distillation',
+    ],
+  },
+  open: {
+    strategy: 'open',
+    maximumRentalStep: 12,
+    priceRepairFraction: 0.06,
+    inferenceResearchPriority: [
+      'quantization',
+      'speculativeDecoding',
+      'moe',
+    ],
+  },
+  enterprise: {
+    strategy: 'enterprise',
+    maximumRentalStep: 24,
+    priceRepairFraction: 0.1,
+    inferenceResearchPriority: [
+      'speculativeDecoding',
+      'quantization',
+      'longContext',
+    ],
+  },
+};
+
+function noActions(
+  ruleId: RivalServiceResponseRule,
+  rationale: string,
+  evidenceDay?: number,
+): RivalServiceResponse {
+  return {
+    actions: [],
+    ruleId,
+    ...(evidenceDay !== undefined ? { evidenceDay } : {}),
+    rationale,
+  };
+}
+
+function finiteNonNegative(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+function isSaturated(evidence: RivalServiceEvidence): boolean {
+  if (finiteNonNegative(evidence.demandTokens) <= 0) {
+    return false;
+  }
+  const freeGpus = finiteNonNegative(evidence.freeGpus);
+  const servingGpus = finiteNonNegative(evidence.gpusServing);
+  if (freeGpus === 0) {
+    return true;
+  }
+  return servingGpus / freeGpus >= SERVICE_SATURATION_THRESHOLD;
+}
+
+function rentalStep(
+  evidence: RivalServiceEvidence,
+  doctrine: RivalServiceDoctrine,
+): number {
+  const degradation = Math.min(
+    1,
+    finiteNonNegative(evidence.degradation),
+  );
+  const serviceLevel = Math.max(0.01, 1 - degradation);
+  const servingGpus = finiteNonNegative(evidence.gpusServing);
+  const freeGpus = finiteNonNegative(evidence.freeGpus);
+  const estimatedRequiredGpus = servingGpus / serviceLevel;
+  const estimatedShortfall = Math.max(
+    1,
+    Math.ceil(estimatedRequiredGpus - freeGpus),
+  );
+  return Math.min(doctrine.maximumRentalStep, estimatedShortfall);
+}
+
+function priceRepairAction(
+  model: RivalServiceModel | undefined,
+  doctrine: RivalServiceDoctrine,
+): PlayerAction | undefined {
+  if (!model || !Number.isFinite(model.price) || model.price <= 0) {
+    return undefined;
+  }
+  return {
+    type: 'setPrice',
+    modelId: model.id,
+    price:
+      Math.floor(
+        model.price * (1 + doctrine.priceRepairFraction) * 100,
+      ) / 100,
+  };
+}
+
+function efficiencyFocusAction(
+  input: RivalServiceResponseInput,
+  doctrine: RivalServiceDoctrine,
+): PlayerAction | undefined {
+  const eligible = new Set(input.eligibleResearchNodeIds);
+  const nodeId = doctrine.inferenceResearchPriority.find(
+    (candidate) =>
+      candidate !== input.currentResearchFocusNodeId &&
+      eligible.has(candidate),
+  );
+  return nodeId ? { type: 'setResearchFocus', nodeId } : undefined;
+}
+
+/**
+ * Choose a bounded, strategy-specific response from a settled prior-day book.
+ *
+ * Profitable saturated demand gets capacity and nothing else. When another
+ * rented GPU cannot cover its daily rent, the controller instead protects
+ * serving compute, makes one bounded price repair, and selects eligible
+ * inference-efficiency research. Mutation and validation remain the shared
+ * canonical action executor's responsibility.
+ */
+export function selectRivalServiceResponse(
+  input: RivalServiceResponseInput,
+): RivalServiceResponse {
+  const evidence = input.evidence;
+  if (!evidence || evidence.day >= input.day) {
+    return noActions(
+      'no-causal-evidence',
+      'No settled prior-day service result is available.',
+    );
+  }
+
+  const degradation = finiteNonNegative(evidence.degradation);
+  if (degradation < SERVICE_OUTAGE_THRESHOLD) {
+    return noActions(
+      'healthy-service',
+      'Service degradation remains below the operating response threshold.',
+      evidence.day,
+    );
+  }
+
+  if (!isSaturated(evidence)) {
+    return noActions(
+      'outage-not-saturated',
+      'The service issue is not caused by saturated inference capacity.',
+      evidence.day,
+    );
+  }
+
+  const doctrine = RIVAL_SERVICE_DOCTRINES[input.strategy];
+  const dailyRentPerGpu = GPU_RENT_PER_QUARTER / DAYS_PER_QUARTER;
+  const servingGpus = finiteNonNegative(evidence.gpusServing);
+  const revenuePerServingGpu =
+    servingGpus > 0
+      ? finiteNonNegative(evidence.revenueToday) / servingGpus
+      : 0;
+  const profitableRentalThreshold =
+    dailyRentPerGpu * PROFITABLE_RENT_MULTIPLIER;
+  const capacityIsProfitable =
+    revenuePerServingGpu +
+      Math.max(1e-9, profitableRentalThreshold * 1e-12) >=
+    profitableRentalThreshold;
+
+  if (capacityIsProfitable) {
+    const currentRentals = Math.round(
+      finiteNonNegative(input.currentRentedGpus),
+    );
+    const targetRentals =
+      currentRentals + rentalStep(evidence, doctrine);
+    return {
+      actions: [{ type: 'setRentedGpus', count: targetRentals }],
+      ruleId: 'profitable-capacity-recovery',
+      evidenceDay: evidence.day,
+      rationale: `${input.strategy} adds bounded rental capacity because realized revenue per serving GPU covers at least 1.10x daily rent.`,
+    };
+  }
+
+  const actions: PlayerAction[] = input.trainingRuns
+    .filter((run) => !run.autoReserve)
+    .map((run) => ({
+      type: 'setTrainingAutoReserve',
+      runId: run.id,
+      autoReserve: true,
+    }));
+  const priceAction = priceRepairAction(input.servingModel, doctrine);
+  if (priceAction) {
+    actions.push(priceAction);
+  }
+  const focusAction = efficiencyFocusAction(input, doctrine);
+  if (focusAction) {
+    actions.push(focusAction);
+  }
+
+  return {
+    actions,
+    ruleId: 'unprofitable-service-repair',
+    evidenceDay: evidence.day,
+    rationale: `${input.strategy} protects serving compute and unit economics instead of renting into an unprofitable outage.`,
+  };
+}

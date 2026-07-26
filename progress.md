@@ -1,0 +1,513 @@
+Original prompt: Turn AGI Tycoon into a deeper, more legible, and more replayable management game. First verify the current repo and existing telemetry. Playtest systematically, identify the biggest simulation, balance, UX, pacing, and strategy problems, then complete repeated improvement cycles. Each cycle must implement a coherent change, add or update tests, run automated validation, conduct a browser playtest, and compare the result against the previous version. Continue until the game has several viable strategies, meaningful failure states, good onboarding, and a polished full run. You may push to a separate worktree that is your own experimental branch, but do not push to main without asking me, i will want to test it myself. I would also like us to focus on making the other company AIs in the game function as autonomous agents, meaning they can take all the same actions as a human can but as an AI, and they should be more competitive than they currently are. and ignore any skills about agent kanban, we will not be using that for now
+
+## Workstream
+
+- Experimental branch: `codex/agi-autonomous-rivals`
+- Canonical `main` baseline: `79b557b` (`main` ahead of `origin/main` by 28 commits)
+- Do not merge or push to `main` without Jordan's approval.
+- Agent Kanban skills are intentionally not in use.
+
+## Baseline verification
+
+- Live canonical checkout was clean except for its pre-existing untracked `AGENTS.md`.
+- Existing v2.6 worktree is fully ancestor-contained by `main`; it has no unique work.
+- Current backlog names rival agency as the top item, followed by a live daily compute market.
+- Historical playtest evidence reports an opaque first move, slow rivals, static intra-quarter compute prices, stale old-model demand, and weak segment/satisfaction legibility.
+- Untouched branch validation: 27/27 test files and 222/222 tests pass; production build passes with the existing >500 kB chunk warning; lint passes with the existing unused `makeModel` warning.
+- Baseline browser at `127.0.0.1:5174`: no console errors. The opening dashboard is visually cohesive but dominated by empty panels and repeats “allocate compute and run” without pointing to the actual first action. `Nova-1` is already serving, and its compute allocation happens automatically on the first tick, so that instruction is inaccurate.
+- Passive baseline at the first quarterly check-in: all three rivals release on the same day (D90); the player takes no action, still serves 939M tokens/day, loses only $1.3M in Q1, retains $23.7M cash and an estimated 18 quarters of runway, and remains benchmark/price-performance rank #3. This is weak immediate failure pressure and highly synchronized competition.
+- The passive browser run reached D1080 with zero player actions. All three rivals
+  continued releasing together on every D90 boundary. The player finished
+  capability rank #4 and price/performance rank #3, but still had $3.0M cash,
+  $12.7M valuation, trust 17, hype 28, 13 GPUs, and 352M served tokens/day. The
+  result was an `ALSO-RAN`, not an operating failure, demonstrating that the
+  untouched game permits a largely consequence-free full run.
+- The ending rendered the Q4 2029 check-in and `ALSO-RAN` ending dialogs at the
+  same time. This obscures the final result and is a concrete full-run polish
+  defect.
+- The exported passive run is reproducible at
+  `work/baseline/passive-full-run.json`: seed 95192, 1080 days, 0 actions,
+  12 quarterly reports. Its top-level `ending` is `null` even though the UI
+  displayed an ending.
+- The local SQLite sink recorded this run only through D180. The browser reached
+  D1080 while subsequent large keepalive telemetry POSTs remained pending, so
+  current persisted telemetry cannot be treated as complete-run evidence.
+
+## Telemetry review
+
+- Inferred analysis intent: compare rival decisions and outcomes against human-equivalent actions; measure strategy viability, pacing, failure states, and competitive pressure across repeatable seeds.
+- Review outcome: `add telemetry`.
+- The pre-existing database contains 3 runs, 270 total days, 31 player actions,
+  16 events, and 0 endings. Every run stops at D90, so the entire corpus is only
+  0.25 full-run equivalents.
+- Only 9 of the 16 canonical player action variants appear in those runs. The
+  missing actions are training reservation, price change, deprecation, open
+  weights, rental changes, distillation, and funding acceptance.
+- Current rows cannot distinguish builds or configurations, and day rows omit
+  the demand, served volume, segment, model, sentiment, and market-share detail
+  needed to compare strategies.
+- Cycle 1 will introduce actor-aware action outcomes. The broader catalog will
+  distinguish runs/builds, actors, attempted actions, actor-day state, model
+  outcomes, market state, and completed-run summaries.
+
+## Strategy-harness audit
+
+These are offline strategy probes used to test whether distinct approaches can
+survive and produce different outcomes. They are never runtime paths,
+commitments, success requirements, or selected-guide grades.
+
+- The deterministic seed-7 balance suite passes all four intended strategies,
+  but the wins are often set-and-forget. Frontier takes actions in only 4 of 12
+  quarters; open takes actions in 4 quarters and then goes idle from Q5-Q12;
+  enterprise has a six-quarter lull.
+- Cheap ends with the efficiency crown but a -$2.28M quarterly run-rate margin.
+  Open ends with its ecosystem crown but a slightly negative run-rate margin
+  and 52 degraded days in Q12. A crown alone is therefore not sufficient proof
+  of a healthy strategy.
+- The intentionally starved policy still reaches Q12 with $0.675M cash, despite
+  trust 7.4 and only 0.025% share. The passive policy reaches Q12 with $10.8M in
+  the deterministic harness. Neither degenerate strategy reaches a terminal
+  operating failure.
+- Viability gates for the later balance cycle:
+  - each intended strategy retains its distinct crown, positive cash, and an
+    8-40% final market share;
+  - at least 3 of 4 are operating-profitable at Q12, with no chronic late-game
+    degradation;
+  - each policy acts in at least 8 quarters with no lull longer than 2 quarters;
+  - starvation reaches an explicit operating-collapse/bankruptcy outcome by
+    Q6-Q8, while passive irrelevance gets a specific loss rather than a generic
+    `ALSO-RAN`.
+- Rival-agency gates:
+  - all 16 `PlayerAction` variants use the shared executor and can be attributed
+    to an actor with a deterministic reason/outcome;
+  - each rival acts in at least 8 quarters, has no lull over 2 quarters, and
+    demonstrates at least 4 strategy-relevant action families;
+  - releases are staggered and policies react to market state within one
+    quarter.
+- Telemetry must reach D1080 with a non-null ending and reconcile terminal
+  post-event state before it is used for balance claims.
+
+## Cycle 1 — autonomous action parity
+
+- Implemented deterministic `RivalPolicy` strategies behind a small
+  observation/plan interface. Frontier, efficiency, and open-weights rivals now
+  issue canonical `PlayerAction` commands through the same executor as the
+  player; the old free daily capability growth and synchronized quarterly
+  releases are no longer used by the simulation.
+- Rival state now carries the same company, model, training, research, compute,
+  delivery, data, and funding structures required by all 16 player action
+  variants. Legacy saves are normalized on load.
+- Every attempted command emits an actor-aware accepted/rejected outcome and a
+  deterministic reason. The market tab exposes cash, fleet, real training
+  progress, current intent, and next decision day for each rival.
+- Telemetry now sends ordered incremental deltas, preserves stable action
+  sequence numbers, records actor/origin/status/reason, stores all quarterly
+  reports, and persists ending plus terminal state. The ending now supersedes a
+  same-tick quarterly check-in instead of stacking two dialogs.
+- Contract-first validation went RED with 14 focused failures, then GREEN with
+  43 focused tests. The full suite passes 230/230 tests; build and lint pass
+  with only the pre-existing bundle-size and unused-test-helper warnings.
+- In-app browser comparison:
+  - untouched baseline: all rivals released together every D90; passive player
+    ended with $3.0M cash, 1.26% share, and stacked Q12/ending dialogs;
+  - Cycle 1: real releases occurred on D8 (frontier), D28 (open), and D163
+    (efficiency); the market cards showed the underlying actions and progress;
+    the full run ended with one ending dialog, $9.3M cash, and 4.6% share.
+- The Cycle 1 SQLite run
+  `d1ba1a2b-9077-48e8-b1a2-d1095413fa2e` reconciles at D1080 with 1080 day
+  rows, all 12 reports, a non-null `alsoRan` ending, terminal state, and nine
+  accepted actions attributed across all three rivals.
+- Comparison verdict: agency, attribution, staggered releases, full-run
+  telemetry, and ending polish improved. Competitive pressure regressed:
+  rivals use only four action types and stop acting after D163, letting a
+  passive player retain more cash and share than in the untouched build.
+  Cycle 2 therefore targets sustained multi-stage programs rather than tuning
+  the player around this incomplete opponent behavior.
+
+## Cycle 2 — sustained strategic rival programs
+
+- Added deterministic frontier, efficiency, and open-weights strategy programs
+  that use research budgets/queues, data acquisition, owned and rented compute,
+  pretraining, post-training or distillation, deployment, pricing, and open
+  releases through canonical `PlayerAction` commands. The programs review
+  market state continuously instead of ending after one launch.
+- Exposed a public `applyRivalActions` adapter over the shared action executor.
+  A 16-action parity contract proves that player and rival shells receive the
+  same effects, compatibility projections, actor attribution, rejection
+  reasons, and warnings.
+- Added deterministic cadence and strategy contracts. Across 1080 days, every
+  rival acts in at least eight quarters with no lull over two quarters, uses at
+  least four strategy families, produces no rejected program actions, responds
+  to a capability threat within one quarter, and preserves staggered starts.
+- Rebalanced capability-driven demand and lab leadership/trust signals. In the
+  deterministic strategy harness, passive share is 1.323%; frontier ends at
+  $41.9M cash / 8.3% share with the frontier crown, cheap at $7.2M / 17.6% with
+  the efficiency crown, open at $14.3M / 10.3% with the open crown, and
+  enterprise at $18.5M / 9.6% with the enterprise crown.
+- A browser reload during the first long Cycle 2 run exposed a telemetry cursor
+  reset: the recovered tab retried the entire saved history in one keepalive
+  request. Added run-scoped acknowledged cursors, defensive validation and
+  clamping, and local checkpoint persistence after successful syncs.
+- Contract-first validation went RED on missing action parity, short-lived
+  programs, weak passive pressure, expensive CheapMind pricing, and nine
+  telemetry recovery cases. The final full suite passes 259/259 tests across
+  32 files. Production build and lint pass with only the pre-existing
+  bundle-size and unused-test-helper warnings.
+- In-app browser comparison:
+  - Cycle 1 rivals released on D8/D28/D163 and then stopped; the passive player
+    ended with $9.3M cash and 4.6% share.
+  - Cycle 2 rivals staggered their first releases on D13/D22/D39 and continued
+    launching through D908/D939/D952. At the Q6 inspection FrontierMax had
+    $52.3M and 300 GPUs, CheapMind $24.5M and 146 GPUs, and OpenForge $31.0M
+    and 194 GPUs; all displayed a strategy-specific rationale and next
+    decision day.
+  - The passive full run ended with one `ALSO-RAN` dialog, $2.5M cash, $9.0M
+    valuation, 0.7% share, benchmark rank #4, and price/performance rank #3.
+    This is materially stronger competitive pressure than Cycle 1 while still
+    leaving the player alive for the later explicit-failure-state cycle.
+- The clean browser run
+  `5b6e4d13-37ca-4218-bc7b-c804f8c216e1` (seed 11520) reconciles at D1080:
+  1080 unique day rows, 110 accepted rival actions, all 12 reports, a non-null
+  `alsoRan` ending, and terminal player/rival state. A forced reload after D270
+  resumed at D271; the D720 checkpoint and final database both contained zero
+  duplicate day rows. CheapMind, FrontierMax, and OpenForge each acted in all
+  12 quarters using eight, seven, and eight distinct action types respectively.
+- Comparison verdict: sustained autonomy, action breadth, live adaptation,
+  competitive pressure, telemetry recovery, and full-run evidence all
+  improved. The remaining largest defects are decision legibility/onboarding
+  and the generic survival-only loss state, which are the targets of Cycles 3
+  and 4.
+
+## Cycle 3 — actionable onboarding and decision legibility
+
+- Replaced the inaccurate “allocate compute and run” opening with a prominent
+  command brief. A fresh run now names one executable first move exactly:
+  `Models & API → Train New Model → Start pretrain`, including the matching
+  1,000 GPU-day / 50 GPU defaults.
+- Added four optional player playbooks—Frontier Lab, Efficient Utility, Open
+  Ecosystem, and Trusted Enterprise—with strategy-specific milestones and
+  crown progress derived from live engine state. The selected intent persists
+  through saves/reloads and can be changed without locking the simulation.
+- Added an ordered, pure `DecisionRule` advisor. It prioritizes critical
+  funding/runway decisions, ready deployments, active training, and
+  strategy-specific research/model decisions, then provides a concrete target
+  tab/control. Guidance remains separate from React and engine mutation, while
+  strategy definitions are substitutable registry entries.
+- Every accepted human `PlayerAction` now produces a factual green receipt
+  derived from before/action/after state; clamped warnings remain visible
+  separately. All 16 action variants are exhaustively formatted, while
+  rejected and rival actions never masquerade as player success.
+- Quarterly check-ins now lead with the next decision and its cash, runway,
+  rank, and training signals. Its CTA closes the report, stays paused, opens the
+  correct tab, scrolls to the target, and focuses the exact control. The
+  duplicated rival-release block was removed while detailed traces remain
+  available below.
+- Player-selected intent is now first-class telemetry (`runs.strategy_intent`)
+  rather than a fake simulation action. The data catalog was updated to reflect
+  the implemented actor attribution/outcome fields and selected playbook.
+- Contract-first validation went RED on the missing guidance modules and
+  missing telemetry intent. The final suite passes 278/278 tests across 33
+  files; build, lint, catalog parsing, and diff checks pass with only the
+  pre-existing bundle-size and unused-test-helper warnings.
+- In-app browser comparison:
+  - Cycle 2 opened on ten KPIs and empty charts with no goal or correct first
+    action; accepted clicks often produced no visible feedback, and the Q1
+    report was retrospective only.
+  - Cycle 3 opened paused with all four paths and the exact first command above.
+    Selecting Efficient Utility changed the live milestones and next decision,
+    its CTA activated Research and focused the Quantization button, and accepted
+    focus/budget/train/deploy actions each produced a factual green receipt.
+  - Base completed on D12, the advisor recognized the ready state instead of
+    recommending duplicate training, and the player deployed it at $10.
+    The Q1 report led with `Unlock Post-training Stack`; its CTA navigated to
+    that exact control while time remained paused.
+  - Reload at Q2 D1 retained Efficient Utility and one completed milestone.
+    SQLite run `db5cd42e-a734-4061-a760-b9efcff38298` (seed 71324) recorded
+    `strategy_intent=efficiency`, D90, and the Q1 report.
+- Comparison verdict: the first minute now explains how to act, why the action
+  advances a chosen strategy, what happened after a click, and what decision
+  comes next. Cycle 4 can therefore tune failure/pacing against a legible player
+  loop instead of relying on invisible rules.
+
+## Cycle 4 — meaningful outcomes and adoption-gated crowns
+
+- Added a pure ending policy with explicit adoption context and separate crown,
+  failure, and survival types. Bankruptcy remains immediate; a lab at or below
+  35 trust and 0.5% share after Q6 enters `operatingCollapse`; a solvent,
+  uncrowned Q12 lab at or below 2.5% share receives
+  `marketIrrelevance`; `alsoRan` is reserved for a credible uncrowned survivor.
+- Every strategic crown now requires at least 3% market share. A 100-seed
+  stochastic threshold audit found that this preserves 400/400 frontier,
+  efficiency, open, and enterprise strategy runs while admitting 0/100 passive
+  runs. A 5% gate would have incorrectly rejected 36 viable runs. The Q6
+  collapse gate caught 100/100 intentionally starved runs with no Q6-Q8 false
+  positives across 500 passive/viable runs.
+- Historical Cycle 4 behavior coupled the strategy tracker to the 3% crown
+  gate. Cycle 6 supersedes that design: guide ticks now record observations
+  only, while ending evaluation independently reads the emergent company state.
+- Replaced generic ending copy with an exhaustive, pure presentation model.
+  Endings explain decisive share/trust/ecosystem facts and distinguish
+  `LAB CLOSED` from `RUN COMPLETE`. The original chosen-path comparison and
+  grade recorded here were historical Cycle 4 behavior removed by Cycle 6.
+- Terminal telemetry now stores the actual completed quarter instead of the
+  engine's next-quarter cursor. The final payload and SQLite terminal JSON carry
+  the full ending/crown list plus share, ranks, trust, ecosystem, and ownership.
+- Contract-first validation went RED on all six original failure/crown cases.
+  Boundary and stochastic coverage now includes pre-Q6 protection, both halves
+  of the collapse gate, bankruptcy/irrelevance precedence, the also-ran gray
+  band, five event-enabled starvation seeds, every crown, presentation copy,
+  and terminal metadata. The full suite passes 315/315 tests across 35 files;
+  build, lint, catalog parsing, and diff checks pass with only the existing
+  bundle-size and unused-test-helper warnings.
+- In-app browser comparison:
+  - Cycle 3/Cycle 2 allowed a passive lab to reach Q12 and showed the generic
+    `ALSO-RAN` result even below 1% share; crowns did not require adoption.
+  - Cycle 4's fresh passive run (seed 6087,
+    `57a730d0-b54a-4214-bb87-2f2999ca2c33`) showed the new 3% milestone,
+    advanced cleanly through Q6, retained 2.53% share / 52 trust / $17.3M cash,
+    and correctly avoided a false early collapse. By D540, all three rivals had
+    already produced 65 accepted canonical actions across seven or eight action
+    types each.
+  - Resuming Q7 exposed a reproducible browser renderer out-of-memory failure
+    after hundreds of day-by-day 4x React renders. The server captured
+    `DataCloneError: ... out of memory` in React's render measurement path. This
+    prevented the terminal overlay comparison in this cycle and establishes the
+    concrete full-run stability baseline for Cycle 5.
+- Historical comparison verdict: loss states became specific and crowns
+  required customers. The then-current guide/evaluator coupling was later
+  removed in Cycle 6; final outcomes still explain why the emergent run ended.
+  The next polish defect was excessive high-speed UI render cadence.
+
+## Cycle 5 — stable full-run fast-forward
+
+- Added a pure `advanceTickBatch` adapter between the deterministic daily engine
+  and the Zustand/UI clock. At 1x it advances one day per 300 ms commit; at 2x
+  and 4x it advances two or four canonical days before one UI commit. The
+  simulation rate, seed evolution, action execution, and daily accounting are
+  unchanged.
+- Batches preserve every `DayResult` for day/action/event telemetry and stop at
+  the first player-visible boundary: model-ready attention, quarter close,
+  bankruptcy, Q12, or operating collapse. Store history, feed, autosaves,
+  ending evaluation, and terminal sync still consume the exact final daily
+  result.
+- Removed a duplicate React leaderboard key for multiple player models. This
+  was the only console warning found before the out-of-memory failure.
+- RED tests specified sequential equivalence at 1/2/4 days, intermediate
+  delivery telemetry, all five stop conditions, and deep input immutability.
+  The full suite now passes 325/325 tests across 36 files; build, lint, catalog
+  parsing, and diff checks pass with only the existing bundle-size and
+  unused-test-helper warnings.
+- In-app browser comparison:
+  - Before batching, the fresh passive run crashed the renderer while resuming
+    Q7 after 540-630 day-by-day React commits, and the dev console captured an
+    out-of-memory `DataCloneError`.
+  - After batching, the same saved seed-6087 run resumed from Q7, passed every
+    remaining check-in, and completed D1080 without a console error. Its single
+    polished `THE MARKET MOVED ON` overlay showed Q12, 1.4% share, $5.8M cash,
+    47 trust, ranks #4/#3, no path, and no crowns; no quarterly dialog was
+    stacked behind it.
+  - A second browser run selected Frontier guidance and used the normal training UI to
+    reserve all 100 GPUs for a 1,000,000 GPU-day model. It showed 100%
+    degradation from Q1, reached trust 0 and 0.05% share, and terminated at Q6
+    with one `THE SERVICE DEATH SPIRAL` overlay. The historical Cycle 5 overlay
+    marked the selected Frontier guide `MISSED`; Cycle 6 removed that grading.
+- Telemetry reconciles both browser outcomes. Passive run
+  `57a730d0-b54a-4214-bb87-2f2999ca2c33` has 1,080 unique days, 12 reports,
+  110 accepted rival actions, `marketIrrelevance`, terminal quarter 12, and
+  1.4008% share. Starvation run
+  `c56422a8-38d2-4e36-87c1-c2d77b4495dc` has 540 unique days, six reports,
+  `strategy_intent=frontier`, `operatingCollapse`, terminal quarter 6, and
+  0.0513% share.
+- Comparison verdict: 4x retains every simulation and telemetry step while
+  cutting full-run React commits from roughly 1,080 to 270. The browser can now
+  complete both horizon and early-failure runs, and the two new ending classes
+  are visually and telemetry-verified.
+
+## Cycle 6 — advisory strategy guidance and a quieter core simulation
+
+- Reframed the four strategy paths as switchable guidance focuses rather than
+  run commitments. The green ticks remain as observed guideposts, but the
+  guidance model now distinguishes `observed`, `suggested`, and `available`
+  steps and explicitly supports hybrid play and mid-run pivots.
+- Removed the guidance-to-crown mapping and all chosen-path
+  `ACHIEVED`/`MISSED` grading from the ending presentation. Ending evaluation
+  remains a pure function of the lab's emergent state: adoption, trust,
+  profitability, ecosystem, capability, efficiency, and failure conditions.
+  Selecting, changing, or ignoring a guidance focus cannot cause success or
+  failure.
+- Added Publisher Consortium provenance as an optional enterprise tool through
+  the shared canonical acquisition executor. It costs $3M plus $250k per
+  quarter, preserves its enterprise training bias, and now grants +4 immediate
+  trust to either the player or an autonomous rival. Trusted Enterprise still
+  requires the same state-based trust, profit, and adoption outcome; provenance
+  is useful but never mandatory.
+- Deprecated random events from the default game loop. Fresh runs now start
+  with events off, while an unchecked new-run option enables the existing
+  deterministic cards as an experimental mode locked for that run. Save
+  migration preserves an explicit prior event setting. Publisher provenance
+  can remove the data-lawsuit trust loss in experimental mode, but its cash
+  cost remains, keeping the mitigation data-driven rather than special-cased.
+- Replaced the single telemetry `strategyIntent` claim with factual run
+  configuration and behavior: `eventMode` records `off` or `experimental`,
+  while `guidanceFocusHistory` records every actual focus change in order with
+  its absolute day. Every delta carries the small full history. The legacy
+  `runs.strategy_intent` column remains readable for old runs but new payloads
+  do not write it.
+- Contract-first coverage initially exposed six missing behaviors across the
+  guidance, ending, provenance, event-mode, save, and telemetry contracts. The
+  completed focused validation passes 74/74 tests, and the full suite passes
+  337/337 tests across 38 files. Production build passes with the existing
+  bundle-size warning; lint passes with only the pre-existing unused
+  `makeModel` test-helper warning.
+- In-app browser validation completed a single hybrid core run through the Q1
+  check-in. It opened with `CORE SIM · EVENTS OFF`, licensed Publisher
+  provenance at D1 (cash $25M -> $22M, trust 50 -> 54), trained and deployed
+  the enterprise-biased `Libre Hybrid`, pivoted Enterprise -> Open, released
+  its weights, and pivoted back to Enterprise. Open guidance then showed 2/3
+  observed guideposts; Enterprise showed 3/5, including the preserved
+  provenance and credible-successor checks. Neither focus locked an action or
+  displayed an outcome grade. The Q1 report recorded +4 provenance trust,
+  +$824K Libre revenue, $20.9M cash, 6.1% share, and no random event. The
+  in-app browser console contained zero errors.
+- SQLite run `5fe4ab3b-faa6-4348-8eb9-bd1f55dcaea2` reconciles the browser
+  checkpoint at canonical D90 with `event_mode=off` and ordered
+  `guidance_focus_history=[{D1 enterprise}, {D1 open}, {D21 enterprise}]`.
+  The new run does not write a scalar strategy result.
+- Comparison verdict versus Cycle 5: the prior UI treated one selected path as
+  a commitment and graded it `ACHIEVED` or `MISSED`, while event cards could
+  swing every ordinary run. Cycle 6 lets one coherent company combine licensed
+  enterprise data, open distribution, and later enterprise guidance without
+  resetting state or changing ending rules; ticks now document demonstrated
+  patterns, core events are off, and telemetry records pivots as behavior.
+
+## Cycle 7 — real commercial rivals and trustworthy market telemetry
+
+- Fresh runs now contain four autonomous companies: FrontierMax, CheapMind,
+  OpenForge, and EnterpriseAI. EnterpriseAI uses the same canonical data,
+  research, compute, training, deployment, and portfolio actions as the player;
+  it licenses Publisher Consortium provenance on D8 for exactly +4 trust.
+- Replaced scalar proxy competition with the pure, substitutable
+  `RivalMarketEstimator`. It scores each rival's actual serving/open portfolio
+  with the same segment utility model used for the player, using its model
+  quality, price, segment bias, trust, ecosystem, sentiment, momentum,
+  benchmark position, reliability, and current TAM. The best model per segment
+  wins internally so model spam cannot manufacture demand.
+- Overall and developer/enterprise/mass-market shares now normalize across all
+  five labs. The Market tab shows five chart series, a dynamic five-lab rank
+  range, the player's true competitive share by segment, and four rival cards
+  with share, strongest segment, trust, ecosystem, cash, fleet, programs,
+  training state, and current agent intent.
+- Added full per-lab `market_shares` snapshots to every SQLite day and richer
+  terminal player/rival summaries. Active telemetry sessions and cursors now
+  live in per-tab `sessionStorage`, preventing independently opened simulations
+  from overwriting one shared run. Size-aware transport disables browser
+  keepalive for deltas over 60 KiB, fixing the silent failure caused by the
+  roughly 447 KiB five-actor quarter payload.
+- Deterministic 1,080-day EnterpriseAI coverage exercises data, research,
+  compute, training, and portfolio action families without rejected commands.
+  Estimator tests cover economic monotonicity, segment bias, ecosystem/trust
+  effects, duplicate-model resistance, input immutability, and share
+  normalization.
+- Balance checkpoint: a passive player ends at roughly 0.866% share and rank
+  #5. All four rivals remain solvent. Frontier, efficiency, open, and enterprise
+  offline probes still produce distinct emergent crowns and finish within the
+  calibrated 5–40% Q12 share band; those probes are evidence, not required
+  gameplay paths.
+- Automated validation passes 356/356 tests across 44 files, production build,
+  lint, JSON parsing, and diff checks. The only warnings remain the existing
+  bundle-size and unused test-helper notices.
+- In-app browser comparison:
+  - Cycle 6 had three visible rivals and scalar rival demand. Cycle 7 shows five
+    live share lines, four detailed cards, and competitive segment shares.
+  - At Q1, EnterpriseAI had Publisher provenance, trust 72, EA-2 at capability
+    57 / $24, 6.9% overall share, and a legible enterprise-service intent.
+    The player remained free to follow or ignore Trusted Enterprise guidance;
+    one green 3% tick was observational only.
+  - The core run produced no console errors. Telemetry run
+    `15954ae4-c1b7-47ab-be01-bcdb999f54ba` reconciles through D270 with five
+    actors on every sampled day, normalized overall and enterprise shares,
+    EnterpriseAI's accepted D8 provenance action, and an HTTP 204 response for
+    the 447 KiB checkpoint.
+- Comparison verdict: competitors now win customers through their actual
+  portfolios and strategic assets, EnterpriseAI is a real participant, market
+  pressure is visible, and the evidence pipeline can analyze rival actions
+  against rival outcomes. The next cycle targets adaptive responses to market
+  evidence rather than more fixed schedules.
+
+## Cycle 8 — evidence-backed adaptive rival programs
+
+- Added immutable, dated `RivalMarketMemory` to each autonomous company. A
+  decision on Dn can inspect only evidence from Dn-1 or earlier; a D90
+  quarter-close observation therefore becomes usable on D91. This preserves
+  causal decision traces and prevents agents from reacting to market outcomes
+  that their current action has not produced yet.
+- Added a pure `RivalResponse` selector over a stable core strategy and a
+  substitutable recovery-program map. A completed-quarter share loss of at
+  least 20% can open a temporary cross-strategy program for 90 days; after that
+  commitment window the rival returns to its original core program instead of
+  permanently rewriting its identity or oscillating every review.
+- Integrated the selected program into the existing canonical rival policies.
+  The core controller still owns the decision and every effect still executes
+  through shared `PlayerAction` validation; the active program only changes
+  reusable research, data, and compute scaffolding. Player strategy guidance
+  remains advisory and switchable, while success and failure continue to
+  emerge solely from company state and ending rules.
+- The Market rival cards now distinguish `CORE` identity from the current
+  `PROGRAM`. A conditional `MARKET RESPONSE` panel shows its factual summary,
+  supporting evidence, and observation day alongside the retained agent intent.
+- Added an incremental `rivalDecisions` telemetry stream and SQLite
+  `rival_decisions` table keyed by run, day, and actor. Each record stores the
+  stable core, previous and active programs, response rule, causal evidence
+  day, and rationale, so analysts can join a pivot to the earlier
+  `market_shares` snapshot and the canonical actions it subsequently caused.
+- Automated validation passes 382/382 tests across 48 files, production build,
+  lint, catalog JSON parsing, and diff checks. The only warnings remain the
+  existing bundle-size notice and unused `makeModel` test-helper warning.
+- Market memory is compacted to each quarter's opening and close plus the
+  latest observation: 24 records per rival at Q12 instead of 1,080 daily
+  records. A deterministic 1,080-day adaptive probe fell from roughly 4.8
+  seconds to 0.26-0.32 seconds without changing its Q12 outcome, and the
+  failure-state suite no longer times out.
+- The four offline player probes retain distinct crowns and finish inside the
+  5-40% Q12 share band. The stronger frontier probe trains a 40,000 GPU-day
+  Titan while maintaining 150 rented GPUs; it finishes rank #1 at 7.3% share.
+  Passive play ends at 0.826% share and rank #5. All four autonomous rivals
+  remain solvent; OpenForge finishes with $0.734M after its evidence-backed
+  Publisher recovery and deliberately slower rental curve.
+- A fresh in-app browser core run with events off reproduced Cycle 7's D90
+  market exactly before any rival could use the new evidence: player 3.2%,
+  FrontierMax 7.5%, CheapMind 65.1%, OpenForge 17.3%, and EnterpriseAI 6.9%.
+  The completed Q1 snapshot then caused three legible responses through the
+  normal decision cadence: FrontierMax opened cheap on D92 after a 54% share
+  loss, OpenForge opened enterprise on D94 after a 25% loss, and EnterpriseAI
+  opened frontier on D98 after a 28% loss. CheapMind correctly held cheap
+  because it had gained share.
+- The browser exposed each response as `CORE` versus `PROGRAM`, including the
+  evidence day and plain-language rationale. OpenForge's enterprise program
+  visibly acquired the Publisher Consortium Deal and raised trust to 59.
+  FrontierMax, EnterpriseAI, and OpenForge then returned to their core programs
+  on D183, D188, and D193 respectively, while retaining their stable company
+  identities. By D270 the market remained competitive rather than converging:
+  player 2.1%, FrontierMax 7.1%, CheapMind 63.2%, OpenForge 21.1%, and
+  EnterpriseAI 6.4%. The full browser pass produced zero console warnings or
+  errors.
+- SQLite run `6ba76383-7f58-44fd-995f-8263fc3986c3` reconciles that browser
+  run through D270 with events off. Its 148 rival-decision rows contain three
+  erosion pivots, 29 recovery-cooldown decisions, three recovery completions,
+  and zero cases where `evidence_day >= day`. OpenForge's D94 pivot joins to
+  the earlier five-actor D90 `market_shares` snapshot and five accepted
+  canonical AI actions, including `acquireDataSource(publisherDeal)`.
+- Comparison verdict: Cycle 7's competitors executed capable but fixed
+  schedules. Cycle 8 preserves that identical pre-evidence opening, then lets
+  rivals observe a completed result, temporarily borrow another strategic
+  program, perform its real actions, explain the response, and return to core.
+  This is autonomous adaptation rather than a hidden difficulty modifier.
+
+## TODO
+
+- Give autonomous rivals operating parity for serving capacity, realized
+  revenue, service degradation, and trust consequences so their strategic
+  choices face the same business pressure as the player.
+- Continue with several hybrid/full-run strategy comparisons. Keep strategy
+  checks advisory and switchable, and broaden response inputs beyond share
+  erosion only when the new signal maps to an understandable market problem.

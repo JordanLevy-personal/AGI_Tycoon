@@ -161,8 +161,16 @@ export interface DayStats {
 }
 
 export interface MarketShareEntry {
+  /** Stable telemetry/controller identity (`player` or rival id). */
+  actorId: string;
   lab: string;
+  strategy?: RivalStrategy;
   share: number;
+  /** Competitive demand represented by this share estimate, in M tokens/day. */
+  demandTokens: number;
+  /** Share captured within each customer segment; each segment sums to one
+   * across all entries in the same DayStats snapshot. */
+  segmentShares: Record<Segment, number>;
   isPlayer: boolean;
 }
 
@@ -222,6 +230,8 @@ export interface DataSource {
   dataQualityFactor: number;
   /** Appeal multipliers for models trained AFTER acquisition. */
   segmentBias?: Partial<Record<Segment, number>>;
+  /** Immediate trust delta booked through the canonical acquisition trace. */
+  trustOnAcquire?: number;
   description: string;
 }
 
@@ -277,18 +287,82 @@ export interface Company {
 
 export type RivalStrategy = 'frontier' | 'cheap' | 'open' | 'enterprise';
 
+/** One post-decision market observation retained by an autonomous rival. */
+export interface RivalMarketEvidence {
+  day: number;
+  quarter: number;
+  marketShare: number;
+  rank?: number;
+  segmentShares?: Record<Segment, number>;
+  playerShare?: number;
+  leaderActorId?: string;
+  leaderShare?: number;
+}
+
+export type RivalMarketMemory = readonly RivalMarketEvidence[];
+
+export interface RivalMarketResponse {
+  summary: string;
+  evidence: string;
+  evidenceDay: number;
+}
+
+/** Persisted scheduler state for an autonomous rival controller. The policy is
+ * pure; this small record is the only memory it needs between daily ticks. */
+export interface RivalDecisionState {
+  policyId: string;
+  cadenceDays: number;
+  nextDecisionDay: number;
+  modelCounter: number;
+  /** Temporary strategic program selected from causal market evidence. */
+  activeProgram: RivalStrategy;
+  lastPivotDay?: number;
+  lastResponseRuleId?: string;
+  lastResponseEvidenceDay?: number;
+  marketMemory: RivalMarketMemory;
+  marketResponse?: RivalMarketResponse;
+  /** Player-facing explanation of the most recent decision opportunity. */
+  lastRationale?: string;
+}
+
+/** Factual controller output, separate from the canonical actions it caused. */
+export interface RivalDecisionTelemetry {
+  day: number;
+  actorId: string;
+  coreStrategy: RivalStrategy;
+  previousProgram: RivalStrategy;
+  activeProgram: RivalStrategy;
+  responseRuleId: string;
+  evidenceDay?: number;
+  rationale: string;
+}
+
 export interface Rival {
   id: string;
   name: string;
   strategy: RivalStrategy;
+  /** Compatibility summary used by leaderboards and existing UI. These values
+   * are projections of the rival's real portfolio and change only through
+   * accepted model actions. */
   modelName: string;
-  /** Version number encoded in the served model name, bumped on releases. */
+  /** Version number encoded in the served model name, bumped on accepted deploys. */
   modelVersion: number;
   capability: number;
   price: number;
   hype: number;
   momentum: number;
   lastReleaseQuarter: number;
+  /** The same operating resources the human lab acts against. */
+  company: Company;
+  models: ModelEntity[];
+  trainingRuns: TrainingRun[];
+  research: ResearchState;
+  gpuMarket: GpuMarketState;
+  pendingGpuDeliveries: GpuDelivery[];
+  dataSources: string[];
+  pendingOffer?: FundingOffer;
+  lastRoundValuation?: number;
+  decision: RivalDecisionState;
 }
 
 export interface MarketState {
@@ -399,6 +473,17 @@ export type PlayerAction =
   | { type: 'distill'; sourceModelId: string; name: string; reservedGpus?: number; autoReserve?: boolean }
   | { type: 'acceptFunding' };
 
+/** One attempt through the canonical action executor. Player and autonomous
+ * rivals deliberately share this vocabulary and outcome shape. */
+export interface ActorActionOutcome {
+  actorId: string;
+  origin: 'player' | 'rival';
+  action: PlayerAction;
+  outcome: 'accepted' | 'rejected';
+  warnings: string[];
+  reason?: string;
+}
+
 // ---------------------------------------------------------------------------
 // Attribution traces: the legibility contract. For every traced metric,
 // before + sum(contributions) === after. The UI's "why?" breakdowns render
@@ -443,6 +528,10 @@ export interface DayResult {
   dayStats: DayStats;
   /** Notable happenings this day, for the real-time notification feed. */
   events: GameEvent[];
+  /** Every player and rival command attempted during this tick. */
+  actorActions: ActorActionOutcome[];
+  /** Every autonomous program decision made during this tick. */
+  rivalDecisions: RivalDecisionTelemetry[];
   /** Present only when this day closed a quarter. */
   quarterReport?: QuarterReport;
 }
@@ -458,17 +547,30 @@ export interface QuarterAccrual {
   warnings: string[];
 }
 
-export type EndingId =
-  | 'bankrupt'
+export type CrownEndingId =
   | 'frontierLab'
   | 'efficientUtility'
   | 'openEcosystem'
-  | 'trustedEnterprise'
+  | 'trustedEnterprise';
+
+export type FailureEndingId =
+  | 'bankrupt'
+  | 'operatingCollapse'
+  | 'marketIrrelevance';
+
+export type EndingId =
+  | FailureEndingId
+  | CrownEndingId
   | 'alsoRan';
 
+export interface EndingContext {
+  /** Player share of the active market, 0..1, at evaluation time. */
+  marketShare: number;
+}
+
 export interface EndingEvaluation {
-  /** The headline ending (bankrupt beats wins; among wins, the strongest claim). */
+  /** The headline ending (hard failures beat wins; among wins, the strongest claim). */
   primary: EndingId;
   /** Every victory condition met — a run can earn several crowns. */
-  achieved: EndingId[];
+  achieved: CrownEndingId[];
 }

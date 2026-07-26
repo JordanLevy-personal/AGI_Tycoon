@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import type { EndingId, MetricTrace } from './engine/types';
+import type { MetricTrace } from './engine/types';
 import { money, num, pct, signed, signedMoney } from './ui/format';
+import { buildEndingPresentation } from './ui/endingPresentation';
 import { type HistoryPoint, useGame } from './ui/store';
 import { QuarterCheckin } from './ui/components/QuarterCheckin';
+import { CommandBrief } from './ui/components/CommandBrief';
 import { WhyPopover } from './ui/components/WhyPopover';
+import type { NavigationTarget } from './engine/guidance/types';
 import { DashboardTab } from './ui/tabs/DashboardTab';
 import { ModelsTab } from './ui/tabs/ModelsTab';
 import { ResearchTab } from './ui/tabs/ResearchTab';
@@ -33,15 +36,6 @@ const TABS: { id: TabId; label: string; Component: () => ReactElement }[] = [
   { id: 'market', label: 'Market', Component: MarketTab },
   { id: 'finance', label: 'Finance', Component: FinanceTab },
 ];
-
-const ENDING_TITLES: Record<EndingId, string> = {
-  bankrupt: 'OUT OF COMPUTE, OUT OF TIME',
-  frontierLab: 'FRONTIER LAB',
-  efficientUtility: 'THE EFFICIENT UTILITY',
-  openEcosystem: 'THE OPEN ECOSYSTEM',
-  trustedEnterprise: 'THE TRUSTED ENTERPRISE',
-  alsoRan: 'ALSO-RAN',
-};
 
 function _latestTrace(traces: MetricTrace[], metric: string): MetricTrace | undefined {
   return traces.find((trace) => trace.metric === metric);
@@ -88,7 +82,11 @@ function KpiCard({ kpi, onTrace }: { kpi: KpiConfig; onTrace: (metric: KpiMetric
   );
 }
 
-function ActionDock() {
+function ActionDock({
+  onRequestNewGame,
+}: {
+  onRequestNewGame: () => void;
+}) {
   const [savesOpen, setSavesOpen] = useState(false);
   const state = useGame((store) => store.state);
   const lastDay = useGame((store) => store.lastDay);
@@ -97,7 +95,6 @@ function ActionDock() {
   const exportTelemetry = useGame((store) => store.exportTelemetry);
   const setSpeed = useGame((store) => store.setSpeed);
   const pause = useGame((store) => store.pause);
-  const newGame = useGame((store) => store.newGame);
   const quickSave = useGame((store) => store.quickSave);
   const degradation = lastDay?.degradation ?? 0;
   const visibleDegradation = degradation >= 0.001 ? degradation : 0;
@@ -116,11 +113,6 @@ function ActionDock() {
     anchor.remove();
     URL.revokeObjectURL(url);
   };
-  const onNewGame = () => {
-    if (window.confirm('Start a new run? The current game is wiped unless you saved it to a slot.')) {
-      newGame();
-    }
-  };
   const onOpenSaves = () => {
     pause();
     setSavesOpen(true);
@@ -134,6 +126,16 @@ function ActionDock() {
           Q{calendarQuarter} {year} &middot; D{state.dayOfQuarter}
         </span>
         <span className={`chip service-chip ${healthClass}`}>{healthLabel}</span>
+        <span
+          className={`chip ${state.eventsEnabled ? 'warn' : 'dim'}`}
+          title={
+            state.eventsEnabled
+              ? 'Quarterly event cards are enabled for this experimental run.'
+              : 'Quarterly event cards are deprecated in the core simulation.'
+          }
+        >
+          {state.eventsEnabled ? 'EXPERIMENTAL EVENTS' : 'CORE SIM · EVENTS OFF'}
+        </span>
         <button
           className={`btn icon-button ${speed === 0 ? 'btn-primary' : ''}`}
           type="button"
@@ -181,7 +183,12 @@ function ActionDock() {
         <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={onOpenSaves}>
           SAVES
         </button>
-        <button className="btn btn-danger" type="button" data-timecontrol="1" onClick={onNewGame}>
+        <button
+          className="btn btn-danger"
+          type="button"
+          data-timecontrol="1"
+          onClick={onRequestNewGame}
+        >
           NEW GAME
         </button>
         </div>
@@ -295,17 +302,34 @@ function SaveRow({
 
 function NoticesStrip({ onOpenMarket }: { onOpenMarket: () => void }) {
   const notices = useGame((store) => store.notices);
+  const lastReceipt = useGame((store) => store.lastReceipt);
   const feed = useGame((store) => store.feed);
   const dismissNotice = useGame((store) => store.dismissNotice);
+  const dismissReceipt = useGame((store) => store.dismissReceipt);
   const clearFeed = useGame((store) => store.clearFeed);
   const latestNotices = notices.slice(-3);
   const latestFeed = feed.slice(-3);
   const firstVisibleIndex = notices.length - latestNotices.length;
 
-  if (latestNotices.length === 0 && latestFeed.length === 0) return null;
+  if (!lastReceipt && latestNotices.length === 0 && latestFeed.length === 0) return null;
 
   return (
     <section className="notice-strip" aria-label="WIRE: OPS">
+      {lastReceipt ? (
+        <div className="chip notice-row receipt-row pos" role="status">
+          <span className="notice-copy">
+            ✓ <strong>{lastReceipt.title}</strong> — {lastReceipt.detail}
+          </span>
+          <button
+            className="notice-dismiss receipt-dismiss"
+            type="button"
+            onClick={dismissReceipt}
+            aria-label="Dismiss action receipt"
+          >
+            ✕
+          </button>
+        </div>
+      ) : null}
       {latestNotices.map((notice, index) => {
         const noticeIndex = firstVisibleIndex + index;
         return (
@@ -377,11 +401,15 @@ function AttentionBanner({ onOpenModels }: { onOpenModels: () => void }) {
   );
 }
 
-function EndingOverlay() {
+function EndingOverlay({
+  onRequestNewGame,
+}: {
+  onRequestNewGame: () => void;
+}) {
   const ending = useGame((store) => store.ending);
   const history = useGame((store) => store.history);
   const state = useGame((store) => store.state);
-  const newGame = useGame((store) => store.newGame);
+  const lastDay = useGame((store) => store.lastDay);
   const exportTelemetry = useGame((store) => store.exportTelemetry);
   const latest = history.at(-1);
   const onExport = () => {
@@ -397,17 +425,40 @@ function EndingOverlay() {
   };
 
   if (!ending) return null;
+  const presentation = buildEndingPresentation({
+    ending,
+    quarter: latest?.quarter ?? Math.max(1, state.quarter - 1),
+    marketShare: lastDay?.marketShare ?? 0,
+    trust: state.company.trust,
+    ecosystem: state.company.ecosystem,
+  });
 
   return (
     <div className="ending-backdrop">
-      <section className="panel ending-panel" role="dialog" aria-label="Game ending">
-        <h1 className={`ending-title ${ending.primary === 'bankrupt' ? 'neg' : ''}`}>{ENDING_TITLES[ending.primary]}</h1>
-        <div className="rank-row">
-          {ending.achieved.map((id) => (
-            <span className="chip" key={id}>
-              {ENDING_TITLES[id]}
-            </span>
-          ))}
+      <section
+        className={`panel ending-panel ending-${presentation.tone}`}
+        role="dialog"
+        aria-label="Game ending"
+        aria-modal="true"
+      >
+        <span className="ending-eyebrow">{presentation.eyebrow}</span>
+        <h1
+          className={`ending-title ${presentation.tone === 'failure' ? 'neg' : ''}`}
+        >
+          {presentation.title}
+        </h1>
+        <p className="ending-summary">{presentation.summary}</p>
+        <div className="ending-crowns" aria-label={presentation.crownHeading}>
+          <span className="panel-title">{presentation.crownHeading}</span>
+          {presentation.crownLabels.length > 0 && (
+            <div className="rank-row">
+              {presentation.crownLabels.map((label) => (
+                <span className="chip" key={label}>
+                  {label}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         <div className="ending-stats">
           <div className="panel">
@@ -419,6 +470,12 @@ function EndingOverlay() {
             <span className="kpi-value">{money(state.company.valuation)}</span>
           </div>
           <div className="panel">
+            <span className="kpi-label">Market Share</span>
+            <span className="kpi-value">
+              {((lastDay?.marketShare ?? 0) * 100).toFixed(1)}%
+            </span>
+          </div>
+          <div className="panel">
             <span className="kpi-label">Benchmark</span>
             <span className="kpi-value">#{latest?.benchmarkRank ?? '-'}</span>
           </div>
@@ -426,13 +483,92 @@ function EndingOverlay() {
             <span className="kpi-label">Price/Perf</span>
             <span className="kpi-value">#{latest?.pricePerfRank ?? '-'}</span>
           </div>
+          <div className="panel">
+            <span className="kpi-label">Trust</span>
+            <span className="kpi-value">{num(state.company.trust)}</span>
+          </div>
+          <div className="panel">
+            <span className="kpi-label">Ecosystem</span>
+            <span className="kpi-value">{num(state.company.ecosystem)}</span>
+          </div>
         </div>
         <div className="ending-actions" style={{ display: 'flex', gap: 8 }}>
           <button className="btn" type="button" onClick={onExport}>
             EXPORT RUN
           </button>
-          <button className="btn btn-primary" type="button" onClick={newGame}>
+          <button
+            className="btn btn-primary"
+            type="button"
+            onClick={onRequestNewGame}
+          >
             New Game
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function NewGameDialog({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const [experimentalEvents, setExperimentalEvents] = useState(false);
+  const newGame = useGame((store) => store.newGame);
+
+  useEffect(() => {
+    if (open) setExperimentalEvents(false);
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <div className="new-game-backdrop">
+      <section
+        className="panel new-game-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Start new game"
+      >
+        <span className="panel-title">NEW RUN</span>
+        <h2>Choose the simulation mode</h2>
+        <p>
+          The core simulation emphasizes decisions, competitors, and operating
+          consequences. Advisory focuses can be switched at any time.
+        </p>
+        <label className="new-game-mode-option">
+          <input
+            type="checkbox"
+            checked={experimentalEvents}
+            onChange={(event) =>
+              setExperimentalEvents(event.target.checked)
+            }
+          />
+          <span>
+            <strong>Experimental quarterly events</strong>
+            <small>
+              Opt in to deterministic event cards that can swing cash and
+              trust. This setting is locked for the run while events are being
+              redesigned.
+            </small>
+          </span>
+        </label>
+        <div className="new-game-actions">
+          <button className="btn" type="button" onClick={onClose}>
+            CANCEL
+          </button>
+          <button
+            className="btn btn-primary"
+            type="button"
+            onClick={() => {
+              newGame({ experimentalEvents });
+              onClose();
+            }}
+          >
+            START {experimentalEvents ? 'EXPERIMENTAL' : 'CORE'} RUN
           </button>
         </div>
       </section>
@@ -443,6 +579,7 @@ function EndingOverlay() {
 function App() {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [whyTrace, setWhyTrace] = useState<MetricTrace | undefined>();
+  const [newGameOpen, setNewGameOpen] = useState(false);
   const appRootRef = useRef<HTMLElement | null>(null);
   const state = useGame((store) => store.state);
   const history = useGame((store) => store.history);
@@ -454,6 +591,27 @@ function App() {
   const netBurn = latest ? latest.burn - latest.revenue : 0;
   const runway = netBurn > 0 ? Math.max(0, Math.floor(state.company.cash / netBurn)) : undefined;
   const ActiveComponent = TABS.find((tab) => tab.id === activeTab)?.Component ?? DashboardTab;
+  const navigateTo = (target: NavigationTarget) => {
+    setActiveTab(target.tab);
+    window.setTimeout(() => {
+      const escapeSelector = (value: string) => value.replace(/["\\]/g, '\\$&');
+      const control = target.control
+        ? document.querySelector(
+            `[data-guidance-control="${escapeSelector(target.control)}"]`,
+          )
+        : null;
+      const section = target.section
+        ? document.querySelector(
+            `[data-guidance-section="${escapeSelector(target.section)}"]`,
+          )
+        : null;
+      const destination = control ?? section ?? document.querySelector('.content-area');
+      if (destination instanceof HTMLElement) {
+        destination.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        destination.focus({ preventScroll: true });
+      }
+    }, 0);
+  };
   const reservedGpus =
     lastDay?.reservedGpus ?? state.trainingRuns.reduce((total, run) => total + Math.max(0, run.reservedGpus), 0);
   const rentedGpus = state.company.rentedGpus;
@@ -579,7 +737,7 @@ function App() {
   return (
     <main className="app-shell" ref={appRootRef}>
       <section className="top-kpis" aria-label="Company KPIs">
-        <ActionDock />
+        <ActionDock onRequestNewGame={() => setNewGameOpen(true)} />
         {kpis.map((kpi) => (
           <KpiCard
             key={kpi.label}
@@ -591,6 +749,8 @@ function App() {
           />
         ))}
       </section>
+
+      <CommandBrief onNavigate={navigateTo} />
 
       <AttentionBanner
         onOpenModels={() => {
@@ -619,8 +779,12 @@ function App() {
       </section>
 
       {whyTrace && <WhyPopover trace={whyTrace} onClose={() => setWhyTrace(undefined)} />}
-      <QuarterCheckin />
-      <EndingOverlay />
+      <QuarterCheckin onNavigate={navigateTo} />
+      <EndingOverlay onRequestNewGame={() => setNewGameOpen(true)} />
+      <NewGameDialog
+        open={newGameOpen}
+        onClose={() => setNewGameOpen(false)}
+      />
     </main>
   );
 }

@@ -33,7 +33,7 @@ export function ResearchTab() {
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
-      <section className="panel">
+      <section className="panel" data-guidance-section="research-budget" tabIndex={-1}>
         <div className="panel-title">R&amp;D BUDGET</div>
         {idleWithBudget ? (
           <div className="warn" style={{ marginBottom: 8 }}>
@@ -59,7 +59,7 @@ export function ResearchTab() {
 
       <ResearchQueuePanel />
 
-      <section className="panel">
+      <section className="panel" data-guidance-section="tech-tree" tabIndex={-1}>
         <div className="panel-title">TECH TREE</div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
           {TECH_TREE.map((node) => (
@@ -82,7 +82,11 @@ function DataSourcesPanel() {
   );
 
   return (
-    <section className="panel">
+    <section
+      className="panel"
+      data-guidance-section="data-sources"
+      tabIndex={-1}
+    >
       <div className="panel-title">
         DATA SOURCES
         <span className="num">data quality ×{state.research.multipliers.dataQuality.toFixed(2)}</span>
@@ -107,6 +111,11 @@ function DataSourcesPanel() {
                 </div>
                 <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                   <span className="chip pos">+{Math.round((source.dataQualityFactor - 1) * 100)}% data quality</span>
+                  {source.trustOnAcquire ? (
+                    <span className="chip pos">
+                      +{source.trustOnAcquire} trust now
+                    </span>
+                  ) : null}
                   {SEGMENT_KEYS.flatMap((segment) => {
                     const factor = source.segmentBias?.[segment];
                     return factor === undefined || Math.abs(factor - 1) < 0.001
@@ -139,6 +148,7 @@ function DataSourcesPanel() {
                     {!canAfford ? <span className="dim">insufficient cash</span> : null}
                     <button
                       className="btn-primary"
+                      data-guidance-control={source.id}
                       type="button"
                       disabled={!canAfford}
                       onClick={() => act({ type: 'acquireDataSource', sourceId: source.id })}
@@ -153,7 +163,8 @@ function DataSourcesPanel() {
         })}
       </div>
       <div className="dim" style={{ marginTop: 10 }}>
-        Data lifts every future pretrain — models already trained keep the data they were fed.
+        Data quality and segment fit affect future pretrains; immediate
+        provenance trust is called out separately.
       </div>
     </section>
   );
@@ -235,7 +246,11 @@ function TechCard({ node, pointsPerQuarter }: { node: TechNode; pointsPerQuarter
             <span className="num dim">ETA {Number.isFinite(eta) ? `${eta}Q` : '∞'}</span>
             <span style={{ display: 'flex', gap: 8 }}>
               {available ? (
-                <button className="btn" onClick={() => act({ type: 'setResearchFocus', nodeId: node.id })}>
+                <button
+                  className="btn"
+                  data-guidance-control={node.id}
+                  onClick={() => act({ type: 'setResearchFocus', nodeId: node.id })}
+                >
                   FOCUS
                 </button>
               ) : null}

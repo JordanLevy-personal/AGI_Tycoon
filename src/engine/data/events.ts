@@ -1,14 +1,24 @@
 // Quarterly event cards. Effects are flat, attributable deltas — the engine
 // books each one as a labeled contribution with source 'event:<id>'.
 
+export interface EventEffects {
+  cash?: number;
+  hype?: number;
+  trust?: number;
+}
+
+export interface EventMitigation {
+  requiresSourceId: string;
+  headline: string;
+  /** Partial overrides merge onto the baseline, preserving unrelated costs. */
+  effects: EventEffects;
+}
+
 export interface EventCard {
   id: string;
   headline: string;
-  effects: {
-    cash?: number;
-    hype?: number;
-    trust?: number;
-  };
+  effects: EventEffects;
+  mitigation?: EventMitigation;
 }
 
 export const EVENT_DECK: EventCard[] = [
@@ -31,6 +41,12 @@ export const EVENT_DECK: EventCard[] = [
     id: 'dataLawsuit',
     headline: 'A publisher files suit over training data provenance.',
     effects: { cash: -1_500_000, trust: -5 },
+    mitigation: {
+      requiresSourceId: 'publisherDeal',
+      headline:
+        'Licensed provenance documentation contains the publisher claim; legal defense costs remain.',
+      effects: { trust: 0 },
+    },
   },
   {
     id: 'cloudDiscount',

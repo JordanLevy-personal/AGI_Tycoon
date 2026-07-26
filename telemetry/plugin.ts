@@ -3,6 +3,10 @@ import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import type { Plugin } from 'vite';
+import type {
+  EndingEvaluation,
+  MarketShareEntry,
+} from '../src/engine/types.js';
 
 interface Statement {
   run(...params: unknown[]): void;
@@ -36,11 +40,17 @@ interface TelemetryDay {
   trust: number;
   marketShare: number;
   tam: number;
+  shares?: MarketShareEntry[];
 }
 
 interface TelemetryAction {
   day: number;
+  seq: number;
+  actorId: string;
+  origin: 'human' | 'ai';
   action: unknown;
+  status: 'accepted' | 'rejected';
+  reason?: string;
   warnings: string[];
 }
 
@@ -54,10 +64,40 @@ interface TelemetrySession {
   runId: string;
   startedAt: string;
   seed: number;
-  ending?: string | { primary?: string };
+  eventMode?: 'off' | 'experimental';
+  guidanceFocusHistory?: Array<{
+    day: number;
+    focus: 'frontier' | 'efficiency' | 'open' | 'enterprise';
+  }>;
+  ending?: EndingEvaluation;
   days: TelemetryDay[];
   actions: TelemetryAction[];
   events: TelemetryEvent[];
+  reports?: Array<{ quarter: number; [key: string]: unknown }>;
+  rivalDecisions?: Array<{
+    day: number;
+    actorId: string;
+    coreStrategy: string;
+    previousProgram: string;
+    activeProgram: string;
+    responseRuleId: string;
+    evidenceDay?: number;
+    rationale: string;
+  }>;
+  terminalState?: {
+    day: number;
+    quarter: number;
+    cash: number;
+    valuation: number;
+    marketShare: number;
+    benchmarkRank: number;
+    pricePerfRank: number;
+    trust: number;
+    ecosystem: number;
+    ownershipFraction: number;
+    achievedEndings: EndingEvaluation['achieved'];
+    [key: string]: unknown;
+  };
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -91,8 +131,12 @@ export function telemetrySink(): Plugin {
           id TEXT PRIMARY KEY,
           started_at TEXT,
           seed INTEGER,
+          strategy_intent TEXT,
+          event_mode TEXT,
+          guidance_focus_history TEXT,
           last_day INTEGER,
           ending TEXT,
+          terminal_state TEXT,
           updated_at TEXT
         );
         CREATE TABLE IF NOT EXISTS days(
@@ -111,13 +155,18 @@ export function telemetrySink(): Plugin {
           trust REAL,
           market_share REAL,
           tam REAL,
+          market_shares TEXT,
           PRIMARY KEY(run_id, day)
         );
         CREATE TABLE IF NOT EXISTS actions(
           run_id TEXT,
           day INTEGER,
           seq INTEGER,
+          actor_id TEXT,
+          origin TEXT,
           action TEXT,
+          status TEXT,
+          reason TEXT,
           warnings TEXT,
           PRIMARY KEY(run_id, day, seq)
         );
@@ -127,46 +176,130 @@ export function telemetrySink(): Plugin {
           kind TEXT,
           message TEXT
         );
+        CREATE TABLE IF NOT EXISTS quarter_reports(
+          run_id TEXT,
+          quarter INTEGER,
+          report TEXT,
+          PRIMARY KEY(run_id, quarter)
+        );
+        CREATE TABLE IF NOT EXISTS rival_decisions(
+          run_id TEXT,
+          day INTEGER,
+          actor_id TEXT,
+          core_strategy TEXT,
+          previous_program TEXT,
+          active_program TEXT,
+          response_rule_id TEXT,
+          evidence_day INTEGER,
+          rationale TEXT,
+          PRIMARY KEY(run_id, day, actor_id)
+        );
       `);
 
+      // Existing local playtest databases predate actor-aware deltas. Keep the
+      // migration idempotent so a dev-server restart upgrades them in place.
+      for (const statement of [
+        'ALTER TABLE runs ADD COLUMN terminal_state TEXT',
+        'ALTER TABLE runs ADD COLUMN strategy_intent TEXT',
+        'ALTER TABLE runs ADD COLUMN event_mode TEXT',
+        'ALTER TABLE runs ADD COLUMN guidance_focus_history TEXT',
+        'ALTER TABLE actions ADD COLUMN actor_id TEXT',
+        'ALTER TABLE actions ADD COLUMN origin TEXT',
+        'ALTER TABLE actions ADD COLUMN status TEXT',
+        'ALTER TABLE actions ADD COLUMN reason TEXT',
+        'ALTER TABLE days ADD COLUMN market_shares TEXT',
+      ]) {
+        try {
+          db.exec(statement);
+        } catch {
+          // Duplicate-column errors mean this migration already ran.
+        }
+      }
+
       const upsertRun = db.prepare(`
-        INSERT INTO runs(id, started_at, seed, last_day, ending, updated_at)
-        VALUES (@id, @started_at, @seed, @last_day, @ending, @updated_at)
+        INSERT INTO runs(
+          id, started_at, seed, event_mode, guidance_focus_history,
+          last_day, ending, terminal_state, updated_at
+        )
+        VALUES (
+          @id, @started_at, @seed, @event_mode, @guidance_focus_history,
+          @last_day, @ending, @terminal_state, @updated_at
+        )
         ON CONFLICT(id) DO UPDATE SET
           started_at = excluded.started_at,
           seed = excluded.seed,
-          last_day = excluded.last_day,
-          ending = excluded.ending,
+          event_mode = COALESCE(excluded.event_mode, runs.event_mode),
+          guidance_focus_history = COALESCE(
+            excluded.guidance_focus_history,
+            runs.guidance_focus_history
+          ),
+          last_day = MAX(runs.last_day, excluded.last_day),
+          ending = COALESCE(excluded.ending, runs.ending),
+          terminal_state = COALESCE(excluded.terminal_state, runs.terminal_state),
           updated_at = excluded.updated_at
       `);
       const upsertDay = db.prepare(`
         INSERT OR REPLACE INTO days(
           run_id, day, cash, revenue, cost, net, degradation, gpus_serving,
-          free_gpus, reserved_gpus, rented_gpus, hype, trust, market_share, tam
+          free_gpus, reserved_gpus, rented_gpus, hype, trust, market_share, tam,
+          market_shares
         )
         VALUES (
           @run_id, @day, @cash, @revenue, @cost, @net, @degradation, @gpus_serving,
-          @free_gpus, @reserved_gpus, @rented_gpus, @hype, @trust, @market_share, @tam
+          @free_gpus, @reserved_gpus, @rented_gpus, @hype, @trust, @market_share, @tam,
+          @market_shares
         )
       `);
       const upsertAction = db.prepare(`
-        INSERT OR REPLACE INTO actions(run_id, day, seq, action, warnings)
-        VALUES (@run_id, @day, @seq, @action, @warnings)
+        INSERT OR REPLACE INTO actions(
+          run_id, day, seq, actor_id, origin, action, status, reason, warnings
+        )
+        VALUES (
+          @run_id, @day, @seq, @actor_id, @origin, @action, @status, @reason, @warnings
+        )
       `);
-      const deleteEvents = db.prepare('DELETE FROM events WHERE run_id = ?');
+      const deleteEventsFromDay = db.prepare(
+        'DELETE FROM events WHERE run_id = ? AND day >= ?',
+      );
       const insertEvent = db.prepare(`
         INSERT INTO events(run_id, day, kind, message)
         VALUES (@run_id, @day, @kind, @message)
       `);
+      const upsertReport = db.prepare(`
+        INSERT OR REPLACE INTO quarter_reports(run_id, quarter, report)
+        VALUES (@run_id, @quarter, @report)
+      `);
+      const upsertRivalDecision = db.prepare(`
+        INSERT OR REPLACE INTO rival_decisions(
+          run_id, day, actor_id,
+          core_strategy, previous_program, active_program,
+          response_rule_id, evidence_day, rationale
+        )
+        VALUES (
+          @run_id, @day, @actor_id,
+          @core_strategy, @previous_program, @active_program,
+          @response_rule_id, @evidence_day, @rationale
+        )
+      `);
 
       const writeSession = db.transaction((session: TelemetrySession) => {
-        const lastDay = session.days.reduce((max, day) => Math.max(max, day.day), 0);
+        const lastDay = Math.max(
+          session.terminalState?.day ?? 0,
+          session.days.reduce((max, day) => Math.max(max, day.day), 0),
+        );
         upsertRun.run({
           id: session.runId,
           started_at: session.startedAt,
           seed: session.seed,
+          event_mode: session.eventMode ?? null,
+          guidance_focus_history: session.guidanceFocusHistory
+            ? JSON.stringify(session.guidanceFocusHistory)
+            : null,
           last_day: lastDay,
-          ending: typeof session.ending === 'string' ? session.ending : (session.ending?.primary ?? null),
+          ending: session.ending?.primary ?? null,
+          terminal_state: session.terminalState
+            ? JSON.stringify(session.terminalState)
+            : null,
           updated_at: new Date().toISOString(),
         });
         for (const day of session.days) {
@@ -186,24 +319,52 @@ export function telemetrySink(): Plugin {
             trust: day.trust,
             market_share: day.marketShare,
             tam: day.tam,
+            market_shares: JSON.stringify(day.shares ?? []),
           });
         }
-        session.actions.forEach((action, seq) => {
+        for (const action of session.actions) {
           upsertAction.run({
             run_id: session.runId,
             day: action.day,
-            seq,
+            seq: action.seq,
+            actor_id: action.actorId,
+            origin: action.origin,
             action: JSON.stringify(action.action),
+            status: action.status,
+            reason: action.reason ?? null,
             warnings: JSON.stringify(action.warnings),
           });
-        });
-        deleteEvents.run(session.runId);
-        for (const event of session.events) {
-          insertEvent.run({
+        }
+        if (session.events.length > 0) {
+          const firstEventDay = Math.min(...session.events.map((event) => event.day));
+          deleteEventsFromDay.run(session.runId, firstEventDay);
+          for (const event of session.events) {
+            insertEvent.run({
+              run_id: session.runId,
+              day: event.day,
+              kind: event.kind,
+              message: event.message,
+            });
+          }
+        }
+        for (const report of session.reports ?? []) {
+          upsertReport.run({
             run_id: session.runId,
-            day: event.day,
-            kind: event.kind,
-            message: event.message,
+            quarter: report.quarter,
+            report: JSON.stringify(report),
+          });
+        }
+        for (const decision of session.rivalDecisions ?? []) {
+          upsertRivalDecision.run({
+            run_id: session.runId,
+            day: decision.day,
+            actor_id: decision.actorId,
+            core_strategy: decision.coreStrategy,
+            previous_program: decision.previousProgram,
+            active_program: decision.activeProgram,
+            response_rule_id: decision.responseRuleId,
+            evidence_day: decision.evidenceDay ?? null,
+            rationale: decision.rationale,
           });
         }
       });

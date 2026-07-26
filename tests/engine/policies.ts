@@ -6,7 +6,7 @@ import {
   RESEARCH_DOLLARS_PER_POINT,
   TOKENS_PER_GPU_QUARTER,
 } from '../../src/engine/constants';
-import { runQuarter } from '../../src/engine/simulation';
+import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type { GameState, PlayerAction } from '../../src/engine/types';
 
@@ -24,6 +24,7 @@ export interface PlaythroughQuarter {
   ecosystem: number;
   benchmarkRank: number;
   pricePerfRank: number;
+  marketShare: number;
   revenue: number;
 }
 
@@ -35,9 +36,12 @@ export function playGame(
   state = { ...state, eventsEnabled: false }; // deterministic balance check
   const log: PlaythroughQuarter[] = [];
   for (let q = 1; q <= quarters; q++) {
-    const result = runQuarter(state, policy(state, q));
+    let result = runDay(state, policy(state, q));
+    while (!result.quarterReport) {
+      result = runDay(result.state, []);
+    }
     state = result.state;
-    const cashTrace = result.report.traces.find((t) => t.metric === 'cash');
+    const cashTrace = result.quarterReport.traces.find((t) => t.metric === 'cash');
     const revenue =
       cashTrace?.contributions
         .filter((c) => c.source.startsWith('serving:'))
@@ -48,8 +52,9 @@ export function playGame(
       trust: state.company.trust,
       hype: state.company.hype,
       ecosystem: state.company.ecosystem,
-      benchmarkRank: result.report.benchmarkRank,
-      pricePerfRank: result.report.pricePerfRank,
+      benchmarkRank: result.quarterReport.benchmarkRank,
+      pricePerfRank: result.quarterReport.pricePerfRank,
+      marketShare: result.dayStats.marketShare,
       revenue,
     });
     if (state.company.cash < 0) break;
@@ -74,15 +79,17 @@ function _researchBudget(pointsPerQuarter: number): PlayerAction {
   };
 }
 
-/** Chase SOTA: one huge pretrain, efficiency research, fund the burn. */
+/** Chase SOTA: one huge pretrain, efficiency research, fund the burn, and
+ * maintain enough rented capacity to serve while the frontier run advances. */
 export const frontierPolicy: Policy = (state, quarter) => {
   const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
   if (quarter === 1) {
     actions.push(
       { type: 'buyGpus', count: 100 },
+      { type: 'setRentedGpus', count: 150 },
       _researchBudget(15),
       { type: 'setResearchFocus', nodeId: 'scalingRecipes' },
-      { type: 'startPretrain', name: 'Titan', targetGpuDays: 30_000, reservedGpus: 145 },
+      { type: 'startPretrain', name: 'Titan', targetGpuDays: 40_000, reservedGpus: 145 },
     );
   } else {
     actions.push(..._continueResearch(state, ['scalingRecipes', 'syntheticData', 'moe']));

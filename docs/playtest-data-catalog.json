@@ -1,0 +1,773 @@
+{
+  "version": 4,
+  "updatedAt": "2026-07-26",
+  "purpose": "Canonical catalog of current AGI Tycoon playtest telemetry and planned records for comparing evidence-backed autonomous rival decisions, human-equivalent actions, run configuration, and emergent outcomes.",
+  "reviewPolicy": {
+    "requiredForFeatureTypes": [
+      "simulation",
+      "balance",
+      "gameplay",
+      "ui",
+      "telemetry"
+    ],
+    "defaultDeveloperQuestion": "Do you expect to analyze or balance this feature later, and if so what raw inputs would you want to inspect?",
+    "outcomes": [
+      "add telemetry",
+      "no change",
+      "defer"
+    ]
+  },
+  "entities": [
+    {
+      "name": "runIdentity",
+      "source": "src/ui/store.ts TelemetrySession and telemetry/plugin.ts runs table",
+      "rationale": "Groups every playtest record under a deterministic run and identifies the build, telemetry schema, and run configuration that produced it.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "runId",
+          "type": "uuid",
+          "source": "TelemetrySession.runId -> runs.id",
+          "implemented": true,
+          "rationale": "Joins the run, daily state, action, event, report, market, and ending records."
+        },
+        {
+          "name": "startedAt",
+          "type": "iso-datetime",
+          "source": "TelemetrySession.startedAt -> runs.started_at",
+          "implemented": true,
+          "rationale": "Marks when the browser created the playtest session."
+        },
+        {
+          "name": "seed",
+          "type": "integer",
+          "source": "GameState.seed -> TelemetrySession.seed -> runs.seed",
+          "implemented": true,
+          "rationale": "Supports deterministic comparisons between human and autonomous-agent runs."
+        },
+        {
+          "name": "eventMode",
+          "type": "enum:off|experimental",
+          "source": "GameState.eventsEnabled -> TelemetrySession.eventMode -> runs.event_mode",
+          "implemented": true,
+          "rationale": "Distinguishes the default core simulation from explicit experimental event-on runs so balance comparisons do not mix materially different run configurations."
+        },
+        {
+          "name": "guidanceFocusHistory",
+          "type": "array<{day:integer,focus:frontier|efficiency|open|enterprise}>",
+          "source": "GameStore.guidanceFocus changes -> TelemetrySession.guidanceFocusHistory -> runs.guidance_focus_history",
+          "implemented": true,
+          "rationale": "Preserves the ordered, switchable guidance lenses a player consulted during a hybrid run. Focus is advisory context only: it does not constrain actions, reset progress, determine success or failure, or participate in ending evaluation."
+        },
+        {
+          "name": "legacyStrategyIntent",
+          "type": "nullable enum:frontier|efficiency|open|enterprise",
+          "source": "legacy telemetry payloads -> runs.strategy_intent",
+          "implemented": true,
+          "deprecated": true,
+          "rationale": "Retained only for historical database compatibility. New payloads do not write this column, and its value must never be interpreted as a required path or an outcome grade."
+        },
+        {
+          "name": "updatedAt",
+          "type": "iso-datetime",
+          "source": "telemetry sink write time -> runs.updated_at",
+          "implemented": true,
+          "rationale": "Shows when the local SQLite snapshot was last refreshed."
+        },
+        {
+          "name": "buildId",
+          "type": "string",
+          "source": "planned build metadata captured when a telemetry session starts",
+          "implemented": false,
+          "rationale": "Prevents balance comparisons from mixing runs produced by different source builds."
+        },
+        {
+          "name": "telemetryVersion",
+          "type": "string",
+          "source": "planned telemetry schema constant",
+          "implemented": false,
+          "rationale": "Allows analysis code to interpret records safely as the actor-aware schema evolves."
+        }
+      ]
+    },
+    {
+      "name": "actorDailyStates",
+      "source": "telemetry/plugin.ts days table and planned actor-aware daily snapshots",
+      "rationale": "Extends the current player-only daily economics into one comparable lab snapshot per human or autonomous actor per day.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "runId",
+          "type": "uuid",
+          "source": "days.run_id",
+          "implemented": true,
+          "rationale": "Joins the daily snapshot to its run."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "source": "TelemetryDay.day -> days.day",
+          "implemented": true,
+          "rationale": "Places the snapshot on the shared simulation timeline."
+        },
+        {
+          "name": "actorId",
+          "type": "string",
+          "source": "planned canonical actor identity",
+          "implemented": false,
+          "rationale": "Distinguishes the player lab from each autonomous rival without relying on display names."
+        },
+        {
+          "name": "actorKind",
+          "type": "enum:human|agent",
+          "source": "planned actor controller metadata",
+          "implemented": false,
+          "rationale": "Separates human-controlled and autonomous-agent outcomes in balance analysis."
+        },
+        {
+          "name": "labName",
+          "type": "string",
+          "source": "planned actor lab state",
+          "implemented": false,
+          "rationale": "Provides the player-facing lab label for readable reports."
+        },
+        {
+          "name": "strategyId",
+          "type": "string",
+          "source": "planned autonomous-agent strategy configuration",
+          "implemented": false,
+          "rationale": "Lets playtests compare frontier, efficiency, open-weights, enterprise, and future strategy implementations."
+        },
+        {
+          "name": "cash",
+          "type": "number",
+          "source": "TelemetryDay.cash -> days.cash",
+          "implemented": true,
+          "rationale": "Current player-only field; future actor rows make runway and bankruptcy pressure comparable across labs."
+        },
+        {
+          "name": "revenue",
+          "type": "number",
+          "source": "TelemetryDay.revenueToday -> days.revenue",
+          "implemented": true,
+          "rationale": "Current player-only daily serving revenue."
+        },
+        {
+          "name": "cost",
+          "type": "number",
+          "source": "TelemetryDay.costToday -> days.cost",
+          "implemented": true,
+          "rationale": "Current player-only daily operating cost."
+        },
+        {
+          "name": "net",
+          "type": "number",
+          "source": "TelemetryDay.netToday -> days.net",
+          "implemented": true,
+          "rationale": "Current player-only daily operating profit or burn."
+        },
+        {
+          "name": "degradation",
+          "type": "number",
+          "source": "TelemetryDay.degradation -> days.degradation",
+          "implemented": true,
+          "rationale": "Current player-only fraction of demand left unserved."
+        },
+        {
+          "name": "gpusServing",
+          "type": "number",
+          "source": "TelemetryDay.gpusServing -> days.gpus_serving",
+          "implemented": true,
+          "rationale": "Current player-only compute used for inference."
+        },
+        {
+          "name": "freeGpus",
+          "type": "number",
+          "source": "TelemetryDay.freeGpus -> days.free_gpus",
+          "implemented": true,
+          "rationale": "Current player-only owned compute not reserved for training."
+        },
+        {
+          "name": "reservedGpus",
+          "type": "number",
+          "source": "TelemetryDay.reservedGpus -> days.reserved_gpus",
+          "implemented": true,
+          "rationale": "Current player-only compute reserved across active training runs."
+        },
+        {
+          "name": "rentedGpus",
+          "type": "number",
+          "source": "TelemetryDay.rentedGpus -> days.rented_gpus",
+          "implemented": true,
+          "rationale": "Current player-only hyperscaler capacity at the end of the day."
+        },
+        {
+          "name": "hype",
+          "type": "number",
+          "source": "TelemetryDay.hype -> days.hype",
+          "implemented": true,
+          "rationale": "Current player-only public-interest state."
+        },
+        {
+          "name": "trust",
+          "type": "number",
+          "source": "TelemetryDay.trust -> days.trust",
+          "implemented": true,
+          "rationale": "Current player-only reliability reputation."
+        },
+        {
+          "name": "ownedGpus",
+          "type": "number",
+          "source": "planned actor company state",
+          "implemented": false,
+          "rationale": "Captures the durable compute base that drives capex and capacity strategy."
+        },
+        {
+          "name": "ownershipFraction",
+          "type": "number",
+          "source": "planned actor company state",
+          "implemented": false,
+          "rationale": "Makes the cost of funding decisions visible in final strategy comparisons."
+        },
+        {
+          "name": "valuation",
+          "type": "number",
+          "source": "planned actor company state",
+          "implemented": false,
+          "rationale": "Measures company progress independently of cash on hand."
+        },
+        {
+          "name": "ecosystem",
+          "type": "number",
+          "source": "planned actor company state",
+          "implemented": false,
+          "rationale": "Measures open-weights strategy progress for every lab."
+        },
+        {
+          "name": "sentiment",
+          "type": "number",
+          "source": "planned actor company state",
+          "implemented": false,
+          "rationale": "Explains adoption changes caused by pricing, reliability, and open releases."
+        },
+        {
+          "name": "momentum",
+          "type": "number",
+          "source": "planned actor company state",
+          "implemented": false,
+          "rationale": "Captures the velocity of each lab's market narrative."
+        },
+        {
+          "name": "modelCount",
+          "type": "integer",
+          "source": "planned actor portfolio snapshot",
+          "implemented": false,
+          "rationale": "Shows whether strategies compete through one flagship model or a broader portfolio."
+        },
+        {
+          "name": "activeTrainingRunCount",
+          "type": "integer",
+          "source": "planned actor training snapshot",
+          "implemented": false,
+          "rationale": "Shows how aggressively each lab reinvests compute in future capability."
+        }
+      ]
+    },
+    {
+      "name": "actionAttempts",
+      "source": "src/ui/store.ts telemetrySession.actions, telemetry/plugin.ts actions table, and planned canonical actor action resolver",
+      "rationale": "Records every attempted human or autonomous-agent choice through one action vocabulary, including whether the engine accepted it and why.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "runId",
+          "type": "uuid",
+          "source": "actions.run_id",
+          "implemented": true,
+          "rationale": "Joins the action attempt to its run."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "source": "TelemetryAction.day -> actions.day",
+          "implemented": true,
+          "rationale": "Places the attempt on the shared simulation timeline."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "source": "TelemetrySession.actions array index -> actions.seq",
+          "implemented": true,
+          "rationale": "Provides stable ordering for the current player action log."
+        },
+        {
+          "name": "attemptId",
+          "type": "string",
+          "source": "planned canonical action-attempt envelope",
+          "implemented": false,
+          "rationale": "Provides a durable identifier for joining one decision to resulting events and state changes."
+        },
+        {
+          "name": "actorId",
+          "type": "string",
+          "source": "ActorActionOutcome.actorId -> actions.actor_id",
+          "implemented": true,
+          "rationale": "Attributes the choice to the human lab or a specific autonomous rival."
+        },
+        {
+          "name": "origin",
+          "type": "enum:human|ai",
+          "source": "ActorActionOutcome.origin -> TelemetryActionOutcome.origin -> actions.origin",
+          "implemented": true,
+          "rationale": "Distinguishes manual choices, agent policy choices, and engine-generated follow-up actions."
+        },
+        {
+          "name": "action",
+          "type": "player-action-json",
+          "source": "TelemetryAction.action -> actions.action",
+          "implemented": true,
+          "rationale": "Stores the current player action type and raw parameters; Cycle 1 agents should emit the same canonical shape."
+        },
+        {
+          "name": "status",
+          "type": "enum:accepted|rejected",
+          "source": "ActorActionOutcome.outcome -> actions.status",
+          "implemented": true,
+          "rationale": "Makes valid, clamped, and rejected choices directly queryable instead of inferring them from warning text."
+        },
+        {
+          "name": "reason",
+          "type": "nullable-string",
+          "source": "ActorActionOutcome.reason -> actions.reason",
+          "implemented": true,
+          "rationale": "Explains why an agent selected an action or why the engine adjusted or rejected it."
+        },
+        {
+          "name": "warnings",
+          "type": "string-array-json",
+          "source": "TelemetryAction.warnings -> actions.warnings",
+          "implemented": true,
+          "rationale": "Preserves the current raw player-facing validation warnings during migration to structured status and reason fields."
+        }
+      ]
+    },
+    {
+      "name": "rivalDecisions",
+      "source": "DayResult.rivalDecisions -> src/ui/store.ts TelemetrySession.rivalDecisions -> telemetry/plugin.ts rival_decisions table",
+      "rationale": "Records each autonomous controller review separately from the canonical actions it caused, preserving the stable core identity, temporary program selection, and earlier evidence that justified the response.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "runId",
+          "type": "uuid",
+          "source": "containing TelemetrySession.runId -> rival_decisions.run_id",
+          "implemented": true,
+          "rationale": "Joins the controller decision to its run, market observations, and subsequent action attempts."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "source": "RivalDecisionTelemetry.day -> rival_decisions.day",
+          "implemented": true,
+          "rationale": "Places the decision on the shared simulation timeline."
+        },
+        {
+          "name": "actorId",
+          "type": "string",
+          "source": "RivalDecisionTelemetry.actorId -> rival_decisions.actor_id",
+          "implemented": true,
+          "rationale": "Attributes the response to one stable autonomous company."
+        },
+        {
+          "name": "coreStrategy",
+          "type": "enum:frontier|cheap|open|enterprise",
+          "source": "RivalDecisionTelemetry.coreStrategy -> rival_decisions.core_strategy",
+          "implemented": true,
+          "rationale": "Preserves the rival's immutable strategic identity even while a temporary cross-strategy program is active."
+        },
+        {
+          "name": "previousProgram",
+          "type": "enum:frontier|cheap|open|enterprise",
+          "source": "RivalDecisionTelemetry.previousProgram -> rival_decisions.previous_program",
+          "implemented": true,
+          "rationale": "Shows the program active immediately before this controller review."
+        },
+        {
+          "name": "activeProgram",
+          "type": "enum:frontier|cheap|open|enterprise",
+          "source": "RivalDecisionTelemetry.activeProgram -> rival_decisions.active_program",
+          "implemented": true,
+          "rationale": "Shows the reusable research, data, and compute program selected for the next canonical plan without treating it as a required player strategy or success path."
+        },
+        {
+          "name": "responseRuleId",
+          "type": "string",
+          "source": "RivalDecisionTelemetry.responseRuleId -> rival_decisions.response_rule_id",
+          "implemented": true,
+          "rationale": "Distinguishes core holds, completed-quarter share responses, active recovery windows, and returns to core without parsing prose."
+        },
+        {
+          "name": "evidenceDay",
+          "type": "nullable-integer",
+          "source": "RivalDecisionTelemetry.evidenceDay -> rival_decisions.evidence_day",
+          "implemented": true,
+          "rationale": "Points to the earlier market day the decision could causally inspect. A Dn decision never cites Dn or later evidence; quarter-close D90 becomes available on D91."
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "source": "RivalDecisionTelemetry.rationale -> rival_decisions.rationale",
+          "implemented": true,
+          "rationale": "Retains the factual controller explanation shown alongside the rival's current agent intent."
+        }
+      ]
+    },
+    {
+      "name": "modelTrainingEvents",
+      "source": "src/ui/store.ts telemetrySession.events, telemetry/plugin.ts events table, and planned structured model lifecycle events",
+      "rationale": "Turns the current human-readable event feed into actor-attributed model and training outcomes that can be joined back to decisions.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "runId",
+          "type": "uuid",
+          "source": "events.run_id",
+          "implemented": true,
+          "rationale": "Joins the event to its run."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "source": "FeedItem.day -> events.day",
+          "implemented": true,
+          "rationale": "Places the event on the shared simulation timeline."
+        },
+        {
+          "name": "kind",
+          "type": "enum",
+          "source": "FeedItem.kind -> events.kind",
+          "implemented": true,
+          "rationale": "Currently distinguishes model-ready, GPU delivery, research, funding-offer, and rival-release events."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "source": "FeedItem.message -> events.message",
+          "implemented": true,
+          "rationale": "Preserves the current player-facing event description."
+        },
+        {
+          "name": "modelId",
+          "type": "nullable-string",
+          "source": "FeedItem.modelId in browser telemetry session and export",
+          "implemented": true,
+          "rationale": "Identifies completed player models in the browser export; the current SQLite sink does not persist this optional field."
+        },
+        {
+          "name": "eventId",
+          "type": "string",
+          "source": "planned structured model event envelope",
+          "implemented": false,
+          "rationale": "Provides stable ordering and joins even when several labs emit the same event kind on one day."
+        },
+        {
+          "name": "actorId",
+          "type": "string",
+          "source": "planned structured model event envelope",
+          "implemented": false,
+          "rationale": "Attributes model and training outcomes to the player or a specific rival lab."
+        },
+        {
+          "name": "actionAttemptId",
+          "type": "nullable-string",
+          "source": "planned structured model event envelope",
+          "implemented": false,
+          "rationale": "Links an outcome to the action that initiated or modified it."
+        },
+        {
+          "name": "trainingRunId",
+          "type": "nullable-string",
+          "source": "planned structured training event payload",
+          "implemented": false,
+          "rationale": "Distinguishes concurrent pretraining, post-training, and distillation work."
+        },
+        {
+          "name": "trainingKind",
+          "type": "nullable-enum:pretrain|posttrain|distill",
+          "source": "planned structured training event payload",
+          "implemented": false,
+          "rationale": "Supports pacing and return-on-compute analysis by training method."
+        },
+        {
+          "name": "modelStatus",
+          "type": "nullable-enum",
+          "source": "planned structured model event payload",
+          "implemented": false,
+          "rationale": "Captures lifecycle transitions without parsing event messages."
+        },
+        {
+          "name": "payload",
+          "type": "json-object",
+          "source": "planned structured model and training event payload",
+          "implemented": false,
+          "rationale": "Stores raw model stats, compute targets, invested GPU-days, price, and other event-specific values needed for later balancing."
+        }
+      ]
+    },
+    {
+      "name": "quarterReports",
+      "source": "src/ui/store.ts TelemetrySession.reports -> telemetry/plugin.ts quarter_reports table",
+      "rationale": "Catalogs the current quarter-level attribution and ranking evidence retained by both the browser session and the local SQLite sink.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "runId",
+          "type": "uuid",
+          "source": "containing TelemetrySession.runId",
+          "implemented": true,
+          "rationale": "Associates the nested report with its telemetry session."
+        },
+        {
+          "name": "quarter",
+          "type": "integer",
+          "source": "QuarterReport.quarter",
+          "implemented": true,
+          "rationale": "Places the report on the run timeline."
+        },
+        {
+          "name": "traces",
+          "type": "metric-trace-array",
+          "source": "QuarterReport.traces",
+          "implemented": true,
+          "rationale": "Preserves raw before, after, and contribution values for explainable balance analysis."
+        },
+        {
+          "name": "headlines",
+          "type": "string-array",
+          "source": "QuarterReport.headlines",
+          "implemented": true,
+          "rationale": "Retains notable quarterly outcomes."
+        },
+        {
+          "name": "warnings",
+          "type": "string-array",
+          "source": "QuarterReport.warnings",
+          "implemented": true,
+          "rationale": "Retains rejected or invalid actions accumulated during the quarter."
+        },
+        {
+          "name": "benchmarkRank",
+          "type": "integer",
+          "source": "QuarterReport.benchmarkRank",
+          "implemented": true,
+          "rationale": "Tracks the player's frontier position at each quarter close."
+        },
+        {
+          "name": "pricePerfRank",
+          "type": "integer",
+          "source": "QuarterReport.pricePerfRank",
+          "implemented": true,
+          "rationale": "Tracks the player's efficiency position at each quarter close."
+        }
+      ]
+    },
+    {
+      "name": "marketDailyStates",
+      "source": "DayStats -> TelemetryDayRecord -> telemetry/plugin.ts days table",
+      "rationale": "Provides a reproducible daily view of the player market, TAM, and normalized competitive outcomes for every live lab.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "runId",
+          "type": "uuid",
+          "source": "days.run_id",
+          "implemented": true,
+          "rationale": "Joins the market observation to its run."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "source": "days.day",
+          "implemented": true,
+          "rationale": "Places the market observation on the simulation timeline."
+        },
+        {
+          "name": "tam",
+          "type": "number",
+          "source": "TelemetryDay.tam -> days.tam",
+          "implemented": true,
+          "rationale": "Captures the current total addressable token market."
+        },
+        {
+          "name": "playerMarketShare",
+          "type": "number",
+          "source": "TelemetryDay.marketShare -> days.market_share",
+          "implemented": true,
+          "rationale": "Retains the player's current share as a convenient scalar alongside the complete all-lab competitive snapshot."
+        },
+        {
+          "name": "marketShares",
+          "type": "array<{actorId:string,lab:string,strategy?:RivalStrategy,isPlayer:boolean,share:number,demandTokens:number,segmentShares:{developers:number,enterprise:number,massMarket:number}}>",
+          "source": "DayStats.shares -> TelemetryDayRecord.shares -> days.market_shares JSON",
+          "implemented": true,
+          "rationale": "Makes every lab's overall and segment trajectory queryable. Overall shares and each segment normalize across the player plus all live rivals."
+        },
+        {
+          "name": "benchmarkCeiling",
+          "type": "number",
+          "source": "planned GameState.market snapshot",
+          "implemented": false,
+          "rationale": "Explains when model capability saturates the current benchmark."
+        },
+        {
+          "name": "benchmarkGeneration",
+          "type": "integer",
+          "source": "planned GameState.market snapshot",
+          "implemented": false,
+          "rationale": "Distinguishes results across benchmark resets."
+        },
+        {
+          "name": "gpuPrice",
+          "type": "number",
+          "source": "planned GameState.gpuMarket snapshot",
+          "implemented": false,
+          "rationale": "Captures the shared compute price that shaped buy-versus-rent decisions."
+        },
+        {
+          "name": "gpuSupplyAvailable",
+          "type": "number",
+          "source": "planned GameState.gpuMarket snapshot",
+          "implemented": false,
+          "rationale": "Captures scarce compute remaining for all actors when choices were made."
+        },
+        {
+          "name": "segmentDemand",
+          "type": "segment-number-object",
+          "source": "planned DayStats.segmentDemand persistence",
+          "implemented": false,
+          "rationale": "Supports strategy analysis by developer, enterprise, and mass-market demand."
+        }
+      ]
+    },
+    {
+      "name": "runSummaries",
+      "source": "telemetry/plugin.ts runs table and actor-aware final /__telemetry payload",
+      "rationale": "Captures how and why a run ended plus comparable final outcomes for the player and autonomous competitors.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "runId",
+          "type": "uuid",
+          "source": "runs.id",
+          "implemented": true,
+          "rationale": "Joins the final summary to the run."
+        },
+        {
+          "name": "lastDay",
+          "type": "integer",
+          "source": "maximum TelemetryDay.day -> runs.last_day",
+          "implemented": true,
+          "rationale": "Shows how far the observed run progressed."
+        },
+        {
+          "name": "finalQuarter",
+          "type": "integer",
+          "source": "TelemetryTerminalState.quarter -> runs.terminal_state JSON",
+          "implemented": true,
+          "rationale": "Records the last fully completed quarter so early operational failures are distinct from horizon results."
+        },
+        {
+          "name": "primaryEnding",
+          "type": "nullable-ending-id",
+          "source": "EndingEvaluation.primary -> runs.ending",
+          "implemented": true,
+          "rationale": "Persists the current headline ending when the final browser sync reaches the local sink."
+        },
+        {
+          "name": "achievedEndings",
+          "type": "ending-id-array",
+          "source": "EndingEvaluation.achieved -> TelemetryDeltaPayload.ending.achieved and TelemetryTerminalState.achievedEndings -> runs.terminal_state JSON",
+          "implemented": true,
+          "rationale": "Emits every victory condition met instead of reducing the final telemetry contract to only the primary ending."
+        },
+        {
+          "name": "completionStatus",
+          "type": "enum:inProgress|horizonReached|bankrupt|operatingCollapse|marketIrrelevance",
+          "source": "planned canonical run finalization",
+          "implemented": false,
+          "rationale": "Separates abandoned or partial telemetry from completed and failed runs."
+        },
+        {
+          "name": "endedAt",
+          "type": "nullable-iso-datetime",
+          "source": "planned canonical run finalization",
+          "implemented": false,
+          "rationale": "Supports wall-clock playtime and completion-rate analysis."
+        },
+        {
+          "name": "winningActorId",
+          "type": "nullable-string",
+          "source": "planned actor-aware ending evaluation",
+          "implemented": false,
+          "rationale": "Allows autonomous rivals to win the competitive simulation under the same run summary."
+        },
+        {
+          "name": "finalPlayerState",
+          "type": "{cash:number,valuation:number,gpus:number,trust:number,hype:number,ecosystem:number,marketShare:number,ownershipFraction:number}",
+          "source": "TelemetryTerminalState.player -> runs.terminal_state JSON",
+          "implemented": true,
+          "rationale": "Preserves the player's final operating, adoption, reputation, ecosystem, and ownership position."
+        },
+        {
+          "name": "finalRivalStates",
+          "type": "array<{actorId:string,name:string,strategy:RivalStrategy,cash:number,gpus:number,rentedGpus:number,model:string,capability:number,price:number,trust:number,ecosystem:number,marketShare:number,dataSources:string[],researchUnlocked:string[]}>",
+          "source": "TelemetryTerminalState.rivals -> runs.terminal_state JSON",
+          "implemented": true,
+          "rationale": "Preserves each autonomous rival's final strategy, resources, portfolio, market result, provenance program, and research state for comparison with the player."
+        },
+        {
+          "name": "finalMarketShare",
+          "type": "number",
+          "source": "TelemetryTerminalState.marketShare -> runs.terminal_state JSON",
+          "implemented": true,
+          "rationale": "Makes the player's meaningful-adoption or market-irrelevance result directly queryable from the terminal summary."
+        },
+        {
+          "name": "finalBenchmarkRank",
+          "type": "integer",
+          "source": "TelemetryTerminalState.benchmarkRank -> runs.terminal_state JSON",
+          "implemented": true,
+          "rationale": "Makes the player's final frontier result directly queryable."
+        },
+        {
+          "name": "finalPricePerfRank",
+          "type": "integer",
+          "source": "TelemetryTerminalState.pricePerfRank -> runs.terminal_state JSON",
+          "implemented": true,
+          "rationale": "Makes the player's final efficiency result directly queryable."
+        },
+        {
+          "name": "finalTrust",
+          "type": "number",
+          "source": "TelemetryTerminalState.trust -> runs.terminal_state JSON",
+          "implemented": true,
+          "rationale": "Makes the player's terminal reliability and enterprise progress explicit."
+        },
+        {
+          "name": "finalEcosystem",
+          "type": "number",
+          "source": "TelemetryTerminalState.ecosystem -> runs.terminal_state JSON",
+          "implemented": true,
+          "rationale": "Makes the player's terminal open-ecosystem progress explicit."
+        },
+        {
+          "name": "finalOwnershipFraction",
+          "type": "number",
+          "source": "TelemetryTerminalState.ownershipFraction -> runs.terminal_state JSON",
+          "implemented": true,
+          "rationale": "Preserves the dilution cost of the player's funding strategy in the terminal summary."
+        }
+      ]
+    }
+  ]
+}

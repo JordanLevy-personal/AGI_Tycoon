@@ -1,0 +1,332 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyActions,
+  applyRivalActions,
+} from '../../src/engine/simulation';
+import type {
+  GameState,
+  ModelEntity,
+  PlayerAction,
+  ResearchState,
+  Rival,
+  TrainingRun,
+} from '../../src/engine/types';
+import {
+  makeCompany,
+  makeModel,
+  makeRival,
+  makeState,
+} from './fixtures';
+
+const CANONICAL_ACTION_TYPES = [
+  'startPretrain',
+  'startPosttrain',
+  'setTrainingReservation',
+  'setTrainingAutoReserve',
+  'deploy',
+  'setPrice',
+  'deprecate',
+  'releaseOpenWeights',
+  'buyGpus',
+  'setRentedGpus',
+  'setResearchFocus',
+  'setResearchQueue',
+  'acquireDataSource',
+  'setResearchBudget',
+  'distill',
+  'acceptFunding',
+] satisfies PlayerAction['type'][];
+
+const OFFER = {
+  amount: 6_000_000,
+  equityFraction: 0.15,
+  valuation: 40_000_000,
+  downRound: false,
+};
+
+function copyModels(models: ModelEntity[]): ModelEntity[] {
+  return models.map((model) => ({
+    ...model,
+    stats: { ...model.stats },
+    demandMix: { ...model.demandMix },
+    demandRamp: model.demandRamp ? { ...model.demandRamp } : undefined,
+    segmentBias: model.segmentBias ? { ...model.segmentBias } : undefined,
+    lifetime: { ...model.lifetime },
+  }));
+}
+
+function copyResearch(research: ResearchState): ResearchState {
+  return {
+    ...research,
+    queue: [...research.queue],
+    progress: { ...research.progress },
+    unlocked: [...research.unlocked],
+    multipliers: { ...research.multipliers },
+  };
+}
+
+function playerShellFor(state: GameState, rival: Rival): GameState {
+  return makeState({
+    quarter: state.quarter,
+    dayOfQuarter: state.dayOfQuarter,
+    seed: state.seed,
+    company: { ...rival.company },
+    models: copyModels(rival.models),
+    trainingRuns: rival.trainingRuns.map((run) => ({ ...run })),
+    research: copyResearch(rival.research),
+    rivals: [],
+    market: { ...state.market },
+    gpuMarket: { ...rival.gpuMarket },
+    pendingGpuDeliveries: rival.pendingGpuDeliveries.map((delivery) => ({
+      ...delivery,
+    })),
+    dataSources: [...rival.dataSources],
+    pendingOffer: rival.pendingOffer ? { ...rival.pendingOffer } : undefined,
+    lastRoundValuation: rival.lastRoundValuation,
+  });
+}
+
+/** Fields owned by either the top-level player lab or an embedded rival lab.
+ * Equality here pins one economic/action implementation without coupling the
+ * test to rival policy scheduling or compatibility leaderboard projections. */
+function playerLab(state: GameState) {
+  return {
+    company: state.company,
+    models: state.models,
+    trainingRuns: state.trainingRuns,
+    research: state.research,
+    gpuMarket: state.gpuMarket,
+    pendingGpuDeliveries: state.pendingGpuDeliveries,
+    dataSources: state.dataSources,
+    pendingOffer: state.pendingOffer,
+    lastRoundValuation: state.lastRoundValuation,
+  };
+}
+
+function rivalLab(rival: Rival) {
+  return {
+    company: rival.company,
+    models: rival.models,
+    trainingRuns: rival.trainingRuns,
+    research: rival.research,
+    gpuMarket: rival.gpuMarket,
+    pendingGpuDeliveries: rival.pendingGpuDeliveries,
+    dataSources: rival.dataSources,
+    pendingOffer: rival.pendingOffer,
+    lastRoundValuation: rival.lastRoundValuation,
+  };
+}
+
+describe('Cycle 2: autonomous rival action parity', () => {
+  it('executes every canonical action for a rival with player-identical effects and actor-aware outcomes', () => {
+    const models = [
+      makeModel({
+        id: 'serving-main',
+        name: 'Parity-1',
+        status: 'serving',
+        price: 14,
+        demandBase: 20_000,
+      }),
+      makeModel({
+        id: 'ready-deploy',
+        name: 'Parity-2',
+        status: 'ready',
+        price: 0,
+        demandBase: 0,
+        stats: {
+          capability: 61,
+          knowledge: 66,
+          alignment: 56,
+          efficiency: 50,
+          safety: 55,
+        },
+      }),
+      makeModel({
+        id: 'posttrain-target',
+        name: 'Parity-Tune',
+        status: 'serving',
+        demandBase: 8_000,
+      }),
+      makeModel({
+        id: 'distill-source',
+        name: 'Parity-Teacher',
+        status: 'serving',
+        investedPretrainCompute: 1_000,
+        demandBase: 8_000,
+      }),
+      makeModel({
+        id: 'deprecate-me',
+        name: 'Parity-Legacy',
+        status: 'serving',
+        demandBase: 5_000,
+      }),
+      makeModel({
+        id: 'open-me',
+        name: 'Parity-Open',
+        status: 'serving',
+        demandBase: 5_000,
+      }),
+      makeModel({
+        id: 'training-model',
+        name: 'Parity-WIP',
+        status: 'training',
+        price: 0,
+        demandBase: 0,
+      }),
+    ];
+    const existingRun: TrainingRun = {
+      id: 'existing-run',
+      kind: 'pretrain',
+      modelId: 'training-model',
+      reservedGpus: 5,
+      autoReserve: false,
+      targetGpuDays: 500,
+      investedGpuDays: 100,
+    };
+    const research: ResearchState = {
+      focusNodeId: undefined,
+      queue: [],
+      budgetPerQuarter: 0,
+      progress: {},
+      unlocked: ['distillation'],
+      multipliers: {
+        algoEfficiency: 1,
+        inferenceThroughput: 1,
+        dataQuality: 1,
+        postTrainHeadroom: 0.25,
+      },
+    };
+    const rival = makeRival({
+      id: 'parity-rival',
+      modelName: 'Parity-1',
+      capability: 50,
+      price: 14,
+      company: makeCompany({
+        cash: 50_000_000,
+        gpus: 100,
+        rentedGpus: 0,
+        ownershipFraction: 1,
+      }),
+      models,
+      trainingRuns: [existingRun],
+      research,
+      pendingOffer: OFFER,
+      lastRoundValuation: 35_000_000,
+    });
+    const state = makeState({
+      rivals: [rival],
+    });
+    const playerState = playerShellFor(state, rival);
+    const actions = [
+      { type: 'buyGpus', count: 7 },
+      { type: 'setRentedGpus', count: 20 },
+      { type: 'setPrice', modelId: 'serving-main', price: 11 },
+      { type: 'setResearchBudget', dollarsPerQuarter: 360_000 },
+      { type: 'setResearchFocus', nodeId: 'quantization' },
+      {
+        type: 'setResearchQueue',
+        nodeIds: ['scalingRecipes', 'syntheticData'],
+      },
+      { type: 'acquireDataSource', sourceId: 'refinedCrawl' },
+      {
+        type: 'startPretrain',
+        name: 'Parity-3',
+        targetGpuDays: 900,
+        reservedGpus: 10,
+      },
+      {
+        type: 'startPosttrain',
+        modelId: 'posttrain-target',
+        targetGpuDays: 120,
+        reservedGpus: 8,
+      },
+      {
+        type: 'setTrainingReservation',
+        runId: 'existing-run',
+        reservedGpus: 12,
+      },
+      {
+        type: 'setTrainingAutoReserve',
+        runId: 'existing-run',
+        autoReserve: true,
+      },
+      {
+        type: 'distill',
+        sourceModelId: 'distill-source',
+        name: 'Parity-Student',
+        reservedGpus: 6,
+      },
+      { type: 'deploy', modelId: 'ready-deploy', price: 19 },
+      { type: 'deprecate', modelId: 'deprecate-me' },
+      { type: 'releaseOpenWeights', modelId: 'open-me' },
+      { type: 'acceptFunding' },
+    ] satisfies PlayerAction[];
+
+    expect(new Set(actions.map((action) => action.type))).toEqual(
+      new Set(CANONICAL_ACTION_TYPES),
+    );
+
+    // Desired minimal production seam:
+    // applyRivalActions(state, rivalId, actions) clones `state`, adapts that
+    // embedded rival to the existing private lab shell, invokes the exact same
+    // canonical executor as applyActions, syncs resources/projections back,
+    // and returns { state, warnings, actorActions } without advancing a day.
+    const rivalResult = applyRivalActions(state, rival.id, actions);
+    const playerResult = applyActions(playerState, actions);
+    const updatedRival = rivalResult.state.rivals.find(
+      (candidate) => candidate.id === rival.id,
+    );
+
+    expect(updatedRival).toBeDefined();
+    expect(rivalResult.actorActions).toHaveLength(CANONICAL_ACTION_TYPES.length);
+    expect(rivalResult.actorActions.map((entry) => entry.action.type)).toEqual(
+      actions.map((action) => action.type),
+    );
+    for (const entry of rivalResult.actorActions) {
+      expect(entry.actorId).toBe(rival.id);
+      expect(entry.origin).toBe('rival');
+      expect(entry.outcome).toBe('accepted');
+      expect(entry.reason).toBeUndefined();
+    }
+    expect(rivalResult.warnings).toEqual(playerResult.warnings);
+    expect(rivalLab(updatedRival!)).toEqual(playerLab(playerResult.state));
+
+    // Compatibility projections must be synchronized from the accepted
+    // canonical deploy; rivals cannot gain leaderboard stats out-of-band.
+    expect(updatedRival).toMatchObject({
+      modelName: 'Parity-2',
+      modelVersion: rival.modelVersion + 1,
+      capability: 61,
+      price: 19,
+      lastReleaseQuarter: state.quarter,
+    });
+
+    const invalid: PlayerAction = {
+      type: 'setPrice',
+      modelId: 'not-a-real-model',
+      price: 1,
+    };
+    const rivalRejected = applyRivalActions(
+      rivalResult.state,
+      rival.id,
+      [invalid],
+    );
+    const playerRejected = applyActions(playerResult.state, [invalid]);
+    const rejection = rivalRejected.actorActions[0];
+    const rivalAfterRejection = rivalRejected.state.rivals.find(
+      (candidate) => candidate.id === rival.id,
+    );
+
+    expect(rejection).toMatchObject({
+      actorId: rival.id,
+      origin: 'rival',
+      action: invalid,
+      outcome: 'rejected',
+    });
+    expect(rejection.reason).toMatch(/not-a-real-model/);
+    expect(rejection.warnings).toEqual(playerRejected.actorActions[0].warnings);
+    expect(rivalLab(rivalAfterRejection!)).toEqual(
+      playerLab(playerRejected.state),
+    );
+  });
+});

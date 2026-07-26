@@ -13,7 +13,7 @@ import {
 } from '../../src/engine/constants';
 import { applyActions, runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
-import { makeModel, makeState } from './fixtures';
+import { makeLegacyRival, makeModel, makeState } from './fixtures';
 import type { GameState } from '../../src/engine/types';
 
 // V2.7 stage 2: hype/demand moves gradually and labs carry momentum.
@@ -59,13 +59,29 @@ describe('momentum', () => {
     expect(dayStats.models[0].demandFactors.momentum).toBeCloseTo(expected, 8);
   });
 
-  it('rivals gain momentum on their releases and it feeds their share weight', () => {
+  it('does not grant rival release momentum from a quarter-close timer', () => {
     const state = makeState({ dayOfQuarter: DAYS_PER_QUARTER, quarter: 3 });
-    state.rivals = [
-      { id: 'r1', name: 'FrontierMax', strategy: 'frontier', modelName: 'FM-1', modelVersion: 1, capability: 55, price: 25, hype: 50, momentum: 0, lastReleaseQuarter: 1 },
-    ];
-    const { state: next } = runDay(state, []); // quarter closes, release fires
-    expect(next.rivals[0].momentum).toBeCloseTo(MOMENTUM_ON_RELEASE, 6);
+    state.rivals = [makeLegacyRival({ id: 'r1', momentum: 0, lastReleaseQuarter: 1 })];
+    const result = runDay(state, []);
+    const acceptedDeploy = (
+      result as typeof result & {
+        actorActions?: Array<{
+          actorId: string;
+          origin: 'player' | 'rival';
+          outcome: 'accepted' | 'rejected';
+          action: { type: string };
+        }>;
+      }
+    ).actorActions?.some(
+      (entry) =>
+        entry.actorId === 'r1' &&
+        entry.origin === 'rival' &&
+        entry.outcome === 'accepted' &&
+        entry.action.type === 'deploy',
+    );
+    expect(acceptedDeploy ?? false).toBe(false);
+    expect(result.state.rivals[0].modelVersion).toBe(1);
+    expect(result.state.rivals[0].momentum).toBe(0);
   });
 });
 

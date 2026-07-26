@@ -98,7 +98,7 @@ export const DEMAND_GROWTH_PER_CAPABILITY = 0.0025;
 
 /** Demand level scales with (segment score/50)^this: appealing models serve
  * more tokens at the same price, not just grow faster. */
-export const CAPABILITY_DEMAND_EXPONENT = 0.5;
+export const CAPABILITY_DEMAND_EXPONENT = 2;
 
 /** The demand segments (v2.7). Each weights knowledge vs alignment
  * differently and has its own price elasticity; tamShare splits the TAM.
@@ -236,12 +236,37 @@ export const TAM_START = 1_000_000;
 /** Quarterly TAM growth as AI adoption spreads (compounded daily). */
 export const TAM_GROWTH_PER_QUARTER = 0.08;
 
-/** M tokens/day of estimated rival demand per unit of share weight
- * (weight = capability/50 x price elasticity x hype factor). */
-export const RIVAL_DEMAND_SCALE = 1_300;
+/** M tokens/day represented by a neutral rival portfolio. Four live labs now
+ * compound real segment, trust, and ecosystem advantages; 950 preserves a
+ * recoverable opening while keeping them stronger than the old three-scalar
+ * proxy through the full run. */
+export const RIVAL_DEMAND_SCALE = 950;
+
+/** Estimated-share halo for the benchmark leader. Raw serving demand remains
+ * the economic source of truth; the public frontier ranking makes that demand
+ * more visible in the competitive share estimate. */
+export const MARKET_LEADER_SHARE_MULTIPLIER = 1.75;
+
+/** Reliability leaders retain enterprise accounts even when cheaper models
+ * appear. Like the frontier halo, this affects the competitive share estimate
+ * while serving revenue remains grounded in actual model demand. */
+export const TRUSTED_LAB_SHARE_MULTIPLIER = 1.35;
 
 /** A run ends after this many quarters (bankruptcy ends it early). */
 export const GAME_LENGTH_QUARTERS = 12;
+
+/** A technical or reputation crown only counts once the lab has material
+ * adoption. This keeps benchmark wins from rewarding unused products. */
+export const MEANINGFUL_ADOPTION_SHARE = 0.03;
+
+/** A surviving lab below this share after Q12 has failed to find a market. */
+export const MARKET_IRRELEVANCE_SHARE_THRESHOLD = 0.025;
+
+/** Operating collapse is deliberately delayed so a weak opening remains
+ * recoverable, but sustained low trust and adoption eventually end the run. */
+export const OPERATING_COLLAPSE_MIN_QUARTER = 6;
+export const OPERATING_COLLAPSE_TRUST_THRESHOLD = 35;
+export const OPERATING_COLLAPSE_SHARE_THRESHOLD = 0.005;
 
 /** Trust rebuilt per quarter of flawless serving (no unserved demand, no deprecations). */
 export const TRUST_RECOVERY_NO_OUTAGE = 2;
@@ -256,3 +281,6 @@ export const ECOSYSTEM_WIN_THRESHOLD = 40;
 
 /** Trust needed for the enterprise victory (plus a profitable run rate). */
 export const TRUST_WIN_THRESHOLD = 70;
+
+/** Immediate credibility earned by licensing auditable publisher provenance. */
+export const PROVENANCE_TRUST_GAIN = 4;

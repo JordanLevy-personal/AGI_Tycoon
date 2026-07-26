@@ -61,7 +61,7 @@ export function FinanceTab() {
         )}
       </section>
 
-      <section className="panel">
+      <section className="panel" data-guidance-section="funding-offer" tabIndex={-1}>
         <div className="panel-title">FUNDING</div>
         {state.pendingOffer ? (
           <div style={{ display: 'grid', gap: 8 }}>
@@ -74,7 +74,11 @@ export function FinanceTab() {
               <span className="num">{money(state.pendingOffer.valuation)}</span> valuation{' '}
               {state.pendingOffer.downRound ? <span className="chip neg">DOWN ROUND</span> : null}
             </div>
-            <button className="btn-primary" onClick={() => act({ type: 'acceptFunding' })}>
+            <button
+              className="btn-primary"
+              data-guidance-control="accept-funding"
+              onClick={() => act({ type: 'acceptFunding' })}
+            >
               Accept
             </button>
           </div>

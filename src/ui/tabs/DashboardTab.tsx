@@ -52,7 +52,7 @@ function _valueClass(amount: number): string {
 }
 
 function EmptyChart() {
-  return <div className="empty-state num">awaiting first quarter -- allocate compute and run</div>;
+  return <div className="empty-state num">No quarter history yet — use the command brief above.</div>;
 }
 
 export function DashboardTab() {
@@ -84,7 +84,7 @@ export function DashboardTab() {
   return (
     <div className="dashboard-grid">
       <div className="dashboard-column">
-        <section className="panel today-panel">
+        <section className="panel today-panel" data-guidance-section="today" tabIndex={-1}>
           <div className="today-header">
             <h2 className="panel-title">Today</h2>
             <span className={`chip ${degradationClass}`}>
@@ -312,7 +312,7 @@ export function DashboardTab() {
         <section className="panel">
           <h2 className="panel-title">The Terminal Wire</h2>
           {!latestReport ? (
-            <div className="empty-state num">awaiting first quarter -- allocate compute and run</div>
+            <div className="empty-state num">No quarter report yet — use the command brief above.</div>
           ) : (
             <ul className="wire-list">
               {latestReport.headlines.map((headline) => (
@@ -384,7 +384,7 @@ export function DashboardTab() {
             )}
           </div>
           {topCashContributions.length === 0 ? (
-            <div className="empty-state num">awaiting first quarter -- allocate compute and run</div>
+            <div className="empty-state num">No quarter report yet — use the command brief above.</div>
           ) : (
             <ul className="attribution-list">
               {topCashContributions.map((contribution) => (

@@ -1,0 +1,182 @@
+import {
+  CAPABILITY_DEMAND_EXPONENT,
+  DEMAND_GROWTH_PER_TRUST,
+  ECOSYSTEM_DEMAND_WEIGHT,
+  HYPE_DEMAND_WEIGHT,
+  MARKET_LEADER_SHARE_MULTIPLIER,
+  MOMENTUM_RIVAL_SHARE_WEIGHT,
+  REFERENCE_PRICE,
+  RIVAL_DEMAND_SCALE,
+  RIVAL_ALIGNMENT_RATIO,
+  RIVAL_KNOWLEDGE_RATIO,
+  SEGMENTS,
+  SENTIMENT_DEMAND_GROWTH,
+  TAM_START,
+  TRUST_WIN_THRESHOLD,
+  TRUSTED_LAB_SHARE_MULTIPLIER,
+} from '../constants';
+import { modelSegmentDemandUtility } from '../_demand';
+import type {
+  MarketState,
+  ModelEntity,
+  Rival,
+  Segment,
+} from '../types';
+
+const SERVABLE_STATUSES = new Set<ModelEntity['status']>([
+  'serving',
+  'openWeights',
+]);
+
+const REFERENCE_CAPABILITY = 50;
+
+export interface RivalMarketContext {
+  market: MarketState;
+  benchmarkLeaderLab?: string;
+}
+
+export interface RivalMarketFactors {
+  portfolio: number;
+  hype: number;
+  trust: number;
+  ecosystem: number;
+  sentiment: number;
+  momentum: number;
+  benchmark: number;
+  reliability: number;
+  tam: number;
+}
+
+export interface RivalMarketEstimate {
+  tokens: number;
+  tokensBySegment: Record<Segment, number>;
+  factors: RivalMarketFactors;
+}
+
+/**
+ * Substitutable market-model seam. Rival policy owns what a lab decides;
+ * this interface owns how the resulting portfolio and company state compete.
+ */
+export interface RivalMarketEstimator {
+  estimate(rival: Rival, context: RivalMarketContext): RivalMarketEstimate;
+}
+
+function segmentKeys(): Segment[] {
+  return Object.keys(SEGMENTS) as Segment[];
+}
+
+function servablePortfolio(rival: Rival): ModelEntity[] {
+  const models = rival.models.filter((model) =>
+    SERVABLE_STATUSES.has(model.status),
+  );
+  if (models.length > 0) {
+    return models;
+  }
+
+  const published = rival.models.find((model) => model.name === rival.modelName);
+  return published ? [published] : [];
+}
+
+function boundedLevelFactor(value: number): number {
+  return Math.max(0.5, value);
+}
+
+function referenceUtility(segment: Segment): number {
+  const config = SEGMENTS[segment];
+  const knowledge = REFERENCE_CAPABILITY * RIVAL_KNOWLEDGE_RATIO;
+  const alignment = REFERENCE_CAPABILITY * RIVAL_ALIGNMENT_RATIO;
+  const score =
+    config.knowledgeWeight * knowledge +
+    config.alignmentWeight * alignment;
+  return (
+    (score / REFERENCE_CAPABILITY) ** CAPABILITY_DEMAND_EXPONENT *
+    (REFERENCE_PRICE / REFERENCE_PRICE) ** config.elasticity
+  );
+}
+
+/**
+ * Real-portfolio implementation. Each segment chooses the rival's strongest
+ * currently servable offer, avoiding a model-spam bonus while allowing a
+ * distilled utility model and a premium model to serve different customers.
+ */
+export const portfolioRivalMarketEstimator: RivalMarketEstimator = {
+  estimate(rival, context) {
+    const portfolio = servablePortfolio(rival);
+    const rawSegmentUtility = Object.fromEntries(
+      segmentKeys().map((segment) => [
+        segment,
+        SEGMENTS[segment].tamShare *
+          (portfolio.reduce(
+            (best, model) =>
+              Math.max(best, modelSegmentDemandUtility(model, segment)),
+            0,
+          ) /
+            referenceUtility(segment)),
+      ]),
+    ) as Record<Segment, number>;
+    const totalUtility = segmentKeys().reduce(
+      (sum, segment) => sum + rawSegmentUtility[segment],
+      0,
+    );
+    const factors: RivalMarketFactors = {
+      // A neutral capability-50, price-$10 portfolio evaluates to exactly 1.
+      portfolio: totalUtility,
+      hype: 1 + (rival.company.hype / 100) * HYPE_DEMAND_WEIGHT,
+      trust: boundedLevelFactor(
+        1 + (rival.company.trust - 50) * DEMAND_GROWTH_PER_TRUST,
+      ),
+      ecosystem:
+        1 +
+        (rival.company.ecosystem / 100) * ECOSYSTEM_DEMAND_WEIGHT,
+      sentiment: boundedLevelFactor(
+        1 + (rival.company.sentiment - 50) * SENTIMENT_DEMAND_GROWTH,
+      ),
+      momentum: boundedLevelFactor(
+        1 + rival.company.momentum * MOMENTUM_RIVAL_SHARE_WEIGHT,
+      ),
+      benchmark:
+        context.benchmarkLeaderLab === rival.name
+          ? MARKET_LEADER_SHARE_MULTIPLIER
+          : 1,
+      reliability:
+        rival.company.trust >= TRUST_WIN_THRESHOLD
+          ? TRUSTED_LAB_SHARE_MULTIPLIER
+          : 1,
+      tam: context.market.tamTokens / TAM_START,
+    };
+    const commonFactor =
+      RIVAL_DEMAND_SCALE *
+      factors.tam *
+      factors.hype *
+      factors.trust *
+      factors.ecosystem *
+      factors.sentiment *
+      factors.momentum *
+      factors.benchmark *
+      factors.reliability;
+    const tokensBySegment = Object.fromEntries(
+      segmentKeys().map((segment) => [
+        segment,
+        commonFactor * rawSegmentUtility[segment],
+      ]),
+    ) as Record<Segment, number>;
+    const tokens = segmentKeys().reduce(
+      (sum, segment) => sum + tokensBySegment[segment],
+      0,
+    );
+
+    return { tokens, tokensBySegment, factors };
+  },
+};
+
+/** Stable function entry point for engine, tests, and future telemetry tools. */
+export function estimateRivalDemand(
+  rival: Rival,
+  market: MarketState,
+  benchmarkLeaderLab?: string,
+): RivalMarketEstimate {
+  return portfolioRivalMarketEstimator.estimate(rival, {
+    market,
+    benchmarkLeaderLab,
+  });
+}

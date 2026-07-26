@@ -10,23 +10,19 @@ import {
   GPU_RENT_PER_QUARTER,
   GPU_SUPPLY_GROWTH,
   HYPE_DECAY,
-  HYPE_DEMAND_WEIGHT,
   HYPE_ON_MODEL_COMPLETE,
   HYPE_RANK_BONUS,
   LAUNCH_DEMAND_BASE,
   LAUNCH_RAMP_DAYS,
+  MARKET_LEADER_SHARE_MULTIPLIER,
   MOMENTUM_DECAY_DAILY,
   MOMENTUM_ON_DEGRADED_DAY,
   MOMENTUM_ON_RANK_GAIN,
   MOMENTUM_ON_RELEASE,
-  MOMENTUM_RIVAL_SHARE_WEIGHT,
   MOMENTUM_SENTIMENT_DRIFT,
   OPEN_WEIGHTS_RAMP_DAYS,
-  PRICE_ELASTICITY,
-  REFERENCE_PRICE,
   REFERENCE_PARAMS_B,
   RESEARCH_DOLLARS_PER_POINT,
-  RIVAL_DEMAND_SCALE,
   SEGMENTS,
   SENTIMENT_BAD_VALUE_RELEASE,
   SENTIMENT_DEGRADATION_DAY,
@@ -34,10 +30,11 @@ import {
   SENTIMENT_OPEN_RELEASE,
   SENTIMENT_PRICE_CUT,
   SENTIMENT_PRICE_HIKE,
-  TAM_START,
   TRUST_PENALTY_UNSERVED,
   TRUST_RECOVERY_MIN_CAPABILITY,
   TRUST_RECOVERY_NO_OUTAGE,
+  TRUST_WIN_THRESHOLD,
+  TRUSTED_LAB_SHARE_MULTIPLIER,
 } from './constants';
 import {
   computeDailyServing,
@@ -50,11 +47,22 @@ import {
   segmentScore,
 } from './_demand';
 import { quarterlyOpex } from './_economy';
-import { drawEvent } from './_events';
+import { drawEvent, resolveEvent } from './_events';
 import { computeValuation, maybeGenerateOffer } from './_funding';
-import { advanceRivalsDaily, applyRivalReleases, checkSaturation, playerBenchmarkRank, playerPricePerfRank } from './_market';
+import {
+  benchmarkLeaderboard,
+  checkSaturation,
+  playerBenchmarkRank,
+  playerPricePerfRank,
+} from './_market';
 import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
 import { advanceResearchBy, canFocus } from './_research';
+import {
+  compactRivalMarketMemory,
+  recordRivalMarketEvidence,
+} from './ai/RivalMarketMemory';
+import { planRivalDecision } from './ai/RivalPolicy';
+import { estimateRivalDemand } from './ai/RivalMarket';
 import { findTechNode } from './data/techTree';
 import {
   capabilityFromCompute,
@@ -64,7 +72,9 @@ import {
 } from './_scaling';
 import { createRng } from './rng';
 import { findDataSource } from './data/dataSources';
+import { normalizeRival } from './state';
 import type {
+  ActorActionOutcome,
   Contribution,
   DayResult,
   DayStats,
@@ -76,6 +86,8 @@ import type {
   QuarterAccrual,
   QuarterReport,
   QuarterResult,
+  Rival,
+  RivalDecisionTelemetry,
   Rng,
   Segment,
   TrainingRun,
@@ -89,18 +101,69 @@ interface ReservationPlan {
 
 interface ActionContext {
   deprecationToday: number;
+  actorActions: ActorActionOutcome[];
 }
 
 export function applyActions(
   state: GameState,
   actions: PlayerAction[],
-): { state: GameState; warnings: string[] } {
+): { state: GameState; warnings: string[]; actorActions: ActorActionOutcome[] } {
   const next = _cloneState(state);
   next.accrual = _cloneAccrual(state.accrual);
   _snapshotQuarterStart(next);
   const warningStart = next.accrual.warnings.length;
-  _applyActions(next, actions);
-  return { state: next, warnings: next.accrual.warnings.slice(warningStart) };
+  const context = _applyActions(next, actions, 'player', 'player');
+  return {
+    state: next,
+    warnings: next.accrual.warnings.slice(warningStart),
+    actorActions: context.actorActions,
+  };
+}
+
+/**
+ * Execute canonical commands against one embedded rival lab without advancing
+ * the clock. This is the public adapter counterpart to `applyActions`: both
+ * controllers share `_applyActions`, while this seam owns only rival lookup,
+ * resource adaptation, and the compatibility projection used by leaderboards.
+ */
+export function applyRivalActions(
+  state: GameState,
+  rivalId: string,
+  actions: PlayerAction[],
+): { state: GameState; warnings: string[]; actorActions: ActorActionOutcome[] } {
+  const next = _cloneState(state);
+  const rivalIndex = next.rivals.findIndex((candidate) => candidate.id === rivalId);
+  if (rivalIndex < 0) {
+    return {
+      state: next,
+      warnings: [`rival actions rejected: unknown actor ${rivalId}`],
+      actorActions: actions.map((action) => ({
+        actorId: rivalId,
+        origin: 'rival',
+        action: { ...action },
+        outcome: 'rejected',
+        warnings: [`rival actions rejected: unknown actor ${rivalId}`],
+        reason: `rival actions rejected: unknown actor ${rivalId}`,
+      })),
+    };
+  }
+
+  const rival = normalizeRival(next.rivals[rivalIndex]);
+  const shell = _rivalShell(next, rival);
+  _snapshotQuarterStart(shell);
+  const warningStart = shell.accrual.warnings.length;
+  const context = _applyActions(shell, actions, rival.id, 'rival');
+  next.rivals[rivalIndex] = _projectRivalActions(
+    _syncRivalResources(rival, shell, rival.decision),
+    context.actorActions,
+    next.quarter,
+  );
+
+  return {
+    state: next,
+    warnings: shell.accrual.warnings.slice(warningStart),
+    actorActions: context.actorActions,
+  };
 }
 
 export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): DayResult {
@@ -110,10 +173,10 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   const events: GameEvent[] = [];
 
   _snapshotQuarterStart(next);
-  const actionContext = _applyActions(next, actions);
+  const actionContext = _applyActions(next, actions, 'player', 'player');
   _receiveDeliveries(next, day, events);
   _growTamDaily(next);
-  _advanceRivalsDaily(next);
+  const rivalAdvance = _advanceRivalAgents(next, day, events);
   const reservations = _planReservations(next);
   const momentumKick = _advanceTraining(next, reservations, events);
   const researchSpend = _advanceResearch(next, events);
@@ -147,18 +210,42 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     sentiment: next.company.sentiment,
     momentum: next.company.momentum,
     tam: next.market.tamTokens,
-    ..._marketShareStats(next, serving.demandTokens),
+    ..._marketShareStats(
+      next,
+      serving.demandTokens,
+      serving.segmentDemand,
+    ),
     segmentDemand: serving.segmentDemand,
     models: serving.models,
   };
+  _recordRivalMarketEvidence(next, dayStats);
 
   if (state.dayOfQuarter === DAYS_PER_QUARTER) {
     const quarterReport = _closeQuarter(next, rng ?? createRng(state.seed + state.quarter), events);
-    return { state: next, dayStats, events, quarterReport };
+    return {
+      state: next,
+      dayStats,
+      events,
+      actorActions: [
+        ...actionContext.actorActions,
+        ...rivalAdvance.actorActions,
+      ],
+      rivalDecisions: rivalAdvance.rivalDecisions,
+      quarterReport,
+    };
   }
 
   next.dayOfQuarter += 1;
-  return { state: next, dayStats, events };
+  return {
+    state: next,
+    dayStats,
+    events,
+    actorActions: [
+      ...actionContext.actorActions,
+      ...rivalAdvance.actorActions,
+    ],
+    rivalDecisions: rivalAdvance.rivalDecisions,
+  };
 }
 
 export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng): QuarterResult {
@@ -191,10 +278,17 @@ function _snapshotQuarterStart(state: GameState): void {
   }
 }
 
-function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext {
+function _applyActions(
+  state: GameState,
+  actions: PlayerAction[],
+  actorId: string,
+  origin: ActorActionOutcome['origin'],
+): ActionContext {
   let deprecationToday = 0;
+  const actorActions: ActorActionOutcome[] = [];
 
   for (const action of actions) {
+    const warningStart = state.accrual.warnings.length;
     switch (action.type) {
       case 'buyGpus':
         if (action.count <= 0) {
@@ -303,6 +397,14 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         state.dataSources.push(source.id);
         _mutateCash(state, 'dataAcquisition', `Acquired ${source.name}`, -source.cost);
         state.research.multipliers.dataQuality *= source.dataQualityFactor;
+        if (source.trustOnAcquire) {
+          _mutateTrust(
+            state,
+            `dataProvenance:${source.id}`,
+            `${source.name} licensed provenance`,
+            source.trustOnAcquire,
+          );
+        }
         break;
       }
 
@@ -538,9 +640,20 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         break;
       }
     }
+
+    const warnings = state.accrual.warnings.slice(warningStart);
+    const reason = warnings.find((warning) => warning.includes('rejected'));
+    actorActions.push({
+      actorId,
+      origin,
+      action: { ...action },
+      outcome: reason ? 'rejected' : 'accepted',
+      warnings,
+      ...(reason ? { reason } : {}),
+    });
   }
 
-  return { deprecationToday };
+  return { deprecationToday, actorActions };
 }
 
 function _planReservations(state: GameState): ReservationPlan {
@@ -615,12 +728,257 @@ function _growTamDaily(state: GameState): void {
   state.market.tamTokens *= (1 + state.market.tamGrowthPerQuarter) ** (1 / DAYS_PER_QUARTER);
 }
 
-function _advanceRivalsDaily(state: GameState): void {
-  state.rivals = advanceRivalsDaily(
-    state.rivals,
-    _bestPlayerCapability(state),
-    state.dayOfQuarter - 1,
+/** Autonomous rivals decide through canonical PlayerAction commands and then
+ * advance on the same resource/training machinery as the player. The adapter
+ * keeps policy, action execution, and compatibility projections separate. */
+function _advanceRivalAgents(
+  state: GameState,
+  day: number,
+  events: GameEvent[],
+): {
+  actorActions: ActorActionOutcome[];
+  rivalDecisions: RivalDecisionTelemetry[];
+} {
+  const actorActions: ActorActionOutcome[] = [];
+  const rivalDecisions: RivalDecisionTelemetry[] = [];
+  const playerBestCapability = _bestPlayerCapability(state) ?? 0;
+
+  state.rivals = state.rivals.map((rawRival) => {
+    let rival = normalizeRival(rawRival);
+    const shell = _rivalShell(state, rival);
+    let decision = { ...rival.decision };
+    let todayActions: ActorActionOutcome[] = [];
+
+    if (day >= decision.nextDecisionDay) {
+      const plan = planRivalDecision({
+        day,
+        quarter: state.quarter,
+        playerBestCapability,
+        benchmarkCeiling: state.market.benchmarkCeiling,
+        rival,
+      });
+      const context = _applyActions(shell, plan.actions, rival.id, 'rival');
+      todayActions = context.actorActions;
+      actorActions.push(...todayActions);
+      const evidenceDay =
+        plan.response.evidenceDay !== undefined &&
+        plan.response.evidenceDay < day
+          ? plan.response.evidenceDay
+          : undefined;
+      rivalDecisions.push({
+        day,
+        actorId: rival.id,
+        coreStrategy: rival.strategy,
+        previousProgram: plan.response.previousProgram,
+        activeProgram: plan.response.activeProgram,
+        responseRuleId: plan.response.ruleId,
+        ...(evidenceDay !== undefined ? { evidenceDay } : {}),
+        rationale: plan.response.rationale,
+      });
+      decision = {
+        ...decision,
+        nextDecisionDay: day + Math.max(1, decision.cadenceDays),
+        activeProgram: plan.response.activeProgram,
+        lastPivotDay: plan.response.lastPivotDay,
+        lastResponseRuleId: plan.response.ruleId,
+        lastResponseEvidenceDay:
+          plan.response.lastResponseEvidenceDay,
+        marketResponse: plan.response.marketResponse,
+        lastRationale: plan.rationale,
+      };
+      if (
+        todayActions.some(
+          (entry) => entry.outcome === 'accepted' && entry.action.type === 'startPretrain',
+        )
+      ) {
+        decision.modelCounter += 1;
+      }
+    }
+
+    const rivalEvents: GameEvent[] = [];
+    _receiveDeliveries(shell, day, rivalEvents);
+    const reservations = _planReservations(shell);
+    const momentumKick = _advanceTraining(shell, reservations, rivalEvents);
+    _advanceResearch(shell, rivalEvents);
+    _updateMomentum(shell, 0, momentumKick);
+    _bookOpex(shell);
+    _bookRent(shell);
+    _bookDataLicenses(shell);
+
+    rival = _projectRivalActions(
+      _syncRivalResources(rival, shell, decision),
+      todayActions,
+      state.quarter,
+    );
+
+    for (const entry of todayActions) {
+      const action = entry.action;
+      if (entry.outcome !== 'accepted' || action.type !== 'deploy') {
+        continue;
+      }
+      const model = rival.models.find((candidate) => candidate.id === action.modelId);
+      if (!model) {
+        continue;
+      }
+      const message = `${rival.name} deployed ${model.name} — capability ${model.stats.capability.toFixed(0)}`;
+      state.accrual.headlines.push(message);
+      events.push({
+        kind: 'rivalRelease',
+        message,
+        modelId: model.id,
+      });
+    }
+
+    return {
+      ...rival,
+      hype: rival.company.hype,
+      momentum: rival.company.momentum,
+    };
+  });
+
+  return { actorActions, rivalDecisions };
+}
+
+/**
+ * Record today's market outcome only after every rival has decided and acted.
+ * A Dn policy therefore sees memory through Dn-1, while the returned state is
+ * ready to expose Dn as causal evidence on the next tick.
+ */
+function _recordRivalMarketEvidence(
+  state: GameState,
+  dayStats: DayStats,
+): void {
+  const ranked = [...dayStats.shares].sort(
+    (left, right) =>
+      right.share - left.share ||
+      left.actorId.localeCompare(right.actorId),
   );
+  const rankByActor = new Map(
+    ranked.map((entry, index) => [entry.actorId, index + 1] as const),
+  );
+  const leader = ranked[0];
+
+  state.rivals = state.rivals.map((rival) => {
+    const share = dayStats.shares.find(
+      (entry) => entry.actorId === rival.id,
+    );
+    if (!share) {
+      return rival;
+    }
+
+    return {
+      ...rival,
+      decision: {
+        ...rival.decision,
+        marketMemory: compactRivalMarketMemory(
+          recordRivalMarketEvidence(rival.decision.marketMemory, {
+            day: dayStats.day,
+            quarter:
+              Math.floor((dayStats.day - 1) / DAYS_PER_QUARTER) + 1,
+            marketShare: share.share,
+            rank: rankByActor.get(rival.id),
+            segmentShares: { ...share.segmentShares },
+            playerShare: dayStats.marketShare,
+            leaderActorId: leader?.actorId,
+            leaderShare: leader?.share,
+          }),
+        ),
+      },
+    };
+  });
+}
+
+function _rivalShell(state: GameState, rival: Rival): GameState {
+  return {
+    quarter: state.quarter,
+    dayOfQuarter: state.dayOfQuarter,
+    seed: state.seed,
+    company: { ...rival.company },
+    models: rival.models.map((model) => ({
+      ...model,
+      stats: { ...model.stats },
+      demandMix: { ...model.demandMix },
+      demandRamp: model.demandRamp ? { ...model.demandRamp } : undefined,
+      segmentBias: model.segmentBias ? { ...model.segmentBias } : undefined,
+      lifetime: { ...model.lifetime },
+    })),
+    trainingRuns: rival.trainingRuns.map((run) => ({ ...run })),
+    research: {
+      ...rival.research,
+      queue: [...rival.research.queue],
+      progress: { ...rival.research.progress },
+      unlocked: [...rival.research.unlocked],
+      multipliers: { ...rival.research.multipliers },
+    },
+    rivals: [],
+    market: { ...state.market },
+    gpuMarket: { ...rival.gpuMarket },
+    pendingGpuDeliveries: rival.pendingGpuDeliveries.map((delivery) => ({
+      ...delivery,
+    })),
+    dataSources: [...rival.dataSources],
+    pendingOffer: rival.pendingOffer ? { ...rival.pendingOffer } : undefined,
+    lastRoundValuation: rival.lastRoundValuation,
+    eventsEnabled: false,
+    accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
+  };
+}
+
+function _syncRivalResources(
+  rival: Rival,
+  shell: GameState,
+  decision: Rival['decision'],
+): Rival {
+  return {
+    ...rival,
+    company: shell.company,
+    models: shell.models,
+    trainingRuns: shell.trainingRuns,
+    research: shell.research,
+    gpuMarket: shell.gpuMarket,
+    pendingGpuDeliveries: shell.pendingGpuDeliveries,
+    dataSources: shell.dataSources,
+    pendingOffer: shell.pendingOffer,
+    lastRoundValuation: shell.lastRoundValuation,
+    decision,
+  };
+}
+
+function _projectRivalActions(
+  rival: Rival,
+  actorActions: readonly ActorActionOutcome[],
+  quarter: number,
+): Rival {
+  let projected = rival;
+
+  for (const entry of actorActions) {
+    if (entry.outcome !== 'accepted') {
+      continue;
+    }
+    const action = entry.action;
+    if (action.type === 'deploy') {
+      const model = projected.models.find((candidate) => candidate.id === action.modelId);
+      if (!model) {
+        continue;
+      }
+      projected = {
+        ...projected,
+        modelName: model.name,
+        modelVersion: projected.modelVersion + 1,
+        capability: model.stats.capability,
+        price: model.price,
+        lastReleaseQuarter: quarter,
+        momentum: projected.company.momentum,
+      };
+    } else if (action.type === 'setPrice') {
+      const model = projected.models.find((candidate) => candidate.id === action.modelId);
+      if (model?.name === projected.modelName) {
+        projected = { ...projected, price: model.price };
+      }
+    }
+  }
+
+  return projected;
 }
 
 function _advanceTraining(
@@ -876,31 +1234,79 @@ function _serveDaily(
 function _marketShareStats(
   state: GameState,
   playerTokens: number,
+  playerSegments: Record<Segment, number>,
 ): Pick<DayStats, 'marketShare' | 'shares'> {
-  // Rival demand rides the same adoption wave the player does — otherwise
-  // TAM growth hands the player free market share (v2.6 balance pass).
-  const tamFactor = state.market.tamTokens / TAM_START;
+  const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
   const rivalEntries = state.rivals.map((rival) => {
-    const tokens =
-      RIVAL_DEMAND_SCALE *
-      tamFactor *
-      (rival.capability / 50) *
-      (REFERENCE_PRICE / Math.max(rival.price, 0.01)) ** PRICE_ELASTICITY *
-      (1 + (rival.hype / 100) * HYPE_DEMAND_WEIGHT) *
-      (1 + rival.momentum * MOMENTUM_RIVAL_SHARE_WEIGHT);
+    const estimate = estimateRivalDemand(
+      rival,
+      state.market,
+      benchmarkLeaderLab,
+    );
     return {
       lab: rival.name,
-      tokens,
+      actorId: rival.id,
+      strategy: rival.strategy,
+      tokens: estimate.tokens,
+      tokensBySegment: estimate.tokensBySegment,
       isPlayer: false,
     };
   });
-  const totalTokens = playerTokens + rivalEntries.reduce((sum, entry) => sum + entry.tokens, 0);
-  const playerShare = totalTokens > 0 ? playerTokens / totalTokens : 1;
+  const competitiveShareMultiplier =
+    (playerBenchmarkRank(state) === 1
+      ? MARKET_LEADER_SHARE_MULTIPLIER
+      : 1) *
+    (state.company.trust >= TRUST_WIN_THRESHOLD
+      ? TRUSTED_LAB_SHARE_MULTIPLIER
+      : 1);
+  const playerShareTokens = playerTokens * competitiveShareMultiplier;
+  const playerTokensBySegment = Object.fromEntries(
+    _segmentKeys().map((segment) => [
+      segment,
+      playerSegments[segment] * competitiveShareMultiplier,
+    ]),
+  ) as Record<Segment, number>;
+  const segmentTotals = Object.fromEntries(
+    _segmentKeys().map((segment) => [
+      segment,
+      playerTokensBySegment[segment] +
+        rivalEntries.reduce(
+          (sum, entry) => sum + entry.tokensBySegment[segment],
+          0,
+        ),
+    ]),
+  ) as Record<Segment, number>;
+  const segmentShares = (
+    tokensBySegment: Record<Segment, number>,
+  ): Record<Segment, number> =>
+    Object.fromEntries(
+      _segmentKeys().map((segment) => [
+        segment,
+        segmentTotals[segment] > 0
+          ? tokensBySegment[segment] / segmentTotals[segment]
+          : 0,
+      ]),
+    ) as Record<Segment, number>;
+  const totalTokens =
+    playerShareTokens +
+    rivalEntries.reduce((sum, entry) => sum + entry.tokens, 0);
+  const playerShare = totalTokens > 0 ? playerShareTokens / totalTokens : 1;
   const shares = [
-    { lab: 'You', share: playerShare, isPlayer: true },
+    {
+      actorId: 'player',
+      lab: 'You',
+      share: playerShare,
+      demandTokens: playerShareTokens,
+      segmentShares: segmentShares(playerTokensBySegment),
+      isPlayer: true,
+    },
     ...rivalEntries.map((entry) => ({
+      actorId: entry.actorId,
       lab: entry.lab,
+      strategy: entry.strategy,
       share: totalTokens > 0 ? entry.tokens / totalTokens : 0,
+      demandTokens: entry.tokens,
+      segmentShares: segmentShares(entry.tokensBySegment),
       isPlayer: entry.isPlayer,
     })),
   ];
@@ -1079,22 +1485,6 @@ function _bookDataLicenses(state: GameState): number {
 function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): QuarterReport {
   const quarter = state.quarter;
   const startRank = state.accrual.startValues.benchmarkRank ?? playerBenchmarkRank(state);
-  const rivalResult = applyRivalReleases(state.rivals, quarter);
-  const releasedNames = new Set(
-    state.rivals
-      .filter((rival, index) => rivalResult.rivals[index].modelVersion !== rival.modelVersion)
-      .map((rival) => rival.id),
-  );
-  state.rivals = rivalResult.rivals;
-  state.accrual.headlines.push(...rivalResult.headlines);
-  for (const rival of rivalResult.rivals) {
-    if (releasedNames.has(rival.id)) {
-      events.push({
-        kind: 'rivalRelease',
-        message: `${rival.name} released ${rival.modelName} — capability ${rival.capability.toFixed(0)}`,
-      });
-    }
-  }
 
   const saturation = checkSaturation(state.market, _maxBenchmarkCapability(state));
   state.market = saturation.market;
@@ -1162,16 +1552,17 @@ function _applyEvent(state: GameState, rng: Rng): void {
     return;
   }
   const card = drawEvent(rng);
+  const resolved = resolveEvent(card, state.dataSources);
   const source = `event:${card.id}`;
-  state.accrual.headlines.push(card.headline);
-  if (card.effects.cash) {
-    _mutateCash(state, source, card.headline, card.effects.cash);
+  state.accrual.headlines.push(resolved.headline);
+  if (resolved.effects.cash) {
+    _mutateCash(state, source, resolved.headline, resolved.effects.cash);
   }
-  if (card.effects.hype) {
-    _mutateHype(state, source, card.headline, card.effects.hype);
+  if (resolved.effects.hype) {
+    _mutateHype(state, source, resolved.headline, resolved.effects.hype);
   }
-  if (card.effects.trust) {
-    _mutateTrust(state, source, card.headline, card.effects.trust);
+  if (resolved.effects.trust) {
+    _mutateTrust(state, source, resolved.headline, resolved.effects.trust);
   }
 }
 
@@ -1507,7 +1898,7 @@ function _cloneState(state: GameState): GameState {
       unlocked: [...state.research.unlocked],
       multipliers: { ...state.research.multipliers },
     },
-    rivals: state.rivals.map((rival) => ({ ...rival })),
+    rivals: state.rivals.map((rival) => normalizeRival(rival)),
     market: { ...state.market },
     gpuMarket: { ...state.gpuMarket },
     pendingGpuDeliveries: state.pendingGpuDeliveries.map((delivery) => ({ ...delivery })),

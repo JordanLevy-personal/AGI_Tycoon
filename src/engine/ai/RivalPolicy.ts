@@ -1,0 +1,831 @@
+import {
+  REFERENCE_PARAMS_B,
+  SCALING_K,
+} from '../constants';
+import { canFocus } from '../_research';
+import type {
+  ModelEntity,
+  PlayerAction,
+  Rival,
+  RivalStrategy,
+  TrainingRun,
+} from '../types';
+import { latestCompletedShareLoss } from './RivalMarketMemory';
+import {
+  selectRivalResponse,
+  type RivalResponseState,
+} from './RivalResponse';
+
+/**
+ * The bounded information a rival policy receives at a decision point.
+ *
+ * Policies own decisions, not mutation: the simulation remains responsible for
+ * validating and applying every returned command through the canonical action
+ * executor.
+ */
+export interface RivalObservation {
+  day: number;
+  quarter: number;
+  playerBestCapability: number;
+  benchmarkCeiling: number;
+  rival: Rival;
+}
+
+/** A deterministic batch of canonical commands plus its player-facing intent. */
+export interface RivalCorePlan {
+  actions: PlayerAction[];
+  rationale: string;
+}
+
+export interface RivalPlan extends RivalCorePlan {
+  response: {
+    previousProgram: RivalStrategy;
+    activeProgram: RivalStrategy;
+    ruleId: string;
+    evidenceDay?: number;
+    lastPivotDay?: number;
+    lastResponseEvidenceDay?: number;
+    marketResponse?: Rival['decision']['marketResponse'];
+    rationale: string;
+  };
+}
+
+/** Small, substitutable strategy seam for autonomous company behaviour. */
+export interface RivalPolicy {
+  readonly id: string;
+  readonly strategy: RivalStrategy;
+  plan(observation: RivalObservation): RivalCorePlan;
+}
+
+type TrainingProfile = {
+  capabilityStep: number;
+  playerLead: number;
+  minimumGpuDays: number;
+  reserveFraction: number;
+  releaseIntervalQuarters: number;
+  posttrainGpuDays: number;
+  maximumBaseCapability: number;
+  maximumTrainingDays: number;
+};
+
+export interface RivalProgram {
+  readonly id: RivalStrategy;
+  researchBudget: number;
+  researchRoadmap: readonly string[];
+  dataRoadmap: readonly string[];
+  rentalBase: number;
+  rentalGrowthPerQuarter: number;
+  rentalCap: number;
+};
+
+const FRONTIER_TRAINING: TrainingProfile = {
+  capabilityStep: 6,
+  playerLead: -2,
+  minimumGpuDays: 1_200,
+  reserveFraction: 0.78,
+  releaseIntervalQuarters: 2,
+  posttrainGpuDays: 220,
+  maximumBaseCapability: 83,
+  maximumTrainingDays: 60,
+};
+
+const CHEAP_TRAINING: TrainingProfile = {
+  capabilityStep: 2,
+  playerLead: -12,
+  minimumGpuDays: 40,
+  reserveFraction: 0.48,
+  releaseIntervalQuarters: 2,
+  posttrainGpuDays: 0,
+  maximumBaseCapability: 62,
+  maximumTrainingDays: 70,
+};
+
+const OPEN_TRAINING: TrainingProfile = {
+  capabilityStep: 5,
+  playerLead: -5,
+  minimumGpuDays: 800,
+  reserveFraction: 0.62,
+  releaseIntervalQuarters: 2,
+  posttrainGpuDays: 160,
+  maximumBaseCapability: 78,
+  maximumTrainingDays: 65,
+};
+
+const ENTERPRISE_TRAINING: TrainingProfile = {
+  capabilityStep: 4,
+  playerLead: -6,
+  minimumGpuDays: 500,
+  reserveFraction: 0.5,
+  releaseIntervalQuarters: 2,
+  posttrainGpuDays: 160,
+  maximumBaseCapability: 80,
+  maximumTrainingDays: 65,
+};
+
+const FRONTIER_PROGRAM: RivalProgram = {
+  id: 'frontier',
+  researchBudget: 1_800_000,
+  researchRoadmap: ['scalingRecipes', 'moe', 'syntheticData', 'longContext'],
+  dataRoadmap: ['refinedCrawl', 'scientificCorpus'],
+  rentalBase: 40,
+  rentalGrowthPerQuarter: 8,
+  rentalCap: 128,
+};
+
+const CHEAP_PROGRAM: RivalProgram = {
+  id: 'cheap',
+  researchBudget: 1_200_000,
+  researchRoadmap: ['quantization', 'speculativeDecoding', 'rlhfStack', 'distillation'],
+  dataRoadmap: ['refinedCrawl', 'interactionLogs'],
+  rentalBase: 16,
+  rentalGrowthPerQuarter: 4,
+  rentalCap: 60,
+};
+
+const OPEN_PROGRAM: RivalProgram = {
+  id: 'open',
+  researchBudget: 1_350_000,
+  researchRoadmap: ['syntheticData', 'scalingRecipes', 'rlhfStack'],
+  dataRoadmap: ['refinedCrawl', 'codeArchive', 'scientificCorpus'],
+  rentalBase: 24,
+  // OpenForge already pays to sustain a broad data commons and, after an
+  // enterprise recovery, licensed provenance. Grow capacity deliberately so
+  // its open program remains solvent instead of becoming a zombie competitor.
+  rentalGrowthPerQuarter: 5,
+  rentalCap: 90,
+};
+
+const ENTERPRISE_PROGRAM: RivalProgram = {
+  id: 'enterprise',
+  researchBudget: 1_200_000,
+  researchRoadmap: ['quantization', 'speculativeDecoding', 'rlhfStack'],
+  dataRoadmap: ['publisherDeal', 'interactionLogs'],
+  rentalBase: 24,
+  rentalGrowthPerQuarter: 5,
+  rentalCap: 80,
+};
+
+function plan(actions: PlayerAction[], rationale: string): RivalCorePlan {
+  return { actions, rationale };
+}
+
+export const RIVAL_PROGRAM_REGISTRY: Readonly<
+  Record<RivalStrategy, RivalProgram>
+> = {
+  frontier: FRONTIER_PROGRAM,
+  cheap: CHEAP_PROGRAM,
+  open: OPEN_PROGRAM,
+  enterprise: ENTERPRISE_PROGRAM,
+};
+
+const RIVAL_RECOVERY_PROGRAM: Readonly<
+  Record<RivalStrategy, RivalStrategy>
+> = {
+  frontier: 'cheap',
+  cheap: 'open',
+  open: 'enterprise',
+  enterprise: 'frontier',
+};
+
+function activeProgram(observation: RivalObservation): RivalProgram {
+  return RIVAL_PROGRAM_REGISTRY[
+    observation.rival.decision.activeProgram ?? observation.rival.strategy
+  ];
+}
+
+function servingModels(rival: Rival): ModelEntity[] {
+  return rival.models.filter((model) => model.status === 'serving');
+}
+
+function newestServingModel(rival: Rival): ModelEntity | undefined {
+  return servingModels(rival).reduce<ModelEntity | undefined>((newest, model) => {
+    if (!newest) {
+      return model;
+    }
+    const newestQuarter = newest.releasedQuarter ?? -1;
+    const modelQuarter = model.releasedQuarter ?? -1;
+    if (modelQuarter !== newestQuarter) {
+      return modelQuarter > newestQuarter ? model : newest;
+    }
+    return model.id.localeCompare(newest.id) > 0 ? model : newest;
+  }, undefined);
+}
+
+function bestReadyModel(rival: Rival): ModelEntity | undefined {
+  return rival.models
+    .filter((model) => model.status === 'ready')
+    .reduce<ModelEntity | undefined>((best, model) => {
+      if (!best || model.stats.capability > best.stats.capability) {
+        return model;
+      }
+      if (
+        model.stats.capability === best.stats.capability &&
+        model.id.localeCompare(best.id) < 0
+      ) {
+        return model;
+      }
+      return best;
+    }, undefined);
+}
+
+function hasActivePretrain(trainingRuns: readonly TrainingRun[]): boolean {
+  return trainingRuns.some((run) => run.kind === 'pretrain');
+}
+
+function hasAnyActiveTraining(trainingRuns: readonly TrainingRun[]): boolean {
+  return trainingRuns.length > 0;
+}
+
+function nextModelName(rival: Rival): string {
+  const prefix = rival.modelName.replace(/-\d+$/, '') || rival.name;
+  const nextVersion = Math.max(rival.modelVersion, rival.decision.modelCounter) + 1;
+  return `${prefix}-${nextVersion}`;
+}
+
+function freeTrainingGpus(rival: Rival, reserveFraction: number): number {
+  const fleet = Math.max(0, rival.company.gpus + rival.company.rentedGpus);
+  const alreadyReserved = rival.trainingRuns.reduce(
+    (total, run) => total + Math.max(0, run.reservedGpus),
+    0,
+  );
+  const free = Math.max(0, fleet - alreadyReserved);
+  return Math.min(free, Math.max(1, Math.floor(fleet * reserveFraction)));
+}
+
+function trainingTarget(
+  observation: RivalObservation,
+  profile: TrainingProfile,
+): number {
+  const { rival } = observation;
+  const desiredCapability = Math.min(
+    profile.maximumBaseCapability,
+    Math.max(
+      rival.capability + profile.capabilityStep,
+      observation.playerBestCapability + profile.playerLead,
+    ),
+  );
+  const effectiveTrainingMultiplier =
+    rival.research.multipliers.algoEfficiency *
+    rival.research.multipliers.dataQuality;
+  const scalingTarget = Math.ceil(
+    10 ** (desiredCapability / SCALING_K) /
+      Math.max(0.01, effectiveTrainingMultiplier),
+  );
+  const fleet = Math.max(1, rival.company.gpus + rival.company.rentedGpus);
+  const boundedTarget = Math.min(
+    scalingTarget,
+    fleet * profile.maximumTrainingDays,
+  );
+  return Math.ceil(Math.max(profile.minimumGpuDays, boundedTarget));
+}
+
+function needsAnotherPretrain(
+  observation: RivalObservation,
+  profile: TrainingProfile,
+): boolean {
+  if (observation.rival.decision.modelCounter <= 1) {
+    return true;
+  }
+  const responsiveTarget = observation.playerBestCapability + profile.playerLead;
+  const playerThreat = observation.rival.capability + 1 < responsiveTarget;
+  const scheduledUpgrade =
+    observation.quarter - observation.rival.lastReleaseQuarter >=
+    profile.releaseIntervalQuarters;
+  return playerThreat || scheduledUpgrade;
+}
+
+function startPretrain(
+  observation: RivalObservation,
+  profile: TrainingProfile,
+): Extract<PlayerAction, { type: 'startPretrain' }> | undefined {
+  const { rival } = observation;
+  if (hasActivePretrain(rival.trainingRuns) || hasAnyActiveTraining(rival.trainingRuns)) {
+    return undefined;
+  }
+  const reservedGpus = freeTrainingGpus(rival, profile.reserveFraction);
+  if (reservedGpus <= 0) {
+    return undefined;
+  }
+  return {
+    type: 'startPretrain',
+    name: nextModelName(rival),
+    targetGpuDays: trainingTarget(observation, profile),
+    reservedGpus,
+  };
+}
+
+function startPosttrain(
+  rival: Rival,
+  model: ModelEntity,
+  profile: TrainingProfile,
+): Extract<PlayerAction, { type: 'startPosttrain' }> | undefined {
+  if (
+    profile.posttrainGpuDays <= 0 ||
+    model.paramsB < REFERENCE_PARAMS_B ||
+    model.investedPosttrainCompute > 0 ||
+    hasAnyActiveTraining(rival.trainingRuns)
+  ) {
+    return undefined;
+  }
+  const reservedGpus = freeTrainingGpus(rival, profile.reserveFraction);
+  if (reservedGpus <= 0) {
+    return undefined;
+  }
+  return {
+    type: 'startPosttrain',
+    modelId: model.id,
+    reservedGpus,
+    targetGpuDays: profile.posttrainGpuDays,
+  };
+}
+
+function sameIds(left: readonly string[], right: readonly string[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((value, index) => value === right[index])
+  );
+}
+
+/**
+ * Shared strategic scaffolding. Each setter is emitted only when it changes
+ * state; the rental target advances once per quarter, making the recurring
+ * review an effectful capacity decision instead of telemetry padding.
+ */
+function programActions(
+  observation: RivalObservation,
+  program: RivalProgram,
+): PlayerAction[] {
+  const { quarter, rival } = observation;
+  const actions: PlayerAction[] = [];
+  const researchRemaining = program.researchRoadmap.filter(
+    (nodeId) => !rival.research.unlocked.includes(nodeId),
+  );
+
+  const desiredFocus = researchRemaining.find(
+    (nodeId) => canFocus(nodeId, rival.research.unlocked).ok,
+  );
+  if (
+    desiredFocus &&
+    rival.research.focusNodeId !== desiredFocus &&
+    !program.researchRoadmap.includes(rival.research.focusNodeId ?? '')
+  ) {
+    actions.push({ type: 'setResearchFocus', nodeId: desiredFocus });
+  }
+
+  if (
+    researchRemaining.length > 0 &&
+    rival.research.budgetPerQuarter !== program.researchBudget
+  ) {
+    actions.push({
+      type: 'setResearchBudget',
+      dollarsPerQuarter: program.researchBudget,
+    });
+  } else if (
+    researchRemaining.length === 0 &&
+    rival.research.budgetPerQuarter !== 0
+  ) {
+    actions.push({ type: 'setResearchBudget', dollarsPerQuarter: 0 });
+  }
+
+  const desiredQueue = researchRemaining.filter(
+    (nodeId) =>
+      nodeId !==
+      (desiredFocus ?? rival.research.focusNodeId),
+  );
+  if (
+    researchRemaining.length > 0 &&
+    !sameIds(rival.research.queue, desiredQueue)
+  ) {
+    actions.push({ type: 'setResearchQueue', nodeIds: desiredQueue });
+  }
+
+  const acquiredProgramData = program.dataRoadmap.filter((sourceId) =>
+    rival.dataSources.includes(sourceId),
+  ).length;
+  const dataMilestone = Math.min(
+    program.dataRoadmap.length,
+    Math.ceil(quarter / 2),
+  );
+  if (acquiredProgramData < dataMilestone) {
+    const sourceId = program.dataRoadmap.find(
+      (candidate) => !rival.dataSources.includes(candidate),
+    );
+    if (sourceId) {
+      actions.push({ type: 'acquireDataSource', sourceId });
+    }
+  }
+
+  const targetRental = Math.min(
+    program.rentalCap,
+    program.rentalBase + (quarter - 1) * program.rentalGrowthPerQuarter,
+  );
+  if (rival.company.rentedGpus !== targetRental) {
+    actions.push({ type: 'setRentedGpus', count: targetRental });
+  }
+
+  return actions;
+}
+
+function withProgram(
+  program: PlayerAction[],
+  core: PlayerAction[],
+  rationale: string,
+): RivalCorePlan {
+  const programStreams = new Set<string>();
+  for (const action of program) {
+    if (
+      action.type === 'setResearchBudget' ||
+      action.type === 'setResearchQueue' ||
+      action.type === 'setResearchFocus'
+    ) {
+      programStreams.add('research roadmap');
+    } else if (action.type === 'acquireDataSource') {
+      programStreams.add('data portfolio');
+    } else if (
+      action.type === 'setRentedGpus' ||
+      action.type === 'buyGpus'
+    ) {
+      programStreams.add('compute capacity');
+    }
+  }
+  const programNote =
+    programStreams.size > 0
+      ? ` Program review advances its ${[...programStreams].join(', ')}.`
+      : '';
+  return plan([...program, ...core], `${rationale}${programNote}`);
+}
+
+function idleTrainingRationale(
+  rival: Rival,
+  strategy: string,
+  program: PlayerAction[],
+): RivalCorePlan {
+  return withProgram(
+    program,
+    [],
+    `${rival.name} stays on its ${strategy} course while the active training run advances.`,
+  );
+}
+
+function noComputePlan(
+  rival: Rival,
+  desiredRental: number,
+  strategy: string,
+  program: PlayerAction[],
+): RivalCorePlan {
+  const target = Math.max(rival.company.rentedGpus, desiredRental);
+  const computeActions: PlayerAction[] =
+    target === rival.company.rentedGpus
+      ? []
+      : [{ type: 'setRentedGpus', count: target }];
+  return withProgram(
+    program,
+    computeActions,
+    `${rival.name} rents compute so its ${strategy} program can begin at the next review.`,
+  );
+}
+
+const frontierPolicy: RivalPolicy = {
+  id: 'frontier-policy-v2',
+  strategy: 'frontier',
+  plan(observation) {
+    const { rival } = observation;
+    const program = programActions(observation, activeProgram(observation));
+    const ready = bestReadyModel(rival);
+    if (ready) {
+      const posttrain = startPosttrain(rival, ready, FRONTIER_TRAINING);
+      if (posttrain) {
+        return withProgram(
+          program,
+          [posttrain],
+          `${rival.name} post-trains ${ready.name} before exposing its new frontier model to the market.`,
+        );
+      }
+      const premiumPrice = Math.max(18, Math.round(ready.stats.capability * 0.5 * 100) / 100);
+      return withProgram(
+        program,
+        [{ type: 'deploy', modelId: ready.id, price: premiumPrice }],
+        `${rival.name} ships ${ready.name} at a frontier premium after completing its compute-backed run.`,
+      );
+    }
+
+    if (hasAnyActiveTraining(rival.trainingRuns)) {
+      return idleTrainingRationale(rival, 'frontier-scale', program);
+    }
+    if (!needsAnotherPretrain(observation, FRONTIER_TRAINING)) {
+      return withProgram(
+        program,
+        [],
+        `${rival.name} holds its frontier position while waiting for a capability threat worth another major run.`,
+      );
+    }
+
+    const action = startPretrain(observation, FRONTIER_TRAINING);
+    if (!action) {
+      return noComputePlan(rival, 48, 'frontier-scale', program);
+    }
+    return withProgram(
+      program,
+      [action],
+      `${rival.name} commits most of its fleet to ${action.name}, aiming to stay ahead of the capability frontier.`,
+    );
+  },
+};
+
+function cheapPrice(model: ModelEntity): number {
+  if (model.paramsB < REFERENCE_PARAMS_B) {
+    return 1.5;
+  }
+  return (
+    Math.round(
+      Math.max(1.6, Math.min(1.95, model.stats.capability / 20)) * 100,
+    ) / 100
+  );
+}
+
+const cheapPolicy: RivalPolicy = {
+  id: 'cheap-policy-v2',
+  strategy: 'cheap',
+  plan(observation) {
+    const { rival } = observation;
+    const program = programActions(observation, activeProgram(observation));
+    const ready = bestReadyModel(rival);
+    if (ready) {
+      const posttrain = startPosttrain(rival, ready, CHEAP_TRAINING);
+      if (posttrain) {
+        return withProgram(
+          program,
+          [posttrain],
+          `${rival.name} tunes ${ready.name} for a better capability-per-dollar release.`,
+        );
+      }
+      return withProgram(
+        program,
+        [{ type: 'deploy', modelId: ready.id, price: cheapPrice(ready) }],
+        `${rival.name} deploys ${ready.name} with a price-to-performance bid for the mass market.`,
+      );
+    }
+
+    const serving = newestServingModel(rival);
+    if (serving) {
+      const targetPrice = cheapPrice(serving);
+      if (serving.price > targetPrice + 0.005) {
+        return withProgram(
+          program,
+          [{ type: 'setPrice', modelId: serving.id, price: targetPrice }],
+          `${rival.name} cuts ${serving.name} to $${targetPrice.toFixed(2)} per million tokens to pressure higher-priced labs.`,
+        );
+      }
+    }
+
+    if (hasAnyActiveTraining(rival.trainingRuns)) {
+      return idleTrainingRationale(rival, 'cost-efficient', program);
+    }
+
+    if (
+      serving &&
+      rival.research.unlocked.includes('distillation') &&
+      !rival.models.some((model) => model.paramsB < REFERENCE_PARAMS_B)
+    ) {
+      return withProgram(
+        program,
+        [
+          {
+            type: 'distill',
+            sourceModelId: serving.id,
+            name: `${serving.name}-Lite`,
+          },
+        ],
+        `${rival.name} distills ${serving.name} into a smaller utility model before the next price campaign.`,
+      );
+    }
+
+    if (!needsAnotherPretrain(observation, CHEAP_TRAINING)) {
+      return withProgram(
+        program,
+        [],
+        `${rival.name} holds its value lead and waits for the market to justify another efficient training run.`,
+      );
+    }
+
+    const action = startPretrain(observation, CHEAP_TRAINING);
+    if (!action) {
+      return noComputePlan(rival, 24, 'cost-efficient', program);
+    }
+    return withProgram(
+      program,
+      [action],
+      `${rival.name} starts the compute-efficient ${action.name} program while protecting serving capacity.`,
+    );
+  },
+};
+
+const openPolicy: RivalPolicy = {
+  id: 'open-policy-v2',
+  strategy: 'open',
+  plan(observation) {
+    const { rival } = observation;
+    const program = programActions(observation, activeProgram(observation));
+    const ready = bestReadyModel(rival);
+    if (ready) {
+      const posttrain = startPosttrain(rival, ready, OPEN_TRAINING);
+      if (posttrain) {
+        return withProgram(
+          program,
+          [posttrain],
+          `${rival.name} aligns ${ready.name} before making the next open release durable and useful.`,
+        );
+      }
+      const price = Math.round(Math.max(5, ready.stats.capability * 0.18) * 100) / 100;
+      return withProgram(
+        program,
+        [
+          { type: 'deploy', modelId: ready.id, price },
+          { type: 'releaseOpenWeights', modelId: ready.id },
+        ],
+        `${rival.name} deploys ${ready.name} and immediately opens its weights to grow the developer ecosystem.`,
+      );
+    }
+
+    const serving = newestServingModel(rival);
+    if (serving) {
+      return withProgram(
+        program,
+        [{ type: 'releaseOpenWeights', modelId: serving.id }],
+        `${rival.name} releases ${serving.name}'s serving weights to turn adoption into an ecosystem moat.`,
+      );
+    }
+
+    if (hasAnyActiveTraining(rival.trainingRuns)) {
+      return idleTrainingRationale(rival, 'open-ecosystem', program);
+    }
+    if (!needsAnotherPretrain(observation, OPEN_TRAINING)) {
+      return withProgram(
+        program,
+        [],
+        `${rival.name} lets its open ecosystem compound until a stronger model is needed.`,
+      );
+    }
+
+    const action = startPretrain(observation, OPEN_TRAINING);
+    if (!action) {
+      return noComputePlan(rival, 32, 'open-ecosystem', program);
+    }
+    return withProgram(
+      program,
+      [action],
+      `${rival.name} trains ${action.name} as the next foundation for its open ecosystem.`,
+    );
+  },
+};
+
+const enterprisePolicy: RivalPolicy = {
+  id: 'enterprise-policy-v2',
+  strategy: 'enterprise',
+  plan(observation) {
+    const { rival } = observation;
+    const program = programActions(observation, activeProgram(observation));
+    const ready = bestReadyModel(rival);
+    if (ready) {
+      const posttrain = startPosttrain(rival, ready, ENTERPRISE_TRAINING);
+      if (posttrain) {
+        return withProgram(
+          program,
+          [posttrain],
+          `${rival.name} safety-tunes ${ready.name} before its enterprise launch.`,
+        );
+      }
+      const price = Math.round(Math.max(20, ready.stats.capability * 0.42) * 100) / 100;
+      return withProgram(
+        program,
+        [{ type: 'deploy', modelId: ready.id, price }],
+        `${rival.name} deploys ${ready.name} at an enterprise price backed by its reliability program.`,
+      );
+    }
+
+    if (hasAnyActiveTraining(rival.trainingRuns)) {
+      return idleTrainingRationale(rival, 'enterprise-reliability', program);
+    }
+    if (!needsAnotherPretrain(observation, ENTERPRISE_TRAINING)) {
+      return withProgram(
+        program,
+        [],
+        `${rival.name} protects service quality while waiting for an enterprise capability gap.`,
+      );
+    }
+
+    const action = startPretrain(observation, ENTERPRISE_TRAINING);
+    if (!action) {
+      return noComputePlan(rival, 32, 'enterprise-reliability', program);
+    }
+    return withProgram(
+      program,
+      [action],
+      `${rival.name} begins ${action.name} without sacrificing its enterprise serving reserve.`,
+    );
+  },
+};
+
+export const RIVAL_POLICY_REGISTRY: Readonly<Record<RivalStrategy, RivalPolicy>> = {
+  frontier: frontierPolicy,
+  cheap: cheapPolicy,
+  open: openPolicy,
+  enterprise: enterprisePolicy,
+};
+
+/** Resolve the substitutable policy implementation for a rival archetype. */
+export function getRivalPolicy(strategy: RivalStrategy): RivalPolicy {
+  return RIVAL_POLICY_REGISTRY[strategy];
+}
+
+/** Stable simulation entry point: select a policy and return its pure plan. */
+export function planRivalDecision(observation: RivalObservation): RivalPlan {
+  const { rival } = observation;
+  const previousProgram =
+    rival.decision.activeProgram ?? rival.strategy;
+  const selectorState: RivalResponseState = {
+    coreStrategy: rival.strategy,
+    recoveryStrategy:
+      previousProgram === rival.strategy ? undefined : previousProgram,
+    recoveryStartedDay: rival.decision.lastPivotDay,
+    recoveryUntilDay:
+      previousProgram !== rival.strategy &&
+      rival.decision.lastPivotDay !== undefined
+        ? rival.decision.lastPivotDay + 90
+        : undefined,
+    lastEvaluatedEvidenceDay: rival.decision.lastResponseEvidenceDay,
+  };
+  const selection = selectRivalResponse({
+    day: observation.day,
+    coreStrategy: rival.strategy,
+    recoveryPolicy: RIVAL_RECOVERY_PROGRAM,
+    memory: rival.decision.marketMemory ?? [],
+    state: selectorState,
+  });
+  const changedProgram = selection.strategy !== previousProgram;
+  const ruleId = changedProgram
+    ? selection.mode === 'recovery'
+      ? 'quarter-share-erosion'
+      : 'recovery-complete'
+    : selection.mode === 'recovery'
+      ? 'recovery-cooldown'
+      : 'core-hold';
+  const signal = latestCompletedShareLoss(
+    rival.decision.marketMemory ?? [],
+    observation.day,
+  );
+  const marketResponse = changedProgram
+    ? selection.mode === 'recovery' && signal
+      ? {
+          summary: `Q${signal.quarter} share fell ${(signal.shareLoss * 100).toFixed(0)}%; ${rival.name} opened a ${selection.strategy} recovery program.`,
+          evidence: `Q${signal.quarter} ${(signal.opened.marketShare * 100).toFixed(1)}% → ${(signal.closed.marketShare * 100).toFixed(1)}% share`,
+          evidenceDay: signal.closed.day,
+        }
+      : {
+          summary: `${rival.name} completed its temporary program and returned to ${rival.strategy}.`,
+          evidence: `Recovery window completed after D${rival.decision.lastPivotDay ?? observation.day}`,
+          evidenceDay:
+            selection.evidenceDay ??
+            rival.decision.lastResponseEvidenceDay ??
+            Math.max(1, observation.day - 1),
+        }
+    : rival.decision.marketResponse;
+  const plannedRival: Rival = {
+    ...rival,
+    decision: {
+      ...rival.decision,
+      activeProgram: selection.strategy,
+    },
+  };
+  const corePlan = getRivalPolicy(rival.strategy).plan({
+    ...observation,
+    rival: plannedRival,
+  });
+  const responseRationale = changedProgram
+    ? selection.rationale
+    : selection.mode === 'recovery'
+      ? marketResponse?.summary ?? selection.rationale
+      : '';
+
+  return {
+    ...corePlan,
+    rationale: [responseRationale, corePlan.rationale]
+      .filter(Boolean)
+      .join(' '),
+    response: {
+      previousProgram,
+      activeProgram: selection.strategy,
+      ruleId,
+      evidenceDay:
+        selection.evidenceDay ??
+        rival.decision.lastResponseEvidenceDay,
+      lastPivotDay: changedProgram
+        ? observation.day
+        : rival.decision.lastPivotDay,
+      lastResponseEvidenceDay:
+        selection.state.lastEvaluatedEvidenceDay,
+      marketResponse,
+      rationale: selection.rationale,
+    },
+  };
+}

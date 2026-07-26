@@ -138,7 +138,18 @@ export function ModelsTab() {
                     : { cursor: 'pointer' };
 
                 return (
-                  <tr key={model.id} onClick={() => setSelectedId(model.id)} style={selectedStyle}>
+                  <tr
+                    key={model.id}
+                    onClick={() => setSelectedId(model.id)}
+                    style={selectedStyle}
+                    tabIndex={0}
+                    data-guidance-control={model.id}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        setSelectedId(model.id);
+                      }
+                    }}
+                  >
                     <td>{model.name}</td>
                     <td>
                       <span className={`chip ${STATUS_CLASS[model.status]}`}>{model.status}</span>
@@ -296,6 +307,7 @@ function ModelControls({ model }: { model?: ModelEntity }) {
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <button
               className="btn"
+              data-guidance-control="release-open-weights"
               onClick={() => {
                 const daily = lastDay?.models.find((m) => m.modelId === model.id);
                 const revLoss = daily
@@ -705,7 +717,7 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
   };
 
   return (
-    <section className="panel">
+    <section className="panel" data-guidance-section="train-new-model" tabIndex={-1}>
       <div className="panel-title">TRAIN NEW MODEL</div>
       <div style={{ display: 'grid', gap: 12 }}>
         <div className="params-slider-wrap">
@@ -775,6 +787,7 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
           ) : null}
           <button
             className="btn-primary"
+            data-guidance-control="start-pretrain"
             disabled={
               !name.trim() ||
               !Number.isFinite(target) ||
@@ -851,7 +864,12 @@ function DistillPanel() {
           <div className="num">cap {num(projectedCapability)}</div>
           <div className="num dim">target {num(targetGpuDays)} GPU-days</div>
           <div className="dim">student keeps 75% capability at ¼ the parameters — ¼ the serving cost</div>
-          <button className="btn-primary" disabled={!source || !name.trim()} onClick={() => source && act({ type: 'distill', sourceModelId: source.id, name: name.trim() })}>
+          <button
+            className="btn-primary"
+            data-guidance-control="distill"
+            disabled={!source || !name.trim()}
+            onClick={() => source && act({ type: 'distill', sourceModelId: source.id, name: name.trim() })}
+          >
             Distill
           </button>
         </div>

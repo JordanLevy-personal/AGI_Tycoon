@@ -1,0 +1,192 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  DAYS_PER_QUARTER,
+  GAME_LENGTH_QUARTERS,
+} from '../../src/engine/constants';
+import { evaluateEnding } from '../../src/engine/endings';
+import { runDay } from '../../src/engine/simulation';
+import { createInitialState } from '../../src/engine/state';
+import type {
+  ActorActionOutcome,
+  DayResult,
+  EndingId,
+  GameState,
+  Rival,
+} from '../../src/engine/types';
+import {
+  cheapPolicy,
+  enterprisePolicy,
+  frontierPolicy,
+  openPolicy,
+  playGame,
+  type Policy,
+} from './policies';
+
+const BALANCE_SEED = 7;
+const FULL_RUN_DAYS = GAME_LENGTH_QUARTERS * DAYS_PER_QUARTER;
+const DEBUG = process.env.DEBUG_BALANCE === '1';
+
+type PassiveRun = {
+  state: GameState;
+  finalDay: DayResult;
+  rivalActions: ActorActionOutcome[];
+};
+
+type StrategyCase = {
+  name: string;
+  policy: Policy;
+  crown: EndingId;
+};
+
+function endingFor(run: ReturnType<typeof playGame>) {
+  return evaluateEnding(run.state, {
+    marketShare: run.log.at(-1)?.marketShare ?? 0,
+  });
+}
+
+const STRATEGIES: readonly StrategyCase[] = [
+  { name: 'frontier', policy: frontierPolicy, crown: 'frontierLab' },
+  { name: 'cheap', policy: cheapPolicy, crown: 'efficientUtility' },
+  { name: 'open', policy: openPolicy, crown: 'openEcosystem' },
+  {
+    name: 'enterprise',
+    policy: enterprisePolicy,
+    crown: 'trustedEnterprise',
+  },
+];
+
+function runPassiveGame(seed = BALANCE_SEED): PassiveRun {
+  let state = {
+    ...createInitialState(seed),
+    eventsEnabled: false,
+  };
+  let finalDay: DayResult | undefined;
+  const rivalActions: ActorActionOutcome[] = [];
+
+  for (let index = 0; index < FULL_RUN_DAYS; index += 1) {
+    finalDay = runDay(state, []);
+    rivalActions.push(
+      ...finalDay.actorActions.filter((entry) => entry.origin === 'rival'),
+    );
+    state = finalDay.state;
+  }
+
+  if (!finalDay?.quarterReport) {
+    throw new Error('The 1080-day balance run did not close Q12');
+  }
+
+  return { state, finalDay, rivalActions };
+}
+
+function rivalByName(run: PassiveRun, name: string): Rival {
+  const rival = run.state.rivals.find((candidate) => candidate.name === name);
+  if (!rival) {
+    throw new Error(`Missing expected rival ${name}`);
+  }
+  return rival;
+}
+
+function acceptedFor(
+  run: PassiveRun,
+  rival: Rival,
+  type: ActorActionOutcome['action']['type'],
+): ActorActionOutcome[] {
+  return run.rivalActions.filter(
+    (entry) =>
+      entry.actorId === rival.id &&
+      entry.outcome === 'accepted' &&
+      entry.action.type === type,
+  );
+}
+
+describe('Cycle 2 balance contracts', () => {
+  let passive: PassiveRun;
+
+  beforeAll(() => {
+    passive = runPassiveGame();
+    if (DEBUG) {
+      console.log(
+        `passive: share=${(passive.finalDay.dayStats.marketShare * 100).toFixed(3)}% ` +
+          `rank=${passive.finalDay.quarterReport?.benchmarkRank}`,
+      );
+      for (const rival of passive.state.rivals) {
+        const actions = passive.rivalActions.filter(
+          (entry) => entry.actorId === rival.id && entry.outcome === 'accepted',
+        );
+        console.log(
+          `${rival.name}: cash=${(rival.company.cash / 1_000_000).toFixed(3)}M ` +
+            `cap=${rival.capability.toFixed(3)} price=${rival.price.toFixed(2)} ` +
+            `eco=${rival.company.ecosystem.toFixed(3)} deploy=${actions.filter((entry) => entry.action.type === 'deploy').length} ` +
+            `distill=${actions.filter((entry) => entry.action.type === 'distill').length} ` +
+            `open=${actions.filter((entry) => entry.action.type === 'releaseOpenWeights').length}`,
+        );
+      }
+    }
+  });
+
+  it('makes a passive player irrelevant by Q12', () => {
+    expect(
+      passive.finalDay.dayStats.marketShare,
+      `passive Q12 share was ${(passive.finalDay.dayStats.marketShare * 100).toFixed(2)}%`,
+    ).toBeLessThanOrEqual(0.025);
+    expect(passive.finalDay.quarterReport?.benchmarkRank).toBe(5);
+  });
+
+  it('FrontierMax ships at least four action-backed releases and reaches capability 82', () => {
+    const frontier = rivalByName(passive, 'FrontierMax');
+    expect(
+      acceptedFor(passive, frontier, 'deploy').length,
+      `FrontierMax accepted ${acceptedFor(passive, frontier, 'deploy').length} deploys`,
+    ).toBeGreaterThanOrEqual(4);
+    expect(frontier.capability).toBeGreaterThanOrEqual(82);
+  });
+
+  it('CheapMind distills a utility model and holds its final price at or below $3.25', () => {
+    const cheap = rivalByName(passive, 'CheapMind');
+    expect(
+      acceptedFor(passive, cheap, 'distill').length,
+      'CheapMind never issued an accepted distillation command',
+    ).toBeGreaterThanOrEqual(1);
+    expect(cheap.price).toBeLessThanOrEqual(3.25);
+  });
+
+  it('OpenForge compounds at least three open releases into ecosystem 60', () => {
+    const open = rivalByName(passive, 'OpenForge');
+    expect(
+      acceptedFor(passive, open, 'releaseOpenWeights').length,
+      `OpenForge accepted ${acceptedFor(passive, open, 'releaseOpenWeights').length} open releases`,
+    ).toBeGreaterThanOrEqual(3);
+    expect(open.company.ecosystem).toBeGreaterThanOrEqual(60);
+  });
+
+  it('keeps every autonomous rival solvent through its full strategy program', () => {
+    for (const rival of passive.state.rivals) {
+      expect(
+        rival.company.cash,
+        `${rival.name} finished with ${(rival.company.cash / 1_000_000).toFixed(2)}M cash`,
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  it.each(STRATEGIES)(
+    '$name strategy remains solvent, earns its distinct crown, and holds 5%-40% Q12 share',
+    ({ policy, crown }) => {
+      const run = playGame(policy);
+      const finalQuarter = run.log.at(-1);
+      const ending = endingFor(run);
+
+      expect(run.state.company.cash).toBeGreaterThan(0);
+      expect(ending.primary).toBe(crown);
+      expect(ending.achieved).toContain(crown);
+      expect(finalQuarter?.marketShare).toBeGreaterThanOrEqual(0.05);
+      expect(finalQuarter?.marketShare).toBeLessThanOrEqual(0.4);
+    },
+  );
+
+  it('assigns a different primary crown to each scripted strategy', () => {
+    const crowns = STRATEGIES.map(({ policy }) =>
+      endingFor(playGame(policy)).primary,
+    );
+    expect(new Set(crowns).size).toBe(STRATEGIES.length);
+  });
+});

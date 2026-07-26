@@ -1,3 +1,4 @@
+import { PROVENANCE_TRUST_GAIN } from '../constants';
 import type { DataSource } from '../types';
 
 // Acquirable training data, grounded in how labs actually source it.
@@ -24,7 +25,7 @@ export const DATA_SOURCES: DataSource[] = [
     dataQualityFactor: 1.15,
     segmentBias: { developers: 1.25 },
     description:
-      'Permissively-licensed repositories with commit history. Code is the densest reasoning data there is. (Future: developer segment.)',
+      'Permissively-licensed repositories with commit history. Code is the densest reasoning data there is and biases future models toward developers.',
   },
   {
     id: 'publisherDeal',
@@ -33,8 +34,9 @@ export const DATA_SOURCES: DataSource[] = [
     feePerQuarter: 250_000,
     dataQualityFactor: 1.12,
     segmentBias: { enterprise: 1.2 },
+    trustOnAcquire: PROVENANCE_TRUST_GAIN,
     description:
-      'Licensed books and news with clean provenance — the corpus enterprise counsel signs off on. (Future: enterprise trust.)',
+      'Licensed books and news with auditable provenance. Raises trust now, improves future enterprise training, and can answer provenance claims in experimental event mode.',
   },
   {
     id: 'scientificCorpus',
@@ -44,7 +46,7 @@ export const DATA_SOURCES: DataSource[] = [
     dataQualityFactor: 1.1,
     segmentBias: { developers: 1.1 },
     description:
-      'Papers, preprints, and reviews. Long-form technical reasoning your competitors scrape badly. (Future: research segment.)',
+      'Papers, preprints, and reviews. Long-form technical reasoning your competitors scrape badly, with extra appeal to technical users.',
   },
   {
     id: 'interactionLogs',
@@ -54,7 +56,7 @@ export const DATA_SOURCES: DataSource[] = [
     dataQualityFactor: 1.1,
     segmentBias: { massMarket: 1.2 },
     description:
-      'Consented user conversations from serving traffic — the feedback loop every lab wants and few disclose. (Future: consumer segment.)',
+      'Consented user conversations from serving traffic — a feedback loop that biases future models toward broad consumer use.',
   },
 ];
 

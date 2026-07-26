@@ -5,10 +5,10 @@ Living backlog. Consult at the start of every working session; move items to
 moment they come up so nothing is lost between sessions.
 
 ## The organizing bet (2026-07-06, Jordan + Fable)
-**Market segmentation is the base everything branches from.** Demand stops
-being one number and becomes per-segment (developers / enterprise /
-massMarket), each weighting knowledge, alignment, price, and (later) latency
-differently. Once demand is segmented:
+**Market segmentation is the base everything branches from.** Core demand and
+competitive share now run per segment (developers / enterprise / massMarket),
+each weighting knowledge, alignment, price, trust, ecosystem, and model bias
+differently. The next depth comes from:
 - post-training becomes an interesting decision (aim a model at a market,
   not "click for more number"), with the **alignment tax** (RL bleeds a
   little knowledge — approved: "anything that captures real-life phenomena");
@@ -18,20 +18,27 @@ differently. Once demand is segmented:
 - **GPU generations/latency** later matter because segments price latency
   differently.
 
+## In flight
+0. **Adaptive rival agency** (Jordan 2026-07-07; Codex worktree
+   `codex/agi-autonomous-rivals`, 2026-07-26) — competitors become autonomous
+   actors with the same action contracts available to the player. Canonical
+   action parity, actor-attributed telemetry, four strategy programs, and actual
+   portfolio-based market competition are shipped. Dated market memory and
+   temporary, evidence-backed cross-strategy responses are now implemented:
+   core identity stays stable, active programs can react to completed share
+   erosion for a bounded window, and every response is visible and
+   actor-attributed. Remaining work is to validate and tune full-run response
+   frequency, then broaden the rule set to runway and service evidence without
+   turning strategies into scripted success paths.
+
 ## Next up (in order)
-0. **Rival agency** (Jordan 2026-07-07) — competitors become AIs with the
-   full player action space: train/deploy/price/rent/research on their own
-   cadence. The real fix for "release every 2 quarters is boring";
-   rubber-banding + interval 1 are the interim slice (shipped v2.7 s3).
-   Related: per-segment rival demand estimates → the aitycoon-style stacked
-   market-share map with capture % per segment (interim capture readout
-   shipped in U-FIX).
 0b. **Compute market alive, daily** — prices drift day-over-day, lead time
    stretches as supply thins, rent supply/demand curves with rival buyers
    (Jordan noticed none of this moves intra-quarter yet).
-1. **Market segments** — per-segment demand pools inside the TAM; models
-   earn per-segment appeal from knowledge/alignment/price; the Market tab
-   shows segment share. Design doc: docs/design/segments.md.
+1. **Deeper market segments** — the per-segment demand/share foundation and
+   Market UI are shipped. Add segment-specific retention, latency sensitivity,
+   contracts, awareness, and switching costs. Design doc:
+   docs/design/segments.md.
 2. **Demand dynamics: momentum + sentiment** (Jordan: "should be
    implemented sooner")
    - Launch demand ramps in gradually (gaussian-ish S-curve over ~2-3 weeks),
@@ -75,8 +82,12 @@ differently. Once demand is segmented:
   run), 60-day action lull, validate v2.6 pass via telemetry/runs.db.
 - **Alignment gameplay hooks** — beyond the bench: trust recovery, incident
   risk, enterprise gating (partially superseded by segments).
-- **Mid-game decision pressure** — events, demand shocks, GPU price spikes.
+- **Mid-game decision pressure** — event cards are temporarily deprecated while
+  the core simulation is deepened; prefer endogenous demand shocks, rival
+  pressure, and GPU price movement when this work resumes.
 - **Navigation overhaul** — rethink tab layout / information architecture.
 - **Subscription plans + rate limits** — post-MVP monetization layer.
-- **TAM eras via events** — adoption booms/winters swinging tamGrowthPerQuarter.
+- **TAM eras via events** — paused with event cards; revisit after the core
+  simulation can produce legible booms and winters through player and rival
+  behavior rather than using them as the primary source of run variance.
 - **Flavor pass** — headlines, investor memos, ending epilogues.

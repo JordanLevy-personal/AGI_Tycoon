@@ -5,13 +5,288 @@ import {
   GPU_PRICE,
   REFERENCE_PARAMS_B,
   REFERENCE_PRICE,
+  RIVAL_ALIGNMENT_RATIO,
+  RIVAL_KNOWLEDGE_RATIO,
   SCALING_K,
   TAM_GROWTH_PER_QUARTER,
   TAM_START,
 } from './constants';
-import type { GameState } from './types';
+import type {
+  Company,
+  GameState,
+  ModelEntity,
+  ResearchState,
+  Rival,
+  RivalStrategy,
+} from './types';
 
-export function createInitialState(seed: number): GameState {
+interface RivalSetup {
+  name: string;
+  modelPrefix: string;
+  capability: number;
+  price: number;
+  hype: number;
+  trust: number;
+  cash: number;
+  gpus: number;
+  cadenceDays: number;
+  firstDecisionDay: number;
+}
+
+const RIVAL_SETUPS: Record<RivalStrategy, RivalSetup> = {
+  frontier: {
+    name: 'FrontierMax',
+    modelPrefix: 'FM',
+    capability: 45,
+    price: 25,
+    hype: 60,
+    trust: 55,
+    cash: 80_000_000,
+    gpus: 220,
+    cadenceDays: 7,
+    firstDecisionDay: 1,
+  },
+  cheap: {
+    name: 'CheapMind',
+    modelPrefix: 'CM',
+    capability: 28,
+    price: 4,
+    hype: 30,
+    trust: 55,
+    cash: 45_000_000,
+    gpus: 110,
+    cadenceDays: 5,
+    firstDecisionDay: 3,
+  },
+  open: {
+    name: 'OpenForge',
+    modelPrefix: 'OF',
+    capability: 35,
+    price: 8,
+    hype: 45,
+    trust: 55,
+    cash: 55_000_000,
+    gpus: 140,
+    cadenceDays: 11,
+    firstDecisionDay: 6,
+  },
+  enterprise: {
+    name: 'EnterpriseAI',
+    modelPrefix: 'EA',
+    capability: 38,
+    price: 18,
+    hype: 35,
+    // An incumbent reputation makes licensed provenance an immediately
+    // meaningful commercial threshold rather than decorative AI spending.
+    trust: 68,
+    cash: 70_000_000,
+    gpus: 160,
+    cadenceDays: 9,
+    firstDecisionDay: 8,
+  },
+};
+
+function blankResearch(): ResearchState {
+  return {
+    focusNodeId: undefined,
+    queue: [],
+    budgetPerQuarter: 0,
+    progress: {},
+    unlocked: [],
+    multipliers: {
+      algoEfficiency: 1,
+      inferenceThroughput: 1,
+      dataQuality: 1,
+      postTrainHeadroom: BASE_POST_TRAIN_HEADROOM,
+    },
+  };
+}
+
+function rivalCompany(setup: RivalSetup, overrides: Partial<Company> = {}): Company {
+  return {
+    cash: setup.cash,
+    gpus: setup.gpus,
+    rentedGpus: 0,
+    hype: setup.hype,
+    trust: setup.trust,
+    ownershipFraction: 1,
+    valuation: setup.cash,
+    ecosystem: 0,
+    sentiment: 50,
+    momentum: 0,
+    ...overrides,
+  };
+}
+
+function rivalModel(
+  rivalId: string,
+  modelName: string,
+  modelVersion: number,
+  capability: number,
+  price: number,
+): ModelEntity {
+  return {
+    id: `${rivalId}-model-${modelVersion}`,
+    name: modelName,
+    status: 'serving',
+    stats: {
+      capability,
+      knowledge: capability * RIVAL_KNOWLEDGE_RATIO,
+      alignment: capability * RIVAL_ALIGNMENT_RATIO,
+      efficiency: 50,
+      safety: 55,
+    },
+    paramsB: REFERENCE_PARAMS_B,
+    baseCapability: capability,
+    investedPretrainCompute: 10 ** (capability / SCALING_K),
+    investedPosttrainCompute: 0,
+    dataQuality: 1,
+    algoEfficiency: 1,
+    price,
+    demandBase: 0,
+    demandMix: { developers: 0.3, enterprise: 0.3, massMarket: 0.4 },
+    releasedQuarter: 0,
+    lifetime: { revenue: 0, cost: 0 },
+  };
+}
+
+function createRival(id: string, strategy: RivalStrategy): Rival {
+  const setup = RIVAL_SETUPS[strategy];
+  const modelVersion = 1;
+  const modelName = `${setup.modelPrefix}-${modelVersion}`;
+  return {
+    id,
+    name: setup.name,
+    strategy,
+    modelName,
+    modelVersion,
+    capability: setup.capability,
+    price: setup.price,
+    hype: setup.hype,
+    momentum: 0,
+    lastReleaseQuarter: 0,
+    company: rivalCompany(setup),
+    models: [rivalModel(id, modelName, modelVersion, setup.capability, setup.price)],
+    trainingRuns: [],
+    research: blankResearch(),
+    gpuMarket: {
+      pricePerGpu: GPU_PRICE,
+      availableThisQuarter: GPU_MARKET_SUPPLY_BASE,
+    },
+    pendingGpuDeliveries: [],
+    dataSources: [],
+    decision: {
+      policyId: `${strategy}-policy-v2`,
+      cadenceDays: setup.cadenceDays,
+      nextDecisionDay: setup.firstDecisionDay,
+      modelCounter: modelVersion,
+      activeProgram: strategy,
+      marketMemory: [],
+    },
+  };
+}
+
+/** Upgrade the pre-agency scalar rival shape at the pure engine boundary.
+ * Published values are preserved exactly; migration never grants progress. */
+export function normalizeRival(rival: Rival): Rival {
+  const setup = RIVAL_SETUPS[rival.strategy];
+  const company = rival.company
+    ? {
+        ...rival.company,
+        rentedGpus: rival.company.rentedGpus ?? 0,
+        hype: rival.company.hype ?? rival.hype,
+        momentum: rival.company.momentum ?? rival.momentum,
+        ecosystem: rival.company.ecosystem ?? 0,
+        sentiment: rival.company.sentiment ?? 50,
+      }
+    : rivalCompany(setup, {
+        hype: rival.hype,
+        momentum: rival.momentum,
+      });
+  const models =
+    rival.models?.length > 0
+      ? rival.models.map((model) => ({
+          ...model,
+          stats: { ...model.stats },
+          demandMix: { ...model.demandMix },
+          demandRamp: model.demandRamp ? { ...model.demandRamp } : undefined,
+          segmentBias: model.segmentBias ? { ...model.segmentBias } : undefined,
+          lifetime: { ...model.lifetime },
+        }))
+      : [
+          rivalModel(
+            rival.id,
+            rival.modelName,
+            rival.modelVersion,
+            rival.capability,
+            rival.price,
+          ),
+        ];
+  const research = rival.research
+    ? {
+        ...rival.research,
+        queue: [...(rival.research.queue ?? [])],
+        progress: { ...rival.research.progress },
+        unlocked: [...rival.research.unlocked],
+        multipliers: { ...rival.research.multipliers },
+      }
+    : blankResearch();
+  const decision = rival.decision
+    ? { ...rival.decision }
+    : {
+        policyId: `${rival.strategy}-policy-v2`,
+        cadenceDays: setup.cadenceDays,
+        // Give an old save one complete tick to surface the migrated state
+        // before its newly introduced controller makes the first decision.
+        nextDecisionDay: Math.max(2, setup.firstDecisionDay),
+        modelCounter: Math.max(1, rival.modelVersion),
+        activeProgram: rival.strategy,
+        marketMemory: [],
+      };
+
+  return {
+    ...rival,
+    company,
+    models,
+    trainingRuns: (rival.trainingRuns ?? []).map((run) => ({ ...run })),
+    research,
+    gpuMarket: rival.gpuMarket
+      ? { ...rival.gpuMarket }
+      : {
+          pricePerGpu: GPU_PRICE,
+          availableThisQuarter: GPU_MARKET_SUPPLY_BASE,
+        },
+    pendingGpuDeliveries: (rival.pendingGpuDeliveries ?? []).map((delivery) => ({
+      ...delivery,
+    })),
+    dataSources: [...(rival.dataSources ?? [])],
+    pendingOffer: rival.pendingOffer ? { ...rival.pendingOffer } : undefined,
+    decision: {
+      ...decision,
+      modelCounter: Math.max(decision.modelCounter, rival.modelVersion),
+      activeProgram: decision.activeProgram ?? rival.strategy,
+      marketMemory: (decision.marketMemory ?? []).map((entry) => ({
+        ...entry,
+        segmentShares: entry.segmentShares
+          ? { ...entry.segmentShares }
+          : undefined,
+      })),
+      marketResponse: decision.marketResponse
+        ? { ...decision.marketResponse }
+        : undefined,
+    },
+  };
+}
+
+export interface InitialGameOptions {
+  /** Quarterly event cards are experimental and opt-in for the whole run. */
+  experimentalEvents?: boolean;
+}
+
+export function createInitialState(
+  seed: number,
+  options: InitialGameOptions = {},
+): GameState {
   return {
     quarter: 1,
     dayOfQuarter: 1,
@@ -62,42 +337,10 @@ export function createInitialState(seed: number): GameState {
       },
     },
     rivals: [
-      {
-        id: 'frontiermax',
-        name: 'FrontierMax',
-        strategy: 'frontier',
-        modelName: 'FM-1',
-        modelVersion: 1,
-        capability: 45,
-        price: 25,
-        hype: 60,
-        momentum: 0,
-        lastReleaseQuarter: 0,
-      },
-      {
-        id: 'cheapmind',
-        name: 'CheapMind',
-        strategy: 'cheap',
-        modelName: 'CM-1',
-        modelVersion: 1,
-        capability: 28,
-        price: 4,
-        hype: 30,
-        momentum: 0,
-        lastReleaseQuarter: 0,
-      },
-      {
-        id: 'openforge',
-        name: 'OpenForge',
-        strategy: 'open',
-        modelName: 'OF-1',
-        modelVersion: 1,
-        capability: 35,
-        price: 8,
-        hype: 45,
-        momentum: 0,
-        lastReleaseQuarter: 0,
-      },
+      createRival('frontiermax', 'frontier'),
+      createRival('cheapmind', 'cheap'),
+      createRival('openforge', 'open'),
+      createRival('enterpriseai', 'enterprise'),
     ],
     market: {
       benchmarkCeiling: BENCHMARK_CEILING_START,
@@ -108,7 +351,7 @@ export function createInitialState(seed: number): GameState {
     gpuMarket: { pricePerGpu: GPU_PRICE, availableThisQuarter: GPU_MARKET_SUPPLY_BASE },
     pendingGpuDeliveries: [],
     dataSources: [],
-    eventsEnabled: true,
+    eventsEnabled: options.experimentalEvents ?? false,
     accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
   };
 }

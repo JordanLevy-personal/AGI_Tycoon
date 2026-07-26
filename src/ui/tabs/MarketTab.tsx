@@ -1,7 +1,14 @@
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { alignmentLeaderboard, benchmarkLeaderboard, knowledgeLeaderboard } from '../../engine/_market';
 import { SEGMENTS } from '../../engine/constants';
-import type { LeaderboardEntry, RivalStrategy, Segment } from '../../engine/types';
+import { findDataSource } from '../../engine/data/dataSources';
+import type {
+  LeaderboardEntry,
+  MarketShareEntry,
+  Rival,
+  RivalStrategy,
+  Segment,
+} from '../../engine/types';
 import { money, num, tokens } from '../format';
 import { MarketShareChart } from '../components/MarketShareChart';
 import { useGame } from '../store';
@@ -34,6 +41,7 @@ export function MarketTab() {
   const alignment = alignmentLeaderboard(state);
   const subtitle = `GEN ${state.market.benchmarkGeneration} — saturates at ${num(state.market.benchmarkCeiling)}`;
   const marketShare = lastDay?.marketShare;
+  const playerMarket = lastDay?.shares.find((entry) => entry.actorId === 'player');
   const tam = lastDay?.tam;
 
   return (
@@ -67,12 +75,8 @@ export function MarketTab() {
           {SEGMENT_KEYS.map((segment) => {
             const segmentDemand = lastDay?.segmentDemand?.[segment];
             const share = lastDay && lastDay.demandTokens > 0 && segmentDemand !== undefined ? segmentDemand / lastDay.demandTokens : 0;
-            const segmentMarketPerDay =
-              lastDay && lastDay.tam > 0 ? (lastDay.tam * SEGMENTS[segment].tamShare) / 90 : undefined;
-            const capture =
-              segmentDemand !== undefined && segmentMarketPerDay && segmentMarketPerDay > 0
-                ? (segmentDemand / segmentMarketPerDay) * 100
-                : undefined;
+            const competitiveShare =
+              playerMarket?.segmentShares[segment];
 
             return (
               <div key={segment} style={{ display: 'grid', gap: 8, padding: 12, background: '#0b101a', border: '1px solid #1d2635' }}>
@@ -86,7 +90,12 @@ export function MarketTab() {
                   <span className="num">{segmentDemand === undefined ? '--' : `${tokens(segmentDemand)}/day`}</span>
                   <span className="num dim">{segmentDemand === undefined ? '--' : `${(share * 100).toFixed(0)}%`}</span>
                 </div>
-                <div className="num dim">you serve {capture === undefined ? '--' : capture.toFixed(1)}% of this market</div>
+                <div className="num dim">
+                  competitive share{' '}
+                  {competitiveShare === undefined
+                    ? '--'
+                    : `${(competitiveShare * 100).toFixed(1)}%`}
+                </div>
                 <div className="bar" title={`${(share * 100).toFixed(1)}%`}>
                   <div
                     className="bar-fill"
@@ -107,16 +116,11 @@ export function MarketTab() {
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
         {state.rivals.map((rival) => (
-          <section key={rival.id} className="panel">
-            <div className="panel-title">{rival.name}</div>
-            <div className="chip">{rival.strategy}</div>
-            <div style={{ marginTop: 12 }}>{rival.modelName} v{rival.modelVersion}</div>
-            <div className="num" style={{ fontSize: 28 }}>
-              {num(rival.capability)}
-            </div>
-            <div className="num dim">{money(rival.price)}/1M</div>
-            <div className="dim">{PERSONALITY[rival.strategy]}</div>
-          </section>
+          <RivalCard
+            key={rival.id}
+            rival={rival}
+            market={lastDay?.shares.find((entry) => entry.actorId === rival.id)}
+          />
         ))}
       </div>
 
@@ -130,7 +134,12 @@ export function MarketTab() {
               <LineChart data={history} margin={{ left: 8, right: 20, top: 12, bottom: 8 }}>
                 <CartesianGrid stroke="#1d2635" />
                 <XAxis dataKey="quarter" stroke="#6b7a90" tick={{ fill: '#6b7a90' }} />
-                <YAxis reversed domain={[1, 4]} stroke="#6b7a90" tick={{ fill: '#6b7a90' }} />
+                <YAxis
+                  reversed
+                  domain={[1, state.rivals.length + 1]}
+                  stroke="#6b7a90"
+                  tick={{ fill: '#6b7a90' }}
+                />
                 <Tooltip />
                 <Line type="monotone" dataKey="benchmarkRank" stroke="#3ddc84" strokeWidth={2} />
                 <Line type="monotone" dataKey="pricePerfRank" stroke="#5ccfe6" strokeWidth={2} />
@@ -140,6 +149,166 @@ export function MarketTab() {
         )}
       </section>
     </div>
+  );
+}
+
+function RivalCard({
+  rival,
+  market,
+}: {
+  rival: Rival;
+  market?: MarketShareEntry;
+}) {
+  const activeRun = rival.trainingRuns[0];
+  const trainingModel = activeRun
+    ? rival.models.find((model) => model.id === activeRun.modelId)
+    : undefined;
+  const progress = activeRun
+    ? Math.min(100, (activeRun.investedGpuDays / Math.max(1, activeRun.targetGpuDays)) * 100)
+    : undefined;
+  const strongestSegment = market
+    ? SEGMENT_KEYS.reduce((best, segment) =>
+        market.segmentShares[segment] > market.segmentShares[best]
+          ? segment
+          : best,
+      )
+    : undefined;
+  const dataProgram = rival.dataSources
+    .map((sourceId) => findDataSource(sourceId)?.name ?? sourceId)
+    .join(' · ');
+  const marketResponse = rival.decision.marketResponse;
+  const isResponding = rival.decision.activeProgram !== rival.strategy;
+
+  return (
+    <section className="panel" style={{ display: 'grid', gap: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'start' }}>
+        <div>
+          <div className="panel-title">{rival.name}</div>
+          <div className="dim">{PERSONALITY[rival.strategy]}</div>
+        </div>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'auto auto',
+            gap: '4px 12px',
+            alignItems: 'center',
+          }}
+        >
+          <div className="dim">CORE</div>
+          <div className="dim">PROGRAM</div>
+          <div className="chip">{rival.strategy.toUpperCase()}</div>
+          <div className={`chip${isResponding ? ' pos' : ''}`}>
+            {rival.decision.activeProgram.toUpperCase()}
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div>{rival.modelName} · v{rival.modelVersion}</div>
+        <div className="num" style={{ fontSize: 28 }}>{num(rival.capability)}</div>
+        <div className="num dim">{money(rival.price)}/1M tokens</div>
+      </div>
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+          gap: 8,
+          padding: 10,
+          background: '#0b101a',
+          border: '1px solid #1d2635',
+        }}
+      >
+        <div>
+          <div className="dim">SHARE</div>
+          <div className="num">{market === undefined ? '--' : `${(market.share * 100).toFixed(1)}%`}</div>
+          <div className="dim">
+            {strongestSegment
+              ? `${strongestSegment} ${(market!.segmentShares[strongestSegment] * 100).toFixed(1)}%`
+              : 'segment --'}
+          </div>
+        </div>
+        <div>
+          <div className="dim">TRUST</div>
+          <div className="num">{num(rival.company.trust)}</div>
+        </div>
+        <div>
+          <div className="dim">ECOSYSTEM</div>
+          <div className="num">{num(rival.company.ecosystem)}</div>
+        </div>
+        <div>
+          <div className="dim">CASH</div>
+          <div className="num">{money(rival.company.cash)}</div>
+        </div>
+        <div>
+          <div className="dim">FLEET</div>
+          <div className="num">{num(rival.company.gpus + rival.company.rentedGpus)}</div>
+        </div>
+        <div>
+          <div className="dim">ASSETS</div>
+          <div className="num">{rival.dataSources.length} data</div>
+          <div className="dim">{rival.research.unlocked.length} R&amp;D</div>
+        </div>
+      </div>
+
+      {dataProgram ? (
+        <div className="dim">
+          DATA · {dataProgram}
+        </div>
+      ) : null}
+
+      {activeRun ? (
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+            <span className="chip pos">TRAINING</span>
+            <span className="num dim">{progress?.toFixed(0)}%</span>
+          </div>
+          <div style={{ marginTop: 6 }}>{trainingModel?.name ?? activeRun.modelId}</div>
+          <div className="bar" title={`${progress?.toFixed(1)}%`}>
+            <div className="bar-fill" style={{ width: `${progress}%` }} />
+          </div>
+          <div className="num dim" style={{ marginTop: 4 }}>
+            {num(activeRun.investedGpuDays)} / {num(activeRun.targetGpuDays)} GPU-days
+          </div>
+        </div>
+      ) : (
+        <div className="dim">No active training run</div>
+      )}
+
+      {marketResponse ? (
+        <div
+          style={{
+            display: 'grid',
+            gap: 5,
+            padding: 10,
+            background: '#101722',
+            border: '1px solid #2a4058',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              gap: 8,
+              alignItems: 'baseline',
+            }}
+          >
+            <div className="panel-title">MARKET RESPONSE</div>
+            <div className="num dim">evidence D{marketResponse.evidenceDay}</div>
+          </div>
+          <div>{marketResponse.summary}</div>
+          <div className="dim">{marketResponse.evidence}</div>
+        </div>
+      ) : null}
+
+      <div style={{ borderTop: '1px solid #1d2635', paddingTop: 9 }}>
+        <div className="panel-title">AGENT INTENT</div>
+        <div>{rival.decision.lastRationale ?? 'Assessing the opening market.'}</div>
+        <div className="num dim" style={{ marginTop: 5 }}>
+          next decision D{rival.decision.nextDecisionDay}
+        </div>
+      </div>
+    </section>
   );
 }
 

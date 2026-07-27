@@ -42,8 +42,12 @@ differently. The next depth comes from:
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see
-  docs/design/deeper-replayable-plan.md. Cycle 0: headless autoplay harness
-  + telemetry compare CLI (the measuring instrument). Cycle 1: market truth
+  docs/design/deeper-replayable-plan.md. Cycle 0 (the instrument) is shipped:
+  the run-over policy now lives in `src/engine/endings.ts`
+  (`resolveEndingForDay`), `npm run autoplay` plays N seeds x M scripted
+  policies headlessly through the real engine and writes per-run JSON plus a
+  diffable report, and the telemetry sink has executed in-memory SQLite
+  coverage instead of a source grep. Cycle 1: market truth
   (contested per-segment demand, share on served tokens, symmetric halos).
   Cycle 2: rivals can lose (bankruptcy/exit, mean-reverting price repair).
   Builds on codex/agi-autonomous-rivals (rival agency via action parity —

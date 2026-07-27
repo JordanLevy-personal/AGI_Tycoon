@@ -77,7 +77,7 @@ Date: 2026-07-27. Owner: Fable 5 (design/integration), Opus 5 (implementation).
 Each cycle: contract tests first → implementation → full validation →
 harness comparison (once cycle 0 lands) → browser spot-check → commit.
 
-- **Cycle 0 — the instrument.** Headless autoplay harness as a CLI
+- **Cycle 0 — the instrument. SHIPPED 2026-07-27.** Headless autoplay harness as a CLI
   (`scripts/autoplay.ts`): runs N seeds × M scripted policies through the
   real engine + the same ending policy as the UI (move the quarter-boundary
   ending rule into `src/engine/endings.ts` to kill the tickBatch fork),
@@ -85,6 +85,17 @@ harness comparison (once cycle 0 lands) → browser spot-check → commit.
   (endings distribution, net/day, share, bench rank over time). This is the
   measuring stick every later cycle uses. Also: replace the two fake test
   files with executed coverage (in-memory better-sqlite3 for the plugin).
+  Delivered: `resolveEndingForDay(state, {marketShare, quarterClosed})` +
+  `resolveEndingForDayResult(result)` in the engine (tickBatch now calls it),
+  `npm run autoplay -- --seeds N --policies all --days 1080 [--events]`,
+  artifacts in `telemetry/autoplay/<runstamp>/` (gitignored), and
+  `tests/telemetry/plugin-ingest.spec.ts` replacing the source-grep spec.
+  The `cycle*-visibility.spec.ts` greps are still outstanding.
+  Baseline finding: at seeds 1-3 with events off every scripted identity
+  reaches its crown and both degenerate policies lose, so the *scripted*
+  balance gate is green — codex's "every run loses" telemetry does not
+  reproduce under scripted play. Second finding: `state.seed` only feeds the
+  event deck, so seed sweeps with the deck out replay one identical game.
 - **Cycle 1 — market truth.** One contested demand pool per segment (player
   + rivals normalized against TAM), share measured on **served** tokens,
   halos symmetric (real for everyone — leadership should matter), ending

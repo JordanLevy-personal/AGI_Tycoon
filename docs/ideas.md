@@ -40,6 +40,16 @@ differently. The next depth comes from:
    shared compute market, without turning strategies into scripted success
    paths.
 
+## In flight (fable/deeper-replayable, 2026-07-27)
+- **Cycle roadmap for deeper/replayable** — see
+  docs/design/deeper-replayable-plan.md. Cycle 0: headless autoplay harness
+  + telemetry compare CLI (the measuring instrument). Cycle 1: market truth
+  (contested per-segment demand, share on served tokens, symmetric halos).
+  Cycle 2: rivals can lose (bankruptcy/exit, mean-reverting price repair).
+  Builds on codex/agi-autonomous-rivals (rival agency via action parity —
+  ideas item "Rival agency" is now substantially shipped there, with gaps
+  documented in the plan).
+
 ## Next up (in order)
 0b. **Compute market alive, daily** — prices drift day-over-day, lead time
    stretches as supply thins, rent supply/demand curves with rival buyers

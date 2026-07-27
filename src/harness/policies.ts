@@ -1,20 +1,28 @@
 import {
-  DAYS_PER_QUARTER,
   GAME_LENGTH_QUARTERS,
-  PRICE_ELASTICITY,
-  REFERENCE_PRICE,
   RESEARCH_DOLLARS_PER_POINT,
-  TOKENS_PER_GPU_QUARTER,
 } from '../engine/constants';
+
 import { runDay } from '../engine/simulation';
 import { createInitialState } from '../engine/state';
-import type { GameState, PlayerAction } from '../engine/types';
+import type { DayStats, GameState, PlayerAction } from '../engine/types';
 
 // Scripted strategies for the balance harness. Each plays a straightforward,
 // human-plausible version of one strategic identity — if a scripted policy
 // can win, a thinking player can too.
 
-export type Policy = (state: GameState, quarter: number) => PlayerAction[];
+/**
+ * A scripted identity. `lastDay` is the most recent settled day's own
+ * dashboard — the same numbers a player reads before deciding — and is absent
+ * only on the very first tick. Since Cycle 1 it is the *only* honest capacity
+ * signal: `demandBase` is what the market would ask for uncontested, and a
+ * contested, TAM-capped market rarely gives you all of it.
+ */
+export type Policy = (
+  state: GameState,
+  quarter: number,
+  lastDay?: DayStats,
+) => PlayerAction[];
 
 export interface PlaythroughQuarter {
   quarter: number;
@@ -35,11 +43,13 @@ export function playGame(
   let state = createInitialState(7);
   state = { ...state, eventsEnabled: false }; // deterministic balance check
   const log: PlaythroughQuarter[] = [];
+  let lastDay: DayStats | undefined;
   for (let q = 1; q <= quarters; q++) {
-    let result = runDay(state, policy(state, q));
+    let result = runDay(state, policy(state, q, lastDay));
     while (!result.quarterReport) {
       result = runDay(result.state, []);
     }
+    lastDay = result.dayStats;
     state = result.state;
     const cashTrace = result.quarterReport.traces.find((t) => t.metric === 'cash');
     const revenue =
@@ -79,8 +89,50 @@ function _researchBudget(pointsPerQuarter: number): PlayerAction {
   };
 }
 
-/** Chase SOTA: one huge pretrain, efficiency research, fund the burn, and
- * maintain enough rented capacity to serve while the frontier run advances. */
+/**
+ * Rent for bursts, own for the long haul.
+ *
+ * That is the compute market's own advice (see `GPU_RENT_PER_QUARTER`), and
+ * Cycle 2 makes ignoring it fatal: a TAM-capped market will not pay for a
+ * training fleet you keep through eight quarters of serving. Every identity
+ * hands rented capacity back the moment no run needs it.
+ */
+function _releaseIdleRentals(state: GameState): PlayerAction[] {
+  if (state.company.rentedGpus <= 0 || state.trainingRuns.length > 0) {
+    return [];
+  }
+  return [{ type: 'setRentedGpus', count: 0 }];
+}
+
+/** Has this lab already built (or started building) a model by this name? */
+function _hasModel(state: GameState, name: string): boolean {
+  return state.models.some((model) => model.name === name);
+}
+
+/**
+ * Buy owned capacity only when the book you are actually being handed has
+ * outgrown the fleet, with `headroom` to spare. Sizing to `demandBase` — what
+ * the market would ask for if nobody else existed — is how a lab ends up
+ * paying opex on a fleet twice the size of the one it serves with.
+ */
+function _ownCapacityTopUp(
+  state: GameState,
+  lastDay: DayStats | undefined,
+  headroom: number,
+): PlayerAction[] {
+  if (!lastDay) {
+    return [];
+  }
+  const busyGpus = lastDay.gpusServing / Math.max(0.05, 1 - lastDay.degradation);
+  const incoming = state.pendingGpuDeliveries.reduce((sum, d) => sum + d.count, 0);
+  const shortfall = Math.ceil(busyGpus * headroom) - state.company.gpus - incoming;
+  return shortfall > 0 ? [{ type: 'buyGpus', count: shortfall }] : [];
+}
+
+/** Chase SOTA: one huge pretrain, efficiency research, fund the burn, and rent
+ * the training fleet for exactly as long as a run needs it. A frontier lab
+ * that stops shipping stops being a frontier lab, so a successor goes on the
+ * board mid-game and lands before the final quarter's books close. */
 export const frontierPolicy: Policy = (state, quarter) => {
   const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
   if (quarter === 1) {
@@ -99,71 +151,147 @@ export const frontierPolicy: Policy = (state, quarter) => {
     if (titanRun && titanRun.reservedGpus < 145) {
       actions.push({ type: 'setTrainingReservation', runId: titanRun.id, reservedGpus: 145 });
     }
+    // The successor is paid for with a rental burst, so the owned fleet keeps
+    // serving customers throughout instead of funding the run.
+    if (
+      quarter >= FRONTIER_SUCCESSOR_QUARTER &&
+      !_hasModel(state, 'Titan-2') &&
+      state.trainingRuns.length === 0
+    ) {
+      actions.push({
+        type: 'startPretrain',
+        name: 'Titan-2',
+        targetGpuDays: 45_000,
+        reservedGpus: 150,
+        rentGpusForRun: 150,
+      });
+    }
+    actions.push(..._releaseIdleRentals(state));
   }
-  const titan = state.models.find((m) => m.name === 'Titan' && m.status === 'ready');
-  if (titan) {
-    actions.push({ type: 'deploy', modelId: titan.id, price: 15 });
+  for (const name of ['Titan', 'Titan-2']) {
+    const model = state.models.find((m) => m.name === name && m.status === 'ready');
+    if (model) {
+      actions.push({ type: 'deploy', modelId: model.id, price: 15 });
+    }
   }
   return actions;
 };
 
-/** Win capability-per-dollar: modest base model, distill a cheap serving model. */
-export const cheapPolicy: Policy = (state, quarter) => {
+/** Late enough that Titan is serving and paying for it, early enough that the
+ * successor's rental burst is over before the Q12 books close. */
+const FRONTIER_SUCCESSOR_QUARTER = 5;
+
+/** Win capability-per-dollar: train a base worth distilling, run the whole
+ * inference-efficiency chain, and sell the distilled model at the lowest price
+ * that still clears every rival on capability per dollar. A 600 GPU-day base
+ * model is a demo, not a product: the distilled child inherits 75% of it, so
+ * the base is the only lever on how good the cheap product can be. */
+const CHEAP_RESEARCH = [
+  'rlhfStack',
+  'distillation',
+  'quantization',
+  'speculativeDecoding',
+];
+
+export const cheapPolicy: Policy = (state, quarter, lastDay) => {
   const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
   if (quarter === 1) {
     actions.push(
-      { type: 'buyGpus', count: 60 },
-      _researchBudget(25),
-      { type: 'setResearchFocus', nodeId: 'quantization' },
-      { type: 'startPretrain', name: 'Base', targetGpuDays: 600, reservedGpus: 75 },
+      // Distillation is the identity, so it comes first; the inference
+      // efficiency chain follows and pays for the volume.
+      _researchBudget(40),
+      { type: 'setResearchFocus', nodeId: 'rlhfStack' },
+      {
+        type: 'startPretrain',
+        name: 'Base',
+        targetGpuDays: 12_000,
+        reservedGpus: 90,
+        // Rent the run, keep the owned fleet on customers.
+        rentGpusForRun: 60,
+      },
     );
-  } else if (state.research.unlocked.includes('distillation')) {
+  } else if (CHEAP_RESEARCH.every((id) => state.research.unlocked.includes(id))) {
     if (state.research.budgetPerQuarter > 0) {
       actions.push({ type: 'setResearchBudget', dollarsPerQuarter: 0 });
     }
   } else {
-    actions.push(..._continueResearch(state, ['quantization', 'rlhfStack', 'distillation']));
+    actions.push(..._continueResearch(state, CHEAP_RESEARCH));
   }
   const base = state.models.find((m) => m.name === 'Base');
   if (base?.status === 'ready') {
-    actions.push({ type: 'deploy', modelId: base.id, price: 3 });
+    actions.push({ type: 'deploy', modelId: base.id, price: 7 });
   }
   const canDistill =
     state.research.unlocked.includes('distillation') &&
     base &&
     (base.status === 'serving' || base.status === 'ready') &&
-    !state.models.some((m) => m.name === 'Mini') &&
+    !_hasModel(state, 'Mini') &&
     !state.trainingRuns.some((r) => r.kind === 'distill');
   if (canDistill) {
+    // An auto-reserved distill starves in a saturated fleet, so this one gets
+    // rented capacity of its own.
     actions.push({ type: 'distill', sourceModelId: base.id, name: 'Mini', reservedGpus: 60 });
   }
   const mini = state.models.find((m) => m.name === 'Mini' && m.status === 'ready');
   if (mini) {
-    actions.push({ type: 'deploy', modelId: mini.id, price: 1.2 });
+    actions.push({ type: 'deploy', modelId: mini.id, price: 1.75 });
+  }
+  if (quarter > 1) {
+    actions.push(
+      ..._ownCapacityTopUp(state, lastDay, 1.15),
+      ..._releaseIdleRentals(state),
+    );
   }
   return actions;
 };
 
-/** Give the weights away: train a solid model, open it, open the old one too. */
-export const openPolicy: Policy = (state, quarter) => {
+/** Give the weights away: train a model worth having, open it, and open the
+ * old one too. An open lab lives on the ecosystem its releases compound, so it
+ * ships a second generation rather than opening one Q1 model and coasting. */
+export const openPolicy: Policy = (state, quarter, lastDay) => {
   const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
   if (quarter === 1) {
     actions.push(
-      { type: 'buyGpus', count: 55 },
       _researchBudget(15),
       { type: 'setResearchFocus', nodeId: 'scalingRecipes' },
-      { type: 'startPretrain', name: 'Libre', targetGpuDays: 700, reservedGpus: 100 },
+      {
+        type: 'startPretrain',
+        name: 'Libre',
+        targetGpuDays: 5_000,
+        reservedGpus: 90,
+        rentGpusForRun: 60,
+      },
     );
   } else {
     actions.push(..._continueResearch(state, ['scalingRecipes', 'syntheticData']));
+    if (
+      quarter >= OPEN_SUCCESSOR_QUARTER &&
+      !_hasModel(state, 'Libre-2') &&
+      state.trainingRuns.length === 0
+    ) {
+      actions.push({
+        type: 'startPretrain',
+        name: 'Libre-2',
+        targetGpuDays: 20_000,
+        reservedGpus: 120,
+        rentGpusForRun: 120,
+      });
+    }
+    actions.push(
+      ..._ownCapacityTopUp(state, lastDay, 1.15),
+      ..._releaseIdleRentals(state),
+    );
+  }
+  for (const name of ['Libre', 'Libre-2']) {
+    const model = state.models.find((m) => m.name === name);
+    if (model?.status === 'ready') {
+      actions.push({ type: 'deploy', modelId: model.id, price: 8 });
+    }
+    if (model?.status === 'serving') {
+      actions.push({ type: 'releaseOpenWeights', modelId: model.id });
+    }
   }
   const libre = state.models.find((m) => m.name === 'Libre');
-  if (libre?.status === 'ready') {
-    actions.push({ type: 'deploy', modelId: libre.id, price: 8 });
-  }
-  if (libre?.status === 'serving') {
-    actions.push({ type: 'releaseOpenWeights', modelId: libre.id });
-  }
   const nova = state.models.find((m) => m.id === 'nova-1');
   if (libre?.status === 'openWeights' && nova?.status === 'serving') {
     actions.push({ type: 'releaseOpenWeights', modelId: 'nova-1' });
@@ -171,40 +299,56 @@ export const openPolicy: Policy = (state, quarter) => {
   return actions;
 };
 
-/** Reliability first: keep serving capacity ~40% ahead of elastic demand,
- * counting GPUs already on order — the TAM tailwind never outruns the fleet. */
-function _capacityTopUp(state: GameState): PlayerAction[] {
-  const perGpuDay = TOKENS_PER_GPU_QUARTER / DAYS_PER_QUARTER;
-  const demandPerDay = state.models
-    .filter((m) => m.status === 'serving')
-    .reduce(
-      (sum, m) =>
-        sum +
-        (m.demandBase / DAYS_PER_QUARTER) *
-          (REFERENCE_PRICE / Math.max(m.price, 0.01)) ** PRICE_ELASTICITY,
-      0,
-    );
-  const incoming = state.pendingGpuDeliveries.reduce((sum, d) => sum + d.count, 0);
-  const target = Math.ceil((demandPerDay / perGpuDay) * 1.4);
-  const shortfall = target - state.company.gpus - incoming;
-  return shortfall > 0 ? [{ type: 'buyGpus', count: shortfall }] : [];
-}
+/** Late enough that Libre's ecosystem has compounded, early enough that the
+ * successor is open and earning before the final books close. */
+const OPEN_SUCCESSOR_QUARTER = 5;
 
-/** Never drop a request: modest second model, generous allocation, premium price. */
-export const enterprisePolicy: Policy = (state, quarter) => {
-  const actions: PlayerAction[] = [..._capacityTopUp(state)];
+/** Never drop a request: premium price, a reliability-grade model, and enough
+ * owned capacity to serve every token the market actually hands over — with
+ * headroom, because an outage costs this identity more than a GPU does. */
+export const enterprisePolicy: Policy = (state, quarter, lastDay) => {
+  const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
   if (quarter === 1) {
     actions.push(
       { type: 'setPrice', modelId: 'nova-1', price: 14 },
-      { type: 'startPretrain', name: 'Steady', targetGpuDays: 400, reservedGpus: 50 },
+      {
+        type: 'startPretrain',
+        name: 'Steady',
+        targetGpuDays: 4_000,
+        reservedGpus: 90,
+        rentGpusForRun: 60,
+      },
+    );
+  } else {
+    if (
+      quarter >= ENTERPRISE_SUCCESSOR_QUARTER &&
+      !_hasModel(state, 'Steady-2') &&
+      state.trainingRuns.length === 0
+    ) {
+      actions.push({
+        type: 'startPretrain',
+        name: 'Steady-2',
+        targetGpuDays: 15_000,
+        reservedGpus: 110,
+        rentGpusForRun: 110,
+      });
+    }
+    actions.push(
+      ..._ownCapacityTopUp(state, lastDay, 1.4),
+      ..._releaseIdleRentals(state),
     );
   }
-  const steady = state.models.find((m) => m.name === 'Steady');
-  if (steady?.status === 'ready') {
-    actions.push({ type: 'deploy', modelId: steady.id, price: 14 });
+  for (const name of ['Steady', 'Steady-2']) {
+    const model = state.models.find((m) => m.name === name && m.status === 'ready');
+    if (model) {
+      actions.push({ type: 'deploy', modelId: model.id, price: 14 });
+    }
   }
   return actions;
 };
+
+/** One reliability-grade generation is a product; two is a platform. */
+const ENTERPRISE_SUCCESSOR_QUARTER = 5;
 
 /** The failure gradient: one competent model, shipped early, then nothing.
  * A fixed fleet, no research, no second run, no price move — the lab keeps

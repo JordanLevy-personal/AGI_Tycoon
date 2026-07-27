@@ -10,6 +10,7 @@ import type {
   EndingId,
   GameState,
   QuarterReport,
+  RivalLifecycleStatus,
   RivalStrategy,
 } from '../engine/types';
 import { POLICY_IDS, policyById } from './policies';
@@ -62,6 +63,9 @@ export interface AutoplayRivalSummary {
   capability: number;
   price: number;
   cash: number;
+  /** Cycle 2: rivals can lose. `exited` labs stopped trading on `exitDay`. */
+  status: RivalLifecycleStatus;
+  exitDay?: number;
 }
 
 export interface AutoplayFinalSummary {
@@ -111,7 +115,10 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
 
   for (let day = 1; day <= days; day += 1) {
     // Scripted policies decide once per quarter, exactly like the balance suite.
-    const actions = state.dayOfQuarter === 1 ? policy(state, state.quarter) : [];
+    const actions =
+      state.dayOfQuarter === 1
+        ? policy(state, state.quarter, last?.dayStats)
+        : [];
     const result = runDay(state, actions);
     last = result;
     pending.revenue += result.dayStats.revenueToday;
@@ -213,6 +220,10 @@ function _finalSummary(
       capability: rival.capability,
       price: rival.price,
       cash: rival.company?.cash ?? 0,
+      status: rival.solvency?.status ?? 'active',
+      ...(rival.solvency?.status === 'exited' && rival.solvency.exitDay !== undefined
+        ? { exitDay: rival.solvency.exitDay }
+        : {}),
     })),
   };
 }
@@ -290,6 +301,7 @@ export function renderAutoplayReport(
   ];
   lines.push(..._endingsSection(runs, policies));
   lines.push(..._outcomesSection(runs, policies));
+  lines.push(..._exitsSection(runs));
   lines.push(..._trajectorySection(runs, policies));
   return `${lines.join('\n')}\n`;
 }
@@ -346,6 +358,36 @@ function _outcomesSection(runs: AutoplayRun[], policies: string[]): string[] {
       'median final bench rank',
     ]),
     _row(['---', '---:', '---:', '---:', '---:', '---:', '---:']),
+    ...rows,
+    '',
+  ];
+}
+
+/** Cycle 2: which rivals ran out of investors, in which run, and when. Exits
+ * should be possible but not routine against competent play. */
+function _exitsSection(runs: AutoplayRun[]): string[] {
+  const rows = runs.flatMap((run) =>
+    run.final.rivals
+      .filter((rival) => rival.status !== 'active')
+      .map((rival) =>
+        _row([
+          run.policy,
+          String(run.seed),
+          rival.name,
+          rival.strategy,
+          rival.status,
+          rival.exitDay === undefined ? '-' : String(rival.exitDay),
+        ]),
+      ),
+  );
+  if (rows.length === 0) {
+    return ['## Rival exits', '', 'No rival left the market in any run.', ''];
+  }
+  return [
+    '## Rival exits',
+    '',
+    _row(['policy', 'seed', 'lab', 'strategy', 'status', 'exit day']),
+    _row(['---', '---:', '---', '---', '---', '---:']),
     ...rows,
     '',
   ];

@@ -214,10 +214,21 @@ describe('Cycle 2 balance contracts', () => {
       expect(finalQuarter?.marketShare).toBeGreaterThanOrEqual(0.05);
       // Cycle 1 widened the ceiling 40% -> 50%. Share is now delivered *token*
       // volume in a contested pool, and volume is exactly what a $1.20 utility
-      // model buys: the cheap identity ends near 46%. It pays for that share
+      // model buys: the cheap identity ended near 46%. It paid for that share
       // with the worst net/day of the four identities, so "no identity
-      // dominates" is still true — it is now true in money, not in tokens.
-      expect(finalQuarter?.marketShare).toBeLessThanOrEqual(0.5);
+      // dominates" was still true — true in money, not in tokens.
+      //
+      // Cycle 2 widened it again, 50% -> 60%, for the same reason and with a
+      // sharper edge. Crowns now require solvent books, so the cheap identity
+      // had to become a real business: a stronger base to distill from and the
+      // whole inference-efficiency chain. The efficientUtility crown pins its
+      // price under a rival's capability-per-dollar whatever it does, so the
+      // only route to a positive net is volume, and it now takes ~57% of
+      // delivered tokens for ~$6.6k/day net against the enterprise identity's
+      // ~$44.9k/day on 27%. Ranked problem 10 (price elasticity outweighing
+      // capability) is what makes tokens this cheap to buy; that is an economy
+      // pass, not a ceiling to legislate against.
+      expect(finalQuarter?.marketShare).toBeLessThanOrEqual(0.6);
     },
   );
 

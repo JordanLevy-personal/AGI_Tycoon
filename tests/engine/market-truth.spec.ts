@@ -170,10 +170,12 @@ function developerOdds(state: GameState): number {
 }
 
 describe('contested demand pool', () => {
+  // Appeals well past what the TAM can absorb: the saturated regime, where
+  // the pool is fixed and the contest is strictly zero-sum.
   const contested = [
-    offer('player', { developers: 400, enterprise: 300, massMarket: 500 }, 1),
-    offer('rivalA', { developers: 900, enterprise: 200, massMarket: 1200 }, 1.4),
-    offer('rivalB', { developers: 150, enterprise: 800, massMarket: 100 }, 0.8),
+    offer('player', { developers: 800, enterprise: 700, massMarket: 900 }, 1),
+    offer('rivalA', { developers: 1800, enterprise: 600, massMarket: 2400 }, 1.4),
+    offer('rivalB', { developers: 300, enterprise: 1600, massMarket: 200 }, 0.8),
   ];
 
   it('conserves the pool: requested demand sums to exactly the segment pool', () => {
@@ -217,7 +219,7 @@ describe('contested demand pool', () => {
         contested[0]!,
         offer(
           'rivalA',
-          { developers: 1400, enterprise: 200, massMarket: 1200 },
+          { developers: 2800, enterprise: 600, massMarket: 2400 },
           1.4,
         ),
         contested[2]!,
@@ -247,7 +249,7 @@ describe('contested demand pool', () => {
     });
     const after = resolveContestedMarket({
       offers: [
-        offer('player', { developers: 1400, enterprise: 300, massMarket: 500 }, 1),
+        offer('player', { developers: 1600, enterprise: 700, massMarket: 900 }, 1),
         contested[1]!,
         contested[2]!,
       ],
@@ -267,13 +269,13 @@ describe('contested demand pool', () => {
   });
 
   it('grows the pie when the frontier advances, even for the actor losing share', () => {
-    const weak = offer('weak', 900, 0.5);
+    const weak = offer('weak', 1200, 0.5);
     const before = resolveContestedMarket({
-      offers: [weak, offer('strong', 900, 0.5)],
+      offers: [weak, offer('strong', 1200, 0.5)],
       tamTokens: TAM_START,
     });
     const after = resolveContestedMarket({
-      offers: [weak, offer('strong', 1100, 3)],
+      offers: [weak, offer('strong', 1500, 3)],
       tamTokens: TAM_START,
     });
 

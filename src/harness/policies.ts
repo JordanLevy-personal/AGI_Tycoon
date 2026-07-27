@@ -206,6 +206,23 @@ export const enterprisePolicy: Policy = (state, quarter) => {
   return actions;
 };
 
+/** The failure gradient: one competent model, shipped early, then nothing.
+ * A fixed fleet, no research, no second run, no price move — the lab keeps
+ * the lights on while the market grows past it. Survives; earns nothing. */
+export const mediocrePolicy: Policy = (state, quarter) => {
+  const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
+  if (quarter === 1) {
+    actions.push(
+      { type: 'startPretrain', name: 'Adequate', targetGpuDays: 900, reservedGpus: 40 },
+    );
+  }
+  const successor = state.models.find((m) => m.name === 'Adequate');
+  if (successor?.status === 'ready') {
+    actions.push({ type: 'deploy', modelId: successor.id, price: 6 });
+  }
+  return actions;
+};
+
 /** Degenerate: starve inference to train a monster. Should collapse. */
 export const starveInferencePolicy: Policy = (_state, quarter) => {
   if (quarter === 1) {
@@ -225,6 +242,7 @@ export const POLICIES: Record<string, Policy> = {
   cheap: cheapPolicy,
   open: openPolicy,
   enterprise: enterprisePolicy,
+  mediocre: mediocrePolicy,
   'starve-inference': starveInferencePolicy,
   'do-nothing': doNothingPolicy,
 };

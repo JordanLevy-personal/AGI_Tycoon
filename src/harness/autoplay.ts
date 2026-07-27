@@ -47,9 +47,9 @@ export interface AutoplayQuarterSample {
   netPerDay: number;
   benchmarkRank: number;
   pricePerfRank: number;
-  /** Share of demand *asked* of the player (today's engine definition). */
+  /** Diagnostic: share of the tokens the market *asked* the player for. */
   marketShareRequested: number;
-  /** Share of tokens the player actually *served* out of all served tokens. */
+  /** Canonical: share of tokens the player actually *served*. */
   marketShareServed: number;
   bestCapability: number;
   rivalCapabilities: Record<string, number>;
@@ -170,8 +170,8 @@ function _quarterSample(
     netPerDay: rates.netPerDay,
     benchmarkRank: report.benchmarkRank,
     pricePerfRank: report.pricePerfRank,
-    marketShareRequested: result.dayStats.marketShare,
-    marketShareServed: _servedShare(result.dayStats),
+    marketShareRequested: _requestedShare(result.dayStats),
+    marketShareServed: result.dayStats.marketShare,
     bestCapability: _bestCapability(result.state),
     rivalCapabilities: _rivalCapabilities(result.state),
   };
@@ -195,8 +195,8 @@ function _finalSummary(
     ownershipFraction: state.company.ownershipFraction,
     benchmarkRank: playerBenchmarkRank(state),
     pricePerfRank: playerPricePerfRank(state),
-    marketShareRequested: last.dayStats.marketShare,
-    marketShareServed: _servedShare(last.dayStats),
+    marketShareRequested: _requestedShare(last.dayStats),
+    marketShareServed: last.dayStats.marketShare,
     bestCapability: _bestCapability(state),
     // A run that stopped mid-quarter reports its partial average; one that
     // stopped on a quarter close reports the quarter that just closed.
@@ -217,16 +217,18 @@ function _finalSummary(
   };
 }
 
-/** Player share of tokens actually delivered, not of tokens merely asked for. */
-function _servedShare(stats: DayStats): number {
+/** Diagnostic mirror of `dayStats.marketShare`, on requested tokens instead of
+ * served ones. A lab that asks for far more than it delivers shows up as a gap
+ * between the two columns. */
+function _requestedShare(stats: DayStats): number {
   const total = stats.actorStats.reduce(
-    (sum, actor) => sum + actor.servedTokens,
+    (sum, actor) => sum + actor.demandTokens,
     0,
   );
   if (total <= 0) return 0;
   const player = stats.actorStats
     .filter((actor) => actor.actorKind === 'player')
-    .reduce((sum, actor) => sum + actor.servedTokens, 0);
+    .reduce((sum, actor) => sum + actor.demandTokens, 0);
   return player / total;
 }
 

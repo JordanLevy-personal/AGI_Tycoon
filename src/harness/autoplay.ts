@@ -27,6 +27,10 @@ export interface AutoplayOptions {
   policyId: string;
   /** Hard cap on simulated days; the engine usually ends the run first. */
   days?: number;
+  /** Deal in the experimental event deck. Off by default: it is the only
+   * seeded randomness in the engine, so the base game is fully deterministic
+   * and a seed sweep without it measures nothing. */
+  eventsEnabled?: boolean;
 }
 
 export interface AutoplayConfig {
@@ -92,11 +96,11 @@ export interface AutoplayRun {
 
 export function runAutoplay(options: AutoplayOptions): AutoplayRun {
   const days = options.days ?? DEFAULT_AUTOPLAY_DAYS;
+  const eventsEnabled = options.eventsEnabled ?? false;
   const policy = policyById(options.policyId);
   let state: GameState = {
-    ...createInitialState(options.seed),
-    // Event cards are opt-in noise; the harness measures the base game.
-    eventsEnabled: false,
+    ...createInitialState(options.seed, { experimentalEvents: eventsEnabled }),
+    eventsEnabled,
   };
 
   const quarters: AutoplayQuarterSample[] = [];
@@ -139,7 +143,7 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
   }
 
   return {
-    config: { days, eventsEnabled: false },
+    config: { days, eventsEnabled },
     seed: options.seed,
     policy: options.policyId,
     ending,
@@ -277,7 +281,9 @@ export function renderAutoplayReport(
     ...(meta.label ? [`- label: ${meta.label}`] : []),
     `- runs: ${runs.length} (${policies.length} policies x ${_seedCount(runs)} seeds)`,
     `- seeds: ${_seeds(runs).join(', ')}`,
-    `- horizon: ${runs[0]?.config.days ?? DEFAULT_AUTOPLAY_DAYS} days, event cards off`,
+    `- horizon: ${runs[0]?.config.days ?? DEFAULT_AUTOPLAY_DAYS} days, event cards ${
+      runs.some((run) => run.config.eventsEnabled) ? 'on' : 'off'
+    }`,
     '',
   ];
   lines.push(..._endingsSection(runs, policies));

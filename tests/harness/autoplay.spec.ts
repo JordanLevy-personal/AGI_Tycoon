@@ -100,6 +100,43 @@ describe('runAutoplay', () => {
   });
 });
 
+describe('event deck', () => {
+  const SHORT = 4 * DAYS_PER_QUARTER;
+
+  it('is out of play by default and dealt in on request', () => {
+    expect(
+      runAutoplay({ seed: 1, policyId: 'do-nothing', days: SHORT }).config
+        .eventsEnabled,
+    ).toBe(false);
+    expect(
+      runAutoplay({
+        seed: 1,
+        policyId: 'do-nothing',
+        days: SHORT,
+        eventsEnabled: true,
+      }).config.eventsEnabled,
+    ).toBe(true);
+  });
+
+  it('is the only thing the seed changes today', () => {
+    const withDeck = (seed: number) =>
+      runAutoplay({
+        seed,
+        policyId: 'do-nothing',
+        days: SHORT,
+        eventsEnabled: true,
+      }).quarters;
+    const withoutDeck = (seed: number) =>
+      runAutoplay({ seed, policyId: 'do-nothing', days: SHORT }).quarters;
+
+    expect(withDeck(9)).not.toEqual(withDeck(1));
+    // No other seeded randomness exists in the simulation, so a seed sweep
+    // with the deck out measures nothing. Delete this expectation the day the
+    // engine gains stochastic rivals or markets.
+    expect(withoutDeck(9)).toEqual(withoutDeck(1));
+  });
+});
+
 describe('headless/UI ending parity', () => {
   it.each([1, 2, 3])(
     'ends seed %i exactly where the tick loop would',

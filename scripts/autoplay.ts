@@ -3,6 +3,7 @@
  *
  *   npm run autoplay -- --seeds 5 --policies all --days 1080
  *   npm run autoplay -- --seeds 1,7,13 --policies frontier,cheap --runstamp v2.7
+ *   npm run autoplay -- --seeds 10 --events   # deal in the experimental deck
  *
  * Writes telemetry/autoplay/<runstamp>/<policy>-seed<seed>.json plus an
  * aggregate report.md designed to be diffed across engine versions.
@@ -22,6 +23,7 @@ interface CliOptions {
   seeds: number[];
   policies: string[];
   days: number;
+  eventsEnabled: boolean;
   runstamp: string;
   outDir: string;
   quiet: boolean;
@@ -70,6 +72,9 @@ function _parseArgs(argv: string[]): CliOptions {
     seeds,
     policies,
     days,
+    // The event deck is the engine's only randomness; without it a seed sweep
+    // replays one identical game N times.
+    eventsEnabled: flags.get('events') === 'true',
     // Scripts may look at the clock; the engine may not.
     runstamp: flags.get('runstamp') ?? new Date().toISOString().slice(0, 19).replace(/[:]/g, ''),
     outDir: flags.get('out') ?? path.resolve(process.cwd(), 'telemetry/autoplay'),
@@ -90,7 +95,12 @@ function main(): void {
   const started = Date.now();
   for (const policy of options.policies) {
     for (const seed of options.seeds) {
-      const run = runAutoplay({ seed, policyId: policy, days: options.days });
+      const run = runAutoplay({
+        seed,
+        policyId: policy,
+        days: options.days,
+        eventsEnabled: options.eventsEnabled,
+      });
       runs.push(run);
       writeFileSync(
         path.join(dir, `${policy}-seed${seed}.json`),

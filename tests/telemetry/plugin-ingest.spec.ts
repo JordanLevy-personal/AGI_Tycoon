@@ -289,9 +289,17 @@ describe('telemetry SQLite ingest', () => {
         'rival-enterprise',
       ]);
       const player = rows[0]!;
+      expect(player.day).toBe(1);
       expect(player.actor_kind).toBe('player');
       expect(player.lab_name).toBe('Nova Labs');
       expect(player.strategy_id).toBeNull();
+      expect(player.cash).toBe(23_999_999);
+      expect(player.degradation).toBe(0.04);
+      expect(player.owned_gpus).toBe(50);
+      expect(player.rented_gpus).toBe(3);
+      expect(player.reserved_gpus).toBe(15);
+      expect(player.free_gpus).toBe(35);
+      expect(player.trust).toBe(53);
       expect(player.demand_tokens).toBe(40);
       expect(player.served_tokens).toBe(38.4);
       expect(player.revenue).toBe(420_000);
@@ -438,7 +446,17 @@ describe('telemetry SQLite ingest', () => {
         .all();
       expect(rows).toHaveLength(2);
       const player = rows[0]!;
+      expect(player.actor_kind).toBe('player');
+      expect(player.lab_name).toBe('Nova Labs');
       expect(player.closed_day).toBe(90);
+      expect(player.revenue).toBe(4_200_000);
+      expect(player.opex).toBe(2_100_000);
+      expect(player.research).toBe(500_000);
+      expect(player.rent).toBe(120_000);
+      expect(player.data_licenses).toBe(60_000);
+      expect(player.valuation).toBe(60_000_000);
+      expect(player.cash).toBe(24_000_000);
+      expect(player.ownership_fraction).toBe(0.9);
       expect(player.recurring_costs_total).toBe(2_780_000);
       expect(player.realized_net).toBe(1_420_000);
       expect(player.net_burn).toBe(-1_420_000);

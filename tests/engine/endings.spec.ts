@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DAYS_PER_QUARTER,
   ECOSYSTEM_WIN_THRESHOLD,
+  GAME_LENGTH_QUARTERS,
   TRUST_RECOVERY_NO_OUTAGE,
   TRUST_WIN_THRESHOLD,
 } from '../../src/engine/constants';
-import { evaluateEnding } from '../../src/engine/endings';
-import { runQuarter } from '../../src/engine/simulation';
+import {
+  evaluateEnding,
+  resolveEndingForDay,
+  resolveEndingForDayResult,
+} from '../../src/engine/endings';
+import { runDay, runQuarter } from '../../src/engine/simulation';
 import { makeModel, makeRival, makeState } from './fixtures';
 
 const ADOPTED = { marketShare: 0.08 };
@@ -102,5 +108,108 @@ describe('evaluateEnding', () => {
     const evaluation = evaluateEnding(state, ADOPTED);
     expect(evaluation.primary).toBe('alsoRan');
     expect(evaluation.achieved).toEqual([]);
+  });
+});
+
+// The run-over policy is engine law, not a UI detail: every driver (the React
+// tick loop and the headless autoplay harness) must stop a run on exactly the
+// same day, or harness telemetry stops describing the game people play.
+describe('resolveEndingForDay', () => {
+  const MID_QUARTER = { marketShare: 0, quarterClosed: false };
+  const QUARTER_CLOSE = { marketShare: 0, quarterClosed: true };
+
+  function collapsingState(): ReturnType<typeof makeState> {
+    const state = makeState({
+      quarter: 6,
+      models: [makeModel({ demandBase: 0 })],
+      rivals: [makeRival({ capability: 99, price: 5 })],
+    });
+    state.company.trust = 20;
+    return state;
+  }
+
+  it('ends a run the instant cash goes negative, mid-quarter', () => {
+    const state = makeState();
+    state.company.cash = -1;
+    expect(resolveEndingForDay(state, MID_QUARTER)?.primary).toBe('bankrupt');
+  });
+
+  it('defers an operating collapse detected mid-quarter', () => {
+    const state = collapsingState();
+    expect(evaluateEnding(state, MID_QUARTER).primary).toBe('operatingCollapse');
+    expect(resolveEndingForDay(state, MID_QUARTER)).toBeUndefined();
+  });
+
+  it('fires the deferred operating collapse when the quarter closes', () => {
+    const state = collapsingState();
+    const ending = resolveEndingForDay(state, QUARTER_CLOSE);
+    expect(ending?.primary).toBe('operatingCollapse');
+    expect(ending).toEqual(evaluateEnding(state, QUARTER_CLOSE));
+  });
+
+  it('keeps a solvent, non-collapsing lab running at a quarter close', () => {
+    const state = makeState({ rivals: [makeRival({ capability: 99, price: 5 })] });
+    expect(evaluateEnding(state, { marketShare: 0.08 }).primary).toBe('alsoRan');
+    expect(
+      resolveEndingForDay(state, { marketShare: 0.08, quarterClosed: true }),
+    ).toBeUndefined();
+  });
+
+  it('withholds a crown earned before the final quarter', () => {
+    const state = makeState({ quarter: 5, rivals: [makeRival({ capability: 40 })] });
+    expect(evaluateEnding(state, { marketShare: 0.08 }).achieved).toContain(
+      'frontierLab',
+    );
+    expect(
+      resolveEndingForDay(state, { marketShare: 0.08, quarterClosed: true }),
+    ).toBeUndefined();
+  });
+
+  it('ends the run once the game horizon is passed', () => {
+    const state = makeState({
+      quarter: GAME_LENGTH_QUARTERS + 1,
+      rivals: [makeRival({ capability: 40 })],
+    });
+    const ending = resolveEndingForDay(state, {
+      marketShare: 0.08,
+      quarterClosed: true,
+    });
+    expect(ending?.achieved).toContain('frontierLab');
+    // The horizon is terminal even if the caller has not closed books yet.
+    expect(
+      resolveEndingForDay(state, { marketShare: 0.08, quarterClosed: false }),
+    ).toEqual(ending);
+  });
+});
+
+describe('resolveEndingForDayResult', () => {
+  it('reads share and quarter closure straight off a day result', () => {
+    const state = makeState();
+    state.company.cash = 1;
+    const result = runDay(state, []);
+    expect(result.state.company.cash).toBeLessThan(0);
+    expect(resolveEndingForDayResult(result)?.primary).toBe('bankrupt');
+  });
+
+  it('leaves a quiet day open', () => {
+    expect(resolveEndingForDayResult(runDay(makeState(), []))).toBeUndefined();
+  });
+
+  it('defers collapse to the day the quarter report lands', () => {
+    const state = makeState({
+      quarter: 6,
+      dayOfQuarter: DAYS_PER_QUARTER - 1,
+      models: [makeModel({ demandBase: 0 })],
+      rivals: [makeRival({ capability: 99, price: 5 })],
+    });
+    state.company.trust = 20;
+
+    const midQuarter = runDay(state, []);
+    expect(midQuarter.quarterReport).toBeUndefined();
+    expect(resolveEndingForDayResult(midQuarter)).toBeUndefined();
+
+    const close = runDay(midQuarter.state, []);
+    expect(close.quarterReport?.quarter).toBe(6);
+    expect(resolveEndingForDayResult(close)?.primary).toBe('operatingCollapse');
   });
 });

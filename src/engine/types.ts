@@ -140,6 +140,8 @@ export interface ActorDayStats {
   servedTokens: number;
   /** Requested demand split by customer segment; sums to demandTokens. */
   segmentDemand: Record<Segment, number>;
+  /** Delivered tokens split by customer segment; sums to servedTokens. */
+  segmentServed: Record<Segment, number>;
   revenueToday: number;
   costToday: number;
   netToday: number;
@@ -186,7 +188,8 @@ export interface DayStats {
   momentum: number;
   /** TAM in M tokens/quarter after today's growth. */
   tam: number;
-  /** Player share of today's estimated market demand, 0..1. */
+  /** Canonical market share: player served tokens over all served tokens,
+   * 0..1. Standings, endings, telemetry and the UI all read this one number. */
   marketShare: number;
   /** Full share-of-market breakdown across labs (sums to 1). */
   shares: MarketShareEntry[];
@@ -202,11 +205,15 @@ export interface MarketShareEntry {
   actorId: string;
   lab: string;
   strategy?: RivalStrategy;
+  /** Canonical market share: this lab's served tokens over every lab's. */
   share: number;
-  /** Competitive demand represented by this share estimate, in M tokens/day. */
+  /** Tokens this lab actually delivered today — what `share` is measured on. */
+  servedTokens: number;
+  /** Tokens this lab was *asked* for today. Diagnostic only: demand a lab
+   * cannot serve is not market share. */
   demandTokens: number;
-  /** Share captured within each customer segment; each segment sums to one
-   * across all entries in the same DayStats snapshot. */
+  /** Share of served tokens captured within each customer segment; each
+   * segment sums to one across all entries in the same DayStats snapshot. */
   segmentShares: Record<Segment, number>;
   isPlayer: boolean;
 }
@@ -492,6 +499,11 @@ export interface MarketState {
   tamTokens: number;
   /** Quarterly TAM growth rate (0.08 = +8%/quarter), compounded daily. */
   tamGrowthPerQuarter: number;
+  /** Fraction of each segment's TAM the market has actually adopted. Rises
+   * with the best product anyone ships and ratchets down only slowly.
+   * Optional so pre-Cycle-1 saves and fixtures start from a cold market and
+   * pick up today's frontier on their first tick. */
+  segmentAdoption?: Record<Segment, number>;
 }
 
 /** The compute market: GPUs are scarce, competitively priced, and slow to

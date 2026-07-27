@@ -29,6 +29,10 @@ export interface DailyServingInput {
   inferenceThroughput: number;
   tamGrowthPerQuarter: number;
   suppressDemandEvolutionIds?: Set<string>;
+  /** Tokens the contested market actually asked each model to serve today.
+   * Absent (unit tests, tools) means "nobody else is competing": the model's
+   * own uncontested demand estimate stands. */
+  requestedBySegment?: ReadonlyMap<string, Record<Segment, number>>;
 }
 
 /** One model's requested serving load, independent of how demand was created.
@@ -71,6 +75,7 @@ export interface DailyModelServing {
   nextDemandBase: number;
   nextDemandMix: Record<Segment, number>;
   demandBySegment: Record<Segment, number>;
+  servedBySegment: Record<Segment, number>;
 }
 
 export interface DailyServingOutcome {
@@ -185,7 +190,11 @@ export function allocateServingCapacity(
 export function computeDailyServing(input: DailyServingInput): DailyServingOutcome {
   const demand = input.models.map((model) => ({
     model,
-    demandBySegment: dailyDemandBySegment(model, input.hype, input.ecosystem),
+    demandBySegment:
+      input.requestedBySegment?.get(model.id) ??
+      (input.requestedBySegment
+        ? emptySegments()
+        : dailyDemandBySegment(model, input.hype, input.ecosystem)),
   }));
   const demandWithTotals = demand.map((item) => ({
     ...item,
@@ -235,6 +244,10 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
       nextDemandBase: suppressEvolution ? model.demandBase : evolution.nextDemandBase,
       nextDemandMix: suppressEvolution ? model.demandMix : evolution.nextDemandMix,
       demandBySegment,
+      servedBySegment: scaleSegments(
+        demandBySegment,
+        demandTokens > 0 ? served / demandTokens : 0,
+      ),
     };
   });
 
@@ -399,6 +412,26 @@ export function normalizeFromTotals(values: Record<Segment, number>): Record<Seg
 
 export function emptySegments(): Record<Segment, number> {
   return { developers: 0, enterprise: 0, massMarket: 0 };
+}
+
+export function scaleSegments(
+  values: Record<Segment, number>,
+  factor: number,
+): Record<Segment, number> {
+  return {
+    developers: values.developers * factor,
+    enterprise: values.enterprise * factor,
+    massMarket: values.massMarket * factor,
+  };
+}
+
+export function addSegmentsInto(
+  target: Record<Segment, number>,
+  values: Record<Segment, number>,
+): void {
+  target.developers += values.developers;
+  target.enterprise += values.enterprise;
+  target.massMarket += values.massMarket;
 }
 
 export function segmentScore(model: ModelEntity, segment: Segment): number {

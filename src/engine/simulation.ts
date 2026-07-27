@@ -14,7 +14,6 @@ import {
   HYPE_RANK_BONUS,
   LAUNCH_DEMAND_BASE,
   LAUNCH_RAMP_DAYS,
-  MARKET_LEADER_SHARE_MULTIPLIER,
   MOMENTUM_DECAY_DAILY,
   MOMENTUM_ON_DEGRADED_DAY,
   MOMENTUM_ON_RANK_GAIN,
@@ -33,19 +32,25 @@ import {
   TRUST_PENALTY_UNSERVED,
   TRUST_RECOVERY_MIN_CAPABILITY,
   TRUST_RECOVERY_NO_OUTAGE,
-  TRUST_WIN_THRESHOLD,
-  TRUSTED_LAB_SHARE_MULTIPLIER,
 } from './constants';
 import {
+  addSegmentsInto,
   computeDailyServing,
+  dailyDemandBySegment,
   dailyDemandTokens,
   demandSwitchingDeltas,
   defaultDemandMix,
   emptySegments,
+  modelSegmentDemandUtility,
   normalizeFromTotals,
   perGpuDailyThroughput,
   segmentScore,
 } from './_demand';
+import {
+  competitiveHaloMultiplier,
+  resolveContestedMarket,
+  type MarketOffer,
+} from './_contest';
 import { quarterlyOpex } from './_economy';
 import { drawEvent, resolveEvent } from './_events';
 import {
@@ -66,8 +71,15 @@ import {
   recordRivalMarketEvidence,
 } from './ai/RivalMarketMemory';
 import { planRivalDecision } from './ai/RivalPolicy';
-import { estimateRivalDemand } from './ai/RivalMarket';
-import { computeRivalServing } from './ai/RivalOperations';
+import {
+  estimateRivalDemand,
+  type RivalMarketEstimate,
+  type RivalModelDemandAllocation,
+} from './ai/RivalMarket';
+import {
+  computeRivalServing,
+  type RivalDemandRequest,
+} from './ai/RivalOperations';
 import { findTechNode } from './data/techTree';
 import {
   capabilityFromCompute,
@@ -189,13 +201,22 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   const actionContext = _applyActions(next, actions, 'player', 'player');
   _receiveDeliveries(next, day, events);
   _growTamDaily(next);
-  const rivalAdvance = _advanceRivalAgents(next, day, events);
+  // Adoption ramps and switching settle the player's book *before* the market
+  // is contested, so every actor brings the same day's portfolio to the pool.
+  const rampingModelIds = _advanceDemandRamps(next);
+  _switchDemandDaily(next);
+  const rivalAdvance = _advanceRivalAgents(next, day);
+  const contest = _resolveMarketDay(next, rivalAdvance);
+  _settleRivalDay(next, day, rivalAdvance, contest, events);
   const reservations = _planReservations(next);
   const momentumKick = _advanceTraining(next, reservations, events);
   const researchSpend = _advanceResearch(next, events);
-  const rampingModelIds = _advanceDemandRamps(next);
-  _switchDemandDaily(next);
-  const serving = _serveDaily(next, reservations.freeGpus, rampingModelIds);
+  const serving = _serveDaily(
+    next,
+    reservations.freeGpus,
+    rampingModelIds,
+    contest.playerRequests,
+  );
   _updateTrust(next, serving.degradation, actionContext.deprecationToday);
   _updateSentimentForServing(next, serving.degradation);
   _updateMomentum(next, serving.degradation, momentumKick);
@@ -204,11 +225,6 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   const rent = _bookRent(next);
   const dataLicenses = _bookDataLicenses(next);
   const costToday = opex + rent + researchSpend + dataLicenses;
-  const marketStats = _marketShareStats(
-    next,
-    serving.demandTokens,
-    serving.segmentDemand,
-  );
   const playerActorStats: ActorDayStats = {
     day,
     actorId: 'player',
@@ -218,6 +234,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     demandTokens: serving.demandTokens,
     servedTokens: serving.servedTokens,
     segmentDemand: { ...serving.segmentDemand },
+    segmentServed: { ...serving.segmentServed },
     revenueToday: serving.revenueToday,
     costToday,
     netToday: serving.revenueToday - costToday,
@@ -238,6 +255,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
       rival.lastDayStats?.day === day ? [{ ...rival.lastDayStats }] : [],
     ),
   ];
+  const marketStats = _marketShareStats(next, actorStats);
 
   const dayStats: DayStats = {
     day,
@@ -792,17 +810,37 @@ function _growTamDaily(state: GameState): void {
   state.market.tamTokens *= (1 + state.market.tamGrowthPerQuarter) ** (1 / DAYS_PER_QUARTER);
 }
 
-/** Autonomous rivals decide through canonical PlayerAction commands and then
- * advance on the same resource/training machinery as the player. The adapter
- * keeps policy, action execution, and compatibility projections separate. */
-function _advanceRivalAgents(
-  state: GameState,
-  day: number,
-  events: GameEvent[],
-): {
+/** Everything one rival carries from "it has acted" to "it has been paid".
+ * The market is contested in between, so acting and settling are two passes. */
+interface RivalDayContext {
+  operatingRival: Rival;
+  shell: GameState;
+  decision: Rival['decision'];
+  todayActions: ActorActionOutcome[];
+  reservations: ReservationPlan;
+  momentumKick: number;
+  researchSpend: number;
+  trustBefore: number;
+  deprecationToday: number;
+  appeal: RivalMarketEstimate;
+}
+
+interface RivalDayPlan {
   actorActions: ActorActionOutcome[];
   rivalDecisions: RivalDecisionTelemetry[];
-} {
+  contexts: RivalDayContext[];
+  /** The lab holding the benchmark at the opening of the day. */
+  benchmarkLeaderLab?: string;
+  playerIsBenchmarkLeader: boolean;
+}
+
+/** Autonomous rivals decide through canonical PlayerAction commands and then
+ * advance on the same resource/training machinery as the player. The adapter
+ * keeps policy, action execution, and compatibility projections separate.
+ *
+ * Pass one only: decide, act, train, research, and price an appeal. Nobody is
+ * served until `_resolveMarketDay` has divided the contested pool. */
+function _advanceRivalAgents(state: GameState, day: number): RivalDayPlan {
   const actorActions: ActorActionOutcome[] = [];
   const rivalDecisions: RivalDecisionTelemetry[] = [];
   const playerBestCapability = _bestPlayerCapability(state) ?? 0;
@@ -810,9 +848,10 @@ function _advanceRivalAgents(
   // opening of the day. A release earns the leader multiplier on the next
   // tick, avoiding actor-order advantages inside this map.
   const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
+  const playerIsBenchmarkLeader = playerBenchmarkRank(state) === 1;
 
-  state.rivals = state.rivals.map((rawRival) => {
-    let rival = normalizeRival(
+  const contexts = state.rivals.map((rawRival) => {
+    const rival = normalizeRival(
       rawRival,
       state.quarter,
       state.dayOfQuarter,
@@ -955,14 +994,61 @@ function _advanceRivalAgents(
       todayActions,
       state.quarter,
     );
-    const requestedDemand = estimateRivalDemand(
+    const appeal = estimateRivalDemand(
       operatingRival,
       state.market,
       benchmarkLeaderLab,
     );
+
+    return {
+      operatingRival,
+      shell,
+      decision,
+      todayActions,
+      reservations,
+      momentumKick,
+      researchSpend,
+      trustBefore,
+      deprecationToday,
+      appeal,
+    };
+  });
+
+  return {
+    actorActions,
+    rivalDecisions,
+    contexts,
+    benchmarkLeaderLab,
+    playerIsBenchmarkLeader,
+  };
+}
+
+/**
+ * Pass two: hand each rival the tokens the contested market actually gave it,
+ * then close its operating books exactly as the player's are closed.
+ */
+function _settleRivalDay(
+  state: GameState,
+  day: number,
+  plan: RivalDayPlan,
+  contest: ContestedMarketDay,
+  events: GameEvent[],
+): void {
+  state.rivals = plan.contexts.map((context) => {
+    const {
+      operatingRival,
+      shell,
+      decision,
+      todayActions,
+      reservations,
+      momentumKick,
+      researchSpend,
+      trustBefore,
+      deprecationToday,
+    } = context;
     const serving = computeRivalServing(
       operatingRival,
-      requestedDemand,
+      contest.rivalRequests.get(operatingRival.id) ?? _emptyRivalRequest(),
       reservations.freeGpus,
     );
     for (const modelOutcome of serving.models) {
@@ -994,7 +1080,7 @@ function _advanceRivalAgents(
       0,
     );
 
-    rival = _syncRivalResources(operatingRival, shell, decision);
+    let rival = _syncRivalResources(operatingRival, shell, decision);
     rival.finance = {
       ...rival.finance,
       current: accrueQuarterFinance(rival.finance.current, {
@@ -1015,6 +1101,7 @@ function _advanceRivalAgents(
       demandTokens: serving.demandTokens,
       servedTokens: serving.servedTokens,
       segmentDemand: { ...serving.segmentDemand },
+      segmentServed: { ...serving.segmentServed },
       revenueToday,
       costToday,
       netToday: revenueToday - costToday,
@@ -1064,8 +1151,6 @@ function _advanceRivalAgents(
       momentum: rival.company.momentum,
     };
   });
-
-  return { actorActions, rivalDecisions };
 }
 
 /** Close only the rival's finance books. Market, benchmark, events, and player
@@ -1447,10 +1532,112 @@ function _advanceResearch(state: GameState, events: GameEvent[]): number {
   return dailyCost;
 }
 
+/** Today's contested market, sliced the way each actor's serving code wants. */
+interface ContestedMarketDay {
+  /** Player model id -> tokens the market asked that model for, by segment. */
+  playerRequests: Map<string, Record<Segment, number>>;
+  /** Rival id -> its whole slice of the pool. */
+  rivalRequests: Map<string, RivalDemandRequest>;
+}
+
+/**
+ * Divide one contested pool per segment across every serving actor-model.
+ *
+ * This is the single place demand becomes tokens. The player and every rival
+ * bring the same two numbers — organic appeal and product quality — through
+ * the same helpers, so nobody has a private demand curve any more.
+ */
+function _resolveMarketDay(
+  state: GameState,
+  plan: RivalDayPlan,
+): ContestedMarketDay {
+  const playerHalo = competitiveHaloMultiplier({
+    benchmarkLeader: plan.playerIsBenchmarkLeader,
+    trust: state.company.trust,
+  });
+  const offers: MarketOffer[] = [
+    ..._servableModels(state).map((model) => ({
+      actorId: 'player',
+      modelId: model.id,
+      appealBySegment: dailyDemandBySegment(
+        model,
+        state.company.hype,
+        state.company.ecosystem,
+      ),
+      qualityBySegment: _modelQualityBySegment(model),
+      halo: playerHalo,
+    })),
+    ...plan.contexts.flatMap((context) => _rivalMarketOffers(context)),
+  ];
+  const outcome = resolveContestedMarket({
+    offers,
+    tamTokens: state.market.tamTokens,
+    adoption: state.market.segmentAdoption,
+  });
+  state.market.segmentAdoption = outcome.adoption;
+
+  const playerRequests = new Map<string, Record<Segment, number>>();
+  const rivalRequests = new Map<string, MutableRivalRequest>();
+  for (const allocation of outcome.allocations) {
+    if (allocation.actorId === 'player') {
+      playerRequests.set(allocation.modelId, allocation.tokensBySegment);
+      continue;
+    }
+
+    const bucket =
+      rivalRequests.get(allocation.actorId) ?? _emptyRivalRequest();
+    bucket.modelDemand.push({
+      modelId: allocation.modelId,
+      demandTokens: allocation.tokens,
+      demandBySegment: allocation.tokensBySegment,
+    });
+    addSegmentsInto(bucket.tokensBySegment, allocation.tokensBySegment);
+    rivalRequests.set(allocation.actorId, bucket);
+  }
+
+  return { playerRequests, rivalRequests };
+}
+
+interface MutableRivalRequest {
+  tokensBySegment: Record<Segment, number>;
+  modelDemand: RivalModelDemandAllocation[];
+}
+
+function _emptyRivalRequest(): MutableRivalRequest {
+  return { tokensBySegment: emptySegments(), modelDemand: [] };
+}
+
+function _rivalMarketOffers(context: RivalDayContext): MarketOffer[] {
+  return context.appeal.modelDemand.map((allocation) => {
+    const model = context.operatingRival.models.find(
+      (candidate) => candidate.id === allocation.modelId,
+    );
+    return {
+      actorId: context.operatingRival.id,
+      modelId: allocation.modelId,
+      appealBySegment: { ...allocation.demandBySegment },
+      qualityBySegment: model
+        ? _modelQualityBySegment(model)
+        : emptySegments(),
+      halo: context.appeal.halo,
+    };
+  });
+}
+
+function _modelQualityBySegment(model: ModelEntity): Record<Segment, number> {
+  return Object.fromEntries(
+    _segmentKeys().map((segment) => [
+      segment,
+      modelSegmentDemandUtility(model, segment),
+    ]),
+  ) as Record<Segment, number>;
+}
+
 function _serveDaily(
   state: GameState,
   freeGpus: number,
   suppressDemandEvolutionIds = new Set<string>(),
+  requestedBySegment?: ReadonlyMap<string, Record<Segment, number>>,
 ): {
   demandTokens: number;
   servedTokens: number;
@@ -1459,6 +1646,7 @@ function _serveDaily(
   gpusServing: number;
   models: DayStats['models'];
   segmentDemand: DayStats['segmentDemand'];
+  segmentServed: DayStats['segmentDemand'];
 } {
   const models = _servableModels(state);
   const outcome = computeDailyServing({
@@ -1472,6 +1660,7 @@ function _serveDaily(
     inferenceThroughput: state.research.multipliers.inferenceThroughput,
     tamGrowthPerQuarter: state.market.tamGrowthPerQuarter,
     suppressDemandEvolutionIds,
+    requestedBySegment,
   });
 
   for (const modelOutcome of outcome.models) {
@@ -1503,10 +1692,10 @@ function _serveDaily(
   }
 
   const segmentDemand = emptySegments();
+  const segmentServed = emptySegments();
   for (const model of outcome.models) {
-    for (const segment of _segmentKeys()) {
-      segmentDemand[segment] += model.demandBySegment[segment];
-    }
+    addSegmentsInto(segmentDemand, model.demandBySegment);
+    addSegmentsInto(segmentServed, model.servedBySegment);
   }
 
   return {
@@ -1517,6 +1706,7 @@ function _serveDaily(
     revenueToday: outcome.models.reduce((sum, model) => sum + model.revenue, 0),
     gpusServing: outcome.models.reduce((sum, model) => sum + model.gpusUsed, 0),
     segmentDemand,
+    segmentServed,
     models: outcome.models.map((model) => ({
       modelId: model.modelId,
       demandTokens: model.demandTokens,
@@ -1530,98 +1720,56 @@ function _serveDaily(
   };
 }
 
+/**
+ * The one canonical market share, measured on tokens actually delivered.
+ *
+ * Requested demand a lab cannot serve is not market share: it is a queue of
+ * disappointed customers, and it already costs that lab trust, sentiment and
+ * momentum. Standings, endings, telemetry and the UI all read this number;
+ * `demandTokens` rides along as a clearly separate diagnostic.
+ */
 function _marketShareStats(
   state: GameState,
-  playerTokens: number,
-  playerSegments: Record<Segment, number>,
+  actorStats: readonly ActorDayStats[],
 ): Pick<DayStats, 'marketShare' | 'shares'> {
-  const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
-  const day =
-    (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
-  const rivalEntries = state.rivals.map((rival) => {
-    const operating =
-      rival.lastDayStats?.day === day
-        ? rival.lastDayStats
-        : undefined;
-    const estimate = estimateRivalDemand(
-      rival,
-      state.market,
-      benchmarkLeaderLab,
-    );
+  const labels = new Map(
+    state.rivals.map(
+      (rival) => [rival.id, { lab: rival.name, strategy: rival.strategy }] as const,
+    ),
+  );
+  const totalServed = actorStats.reduce(
+    (sum, row) => sum + Math.max(0, row.servedTokens),
+    0,
+  );
+  const segmentTotals = emptySegments();
+  for (const row of actorStats) {
+    addSegmentsInto(segmentTotals, row.segmentServed);
+  }
+
+  const shares = actorStats.map((row) => {
+    const label = labels.get(row.actorId);
     return {
-      lab: rival.name,
-      actorId: rival.id,
-      strategy: rival.strategy,
-      // Share tracks requested customer demand, just like the player row.
-      // Capacity shortfalls reduce tomorrow's estimate through today's trust,
-      // sentiment, and momentum damage rather than erasing current customers.
-      tokens: operating?.demandTokens ?? estimate.tokens,
-      tokensBySegment:
-        operating?.segmentDemand ?? estimate.tokensBySegment,
-      isPlayer: false,
+      actorId: row.actorId,
+      lab: label?.lab ?? row.labName,
+      ...(label?.strategy ? { strategy: label.strategy } : {}),
+      share: totalServed > 0 ? Math.max(0, row.servedTokens) / totalServed : 0,
+      servedTokens: row.servedTokens,
+      demandTokens: row.demandTokens,
+      segmentShares: Object.fromEntries(
+        _segmentKeys().map((segment) => [
+          segment,
+          segmentTotals[segment] > 0
+            ? row.segmentServed[segment] / segmentTotals[segment]
+            : 0,
+        ]),
+      ) as Record<Segment, number>,
+      isPlayer: row.actorKind === 'player',
     };
   });
-  const competitiveShareMultiplier =
-    (playerBenchmarkRank(state) === 1
-      ? MARKET_LEADER_SHARE_MULTIPLIER
-      : 1) *
-    (state.company.trust >= TRUST_WIN_THRESHOLD
-      ? TRUSTED_LAB_SHARE_MULTIPLIER
-      : 1);
-  const playerShareTokens = playerTokens * competitiveShareMultiplier;
-  const playerTokensBySegment = Object.fromEntries(
-    _segmentKeys().map((segment) => [
-      segment,
-      playerSegments[segment] * competitiveShareMultiplier,
-    ]),
-  ) as Record<Segment, number>;
-  const segmentTotals = Object.fromEntries(
-    _segmentKeys().map((segment) => [
-      segment,
-      playerTokensBySegment[segment] +
-        rivalEntries.reduce(
-          (sum, entry) => sum + entry.tokensBySegment[segment],
-          0,
-        ),
-    ]),
-  ) as Record<Segment, number>;
-  const segmentShares = (
-    tokensBySegment: Record<Segment, number>,
-  ): Record<Segment, number> =>
-    Object.fromEntries(
-      _segmentKeys().map((segment) => [
-        segment,
-        segmentTotals[segment] > 0
-          ? tokensBySegment[segment] / segmentTotals[segment]
-          : 0,
-      ]),
-    ) as Record<Segment, number>;
-  const totalTokens =
-    playerShareTokens +
-    rivalEntries.reduce((sum, entry) => sum + entry.tokens, 0);
-  const playerShare = totalTokens > 0 ? playerShareTokens / totalTokens : 1;
-  const shares = [
-    {
-      actorId: 'player',
-      lab: 'You',
-      share: playerShare,
-      demandTokens: playerShareTokens,
-      segmentShares: segmentShares(playerTokensBySegment),
-      isPlayer: true,
-    },
-    ...rivalEntries.map((entry) => ({
-      actorId: entry.actorId,
-      lab: entry.lab,
-      strategy: entry.strategy,
-      share: totalTokens > 0 ? entry.tokens / totalTokens : 0,
-      demandTokens: entry.tokens,
-      segmentShares: segmentShares(entry.tokensBySegment),
-      isPlayer: entry.isPlayer,
-    })),
-  ];
 
   return {
-    marketShare: playerShare,
+    // A market with nobody serving belongs to nobody, not to the player.
+    marketShare: shares.find((entry) => entry.isPlayer)?.share ?? 0,
     shares,
   };
 }

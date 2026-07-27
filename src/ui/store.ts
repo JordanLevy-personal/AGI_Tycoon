@@ -195,6 +195,7 @@ function _dayTelemetry(dayStats: DayStats): TelemetrySession['days'][number] {
     actorStats: (dayStats.actorStats ?? []).map((entry) => ({
       ...entry,
       segmentDemand: { ...entry.segmentDemand },
+      segmentServed: { ...entry.segmentServed },
     })),
   };
 }

@@ -3,7 +3,6 @@ import {
   DEMAND_GROWTH_PER_TRUST,
   ECOSYSTEM_DEMAND_WEIGHT,
   HYPE_DEMAND_WEIGHT,
-  MARKET_LEADER_SHARE_MULTIPLIER,
   MOMENTUM_RIVAL_SHARE_WEIGHT,
   REFERENCE_PRICE,
   RIVAL_DEMAND_SCALE,
@@ -12,9 +11,8 @@ import {
   SEGMENTS,
   SENTIMENT_DEMAND_GROWTH,
   TAM_START,
-  TRUST_WIN_THRESHOLD,
-  TRUSTED_LAB_SHARE_MULTIPLIER,
 } from '../constants';
+import { benchmarkLeaderHalo, trustedLabHalo } from '../_contest';
 import {
   emptySegments,
   modelSegmentDemandUtility,
@@ -50,10 +48,23 @@ export interface RivalMarketFactors {
   tam: number;
 }
 
+/**
+ * Since Cycle 1 these numbers are *appeal weights*, not tokens: the contested
+ * market (`_contest.ts`) normalizes every actor's appeal against one segment
+ * pool to produce the tokens anybody is actually asked to serve. The units are
+ * unchanged (M tokens/day of a neutral portfolio) so the levers stay legible,
+ * but nothing here is revenue until it has been through the contest.
+ */
 export interface RivalMarketEstimate {
   tokens: number;
   tokensBySegment: Record<Segment, number>;
-  /** Requested demand assigned to the strongest offer for each segment. */
+  /** Scale-free product quality per segment; 1.0 = capability 50 at $10. */
+  qualityBySegment: Record<Segment, number>;
+  /** Benchmark-leader x trusted-lab preference multiplier. Deliberately not
+   * folded into `tokens`: a halo moves customers between labs, it does not
+   * grow the market, so the contest applies it to the split only. */
+  halo: number;
+  /** Appeal assigned to the strongest offer for each segment. */
   modelDemand: RivalModelDemandAllocation[];
   factors: RivalMarketFactors;
 }
@@ -175,16 +186,12 @@ export const portfolioRivalMarketEstimator: RivalMarketEstimator = {
       momentum: boundedLevelFactor(
         1 + rival.company.momentum * MOMENTUM_RIVAL_SHARE_WEIGHT,
       ),
-      benchmark:
-        context.benchmarkLeaderLab === rival.name
-          ? MARKET_LEADER_SHARE_MULTIPLIER
-          : 1,
-      reliability:
-        rival.company.trust >= TRUST_WIN_THRESHOLD
-          ? TRUSTED_LAB_SHARE_MULTIPLIER
-          : 1,
+      // The same two halo helpers the player's appeal goes through.
+      benchmark: benchmarkLeaderHalo(context.benchmarkLeaderLab === rival.name),
+      reliability: trustedLabHalo(rival.company.trust),
       tam: context.market.tamTokens / TAM_START,
     };
+    // Halos are excluded here on purpose — see `RivalMarketEstimate.halo`.
     const commonFactor =
       RIVAL_DEMAND_SCALE *
       factors.tam *
@@ -192,9 +199,7 @@ export const portfolioRivalMarketEstimator: RivalMarketEstimator = {
       factors.trust *
       factors.ecosystem *
       factors.sentiment *
-      factors.momentum *
-      factors.benchmark *
-      factors.reliability;
+      factors.momentum;
     const tokensBySegment = Object.fromEntries(
       segmentKeys().map((segment) => [
         segment,
@@ -226,8 +231,23 @@ export const portfolioRivalMarketEstimator: RivalMarketEstimator = {
     const modelDemand = [...demandByModel.values()].sort((left, right) =>
       left.modelId.localeCompare(right.modelId),
     );
+    const qualityBySegment = Object.fromEntries(
+      segmentKeys().map((segment) => [
+        segment,
+        strongestBySegment[segment]
+          ? modelSegmentDemandUtility(strongestBySegment[segment], segment)
+          : 0,
+      ]),
+    ) as Record<Segment, number>;
 
-    return { tokens, tokensBySegment, modelDemand, factors };
+    return {
+      tokens,
+      tokensBySegment,
+      qualityBySegment,
+      halo: factors.benchmark * factors.reliability,
+      modelDemand,
+      factors,
+    };
   },
 };
 

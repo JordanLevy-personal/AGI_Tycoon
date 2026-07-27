@@ -242,15 +242,42 @@ export const TAM_GROWTH_PER_QUARTER = 0.08;
  * proxy through the full run. */
 export const RIVAL_DEMAND_SCALE = 950;
 
-/** Estimated-share halo for the benchmark leader. Raw serving demand remains
- * the economic source of truth; the public frontier ranking makes that demand
- * more visible in the competitive share estimate. */
+/** Appeal halo for the benchmark leader. Holding the public frontier ranking
+ * puts a lab on every shortlist. Cycle 1: this is real demand for whoever
+ * holds it — player or rival — not a display-only share estimate. */
 export const MARKET_LEADER_SHARE_MULTIPLIER = 1.75;
 
 /** Reliability leaders retain enterprise accounts even when cheaper models
- * appear. Like the frontier halo, this affects the competitive share estimate
- * while serving revenue remains grounded in actual model demand. */
+ * appear. Like the frontier halo, Cycle 1 makes this real contested demand
+ * for every actor that clears TRUST_WIN_THRESHOLD. */
 export const TRUSTED_LAB_SHARE_MULTIPLIER = 1.35;
+
+/** Winner-take-most curvature of the contested market: inside a segment,
+ * requested share is proportional to appeal^this. 1 would be plain
+ * proportional allocation; above 1 the strongest offer takes more than its
+ * raw appeal, so leadership compounds and second place is a real loss.
+ *
+ * The Cycle 1 review proposed 1.2-1.6. The harness disagreed: at 1.2 the
+ * scripted frontier policy bankrupts on day 449 (it burns four quarters
+ * before Titan lands, and a thinner early book shrinks every funding
+ * valuation on the way), and 1.3 is no better at any pool size. 1.15 still
+ * pays the leader super-proportionally while leaving the frontier plan
+ * survivable — the harness numbers are in the Cycle 1 commit. */
+export const MARKET_CONTEST_SHARPNESS = 1.15;
+
+/** How much of a segment's TAM is actually addressable today:
+ * adoption = quality / (quality + this), where quality 1.0 is a capability-50
+ * model at the reference price. The pie grows when the frontier advances.
+ * Lower means a larger market at the same product quality. At 1.6 the opening
+ * board addresses 41% of the TAM (more than the labs actually ask for, so the
+ * opening economy carries over unchanged) and 78% by day 1080 (less than they
+ * ask for, so the late game is genuinely scarce and every token is contested). */
+export const SEGMENT_ADOPTION_HALF_QUALITY = 1.6;
+
+/** Adoption ratchets. Customers who arrived do not evaporate when the
+ * frontier slips: adoption jumps to a new high the day it is earned, and
+ * gives back at most this fraction of the gap per day (~30%/quarter). */
+export const SEGMENT_ADOPTION_RELEASE_PER_DAY = 0.004;
 
 /** A run ends after this many quarters (bankruptcy ends it early). */
 export const GAME_LENGTH_QUARTERS = 12;
@@ -263,9 +290,17 @@ export const MEANINGFUL_ADOPTION_SHARE = 0.03;
 export const MARKET_IRRELEVANCE_SHARE_THRESHOLD = 0.025;
 
 /** Operating collapse is deliberately delayed so a weak opening remains
- * recoverable, but sustained low trust and adoption eventually end the run. */
+ * recoverable, but sustained low trust and adoption eventually end the run.
+ *
+ * The trust bar moved 35 -> 40 in Cycle 1. In a contested market the customers
+ * leave before the outage can finish the job: the scripted starve-inference
+ * run sheds trust 50 -> 36 over its first two quarters, then serves its
+ * shrunken book perfectly and freezes there. Against the old bar of 35 that
+ * run reads as "irrelevant" rather than "broken", and the margin was one
+ * point. At 40 a starved lab is 4 points clear of collapse and an idle one
+ * (trust 50, never dropped a request) is 10 points clear of it. */
 export const OPERATING_COLLAPSE_MIN_QUARTER = 6;
-export const OPERATING_COLLAPSE_TRUST_THRESHOLD = 35;
+export const OPERATING_COLLAPSE_TRUST_THRESHOLD = 40;
 export const OPERATING_COLLAPSE_SHARE_THRESHOLD = 0.005;
 
 /** Trust rebuilt per quarter of flawless serving (no unserved demand, no deprecations). */

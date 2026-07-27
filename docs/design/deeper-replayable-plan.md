@@ -36,13 +36,14 @@ Date: 2026-07-27. Owner: Fable 5 (design/integration), Opus 5 (implementation).
    rival inflates the denominator and denies every crown.~~ Market share is
    served/sum(served), computed once; requested share is a named diagnostic.
 
-### P1 — rivals cannot lose, and their behavior is illegible
-4. No rival bankruptcy/exit; `_funding.ts:94-99` fires an offer
+### P1 — rivals cannot lose, and their behavior is illegible — FIXED in Cycle 2
+4. ~~No rival bankruptcy/exit; `_funding.ts:94-99` fires an offer
    unconditionally at cash ≤ 0 and dilution never ends. Financing has no
-   stakes.
-5. Rival prices only ratchet up (`RivalServiceResponse.ts:180-188`; cheap lab
+   stakes.~~ Investor patience + an announced wind-down and exit.
+5. ~~Rival prices only ratchet up (`RivalServiceResponse.ts:180-188`; cheap lab
    compounds 1.15 per repair, nothing ever lowers price). "Adaptive pivots"
-   never touch price — the one signal players actually read.
+   never touch price — the one signal players actually read.~~ Bounded repair,
+   mean reversion toward doctrine, and pivots that move the anchor.
 6. Rubber-banding survived as a fixed offset (`RivalPolicy.ts:286-291`,
    `playerLead` −2/−5/−6/−12) — relocated, not removed.
 
@@ -144,10 +145,62 @@ harness comparison (once cycle 0 lands) → browser spot-check → commit.
   delivered tokens; and every identity's Q12 net/day is negative because the
   TAM cap ended the old unbounded demand compounding. Both want a deliberate
   economy pass rather than a Cycle 1 patch.
-- **Cycle 2 — rivals can lose.** Rival bankruptcy/exit (fire-sale of fleet,
-  models go open-weights or vanish, one-time market shock), price repair
-  becomes mean-reverting, pivots change price posture. The Wire announces
-  exits. Financing gets stakes (investor patience).
+- **Cycle 2 — rivals can lose, and winning must pay. SHIPPED 2026-07-27.**
+  Delivered:
+  **Investor patience.** Every distressed raise a rival accepts burns one unit
+  (`INVESTOR_PATIENCE_RAISES` 3); each burned unit re-marks the next round's
+  valuation by `INVESTOR_PATIENCE_VALUATION_DECAY` 0.6, so the cheque shrinks
+  while the 15% it costs does not. `investorsAreDone(distressedRaises,
+  netBurn)` closes the door only while the books still bleed — patience is
+  about bleeding, not history, so a lab that fixed its unit economics can raise
+  again. Threaded through `settleQuarterFinance` as an *optional* input, so the
+  player's financing is untouched (asymmetry noted in ideas.md).
+  **Wind-down and exit.** A lab that is insolvent with no round on the table
+  and no investor left announces on The Wire (`rivalWindDown`), keeps trading
+  for `RIVAL_WIND_DOWN_DAYS` 30, then exits (`rivalExit`): fleet fire-sold at
+  `RIVAL_FIRE_SALE_FRACTION` 0.35 through `_mutateCash`, portfolio closed, no
+  actions, no offers into the contested pool. Redistribution needs no special
+  case — it happens because the lab stopped bidding. Weights follow doctrine:
+  open and cheap dump them, frontier and enterprise shelve them, and the
+  difference is mechanical — a shelved model leaves the benchmark board
+  (survivors move up a rank), open weights stay on it forever, and neither is
+  ever on the price/perf board again.
+  **Mean-reverting price.** `src/engine/ai/RivalPricing.ts` names each
+  strategy's doctrine price (the same formulas the policies always deployed
+  at). Repair still answers an unprofitable outage but never past
+  `RIVAL_PRICE_REPAIR_CEILING` 1.6x the anchor; thirty clean serving days
+  (`RIVAL_PRICE_REANCHOR_HEALTHY_DAYS`) walk price a quarter of the way back
+  (`RIVAL_PRICE_REANCHOR_FRACTION` 0.25) in either direction; a pivot
+  repositions immediately. `RIVAL_PRICE_PIVOT_FLOOR` 0.5 keeps a recovery
+  program inside the lab's identity — without it FrontierMax's cheap-recovery
+  listed a capability-91 model at $2.97 and halved every identity's share.
+  **Crowns require sound books.** `evaluateEnding` gates every crown on
+  `state.lastClosedFinance.realizedNet >= 0` — the number the Quarter Check-in
+  shows every ninety days. A missing book is no evidence of bleeding; failure
+  endings are untouched. The also-ran copy now separates "big but bleeding"
+  from "small but solvent".
+  **Policies made competent.** All four identities trained one Q1 model and
+  coasted on a fleet they never used. Now: rentals released the moment no run
+  needs them, a second generation from Q5 funded by a rental burst, a cheap
+  base worth distilling (12,000 GPU-days, not 600) with the whole efficiency
+  chain, and capacity sized on the previous day's served book instead of
+  `demandBase` (which since Cycle 1 is uncontested appeal, not deliverable
+  demand). `Policy` gained the previous `DayStats` — the player's own
+  dashboard.
+  Harness (seeds 1-3, events off, cycle2-before -> cycle2-after), median
+  net/day and served share:
+  frontier -$3.5k/29.6% -> +$21.7k/23.1%; cheap -$8.0k/45.7% -> +$4.5k/56.8%;
+  open -$10.0k/11.2% -> +$14.6k/32.4%; enterprise -$5.5k/7.8% ->
+  +$40.8k/27.2%. All four keep their own crown; mediocre still alsoRan at
+  -$6.6k; starve-inference operatingCollapse D630; do-nothing
+  marketIrrelevance. One conscious retune: the Q12 share ceiling in
+  `cycle2-balance-contracts` 50% -> 60% (reasoning in-file).
+  Left open: no rival exits inside the 12-quarter horizon on seeds 1-3 (the
+  path is reachable — four rivals exit between D1898 and D2874 when a run
+  continues past the horizon — but late-game consolidation is not yet a live
+  pressure); the frontier identity still locks benchmark rank #1 from Q4 to
+  Q12 unopposed; and ranked problem 10 (price elasticity outweighing
+  capability) still explains why the cheap identity takes ~57% of tokens.
 - **Cycle 3 — compute market alive, daily.** (ideas.md #0b) Shared GPU
   supply pool: rival purchases move prices/lead times day-over-day.
 - **Cycle 4 — training-run depth.** (ideas.md #3) Chinchilla explainer,

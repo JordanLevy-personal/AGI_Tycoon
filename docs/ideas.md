@@ -53,7 +53,15 @@ differently. The next depth comes from:
   quality, the leader/trust halos are real demand for everyone, and market
   share is served tokens over all served tokens. A `mediocre` scripted policy
   joins the harness as the failure gradient.
-  Cycle 2: rivals can lose (bankruptcy/exit, mean-reverting price repair).
+  Cycle 2 is shipped: investor patience gives rival financing a memory,
+  an insolvent lab with no round left announces a wind-down on The Wire and
+  exits thirty days later (fleet fire-sold, weights opened or shelved per
+  doctrine, contested share redistributing to whoever is still trading),
+  rival price repair is bounded and mean-reverting toward doctrine, pivots
+  finally move the price tag, and a crown now requires the last closed
+  quarter to have been net non-negative. All four scripted identities crown
+  *and* pay for themselves (net/day +$4.5k to +$40.8k on seeds 1-3).
+  Next: Cycle 3, the shared compute market.
   Builds on codex/agi-autonomous-rivals (rival agency via action parity —
   ideas item "Rival agency" is now substantially shipped there, with gaps
   documented in the plan).
@@ -110,8 +118,25 @@ differently. The next depth comes from:
   different VRAM/tokens-per-second; VRAM gates hosting large models;
   latency becomes a tracked bench that segments price differently.
 - **Loss curves** — live training-run loss visualization.
-- **Balance pass, round 2** — winning-doesn't-pay (net/day negative all
-  run), 60-day action lull, validate v2.6 pass via telemetry/runs.db.
+- **Balance pass, round 2** — winning-doesn't-pay is FIXED in Cycle 2 (crowns
+  require a non-negative last closed quarter, and the scripted identities were
+  made competent enough to clear it: rent for bursts, keep shipping, size
+  capacity on served tokens rather than uncontested demand). Still open here:
+  the 60-day action lull, and validating the v2.6 pass via telemetry/runs.db.
+- **Price elasticity outweighs capability** (ranked problem 10) — a contested
+  market pays far more attention to price than to capability, which is why the
+  cheap identity takes ~57% of delivered tokens for the smallest net of the
+  four. Wants a deliberate economy pass, not a share ceiling.
+- **Rival exits are unreachable inside 12 quarters** — the wind-down/exit path
+  works end to end (measured: four rivals exit between D1898 and D2874 when a
+  cheap-identity run continues past the horizon), but no rival dies to
+  competent scripted play inside the game's own 12-quarter window. If
+  late-game consolidation is meant to be a live pressure rather than a
+  theoretical one, rival cost structure is the lever.
+- **Financing is asymmetric** — investor patience is a rival-only mechanic.
+  The player's offers are still unconditional and undilutable-forever. Making
+  it symmetric is a real design decision (it makes a losing run harder to
+  rescue), deliberately deferred rather than smuggled in.
 - **Alignment gameplay hooks** — beyond the bench: trust recovery, incident
   risk, enterprise gating (partially superseded by segments).
 - **Mid-game decision pressure** — event cards are temporarily deprecated while

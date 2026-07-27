@@ -12,6 +12,8 @@ dist
 dist-ssr
 *.local
 telemetry/*.db*
+# Generated headless-harness artifacts (see scripts/autoplay.ts).
+telemetry/autoplay/
 
 # Editor directories and files
 .vscode/*

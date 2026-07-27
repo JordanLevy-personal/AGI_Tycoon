@@ -207,7 +207,7 @@ export const enterprisePolicy: Policy = (state, quarter) => {
 };
 
 /** Degenerate: starve inference to train a monster. Should collapse. */
-export const starveInferencePolicy: Policy = (state, quarter) => {
+export const starveInferencePolicy: Policy = (_state, quarter) => {
   if (quarter === 1) {
     return [
       { type: 'startPretrain', name: 'Moloch', targetGpuDays: 1_000_000, reservedGpus: 95 },

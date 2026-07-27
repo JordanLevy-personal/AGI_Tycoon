@@ -1,0 +1,434 @@
+import { playerBenchmarkRank, playerPricePerfRank } from '../engine/_market';
+import { DAYS_PER_QUARTER, GAME_LENGTH_QUARTERS } from '../engine/constants';
+import { resolveEndingForDayResult } from '../engine/endings';
+import { runDay } from '../engine/simulation';
+import { createInitialState } from '../engine/state';
+import type {
+  DayResult,
+  DayStats,
+  EndingEvaluation,
+  EndingId,
+  GameState,
+  QuarterReport,
+  RivalStrategy,
+} from '../engine/types';
+import { POLICY_IDS, policyById } from './policies';
+
+// Headless autoplay: the measuring stick for balance work. Every run goes
+// through the real `runDay` and the engine's own run-over policy, so a harness
+// ending is the ending a player would have seen on that day.
+
+export const AUTOPLAY_POLICY_IDS = POLICY_IDS;
+
+export const DEFAULT_AUTOPLAY_DAYS = GAME_LENGTH_QUARTERS * DAYS_PER_QUARTER;
+
+export interface AutoplayOptions {
+  seed: number;
+  policyId: string;
+  /** Hard cap on simulated days; the engine usually ends the run first. */
+  days?: number;
+}
+
+export interface AutoplayConfig {
+  days: number;
+  eventsEnabled: boolean;
+}
+
+export interface AutoplayQuarterSample {
+  quarter: number;
+  day: number;
+  cash: number;
+  /** Mean serving revenue and net per day across the quarter just closed. */
+  revenuePerDay: number;
+  netPerDay: number;
+  benchmarkRank: number;
+  pricePerfRank: number;
+  /** Share of demand *asked* of the player (today's engine definition). */
+  marketShareRequested: number;
+  /** Share of tokens the player actually *served* out of all served tokens. */
+  marketShareServed: number;
+  bestCapability: number;
+  rivalCapabilities: Record<string, number>;
+}
+
+export interface AutoplayRivalSummary {
+  id: string;
+  name: string;
+  strategy: RivalStrategy;
+  capability: number;
+  price: number;
+  cash: number;
+}
+
+export interface AutoplayFinalSummary {
+  day: number;
+  quarter: number;
+  cash: number;
+  valuation: number;
+  trust: number;
+  hype: number;
+  ecosystem: number;
+  ownershipFraction: number;
+  benchmarkRank: number;
+  pricePerfRank: number;
+  marketShareRequested: number;
+  marketShareServed: number;
+  bestCapability: number;
+  revenuePerDay: number;
+  netPerDay: number;
+  rivals: AutoplayRivalSummary[];
+}
+
+export interface AutoplayRun {
+  config: AutoplayConfig;
+  seed: number;
+  policy: string;
+  /** Undefined only if the day cap ran out before the engine ended the run. */
+  ending?: EndingEvaluation;
+  endingDay: number | null;
+  quarters: AutoplayQuarterSample[];
+  final: AutoplayFinalSummary;
+}
+
+export function runAutoplay(options: AutoplayOptions): AutoplayRun {
+  const days = options.days ?? DEFAULT_AUTOPLAY_DAYS;
+  const policy = policyById(options.policyId);
+  let state: GameState = {
+    ...createInitialState(options.seed),
+    // Event cards are opt-in noise; the harness measures the base game.
+    eventsEnabled: false,
+  };
+
+  const quarters: AutoplayQuarterSample[] = [];
+  const pending = { revenue: 0, net: 0, days: 0 };
+  let ending: EndingEvaluation | undefined;
+  let endingDay: number | null = null;
+  let last: DayResult | undefined;
+
+  for (let day = 1; day <= days; day += 1) {
+    // Scripted policies decide once per quarter, exactly like the balance suite.
+    const actions = state.dayOfQuarter === 1 ? policy(state, state.quarter) : [];
+    const result = runDay(state, actions);
+    last = result;
+    pending.revenue += result.dayStats.revenueToday;
+    pending.net += result.dayStats.netToday;
+    pending.days += 1;
+
+    if (result.quarterReport) {
+      quarters.push(
+        _quarterSample(result, result.quarterReport, {
+          revenuePerDay: pending.revenue / pending.days,
+          netPerDay: pending.net / pending.days,
+        }),
+      );
+      pending.revenue = 0;
+      pending.net = 0;
+      pending.days = 0;
+    }
+
+    state = result.state;
+    ending = resolveEndingForDayResult(result);
+    if (ending) {
+      endingDay = result.dayStats.day;
+      break;
+    }
+  }
+
+  if (!last) {
+    throw new Error('runAutoplay requires a positive day budget');
+  }
+
+  return {
+    config: { days, eventsEnabled: false },
+    seed: options.seed,
+    policy: options.policyId,
+    ending,
+    endingDay,
+    quarters,
+    final: _finalSummary(last, quarters, pending),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Sampling
+// ---------------------------------------------------------------------------
+
+function _quarterSample(
+  result: DayResult,
+  report: QuarterReport,
+  rates: { revenuePerDay: number; netPerDay: number },
+): AutoplayQuarterSample {
+  return {
+    quarter: report.quarter,
+    day: result.dayStats.day,
+    cash: result.state.company.cash,
+    revenuePerDay: rates.revenuePerDay,
+    netPerDay: rates.netPerDay,
+    benchmarkRank: report.benchmarkRank,
+    pricePerfRank: report.pricePerfRank,
+    marketShareRequested: result.dayStats.marketShare,
+    marketShareServed: _servedShare(result.dayStats),
+    bestCapability: _bestCapability(result.state),
+    rivalCapabilities: _rivalCapabilities(result.state),
+  };
+}
+
+function _finalSummary(
+  last: DayResult,
+  quarters: AutoplayQuarterSample[],
+  pending: { revenue: number; net: number; days: number },
+): AutoplayFinalSummary {
+  const state = last.state;
+  const trailing = quarters.at(-1);
+  return {
+    day: last.dayStats.day,
+    quarter: Math.max(0, state.quarter - 1),
+    cash: state.company.cash,
+    valuation: state.company.valuation,
+    trust: state.company.trust,
+    hype: state.company.hype,
+    ecosystem: state.company.ecosystem,
+    ownershipFraction: state.company.ownershipFraction,
+    benchmarkRank: playerBenchmarkRank(state),
+    pricePerfRank: playerPricePerfRank(state),
+    marketShareRequested: last.dayStats.marketShare,
+    marketShareServed: _servedShare(last.dayStats),
+    bestCapability: _bestCapability(state),
+    // A run that stopped mid-quarter reports its partial average; one that
+    // stopped on a quarter close reports the quarter that just closed.
+    revenuePerDay:
+      pending.days > 0
+        ? pending.revenue / pending.days
+        : (trailing?.revenuePerDay ?? 0),
+    netPerDay:
+      pending.days > 0 ? pending.net / pending.days : (trailing?.netPerDay ?? 0),
+    rivals: state.rivals.map((rival) => ({
+      id: rival.id,
+      name: rival.name,
+      strategy: rival.strategy,
+      capability: rival.capability,
+      price: rival.price,
+      cash: rival.company?.cash ?? 0,
+    })),
+  };
+}
+
+/** Player share of tokens actually delivered, not of tokens merely asked for. */
+function _servedShare(stats: DayStats): number {
+  const total = stats.actorStats.reduce(
+    (sum, actor) => sum + actor.servedTokens,
+    0,
+  );
+  if (total <= 0) return 0;
+  const player = stats.actorStats
+    .filter((actor) => actor.actorKind === 'player')
+    .reduce((sum, actor) => sum + actor.servedTokens, 0);
+  return player / total;
+}
+
+function _bestCapability(state: GameState): number {
+  return state.models.reduce(
+    (best, model) => Math.max(best, model.stats.capability),
+    0,
+  );
+}
+
+function _rivalCapabilities(state: GameState): Record<string, number> {
+  const capabilities: Record<string, number> = {};
+  for (const rival of state.rivals) {
+    capabilities[rival.name] = rival.capability;
+  }
+  return capabilities;
+}
+
+// ---------------------------------------------------------------------------
+// Aggregate report
+// ---------------------------------------------------------------------------
+
+export interface AutoplayReportMeta {
+  runstamp: string;
+  /** Optional free-text label, e.g. the git revision under test. */
+  label?: string;
+}
+
+/** Ending columns in a fixed order so two reports diff line-for-line. */
+const ENDING_ORDER: EndingId[] = [
+  'frontierLab',
+  'efficientUtility',
+  'openEcosystem',
+  'trustedEnterprise',
+  'alsoRan',
+  'operatingCollapse',
+  'marketIrrelevance',
+  'bankrupt',
+];
+
+const RANK_GLYPHS = ['█', '▇', '▅', '▃', '▁'];
+
+export function renderAutoplayReport(
+  runs: AutoplayRun[],
+  meta: AutoplayReportMeta,
+): string {
+  const policies = _policyOrder(runs);
+  const lines: string[] = [
+    '# Autoplay report',
+    '',
+    `- runstamp: ${meta.runstamp}`,
+    ...(meta.label ? [`- label: ${meta.label}`] : []),
+    `- runs: ${runs.length} (${policies.length} policies x ${_seedCount(runs)} seeds)`,
+    `- seeds: ${_seeds(runs).join(', ')}`,
+    `- horizon: ${runs[0]?.config.days ?? DEFAULT_AUTOPLAY_DAYS} days, event cards off`,
+    '',
+  ];
+  lines.push(..._endingsSection(runs, policies));
+  lines.push(..._outcomesSection(runs, policies));
+  lines.push(..._trajectorySection(runs, policies));
+  return `${lines.join('\n')}\n`;
+}
+
+function _endingsSection(runs: AutoplayRun[], policies: string[]): string[] {
+  const observed = ENDING_ORDER.filter((ending) =>
+    runs.some((run) => run.ending?.primary === ending),
+  );
+  const unfinished = runs.some((run) => run.ending === undefined);
+  const columns = [...observed, ...(unfinished ? ['unfinished'] : [])];
+  const rows = policies.map((policy) => {
+    const mine = runs.filter((run) => run.policy === policy);
+    const cells = columns.map((column) =>
+      String(
+        mine.filter((run) => (run.ending?.primary ?? 'unfinished') === column)
+          .length,
+      ),
+    );
+    return _row([policy, String(mine.length), ...cells]);
+  });
+  return [
+    '## Endings',
+    '',
+    _row(['policy', 'runs', ...columns]),
+    _row(['---', '---:', ...columns.map(() => '---:')]),
+    ...rows,
+    '',
+  ];
+}
+
+function _outcomesSection(runs: AutoplayRun[], policies: string[]): string[] {
+  const rows = policies.map((policy) => {
+    const mine = runs.filter((run) => run.policy === policy);
+    return _row([
+      policy,
+      _number(_median(mine.map((run) => run.endingDay ?? run.final.day)), 0),
+      _money(_median(mine.map((run) => run.final.netPerDay))),
+      _percent(_median(mine.map((run) => run.final.marketShareRequested))),
+      _percent(_median(mine.map((run) => run.final.marketShareServed))),
+      _money(_median(mine.map((run) => run.final.cash))),
+      _number(_median(mine.map((run) => run.final.benchmarkRank)), 1),
+    ]);
+  });
+  return [
+    '## Outcomes',
+    '',
+    _row([
+      'policy',
+      'median ending day',
+      'median net/day',
+      'median share (requested)',
+      'median share (served)',
+      'median final cash',
+      'median final bench rank',
+    ]),
+    _row(['---', '---:', '---:', '---:', '---:', '---:', '---:']),
+    ...rows,
+    '',
+  ];
+}
+
+function _trajectorySection(runs: AutoplayRun[], policies: string[]): string[] {
+  const maxQuarter = runs.reduce(
+    (max, run) => Math.max(max, run.quarters.length),
+    0,
+  );
+  const quarterIndices = Array.from({ length: maxQuarter }, (_, i) => i + 1);
+  const rows = policies.map((policy) => {
+    const mine = runs.filter((run) => run.policy === policy);
+    const medians = quarterIndices.map((quarter) =>
+      _median(
+        mine
+          .map((run) => run.quarters[quarter - 1]?.benchmarkRank)
+          .filter((rank): rank is number => rank !== undefined),
+      ),
+    );
+    return _row([
+      policy,
+      ...medians.map((rank) => (Number.isNaN(rank) ? '-' : _number(rank, 1))),
+      medians.map(_rankGlyph).join(''),
+    ]);
+  });
+  return [
+    '## Bench rank trajectory',
+    '',
+    'Median player benchmark rank at each quarter close (1 = best).',
+    '',
+    _row(['policy', ...quarterIndices.map((q) => `Q${q}`), 'trend']),
+    _row(['---', ...quarterIndices.map(() => '---:'), '---']),
+    ...rows,
+    '',
+  ];
+}
+
+function _policyOrder(runs: AutoplayRun[]): string[] {
+  const seen = [...new Set(runs.map((run) => run.policy))];
+  return seen.sort((a, b) => {
+    const left = POLICY_IDS.indexOf(a);
+    const right = POLICY_IDS.indexOf(b);
+    if (left === right) return a.localeCompare(b);
+    if (left < 0) return 1;
+    if (right < 0) return -1;
+    return left - right;
+  });
+}
+
+function _seeds(runs: AutoplayRun[]): number[] {
+  return [...new Set(runs.map((run) => run.seed))].sort((a, b) => a - b);
+}
+
+function _seedCount(runs: AutoplayRun[]): number {
+  return _seeds(runs).length;
+}
+
+function _row(cells: string[]): string {
+  return `| ${cells.join(' | ')} |`;
+}
+
+function _median(values: number[]): number {
+  if (values.length === 0) return Number.NaN;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[middle]!
+    : (sorted[middle - 1]! + sorted[middle]!) / 2;
+}
+
+function _rankGlyph(rank: number): string {
+  if (Number.isNaN(rank)) return ' ';
+  const index = Math.min(RANK_GLYPHS.length - 1, Math.max(0, Math.round(rank) - 1));
+  return RANK_GLYPHS[index]!;
+}
+
+function _number(value: number, digits: number): string {
+  return Number.isNaN(value) ? '-' : value.toFixed(digits);
+}
+
+function _percent(value: number): string {
+  return Number.isNaN(value) ? '-' : `${(value * 100).toFixed(1)}%`;
+}
+
+function _money(value: number): string {
+  if (Number.isNaN(value)) return '-';
+  const sign = value < 0 ? '-' : '';
+  const magnitude = Math.abs(value);
+  if (magnitude >= 1e9) return `${sign}$${(magnitude / 1e9).toFixed(2)}B`;
+  if (magnitude >= 1e6) return `${sign}$${(magnitude / 1e6).toFixed(2)}M`;
+  if (magnitude >= 1e3) return `${sign}$${(magnitude / 1e3).toFixed(1)}k`;
+  return `${sign}$${magnitude.toFixed(0)}`;
+}

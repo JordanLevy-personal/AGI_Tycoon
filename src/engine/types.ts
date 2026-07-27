@@ -225,7 +225,9 @@ export type GameEventKind =
   | 'gpusOnline'
   | 'researchComplete'
   | 'offerReceived'
-  | 'rivalRelease';
+  | 'rivalRelease'
+  | 'rivalWindDown'
+  | 'rivalExit';
 
 export interface GameEvent {
   kind: GameEventKind;
@@ -409,6 +411,26 @@ export interface RivalFinanceState {
   lastClosed?: QuarterFinanceSummary;
 }
 
+/** Where a lab is in its life. `windingDown` is a going concern that has
+ * already announced the end; `exited` no longer acts, serves, or competes. */
+export type RivalLifecycleStatus = 'active' | 'windingDown' | 'exited';
+
+/** What an exiting lab does with the only asset it has left. */
+export type RivalExitLegacy = 'openWeights' | 'shelved';
+
+/** Solvency is a state a lab is in, not a number on its balance sheet: it
+ * records how much investor patience has burned and, once that runs out, the
+ * announced path off the board. */
+export interface RivalSolvencyState {
+  status: RivalLifecycleStatus;
+  /** Distressed rounds accepted so far. Investor patience burns down. */
+  distressedRaises: number;
+  windDownStartedDay?: number;
+  /** Day the lab stops trading. Set when the wind-down is announced. */
+  exitDay?: number;
+  legacy?: RivalExitLegacy;
+}
+
 /** One normalized quarter-finance telemetry row for either the human or an
  * autonomous rival. */
 export interface ActorQuarterFinanceStats extends QuarterFinanceSummary {
@@ -431,6 +453,9 @@ export interface RivalDecisionState {
   lastResponseRuleId?: string;
   lastResponseEvidenceDay?: number;
   marketMemory: RivalMarketMemory;
+  /** Consecutive settled days served without a material outage. The evidence
+   * a lab needs before it walks an emergency price repair back. */
+  healthyServiceDays?: number;
   marketResponse?: RivalMarketResponse;
   operatingResponse?: RivalOperatingResponse;
   capitalResponse?: RivalCapitalResponse;
@@ -484,6 +509,7 @@ export interface Rival {
   pendingOffer?: FundingOffer;
   lastRoundValuation?: number;
   finance: RivalFinanceState;
+  solvency: RivalSolvencyState;
   decision: RivalDecisionState;
   /** Most recently settled daily operating result, for policy and save/load. */
   lastDayStats?: ActorDayStats;
@@ -541,6 +567,10 @@ export interface GameState {
   pendingOffer?: FundingOffer;
   /** Valuation of the last accepted round, for down-round detection. */
   lastRoundValuation?: number;
+  /** The player's most recently settled quarter book — the same evidence a
+   * rival's `finance.lastClosed` gives its controller. Undefined before the
+   * first quarter closes. */
+  lastClosedFinance?: QuarterFinanceSummary;
   /** Random event cards fire only when enabled (on in real games, off in most tests). */
   eventsEnabled: boolean;
   /** Bookkeeping for the quarter in progress. */

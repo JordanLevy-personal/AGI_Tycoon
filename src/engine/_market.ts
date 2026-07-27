@@ -15,13 +15,39 @@ import type { GameState, LeaderboardEntry, MarketState, ModelEntity, Rival } fro
 const _BENCHMARK_STATUSES = new Set<ModelEntity['status']>(['serving', 'openWeights', 'ready']);
 const _PRICE_PERF_STATUSES = new Set<ModelEntity['status']>(['serving', 'openWeights']);
 
+/**
+ * Which rivals still count on the capability board.
+ *
+ * A lab that exits shelving its weights takes its model off the board with
+ * it — that frontier is gone, and whoever is left moves up. A lab that opens
+ * its weights on the way out leaves them behind: the bar it set is public and
+ * permanent, so beating it is still work even though nobody is selling it.
+ */
+export function benchmarkEligibleRivals(rivals: readonly Rival[]): Rival[] {
+  return rivals.filter(
+    (rival) =>
+      rival.solvency?.status !== 'exited' ||
+      rival.solvency.legacy === 'openWeights',
+  );
+}
+
+/** Nothing an exited lab shipped is for sale, so nothing it shipped has a
+ * capability-per-dollar. */
+export function pricePerfEligibleRivals(rivals: readonly Rival[]): Rival[] {
+  return rivals.filter((rival) => rival.solvency?.status !== 'exited');
+}
+
 export function benchmarkLeaderboard(state: GameState): LeaderboardEntry[] {
-  const rivalEntries = state.rivals.map((rival) => _rivalBenchmarkEntry(rival));
+  const rivalEntries = benchmarkEligibleRivals(state.rivals).map((rival) =>
+    _rivalBenchmarkEntry(rival),
+  );
   return _sortLeaderboard([...rivalEntries, ..._playerBenchmarkEntries(state.models)]);
 }
 
 export function pricePerfLeaderboard(state: GameState): LeaderboardEntry[] {
-  const rivalEntries = state.rivals.map((rival) => _rivalPricePerfEntry(rival));
+  const rivalEntries = pricePerfEligibleRivals(state.rivals).map((rival) =>
+    _rivalPricePerfEntry(rival),
+  );
   return _sortLeaderboard([...rivalEntries, ..._playerPricePerfEntries(state.models)]);
 }
 
@@ -44,19 +70,21 @@ export function rivalAlignment(rival: Rival): number {
 }
 
 export function playerBenchmarkRank(state: GameState): number {
+  const rivals = benchmarkEligibleRivals(state.rivals);
   const playerBest = _bestPlayerBenchmarkEntry(state.models);
   if (!playerBest) {
-    return state.rivals.length + 1;
+    return rivals.length + 1;
   }
-  return 1 + state.rivals.filter((rival) => rival.capability > playerBest.score).length;
+  return 1 + rivals.filter((rival) => rival.capability > playerBest.score).length;
 }
 
 export function playerPricePerfRank(state: GameState): number {
+  const rivals = pricePerfEligibleRivals(state.rivals);
   const playerBest = _bestPlayerPricePerfEntry(state.models);
   if (!playerBest) {
-    return state.rivals.length + 1;
+    return rivals.length + 1;
   }
-  return 1 + state.rivals.filter((rival) => _pricePerfScore(rival.capability, rival.price) > playerBest.score).length;
+  return 1 + rivals.filter((rival) => _pricePerfScore(rival.capability, rival.price) > playerBest.score).length;
 }
 
 export function advanceRivals(rivals: Rival[], quarter: number): { rivals: Rival[]; headlines: string[] } {
@@ -123,7 +151,7 @@ function _benchLeaderboard(
   playerScore: (model: ModelEntity) => number,
   rivalScore: (rival: Rival) => number,
 ): LeaderboardEntry[] {
-  const rivalEntries = state.rivals.map((rival) => ({
+  const rivalEntries = benchmarkEligibleRivals(state.rivals).map((rival) => ({
     lab: rival.name,
     model: rival.modelName,
     score: rivalScore(rival),

@@ -226,6 +226,47 @@ export const OFFER_RUNWAY_THRESHOLD = 4;
 /** Equity fraction demanded by the standing offer. */
 export const OFFER_EQUITY_FRACTION = 0.15;
 
+/** Distressed rounds an investor base will write before it stops answering.
+ * Three is a rescue, a bridge, and a last bridge — after that, a lab that is
+ * still burning is a lab nobody will refinance. */
+export const INVESTOR_PATIENCE_RAISES = 3;
+
+/** Each distressed round re-marks the next round's valuation by this factor.
+ * Rescue capital is not priced like growth capital: the cheque shrinks and the
+ * same 15% costs the founders far more. */
+export const INVESTOR_PATIENCE_VALUATION_DECAY = 0.6;
+
+/** Days between an insolvency announcement and the lab actually leaving.
+ * One month: long enough for the player to read The Wire, notice the share
+ * coming loose, and price into it before it lands. */
+export const RIVAL_WIND_DOWN_DAYS = 30;
+
+/** Fraction of book value a fire-sold GPU fleet recovers. Everyone knows why
+ * the fleet is for sale. */
+export const RIVAL_FIRE_SALE_FRACTION = 0.35;
+
+/** Ceiling on a rival's price repair drift, as a multiple of its strategy's
+ * doctrine price. Repair is emergency margin defence, not a new identity: a
+ * cheap lab may charge 60% over its doctrine price in a crisis and no more. */
+export const RIVAL_PRICE_REPAIR_CEILING = 1.6;
+
+/** Floor on how far a pivot may move a lab's price anchor, as a multiple of
+ * its core strategy's doctrine price. A frontier lab that opens a cheap
+ * recovery program can halve its price — a dramatic, readable move — but it
+ * does not become a different company, and a capability-91 model does not get
+ * sold at a distilled utility model's price tag. */
+export const RIVAL_PRICE_PIVOT_FLOOR = 0.5;
+
+/** Consecutive healthy serving days before a lab re-anchors toward doctrine.
+ * A third of a quarter of clean service is the evidence that the emergency is
+ * over. */
+export const RIVAL_PRICE_REANCHOR_HEALTHY_DAYS = 30;
+
+/** Share of the gap to the doctrine anchor closed by one re-anchor step.
+ * Gradual, so the player watches a competitor's posture change over weeks
+ * instead of teleporting between price tags. */
+export const RIVAL_PRICE_REANCHOR_FRACTION = 0.25;
+
 /** Demand growth per point of trust above (or below) 50 — the enterprise lever.
  * Deliberately stronger than the capability term: reliability compounds. */
 export const DEMAND_GROWTH_PER_TRUST = 0.006;

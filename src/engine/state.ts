@@ -179,6 +179,7 @@ function createRival(id: string, strategy: RivalStrategy): Rival {
     finance: {
       current: emptyQuarterFinanceLedger(1),
     },
+    solvency: { status: 'active', distressedRaises: 0 },
     decision: {
       policyId: `${strategy}-policy-v2`,
       cadenceDays: setup.cadenceDays,
@@ -298,6 +299,11 @@ export function normalizeRival(
     dataSources: [...(rival.dataSources ?? [])],
     pendingOffer: rival.pendingOffer ? { ...rival.pendingOffer } : undefined,
     finance,
+    // A save written before Cycle 2 describes a lab that has never been told
+    // it can die: active, with every investor still on side.
+    solvency: rival.solvency
+      ? { ...rival.solvency }
+      : { status: 'active', distressedRaises: 0 },
     lastDayStats: rival.lastDayStats
       ? {
           ...rival.lastDayStats,

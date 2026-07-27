@@ -22,6 +22,8 @@ import {
   OPEN_WEIGHTS_RAMP_DAYS,
   REFERENCE_PARAMS_B,
   RESEARCH_DOLLARS_PER_POINT,
+  RIVAL_FIRE_SALE_FRACTION,
+  RIVAL_WIND_DOWN_DAYS,
   SEGMENTS,
   SENTIMENT_BAD_VALUE_RELEASE,
   SENTIMENT_DEGRADATION_DAY,
@@ -56,13 +58,16 @@ import { drawEvent, resolveEvent } from './_events';
 import {
   accrueQuarterFinance,
   emptyQuarterFinanceLedger,
+  investorsAreDone,
   settleQuarterFinance,
 } from './_funding';
 import {
+  benchmarkEligibleRivals,
   benchmarkLeaderboard,
   checkSaturation,
   playerBenchmarkRank,
   playerPricePerfRank,
+  pricePerfEligibleRivals,
 } from './_market';
 import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
 import { advanceResearchBy, canFocus } from './_research';
@@ -71,6 +76,7 @@ import {
   recordRivalMarketEvidence,
 } from './ai/RivalMarketMemory';
 import { planRivalDecision } from './ai/RivalPolicy';
+import { SERVICE_OUTAGE_THRESHOLD } from './ai/RivalServiceResponse';
 import {
   estimateRivalDemand,
   type RivalMarketEstimate,
@@ -108,6 +114,9 @@ import type {
   QuarterResult,
   Rival,
   RivalDecisionTelemetry,
+  RivalExitLegacy,
+  RivalSolvencyState,
+  RivalStrategy,
   Rng,
   Segment,
   TrainingRun,
@@ -205,7 +214,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   // is contested, so every actor brings the same day's portfolio to the pool.
   const rampingModelIds = _advanceDemandRamps(next);
   _switchDemandDaily(next);
-  const rivalAdvance = _advanceRivalAgents(next, day);
+  const rivalAdvance = _advanceRivalAgents(next, day, events);
   const contest = _resolveMarketDay(next, rivalAdvance);
   _settleRivalDay(next, day, rivalAdvance, contest, events);
   const reservations = _planReservations(next);
@@ -822,7 +831,11 @@ interface RivalDayContext {
   researchSpend: number;
   trustBefore: number;
   deprecationToday: number;
-  appeal: RivalMarketEstimate;
+  /** Absent once the lab has left: an exited lab makes no offers. */
+  appeal?: RivalMarketEstimate;
+  solvency: RivalSolvencyState;
+  /** False once the lab has exited — it no longer acts, serves, or books. */
+  trading: boolean;
 }
 
 interface RivalDayPlan {
@@ -834,13 +847,145 @@ interface RivalDayPlan {
   playerIsBenchmarkLeader: boolean;
 }
 
+/** What each strategy does with its weights when the lights go out.
+ *
+ * An open lab's entire thesis is the commons, and a cheap lab never kept its
+ * advantage in the weights anyway — both dump them on the way out. A frontier
+ * lab's weights are the last asset its creditors can price (and the one thing
+ * its safety story will not let it hand over), and an enterprise lab's
+ * customer contracts forbid it — both shelve them. */
+const RIVAL_EXIT_LEGACY: Readonly<Record<RivalStrategy, RivalExitLegacy>> = {
+  frontier: 'shelved',
+  enterprise: 'shelved',
+  open: 'openWeights',
+  cheap: 'openWeights',
+};
+
+function _isDistressRaise(ruleId: string): boolean {
+  return (
+    ruleId === 'cash-distress-accept' || ruleId === 'runway-distress-accept'
+  );
+}
+
+/** Insolvent, with no round on the table and no investor left to ask. */
+function _isTerminallyInsolvent(
+  rival: Rival,
+  solvency: RivalSolvencyState,
+): boolean {
+  return (
+    rival.company.cash < 0 &&
+    !rival.pendingOffer &&
+    investorsAreDone(
+      solvency.distressedRaises,
+      rival.finance.lastClosed?.netBurn ?? 0,
+    )
+  );
+}
+
+/**
+ * One day of a rival's lifecycle: solvent, winding down, or gone.
+ *
+ * A lab that runs out of both cash and investors announces its wind-down and
+ * keeps trading for a month — long enough for the player to read The Wire and
+ * position for the share that is about to come loose — and then leaves, fleet
+ * fire-sold and portfolio closed. This is also the late-game release valve:
+ * consolidation hands contested demand back to whoever is still standing.
+ */
+function _advanceRivalLifecycle(
+  rival: Rival,
+  shell: GameState,
+  state: GameState,
+  day: number,
+  events: GameEvent[],
+): RivalSolvencyState {
+  const solvency: RivalSolvencyState = { ...rival.solvency };
+  if (solvency.status === 'exited') {
+    return solvency;
+  }
+
+  if (solvency.status === 'active') {
+    if (!_isTerminallyInsolvent(rival, solvency)) {
+      return solvency;
+    }
+    solvency.status = 'windingDown';
+    solvency.windDownStartedDay = day;
+    solvency.exitDay = day + RIVAL_WIND_DOWN_DAYS;
+    _announceRival(
+      state,
+      events,
+      'rivalWindDown',
+      `${rival.name} is insolvent and has begun winding down — its investors declined another round.`,
+    );
+    return solvency;
+  }
+
+  if (day < (solvency.exitDay ?? Number.POSITIVE_INFINITY)) {
+    return solvency;
+  }
+
+  solvency.status = 'exited';
+  solvency.legacy = RIVAL_EXIT_LEGACY[rival.strategy];
+  _fireSaleFleet(shell, rival.name);
+  _closeRivalPortfolio(shell);
+  _announceRival(
+    state,
+    events,
+    'rivalExit',
+    solvency.legacy === 'openWeights'
+      ? `${rival.name} has shut down and released ${rival.modelName}'s weights on the way out.`
+      : `${rival.name} has shut down; ${rival.modelName} was shelved with the company.`,
+  );
+  return solvency;
+}
+
+/** Everyone knows why the fleet is for sale, so it does not fetch book value. */
+function _fireSaleFleet(shell: GameState, labName: string): void {
+  const proceeds =
+    shell.company.gpus * shell.gpuMarket.pricePerGpu * RIVAL_FIRE_SALE_FRACTION;
+  if (proceeds > 0) {
+    _mutateCash(shell, 'fireSale', `Fire sale of ${labName}'s GPU fleet`, proceeds);
+  }
+  shell.company.gpus = 0;
+  shell.company.rentedGpus = 0;
+  shell.trainingRuns = [];
+  shell.pendingGpuDeliveries = [];
+}
+
+/** Nothing an exited lab shipped is still on sale, whatever happened to the
+ * weights: the legacy decides what the benchmark board remembers, not what
+ * the market can buy. */
+function _closeRivalPortfolio(shell: GameState): void {
+  for (const model of shell.models) {
+    if (model.status === 'deprecated') {
+      continue;
+    }
+    model.status = 'deprecated';
+    model.demandBase = 0;
+    model.demandRamp = undefined;
+  }
+}
+
+function _announceRival(
+  state: GameState,
+  events: GameEvent[],
+  kind: GameEvent['kind'],
+  message: string,
+): void {
+  state.accrual.headlines.push(message);
+  events.push({ kind, message });
+}
+
 /** Autonomous rivals decide through canonical PlayerAction commands and then
  * advance on the same resource/training machinery as the player. The adapter
  * keeps policy, action execution, and compatibility projections separate.
  *
  * Pass one only: decide, act, train, research, and price an appeal. Nobody is
  * served until `_resolveMarketDay` has divided the contested pool. */
-function _advanceRivalAgents(state: GameState, day: number): RivalDayPlan {
+function _advanceRivalAgents(
+  state: GameState,
+  day: number,
+  events: GameEvent[],
+): RivalDayPlan {
   const actorActions: ActorActionOutcome[] = [];
   const rivalDecisions: RivalDecisionTelemetry[] = [];
   const playerBestCapability = _bestPlayerCapability(state) ?? 0;
@@ -858,11 +1003,30 @@ function _advanceRivalAgents(state: GameState, day: number): RivalDayPlan {
     );
     const shell = _rivalShell(state, rival);
     const trustBefore = rival.company.trust;
+    const solvency = _advanceRivalLifecycle(rival, shell, state, day, events);
     let decision = { ...rival.decision };
     let todayActions: ActorActionOutcome[] = [];
     let deprecationToday = 0;
 
-    if (day >= decision.nextDecisionDay) {
+    if (solvency.status === 'exited') {
+      // A lab that has left the market keeps its history and nothing else.
+      return {
+        operatingRival: _syncRivalResources(rival, shell, decision),
+        shell,
+        decision,
+        todayActions,
+        reservations: _planReservations(shell),
+        momentumKick: 0,
+        researchSpend: 0,
+        trustBefore,
+        deprecationToday,
+        solvency,
+        trading: false,
+      };
+    }
+
+    // A lab in wind-down is a going concern that has stopped making plans.
+    if (solvency.status === 'active' && day >= decision.nextDecisionDay) {
       const fundingOffer = rival.pendingOffer
         ? { ...rival.pendingOffer }
         : undefined;
@@ -897,6 +1061,9 @@ function _advanceRivalAgents(state: GameState, day: number): RivalDayPlan {
           entry.outcome === 'accepted' &&
           entry.action.type === 'acceptFunding',
       );
+      if (fundingAccepted && _isDistressRaise(plan.funding.ruleId)) {
+        solvency.distressedRaises += 1;
+      }
       rivalDecisions.push({
         day,
         actorId: rival.id,
@@ -1011,6 +1178,8 @@ function _advanceRivalAgents(state: GameState, day: number): RivalDayPlan {
       trustBefore,
       deprecationToday,
       appeal,
+      solvency,
+      trading: true,
     };
   });
 
@@ -1045,7 +1214,13 @@ function _settleRivalDay(
       researchSpend,
       trustBefore,
       deprecationToday,
+      solvency,
     } = context;
+    if (!context.trading) {
+      // Exited: no serving, no books, no new operating record. The market
+      // redistributes its demand simply because it stopped bidding.
+      return { ...operatingRival, solvency };
+    }
     const serving = computeRivalServing(
       operatingRival,
       contest.rivalRequests.get(operatingRival.id) ?? _emptyRivalRequest(),
@@ -1080,7 +1255,16 @@ function _settleRivalDay(
       0,
     );
 
-    let rival = _syncRivalResources(operatingRival, shell, decision);
+    let rival = _syncRivalResources(operatingRival, shell, {
+      ...decision,
+      // A sustained run of clean days is the evidence a lab needs before it
+      // walks an emergency price repair back toward its doctrine.
+      healthyServiceDays:
+        serving.degradation < SERVICE_OUTAGE_THRESHOLD
+          ? (decision.healthyServiceDays ?? 0) + 1
+          : 0,
+    });
+    rival.solvency = solvency;
     rival.finance = {
       ...rival.finance,
       current: accrueQuarterFinance(rival.finance.current, {
@@ -1184,6 +1368,7 @@ function _closeRivalQuarterFinance(
     hype: rival.company.hype,
     cash: rival.company.cash,
     lastRoundValuation: rival.lastRoundValuation,
+    patience: { distressedRaises: rival.solvency.distressedRaises },
   });
   const book = {
     quarter: ledger.quarter,
@@ -1567,7 +1752,9 @@ function _resolveMarketDay(
       qualityBySegment: _modelQualityBySegment(model),
       halo: playerHalo,
     })),
-    ...plan.contexts.flatMap((context) => _rivalMarketOffers(context)),
+    ...plan.contexts.flatMap((context) =>
+      context.appeal ? _rivalMarketOffers(context, context.appeal) : [],
+    ),
   ];
   const outcome = resolveContestedMarket({
     offers,
@@ -1607,8 +1794,11 @@ function _emptyRivalRequest(): MutableRivalRequest {
   return { tokensBySegment: emptySegments(), modelDemand: [] };
 }
 
-function _rivalMarketOffers(context: RivalDayContext): MarketOffer[] {
-  return context.appeal.modelDemand.map((allocation) => {
+function _rivalMarketOffers(
+  context: RivalDayContext,
+  appeal: RivalMarketEstimate,
+): MarketOffer[] {
+  return appeal.modelDemand.map((allocation) => {
     const model = context.operatingRival.models.find(
       (candidate) => candidate.id === allocation.modelId,
     );
@@ -1619,7 +1809,7 @@ function _rivalMarketOffers(context: RivalDayContext): MarketOffer[] {
       qualityBySegment: model
         ? _modelQualityBySegment(model)
         : emptySegments(),
-      halo: context.appeal.halo,
+      halo: appeal.halo,
     };
   });
 }
@@ -2015,6 +2205,7 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
     lastRoundValuation: state.lastRoundValuation,
     offer: settlement.offer ? { ...settlement.offer } : undefined,
   };
+  state.lastClosedFinance = { ...playerFinance };
   const rivalFinance = state.rivals.flatMap(
     (rival): ActorQuarterFinanceStats[] => {
       const summary = rival.finance.lastClosed;
@@ -2319,7 +2510,10 @@ function _benchmarkEligibleModels(state: GameState): ModelEntity[] {
 }
 
 function _maxBenchmarkCapability(state: GameState): number {
-  const rivalMax = Math.max(0, ...state.rivals.map((rival) => rival.capability));
+  const rivalMax = Math.max(
+    0,
+    ...benchmarkEligibleRivals(state.rivals).map((rival) => rival.capability),
+  );
   const playerMax = Math.max(
     0,
     ..._benchmarkEligibleModels(state).map((model) => model.stats.capability),
@@ -2359,11 +2553,12 @@ function _foldRamp(
 }
 
 function _isBadValueRelease(state: GameState, model: ModelEntity): boolean {
-  if (state.rivals.length === 0 || model.price <= 0) {
+  const rivals = pricePerfEligibleRivals(state.rivals);
+  if (rivals.length === 0 || model.price <= 0) {
     return false;
   }
   const value = model.stats.capability / model.price;
-  return state.rivals.every((rival) => rival.capability / Math.max(rival.price, 0.01) > value);
+  return rivals.every((rival) => rival.capability / Math.max(rival.price, 0.01) > value);
 }
 
 function _sourceTotal(state: GameState, metric: string, source: string): number {

@@ -236,6 +236,8 @@ export function makeRival(
       ? { ...overrides.pendingOffer }
       : undefined,
     lastRoundValuation: overrides.lastRoundValuation,
+    solvency:
+      overrides.solvency ?? { status: 'active', distressedRaises: 0 },
     finance:
       overrides.finance ?? {
         current: {

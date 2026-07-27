@@ -1,5 +1,7 @@
 import {
   HYPE_VALUATION_WEIGHT,
+  INVESTOR_PATIENCE_RAISES,
+  INVESTOR_PATIENCE_VALUATION_DECAY,
   MIN_VALUATION,
   OFFER_EQUITY_FRACTION,
   OFFER_HYPE_THRESHOLD,
@@ -21,12 +23,20 @@ export interface QuarterRecurringCosts {
   dataLicenses: number;
 }
 
+/** How much rescue capital a cap table has already absorbed. Financing is a
+ * relationship with a memory, not a vending machine. */
+export interface InvestorPatience {
+  distressedRaises: number;
+}
+
 export interface QuarterFinanceInput {
   quarterRevenue: number;
   recurringCosts: QuarterRecurringCosts;
   hype: number;
   cash: number;
   lastRoundValuation?: number;
+  /** Omitted means "no memory" — the pre-Cycle-2 always-on behaviour. */
+  patience?: InvestorPatience;
 }
 
 export interface QuarterFinanceSettlement {
@@ -83,12 +93,35 @@ export function computeValuation(quarterRevenue: number, hype: number): number {
   );
 }
 
+/**
+ * Have this lab's investors stopped answering the phone?
+ *
+ * Patience burns on distress, not on history: a cap table that funded three
+ * rescues will fund a fourth for a company that has stopped burning cash, and
+ * will not fund anything for one that has not.
+ */
+export function investorsAreDone(
+  distressedRaises: number,
+  netBurn: number,
+): boolean {
+  return distressedRaises >= INVESTOR_PATIENCE_RAISES && netBurn > 0;
+}
+
+/** Rescue capital is priced as rescue capital: each distressed round re-marks
+ * the next one down. */
+export function patienceValuationFactor(distressedRaises: number): number {
+  return (
+    INVESTOR_PATIENCE_VALUATION_DECAY ** Math.max(0, distressedRaises)
+  );
+}
+
 export function maybeGenerateOffer(
   valuation: number,
   hype: number,
   cash: number,
   netBurn: number,
   lastRoundValuation?: number,
+  patience?: InvestorPatience,
 ): FundingOffer | undefined {
   const runway = netBurn > 0 ? cash / netBurn : Infinity;
   if (
@@ -99,11 +132,18 @@ export function maybeGenerateOffer(
     return undefined;
   }
 
+  const burned = patience?.distressedRaises ?? 0;
+  if (investorsAreDone(burned, netBurn)) {
+    return undefined;
+  }
+
+  const offeredValuation = valuation * patienceValuationFactor(burned);
   return {
-    amount: valuation * OFFER_EQUITY_FRACTION,
+    amount: offeredValuation * OFFER_EQUITY_FRACTION,
     equityFraction: OFFER_EQUITY_FRACTION,
-    valuation,
-    downRound: lastRoundValuation !== undefined && valuation < lastRoundValuation,
+    valuation: offeredValuation,
+    downRound:
+      lastRoundValuation !== undefined && offeredValuation < lastRoundValuation,
   };
 }
 
@@ -120,6 +160,7 @@ export function settleQuarterFinance(
     hype,
     cash,
     lastRoundValuation,
+    patience,
   } = input;
   const totalRecurringCosts =
     recurringCosts.opex +
@@ -144,6 +185,7 @@ export function settleQuarterFinance(
       cash,
       netBurn,
       lastRoundValuation,
+      patience,
     ),
   };
 }

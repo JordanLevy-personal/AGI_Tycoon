@@ -47,7 +47,10 @@ export function evaluateEnding(
   }
 
   const achieved: CrownEndingId[] = [];
-  if (context.marketShare >= MEANINGFUL_ADOPTION_SHARE) {
+  if (
+    context.marketShare >= MEANINGFUL_ADOPTION_SHARE &&
+    _booksAreSound(state)
+  ) {
     if (playerBenchmarkRank(state) === 1) {
       achieved.push('frontierLab');
     }
@@ -110,6 +113,22 @@ function _isRunOver(
   // A collapsing lab keeps trading until its books close, so the player always
   // reads the Quarter Check-in that explains the loss.
   return quarterClosed && candidate.primary === 'operatingCollapse';
+}
+
+/**
+ * Cycle 2: a crown has to be affordable.
+ *
+ * The bar is the last closed quarter's realized net — the same number the
+ * Quarter Check-in puts in front of the player every ninety days, so nobody
+ * reaches Q12 unaware of where they stand. Growth bought with a widening loss
+ * is not a won run; it is a run that has not finished losing yet.
+ *
+ * A missing book means no quarter has closed at all, which is no evidence of
+ * bleeding rather than evidence of it.
+ */
+function _booksAreSound(state: GameState): boolean {
+  const closed = state.lastClosedFinance;
+  return closed === undefined || closed.realizedNet >= 0;
 }
 
 /** Revenue if every serving model's demand base were fully served at list price. */

@@ -431,6 +431,7 @@ function EndingOverlay({
     marketShare: lastDay?.marketShare ?? 0,
     trust: state.company.trust,
     ecosystem: state.company.ecosystem,
+    trailingNet: state.lastClosedFinance?.realizedNet,
   });
 
   return (

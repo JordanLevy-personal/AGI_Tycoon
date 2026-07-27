@@ -13,6 +13,10 @@ export interface EndingPresentationInput {
   marketShare: number;
   trust: number;
   ecosystem: number;
+  /** Realized net of the last closed quarter. Cycle 2 made this the line
+   * between a crown and an also-ran, so the copy has to name it. Undefined
+   * when no quarter has closed. */
+  trailingNet?: number;
 }
 
 export interface EndingPresentation {
@@ -36,6 +40,9 @@ interface EndingMetrics {
   share: string;
   trust: string;
   ecosystem: string;
+  /** True when the last closed quarter lost money. */
+  bleeding: boolean;
+  net: string;
 }
 
 const CROWN_LABELS = {
@@ -99,8 +106,12 @@ const ENDING_DEFINITIONS = {
     title: 'A LAB, NOT A LEADER',
     tone: 'warning',
     closesLab: false,
-    summary: ({ quarter, share, trust, ecosystem }) =>
-      `After Q${quarter}, ${share} market share was not enough to claim a defining advantage. Trust finished at ${trust}, with ${ecosystem} ecosystem.`,
+    // Big but bleeding and small but solvent are two different runs, and the
+    // player deserves to be told which one they just played.
+    summary: ({ quarter, share, trust, ecosystem, bleeding, net }) =>
+      bleeding
+        ? `After Q${quarter}, ${share} market share was bought at ${net} a quarter. A crown needs books that close in the black. Trust finished at ${trust}, with ${ecosystem} ecosystem.`
+        : `After Q${quarter}, ${share} market share was not enough to claim a defining advantage — the lab paid its own way and never found its edge. Trust finished at ${trust}, with ${ecosystem} ecosystem.`,
   },
 } satisfies Record<EndingId, EndingDefinition>;
 
@@ -118,6 +129,8 @@ export function buildEndingPresentation(
     share: _formatShare(input.marketShare),
     trust: _formatScore(input.trust),
     ecosystem: _formatScore(input.ecosystem),
+    bleeding: input.trailingNet !== undefined && input.trailingNet < 0,
+    net: _formatMoney(input.trailingNet ?? 0),
   };
   const crownLabels = input.ending.achieved.map((crown) => CROWN_LABELS[crown]);
 
@@ -138,4 +151,13 @@ function _formatShare(share: number): string {
 
 function _formatScore(score: number): string {
   return Math.round(score).toString();
+}
+
+function _formatMoney(value: number): string {
+  const sign = value < 0 ? '-' : '';
+  const magnitude = Math.abs(value);
+  if (magnitude >= 1e9) return `${sign}$${(magnitude / 1e9).toFixed(1)}B`;
+  if (magnitude >= 1e6) return `${sign}$${(magnitude / 1e6).toFixed(1)}M`;
+  if (magnitude >= 1e3) return `${sign}$${(magnitude / 1e3).toFixed(0)}k`;
+  return `${sign}$${magnitude.toFixed(0)}`;
 }

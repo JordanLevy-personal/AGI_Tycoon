@@ -25,17 +25,16 @@ Date: 2026-07-27. Owner: Fable 5 (design/integration), Opus 5 (implementation).
 
 ## Ranked problems
 
-### P0 — the market is not real
-1. Player and rival demand are computed independently; share is a post-hoc
-   ratio (`simulation.ts:1599`). Nothing is contested; the market is not
-   zero-sum. (`RivalMarket.ts:188-207` has no TAM cap or normalization.)
-2. Leader/trust halos (1.75× / 1.35×) are **real cash for rivals, display-only
-   for the player** (`RivalMarket.ts:178-186` vs `simulation.ts:1564-1571`).
-   EnterpriseAI starts trust 68 vs threshold 70 → near-permanent 1.35× real
-   demand for one rival only.
-3. Endings gate on share of **requested** demand (`simulation.ts:1555`,
-   `endings.ts:36-49`): a permanently degraded rival inflates the denominator
-   and denies every crown. This is why codex's runs all "lost".
+### P0 — the market is not real — FIXED in Cycle 1
+1. ~~Player and rival demand are computed independently; share is a post-hoc
+   ratio. Nothing is contested; the market is not zero-sum.~~ One contested
+   pool per segment in `src/engine/_contest.ts`, TAM-capped and conserved.
+2. ~~Leader/trust halos (1.75× / 1.35×) are **real cash for rivals,
+   display-only for the player**.~~ One `competitiveHaloMultiplier`, real for
+   every actor, applied to the split rather than the pool.
+3. ~~Endings gate on share of **requested** demand: a permanently degraded
+   rival inflates the denominator and denies every crown.~~ Market share is
+   served/sum(served), computed once; requested share is a named diagnostic.
 
 ### P1 — rivals cannot lose, and their behavior is illegible
 4. No rival bankruptcy/exit; `_funding.ts:94-99` fires an offer
@@ -96,12 +95,55 @@ harness comparison (once cycle 0 lands) → browser spot-check → commit.
   balance gate is green — codex's "every run loses" telemetry does not
   reproduce under scripted play. Second finding: `state.seed` only feeds the
   event deck, so seed sweeps with the deck out replay one identical game.
-- **Cycle 1 — market truth.** One contested demand pool per segment (player
-  + rivals normalized against TAM), share measured on **served** tokens,
-  halos symmetric (real for everyone — leadership should matter), ending
-  gates re-tuned on the new definition. Validate: scripted do-nothing run
-  should end `alsoRan`/`marketIrrelevance`; competent frontier play should
-  reach a crown ending.
+- **Cycle 1 — market truth. SHIPPED 2026-07-27.** One contested demand pool
+  per segment, share measured on **served** tokens, halos symmetric (real for
+  everyone), ending gates re-tuned on the new definition.
+  Delivered: `src/engine/_contest.ts`. Every serving actor-model puts an offer
+  in front of each segment carrying *organic appeal* (that actor's existing
+  demand math — installed base, capability, price elasticity, hype, ecosystem,
+  momentum, sentiment, bias) and *scale-free quality* (`modelSegmentDemand
+  Utility`, 1.0 = capability 50 at $10). Per segment and day:
+  `pool = min(sum appeal, TAM_daily(s) x adoption(s))`, split by
+  `appeal^MARKET_CONTEST_SHARPNESS` pooled per lab (so a portfolio is neither
+  a spam bonus nor a self-inflicted split) and handed back to a lab's offers
+  pro rata. `adoption(s) = q/(q + SEGMENT_ADOPTION_HALF_QUALITY)` on the best
+  quality anyone offers, ratcheted (instant up, 0.4%/day down). Conservation
+  is exact; requested share survives as a named telemetry diagnostic.
+  `competitiveHaloMultiplier` (= `benchmarkLeaderHalo` x `trustedLabHalo`) is
+  the one halo, used by the player path and `RivalMarket` alike, and it
+  multiplies the *split* rather than the pool — reputation moves customers, it
+  does not conjure them. `runDay` became act -> contest -> serve: the rival day
+  split into `_advanceRivalAgents` (decide/act/train) and `_settleRivalDay`
+  (serve/book), and the player's ramps/switching moved ahead of the contest,
+  so every lab brings the same day's portfolio to the same pool.
+  `_marketShareStats` now computes served/sum(served) once, from the actor
+  operating rows; `MarketShareEntry` gained `servedTokens`.
+  Constants: `MARKET_CONTEST_SHARPNESS` 1.15 (the review proposed 1.2-1.6; the
+  harness bankrupts the scripted frontier policy on day 449 at 1.2 and at
+  every pool size at 1.3), `SEGMENT_ADOPTION_HALF_QUALITY` 1.6 (41% of TAM
+  addressable on day one, 78% by day 1080),
+  `SEGMENT_ADOPTION_RELEASE_PER_DAY` 0.004,
+  `OPERATING_COLLAPSE_TRUST_THRESHOLD` 35 -> 40 (the old bar stopped
+  discriminating: a starved lab now settles at trust 36 because the market
+  leaves before the outage can finish the job).
+  Also: a `mediocre` scripted policy (one competent model, then nothing) as
+  the failure gradient, and `tests/harness/balance-gate.spec.ts` as the
+  executable seven-way gate.
+  Harness (seeds 1-3, events off, `telemetry/autoplay/cycle1-after`): frontier
+  -> frontierLab, cheap -> efficientUtility, open -> openEcosystem, enterprise
+  -> trustedEnterprise, mediocre -> alsoRan, starve-inference ->
+  operatingCollapse (day 630), do-nothing -> marketIrrelevance.
+  What the market now does that it did not: the total market is TAM-capped
+  (the old engine had five labs asking for 111% of TAM by day 1080),
+  saturation binds from Q2 onward so every token is contested, and share
+  swings on merit — a passive player fades from 4.5% to 0.7%, while the
+  frontier player climbs from 2.2% at Q4 to 29.6% at Q12 and pushes CheapMind
+  from 66% down to 28%.
+  Left open: price elasticity now dominates capability in a contested market
+  (ranked problem 10 below), which is why the cheap identity takes ~46% of
+  delivered tokens; and every identity's Q12 net/day is negative because the
+  TAM cap ended the old unbounded demand compounding. Both want a deliberate
+  economy pass rather than a Cycle 1 patch.
 - **Cycle 2 — rivals can lose.** Rival bankruptcy/exit (fire-sale of fleet,
   models go open-weights or vanish, one-time market shock), price repair
   becomes mean-reverting, pivots change price posture. The Wire announces

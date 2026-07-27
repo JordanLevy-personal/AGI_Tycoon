@@ -47,8 +47,12 @@ differently. The next depth comes from:
   (`resolveEndingForDay`), `npm run autoplay` plays N seeds x M scripted
   policies headlessly through the real engine and writes per-run JSON plus a
   diffable report, and the telemetry sink has executed in-memory SQLite
-  coverage instead of a source grep. Cycle 1: market truth
-  (contested per-segment demand, share on served tokens, symmetric halos).
+  coverage instead of a source grep. Cycle 1 (market truth) is shipped too:
+  `src/engine/_contest.ts` divides one contested pool per segment across every
+  serving lab, the pool is TAM-capped and grows with the frontier's product
+  quality, the leader/trust halos are real demand for everyone, and market
+  share is served tokens over all served tokens. A `mediocre` scripted policy
+  joins the harness as the failure gradient.
   Cycle 2: rivals can lose (bankruptcy/exit, mean-reverting price repair).
   Builds on codex/agi-autonomous-rivals (rival agency via action parity —
   ideas item "Rival agency" is now substantially shipped there, with gaps
@@ -58,10 +62,15 @@ differently. The next depth comes from:
 0b. **Compute market alive, daily** — prices drift day-over-day, lead time
    stretches as supply thins, rent supply/demand curves with rival buyers
    (Jordan noticed none of this moves intra-quarter yet).
-1. **Deeper market segments** — the per-segment demand/share foundation and
-   Market UI are shipped. Add segment-specific retention, latency sensitivity,
+1. **Deeper market segments** — the per-segment demand/share foundation, the
+   Market UI, and (Cycle 1) the contested per-segment pool with quality-driven
+   adoption are shipped. Add segment-specific retention, latency sensitivity,
    contracts, awareness, and switching costs. Design doc:
-   docs/design/segments.md.
+   docs/design/segments.md. Open question surfaced by Cycle 1: price
+   elasticity dominates capability once demand is contested (a $4 model beats
+   a capability-70 model at $15 in massMarket by ~8x), which is why the cheap
+   identity now takes ~46% of delivered tokens. That is ranked problem #10 in
+   docs/design/deeper-replayable-plan.md and is worth its own pass.
 2. **Demand dynamics: momentum + sentiment** (Jordan: "should be
    implemented sooner")
    - Launch demand ramps in gradually (gaussian-ish S-curve over ~2-3 weeks),

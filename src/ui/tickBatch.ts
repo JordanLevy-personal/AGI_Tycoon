@@ -1,5 +1,4 @@
-import { GAME_LENGTH_QUARTERS } from '../engine/constants';
-import { evaluateEnding } from '../engine/endings';
+import { resolveEndingForDayResult } from '../engine/endings';
 import { runDay } from '../engine/simulation';
 import type {
   DayResult,
@@ -36,15 +35,7 @@ export function advanceTickBatch(
     const result = runDay(state, []);
     results.push(result);
 
-    const candidate = evaluateEnding(result.state, {
-      marketShare: result.dayStats.marketShare,
-    });
-    const gameOver =
-      result.state.company.cash < 0 ||
-      result.state.quarter > GAME_LENGTH_QUARTERS ||
-      (result.quarterReport !== undefined &&
-        candidate.primary === 'operatingCollapse');
-    ending = gameOver ? candidate : undefined;
+    ending = resolveEndingForDayResult(result);
 
     const needsAttention = result.events.some(
       (event) => event.kind === 'modelReady',

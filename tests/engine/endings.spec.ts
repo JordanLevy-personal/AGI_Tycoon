@@ -3,6 +3,7 @@ import {
   DAYS_PER_QUARTER,
   ECOSYSTEM_WIN_THRESHOLD,
   GAME_LENGTH_QUARTERS,
+  OPERATING_COLLAPSE_MIN_QUARTER,
   TRUST_RECOVERY_NO_OUTAGE,
   TRUST_WIN_THRESHOLD,
 } from '../../src/engine/constants';
@@ -119,8 +120,9 @@ describe('resolveEndingForDay', () => {
   const QUARTER_CLOSE = { marketShare: 0, quarterClosed: true };
 
   function collapsingState(): ReturnType<typeof makeState> {
+    // Quarter 7 in progress = six completed quarters, the collapse floor.
     const state = makeState({
-      quarter: 6,
+      quarter: OPERATING_COLLAPSE_MIN_QUARTER + 1,
       models: [makeModel({ demandBase: 0 })],
       rivals: [makeRival({ capability: 99, price: 5 })],
     });

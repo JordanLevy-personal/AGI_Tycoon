@@ -2,6 +2,7 @@ import { quarterlyOpex } from './_economy';
 import { playerBenchmarkRank, playerPricePerfRank } from './_market';
 import {
   ECOSYSTEM_WIN_THRESHOLD,
+  GAME_LENGTH_QUARTERS,
   MARKET_IRRELEVANCE_SHARE_THRESHOLD,
   MEANINGFUL_ADOPTION_SHARE,
   OPERATING_COLLAPSE_MIN_QUARTER,
@@ -11,6 +12,7 @@ import {
 } from './constants';
 import type {
   CrownEndingId,
+  DayResult,
   EndingContext,
   EndingEvaluation,
   GameState,
@@ -64,6 +66,50 @@ export function evaluateEnding(
   }
 
   return { primary: achieved[0] ?? 'alsoRan', achieved };
+}
+
+export interface DayEndingContext extends EndingContext {
+  /** True when this day closed a quarter (a quarter report was emitted). */
+  quarterClosed: boolean;
+}
+
+/**
+ * The run-over policy for a single simulated day. `evaluateEnding` answers
+ * "what would this run be called right now"; this answers "is the run over",
+ * which is a different question and belongs to the engine, not to whichever
+ * loop happens to be driving it.
+ */
+export function resolveEndingForDay(
+  state: GameState,
+  context: DayEndingContext,
+): EndingEvaluation | undefined {
+  const candidate = evaluateEnding(state, context);
+  return _isRunOver(state, candidate, context.quarterClosed)
+    ? candidate
+    : undefined;
+}
+
+/** `resolveEndingForDay` applied to a canonical day result. */
+export function resolveEndingForDayResult(
+  result: DayResult,
+): EndingEvaluation | undefined {
+  return resolveEndingForDay(result.state, {
+    marketShare: result.dayStats.marketShare,
+    quarterClosed: result.quarterReport !== undefined,
+  });
+}
+
+function _isRunOver(
+  state: GameState,
+  candidate: EndingEvaluation,
+  quarterClosed: boolean,
+): boolean {
+  // Insolvency and the Q12 horizon are hard stops on the day they happen.
+  if (state.company.cash < 0) return true;
+  if (state.quarter > GAME_LENGTH_QUARTERS) return true;
+  // A collapsing lab keeps trading until its books close, so the player always
+  // reads the Quarter Check-in that explains the loss.
+  return quarterClosed && candidate.primary === 'operatingCollapse';
 }
 
 /** Revenue if every serving model's demand base were fully served at list price. */

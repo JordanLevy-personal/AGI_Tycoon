@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   DAYS_PER_QUARTER,
   GAME_LENGTH_QUARTERS,
+  RIVAL_PRICE_REPAIR_CEILING,
 } from '../../src/engine/constants';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
@@ -17,6 +18,8 @@ const RUN_DAYS = GAME_LENGTH_QUARTERS * DAYS_PER_QUARTER;
 const DEBUG = process.env.DEBUG_BALANCE === '1';
 /** Rented GPUs CheapMind's static program asks for. */
 const CHEAP_PROGRAM_RENTALS = 60;
+/** The cheap doctrine's ceiling price (capability >= 39 pins it at 1.95). */
+const CHEAP_DOCTRINE_PRICE = 1.95;
 
 type TracedAction = ActorActionOutcome & { day: number };
 
@@ -119,10 +122,24 @@ describe('Cycle 10: autonomous rival service recovery', () => {
         entry.action.price > 1.95,
     );
     expect(priceRepairs.length).toBeGreaterThan(0);
+    // Cycle 2: repair is still how an outage is answered, but it is no longer
+    // where the story ends. Once service is healthy again the lab walks the
+    // emergency price back toward its doctrine, so the *latest* operating
+    // response is the reversion and the repair is visible in the action log.
+    expect(
+      accepted.some(
+        (entry) =>
+          entry.action.type === 'setPrice' &&
+          entry.action.price >
+            CHEAP_DOCTRINE_PRICE * RIVAL_PRICE_REPAIR_CEILING,
+      ),
+      'price repair drifted past the doctrine ceiling',
+    ).toBe(false);
     expect(cheap.decision.operatingResponse).toMatchObject({
-      ruleId: 'unprofitable-service-repair',
+      ruleId: expect.stringMatching(
+        /^(unprofitable-service-repair|healthy-price-reanchor)$/,
+      ),
       evidenceDay: expect.any(Number),
-      summary: expect.stringContaining('unit economics'),
     });
     expect(
       cheap.decision.operatingResponse?.evidenceDay,

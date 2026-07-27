@@ -145,10 +145,18 @@ describe('Cycle 11: full-run financing comparison', () => {
     // Re-pinned in Cycle 1: shares are now measured on served tokens out of
     // one contested pool, so every number here moved. OpenForge's cheap open
     // weights overtake CheapMind; the passive player fades faster than before.
-    expect(shares.player).toBeCloseTo(0.00719, 4);
-    expect(shares.frontiermax).toBeCloseTo(0.0769, 3);
-    expect(shares.cheapmind).toBeCloseTo(0.3687, 3);
-    expect(shares.openforge).toBeCloseTo(0.4896, 3);
-    expect(shares.enterpriseai).toBeCloseTo(0.0577, 3);
+    //
+    // Re-pinned again in Cycle 2, and the movement is the point. Rival price
+    // repair used to be a one-way ratchet: FrontierMax spent the back half of
+    // the run pricing itself out of its own market. Bounded repair plus mean
+    // reversion nearly doubles its share (7.7% -> 15.0%), CheapMind gives back
+    // a little of what it was winning by default (36.9% -> 35.5%), and a
+    // passive player fades a little further (0.72% -> 0.64%) because every
+    // rival it is ignoring now prices like the lab it claims to be.
+    expect(shares.player).toBeCloseTo(0.00641, 4);
+    expect(shares.frontiermax).toBeCloseTo(0.1495, 3);
+    expect(shares.cheapmind).toBeCloseTo(0.3554, 3);
+    expect(shares.openforge).toBeCloseTo(0.4384, 3);
+    expect(shares.enterpriseai).toBeCloseTo(0.0503, 3);
   });
 });

@@ -1,12 +1,15 @@
 import {
   DAYS_PER_QUARTER,
   GPU_RENT_PER_QUARTER,
+  RIVAL_PRICE_REANCHOR_FRACTION,
+  RIVAL_PRICE_REANCHOR_HEALTHY_DAYS,
 } from '../constants';
 import type {
   ActorDayStats,
   PlayerAction,
   RivalStrategy,
 } from '../types';
+import { isOffAnchor, reanchoredPrice, repairedPrice } from './RivalPricing';
 
 export const SERVICE_OUTAGE_THRESHOLD = 0.05;
 export const SERVICE_SATURATION_THRESHOLD = 0.98;
@@ -50,6 +53,14 @@ export interface RivalServiceResponseInput {
   trainingRuns: readonly RivalServiceTrainingRun[];
   eligibleResearchNodeIds: readonly string[];
   currentResearchFocusNodeId?: string;
+  /** What the *active* program says this model should cost. Omitted leaves
+   * the pre-Cycle-2 behaviour: repair with no ceiling and no reversion. */
+  doctrinePrice?: number;
+  /** Consecutive settled days served without a material outage. */
+  healthyServiceDays?: number;
+  /** True on the tick a strategic pivot changed the active program — and so
+   * changed the price the lab is meant to be charging. */
+  programChanged?: boolean;
 }
 
 export interface RivalServiceDoctrine {
@@ -65,6 +76,8 @@ export interface RivalServiceDoctrine {
 export type RivalServiceResponseRule =
   | 'no-causal-evidence'
   | 'healthy-service'
+  | 'healthy-price-reanchor'
+  | 'pivot-price-reanchor'
   | 'outage-not-saturated'
   | 'profitable-capacity-recovery'
   | 'unprofitable-service-repair';
@@ -173,17 +186,81 @@ function rentalStep(
 function priceRepairAction(
   model: RivalServiceModel | undefined,
   doctrine: RivalServiceDoctrine,
+  doctrinePrice: number | undefined,
 ): PlayerAction | undefined {
   if (!model || !Number.isFinite(model.price) || model.price <= 0) {
     return undefined;
   }
+  const price = repairedPrice(
+    model.price,
+    doctrinePrice,
+    doctrine.priceRepairFraction,
+  );
+  if (price === model.price) {
+    return undefined;
+  }
+  return { type: 'setPrice', modelId: model.id, price };
+}
+
+/**
+ * The reversion half of price repair. A lab that has served cleanly for a
+ * sustained window — or has just pivoted into a different program — walks its
+ * price one step back toward what that program charges.
+ */
+function _priceReanchorAction(
+  input: RivalServiceResponseInput,
+): { action: PlayerAction; ruleId: 'healthy-price-reanchor' | 'pivot-price-reanchor' } | undefined {
+  const model = input.servingModel;
+  const anchor = input.doctrinePrice;
+  if (
+    !model ||
+    anchor === undefined ||
+    !Number.isFinite(anchor) ||
+    anchor <= 0 ||
+    !Number.isFinite(model.price) ||
+    model.price <= 0 ||
+    !isOffAnchor(model.price, anchor)
+  ) {
+    return undefined;
+  }
+
+  const pivoted = input.programChanged === true;
+  const settled =
+    (input.healthyServiceDays ?? 0) >= RIVAL_PRICE_REANCHOR_HEALTHY_DAYS;
+  if (!pivoted && !settled) {
+    return undefined;
+  }
+
+  const price = reanchoredPrice(
+    model.price,
+    anchor,
+    RIVAL_PRICE_REANCHOR_FRACTION,
+  );
+  if (price === model.price) {
+    return undefined;
+  }
   return {
-    type: 'setPrice',
-    modelId: model.id,
-    price:
-      Math.floor(
-        model.price * (1 + doctrine.priceRepairFraction) * 100,
-      ) / 100,
+    action: { type: 'setPrice', modelId: model.id, price },
+    ruleId: pivoted ? 'pivot-price-reanchor' : 'healthy-price-reanchor',
+  };
+}
+
+function _reanchorResponse(
+  input: RivalServiceResponseInput,
+  evidenceDay: number,
+): RivalServiceResponse | undefined {
+  const reanchor = _priceReanchorAction(input);
+  if (!reanchor) {
+    return undefined;
+  }
+  return {
+    actions: [reanchor.action],
+    ruleId: reanchor.ruleId,
+    evidenceDay,
+    rationale:
+      reanchor.ruleId === 'pivot-price-reanchor'
+        ? `${input.strategy} repositions price toward what its active program charges.`
+        : `${input.strategy} walks an emergency price repair back toward its doctrine after a sustained healthy window.`,
   };
 }
 
@@ -222,18 +299,25 @@ export function selectRivalServiceResponse(
 
   const degradation = finiteNonNegative(evidence.degradation);
   if (degradation < SERVICE_OUTAGE_THRESHOLD) {
-    return noActions(
-      'healthy-service',
-      'Service degradation remains below the operating response threshold.',
-      evidence.day,
+    return (
+      _reanchorResponse(input, evidence.day) ??
+      noActions(
+        'healthy-service',
+        'Service degradation remains below the operating response threshold.',
+        evidence.day,
+      )
     );
   }
 
   if (!isSaturated(evidence)) {
-    return noActions(
-      'outage-not-saturated',
-      'The service issue is not caused by saturated inference capacity.',
-      evidence.day,
+    // Capacity is not the problem, so a pivot's price posture still lands.
+    return (
+      _reanchorResponse(input, evidence.day) ??
+      noActions(
+        'outage-not-saturated',
+        'The service issue is not caused by saturated inference capacity.',
+        evidence.day,
+      )
     );
   }
 
@@ -272,7 +356,11 @@ export function selectRivalServiceResponse(
       runId: run.id,
       autoReserve: true,
     }));
-  const priceAction = priceRepairAction(input.servingModel, doctrine);
+  const priceAction = priceRepairAction(
+    input.servingModel,
+    doctrine,
+    input.doctrinePrice,
+  );
   if (priceAction) {
     actions.push(priceAction);
   }

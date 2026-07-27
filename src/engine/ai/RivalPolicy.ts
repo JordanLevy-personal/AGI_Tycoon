@@ -25,6 +25,7 @@ import {
   selectRivalFundingResponse,
   type RivalFundingResponse,
 } from './RivalFundingResponse';
+import { programAnchorPrice, rivalDoctrinePrice } from './RivalPricing';
 
 /**
  * The bounded information a rival policy receives at a decision point.
@@ -520,9 +521,14 @@ const frontierPolicy: RivalPolicy = {
           `${rival.name} post-trains ${ready.name} before exposing its new frontier model to the market.`,
         );
       }
-      const premiumPrice = Math.max(18, Math.round(ready.stats.capability * 0.5 * 100) / 100);
       return plan(
-        [{ type: 'deploy', modelId: ready.id, price: premiumPrice }],
+        [
+          {
+            type: 'deploy',
+            modelId: ready.id,
+            price: rivalDoctrinePrice('frontier', ready),
+          },
+        ],
         `${rival.name} ships ${ready.name} at a frontier premium after completing its compute-backed run.`,
       );
     }
@@ -548,17 +554,6 @@ const frontierPolicy: RivalPolicy = {
   },
 };
 
-function cheapPrice(model: ModelEntity): number {
-  if (model.paramsB < REFERENCE_PARAMS_B) {
-    return 1.5;
-  }
-  return (
-    Math.round(
-      Math.max(1.6, Math.min(1.95, model.stats.capability / 20)) * 100,
-    ) / 100
-  );
-}
-
 const cheapPolicy: RivalPolicy = {
   id: 'cheap-policy-v2',
   strategy: 'cheap',
@@ -574,7 +569,13 @@ const cheapPolicy: RivalPolicy = {
         );
       }
       return plan(
-        [{ type: 'deploy', modelId: ready.id, price: cheapPrice(ready) }],
+        [
+          {
+            type: 'deploy',
+            modelId: ready.id,
+            price: rivalDoctrinePrice('cheap', ready),
+          },
+        ],
         `${rival.name} deploys ${ready.name} with a price-to-performance bid for the mass market.`,
       );
     }
@@ -634,10 +635,13 @@ const openPolicy: RivalPolicy = {
           `${rival.name} aligns ${ready.name} before making the next open release durable and useful.`,
         );
       }
-      const price = Math.round(Math.max(5, ready.stats.capability * 0.18) * 100) / 100;
       return plan(
         [
-          { type: 'deploy', modelId: ready.id, price },
+          {
+            type: 'deploy',
+            modelId: ready.id,
+            price: rivalDoctrinePrice('open', ready),
+          },
           { type: 'releaseOpenWeights', modelId: ready.id },
         ],
         `${rival.name} deploys ${ready.name} and immediately opens its weights to grow the developer ecosystem.`,
@@ -687,9 +691,14 @@ const enterprisePolicy: RivalPolicy = {
           `${rival.name} safety-tunes ${ready.name} before its enterprise launch.`,
         );
       }
-      const price = Math.round(Math.max(20, ready.stats.capability * 0.42) * 100) / 100;
       return plan(
-        [{ type: 'deploy', modelId: ready.id, price }],
+        [
+          {
+            type: 'deploy',
+            modelId: ready.id,
+            price: rivalDoctrinePrice('enterprise', ready),
+          },
+        ],
         `${rival.name} deploys ${ready.name} at an enterprise price backed by its reliability program.`,
       );
     }
@@ -796,12 +805,20 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
   );
   const corePlan = getRivalPolicy(rival.strategy).plan(plannedObservation);
   const serviceDoctrine = RIVAL_SERVICE_DOCTRINES[rival.strategy];
+  // Price posture follows the *active* program, so a pivot is finally visible
+  // on the price tag rather than only in the rationale text.
+  const pricedModel = newestServingModel(rival);
   const servicePlan = selectRivalServiceResponse({
     day: observation.day,
     strategy: rival.strategy,
     currentRentedGpus: rival.company.rentedGpus,
     evidence: rival.lastDayStats,
-    servingModel: newestServingModel(rival),
+    servingModel: pricedModel,
+    doctrinePrice: pricedModel
+      ? programAnchorPrice(rival.strategy, selection.strategy, pricedModel)
+      : undefined,
+    healthyServiceDays: rival.decision.healthyServiceDays ?? 0,
+    programChanged: changedProgram,
     trainingRuns: rival.trainingRuns,
     eligibleResearchNodeIds:
       serviceDoctrine.inferenceResearchPriority.filter(

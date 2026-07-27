@@ -33,6 +33,33 @@ describe('scripted balance gate', () => {
   }
 });
 
+// Cycle 2 added the solvency requirement: a crown is only a crown if the lab
+// that earned it was still making money on the way past the post. The four
+// identity policies are the spec of competent play, so each of them has to
+// finish its final quarter with a non-negative net.
+const CROWNED_POLICIES = ['frontier', 'cheap', 'open', 'enterprise'];
+
+describe('a crowned run pays for itself', () => {
+  for (const policyId of CROWNED_POLICIES) {
+    it(`${policyId} finishes its final quarter solvent on seeds ${SEEDS.join(', ')}`, () => {
+      for (const seed of SEEDS) {
+        const run = runAutoplay({ seed, policyId, days: FULL_RUN });
+        const finalQuarter = run.quarters.at(-1);
+        expect(finalQuarter?.quarter, `${policyId} seed ${seed}`).toBe(
+          GAME_LENGTH_QUARTERS,
+        );
+        expect(
+          finalQuarter!.netPerDay,
+          `${policyId} seed ${seed} net/day`,
+        ).toBeGreaterThanOrEqual(0);
+        expect(run.final.cash, `${policyId} seed ${seed} cash`).toBeGreaterThan(
+          0,
+        );
+      }
+    });
+  }
+});
+
 describe('the mediocre policy is the failure gradient', () => {
   it('survives the full run without collapsing', () => {
     const run = runAutoplay({ seed: 1, policyId: 'mediocre', days: FULL_RUN });

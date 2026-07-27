@@ -103,6 +103,65 @@ describe('evaluateEnding', () => {
     expect(evaluateEnding(state, ADOPTED).achieved).not.toContain('trustedEnterprise');
   });
 
+  // Cycle 2: winning has to pay. A crown says "this is what a won run looks
+  // like", so it cannot be handed to a lab whose last closed quarter lost
+  // money — however big it got.
+  describe('crowns require sound books', () => {
+    function crowningState(realizedNet: number) {
+      const state = makeState({ rivals: [makeRival({ capability: 40 })] });
+      state.lastClosedFinance = {
+        quarter: 12,
+        closedDay: 1_080,
+        revenue: 10_000_000,
+        opex: 10_000_000 - realizedNet,
+        research: 0,
+        rent: 0,
+        dataLicenses: 0,
+        recurringCostsTotal: 10_000_000 - realizedNet,
+        realizedNet,
+        netBurn: Math.max(0, -realizedNet),
+        runwayQuarters: realizedNet < 0 ? 2 : null,
+        valuation: 50_000_000,
+        cash: state.company.cash,
+        ownershipFraction: 1,
+      };
+      return state;
+    }
+
+    it('grants the crown when the last closed quarter broke even or better', () => {
+      expect(evaluateEnding(crowningState(0), ADOPTED).achieved).toContain(
+        'frontierLab',
+      );
+      expect(
+        evaluateEnding(crowningState(4_000_000), ADOPTED).achieved,
+      ).toContain('frontierLab');
+    });
+
+    it('denies every crown to a lab whose last closed quarter bled', () => {
+      const evaluation = evaluateEnding(crowningState(-1), ADOPTED);
+      expect(evaluation.achieved).toEqual([]);
+      expect(evaluation.primary).toBe('alsoRan');
+    });
+
+    it('does not invent a failure when no quarter has closed yet', () => {
+      // No settled book is no evidence of bleeding, not evidence of it.
+      const state = makeState({ rivals: [makeRival({ capability: 40 })] });
+      expect(state.lastClosedFinance).toBeUndefined();
+      expect(evaluateEnding(state, ADOPTED).achieved).toContain('frontierLab');
+    });
+
+    it('leaves the failure endings alone', () => {
+      const irrelevant = crowningState(-1);
+      irrelevant.quarter = 13;
+      expect(evaluateEnding(irrelevant, { marketShare: 0 }).primary).toBe(
+        'marketIrrelevance',
+      );
+      const broke = crowningState(5_000_000);
+      broke.company.cash = -1;
+      expect(evaluateEnding(broke, ADOPTED).primary).toBe('bankrupt');
+    });
+  });
+
   it('labels a surviving lab with no crown an also-ran', () => {
     // Rival must lead BOTH boards: capability 99 at $5 = 19.8 capability/$
     const state = makeState({ rivals: [makeRival({ capability: 99, price: 5 })] });

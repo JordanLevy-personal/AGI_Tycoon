@@ -35,6 +35,7 @@ describe('autoplay policy registry', () => {
       'do-nothing',
       'enterprise',
       'frontier',
+      'mediocre',
       'open',
       'starve-inference',
     ]);

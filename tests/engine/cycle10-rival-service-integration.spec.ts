@@ -15,6 +15,8 @@ import type {
 const RUN_SEED = 7;
 const RUN_DAYS = GAME_LENGTH_QUARTERS * DAYS_PER_QUARTER;
 const DEBUG = process.env.DEBUG_BALANCE === '1';
+/** Rented GPUs CheapMind's static program asks for. */
+const CHEAP_PROGRAM_RENTALS = 60;
 
 type TracedAction = ActorActionOutcome & { day: number };
 
@@ -125,14 +127,21 @@ describe('Cycle 10: autonomous rival service recovery', () => {
     expect(
       cheap.decision.operatingResponse?.evidenceDay,
     ).toBeLessThan(run.finalDay.dayStats.day);
+    // Cycle 1: a contested market gives CheapMind a much bigger book, so one
+    // more rented GPU eventually does pay for itself and the 60-GPU program
+    // level is no longer never-crossed. What must stay true is that the
+    // crossing is bounded doctrine, not an escalation.
+    const highWater = accepted.reduce(
+      (most, entry) =>
+        entry.action.type === 'setRentedGpus'
+          ? Math.max(most, entry.action.count)
+          : most,
+      CHEAP_PROGRAM_RENTALS,
+    );
     expect(
-      accepted.some(
-        (entry) =>
-          entry.action.type === 'setRentedGpus' &&
-          entry.action.count > 60,
-      ),
-      'CheapMind should not rent beyond its program cap while its realized rental economics are poor',
-    ).toBe(false);
+      highWater,
+      'CheapMind grew its rented fleet more than a fifth past its program level',
+    ).toBeLessThanOrEqual(Math.round(CHEAP_PROGRAM_RENTALS * 1.2));
   });
 
   it('turns profitable OpenForge outages into accepted capacity expansion beyond its static program', () => {

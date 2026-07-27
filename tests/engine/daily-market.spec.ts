@@ -123,12 +123,11 @@ describe('DayStats: daily vitals and market share', () => {
     expect(dayStats.shares[0].isPlayer).toBe(true);
   });
 
-  it('splits share against the rival portfolio and company demand estimate', () => {
+  it('contests one pool with the rival portfolio and shares it on served tokens', () => {
     const rival = makeRival({ capability: 55, price: 25, hype: 50 });
     const state = makeState({ rivals: [rival] });
-    // Rival demand is fixed from the opening operating state, then today's
-    // service quality changes trust and tomorrow's estimate. This avoids
-    // charging current customers for an outage before it has happened.
+    // Cycle 1: the estimator produces an *appeal weight*, halo excluded. The
+    // tokens either lab is asked for come out of the contested pool.
     const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
     const rivalEstimate = estimateRivalDemand(
       state.rivals[0],
@@ -139,21 +138,29 @@ describe('DayStats: daily vitals and market share', () => {
     const rivalOperations = dayStats.actorStats.find(
       (entry) => entry.actorId === rival.id,
     );
-    expect(rivalOperations?.demandTokens).toBeCloseTo(
-      rivalEstimate.tokens,
+    const playerOperations = dayStats.actorStats.find(
+      (entry) => entry.actorId === 'player',
+    );
+
+    // FrontierMax holds the benchmark here, and that halo is real demand now:
+    // it wins more of the pool than its bare appeal would buy.
+    expect(benchmarkLeaderLab).toBe('FrontierMax');
+    expect(rivalOperations?.demandTokens).toBeGreaterThan(rivalEstimate.tokens);
+
+    // One causal number: the standings quote the operating books exactly.
+    expect(
+      dayStats.shares.find((s) => s.lab === 'FrontierMax')?.demandTokens,
+    ).toBeCloseTo(rivalOperations?.demandTokens ?? 0, 8);
+
+    const totalServed =
+      (playerOperations?.servedTokens ?? 0) + (rivalOperations?.servedTokens ?? 0);
+    expect(dayStats.marketShare).toBeCloseTo(
+      (playerOperations?.servedTokens ?? 0) / totalServed,
       8,
     );
-    const playerTokens = dayStats.demandTokens;
-    const expectedShare =
-      playerTokens / (playerTokens + rivalEstimate.tokens);
-    expect(dayStats.marketShare).toBeCloseTo(expectedShare, 6);
     const sum = dayStats.shares.reduce((acc, s) => acc + s.share, 0);
     expect(sum).toBeCloseTo(1, 8);
     expect(dayStats.shares.some((s) => s.isPlayer)).toBe(true);
     expect(dayStats.shares.some((s) => s.lab === 'FrontierMax')).toBe(true);
-    expect(dayStats.shares.find((s) => s.lab === 'FrontierMax')?.demandTokens).toBeCloseTo(
-      rivalEstimate.tokens,
-      8,
-    );
   });
 });

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { benchmarkLeaderboard } from '../../src/engine/_market';
+import { benchmarkLeaderboard, playerBenchmarkRank } from '../../src/engine/_market';
+import {
+  competitiveHaloMultiplier,
+  resolveContestedMarket,
+} from '../../src/engine/_contest';
+import {
+  dailyDemandBySegment,
+  modelSegmentDemandUtility,
+} from '../../src/engine/_demand';
+import { SEGMENTS } from '../../src/engine/constants';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type {
@@ -7,6 +16,7 @@ import type {
   ModelEntity,
   Rival,
   RivalStrategy,
+  Segment,
   TrainingRun,
 } from '../../src/engine/types';
 import { estimateRivalDemand } from '../../src/engine/ai/RivalMarket';
@@ -16,6 +26,15 @@ import {
   makeRival,
   makeState,
 } from './fixtures';
+
+function qualityBySegment(model: ModelEntity): Record<Segment, number> {
+  return Object.fromEntries(
+    (Object.keys(SEGMENTS) as Segment[]).map((segment) => [
+      segment,
+      modelSegmentDemandUtility(model, segment),
+    ]),
+  ) as Record<Segment, number>;
+}
 
 interface ExpectedActorDayStats {
   day: number;
@@ -180,11 +199,44 @@ describe('Cycle 9: autonomous rivals face the shared serving economy', () => {
     const rival = quietRival();
     const state = stateWith(rival);
     const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
-    const expectedDemand = estimateRivalDemand(
+    const estimate = estimateRivalDemand(
       rival,
       state.market,
       benchmarkLeaderLab,
-    ).tokens;
+    );
+    const player = state.models[0]!;
+    // Cycle 1: the rival's tokens are its slice of the contested pool, so the
+    // expectation is rebuilt from the public contest — not from a private
+    // per-actor demand curve.
+    const expected = resolveContestedMarket({
+      offers: [
+        {
+          actorId: 'player',
+          modelId: player.id,
+          appealBySegment: dailyDemandBySegment(
+            player,
+            state.company.hype,
+            state.company.ecosystem,
+          ),
+          qualityBySegment: qualityBySegment(player),
+          halo: competitiveHaloMultiplier({
+            benchmarkLeader: playerBenchmarkRank(state) === 1,
+            trust: state.company.trust,
+          }),
+        },
+        ...estimate.modelDemand.map((allocation) => ({
+          actorId: rival.id,
+          modelId: allocation.modelId,
+          appealBySegment: allocation.demandBySegment,
+          qualityBySegment: estimate.qualityBySegment,
+          halo: estimate.halo,
+        })),
+      ],
+      tamTokens: state.market.tamTokens,
+    });
+    const expectedDemand = expected.allocations
+      .filter((allocation) => allocation.actorId === rival.id)
+      .reduce((sum, allocation) => sum + allocation.tokens, 0);
     const result = runDay(state, []);
     const row = actorStats(result).find((entry) => entry.actorId === rival.id);
     const share = result.dayStats.shares.find(
@@ -194,6 +246,7 @@ describe('Cycle 9: autonomous rivals face the shared serving economy', () => {
     expect(benchmarkLeaderLab).toBeDefined();
     expect(row).toBeDefined();
     expect(share).toBeDefined();
+    expect(expectedDemand).toBeGreaterThan(0);
     expect(row?.demandTokens).toBeCloseTo(expectedDemand, 8);
     expect(share?.demandTokens).toBeCloseTo(row?.demandTokens ?? 0, 8);
   });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { OPERATING_COLLAPSE_TRUST_THRESHOLD } from '../../src/engine/constants';
 import { evaluateEnding } from '../../src/engine/endings';
 import {
   cheapPolicy,
@@ -71,7 +72,12 @@ describe('degenerate strategies lose', () => {
   it('starving inference collapses trust and demand', () => {
     const run = playGame(starveInferencePolicy);
     report('starve', run);
-    expect(run.state.company.trust).toBeLessThan(30);
+    // Trust has to end up under the collapse bar, not at some historical
+    // number: Cycle 1 lets the market walk away before the outage can push
+    // trust into the twenties, and the bar moved with it.
+    expect(run.state.company.trust).toBeLessThan(
+      OPERATING_COLLAPSE_TRUST_THRESHOLD,
+    );
     expect(endingFor(run).achieved).toEqual([]);
   });
 

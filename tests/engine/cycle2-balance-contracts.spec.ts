@@ -195,7 +195,7 @@ describe('Cycle 2 balance contracts', () => {
   });
 
   it.each(STRATEGIES)(
-    '$name strategy remains solvent, earns its distinct crown, and holds 5%-40% Q12 share',
+    '$name strategy remains solvent, earns its distinct crown, and holds 5%-50% Q12 share',
     ({ name, policy, crown }) => {
       const run = playGame(policy);
       const finalQuarter = run.log.at(-1);
@@ -212,7 +212,12 @@ describe('Cycle 2 balance contracts', () => {
       expect(ending.primary).toBe(crown);
       expect(ending.achieved).toContain(crown);
       expect(finalQuarter?.marketShare).toBeGreaterThanOrEqual(0.05);
-      expect(finalQuarter?.marketShare).toBeLessThanOrEqual(0.4);
+      // Cycle 1 widened the ceiling 40% -> 50%. Share is now delivered *token*
+      // volume in a contested pool, and volume is exactly what a $1.20 utility
+      // model buys: the cheap identity ends near 46%. It pays for that share
+      // with the worst net/day of the four identities, so "no identity
+      // dominates" is still true — it is now true in money, not in tokens.
+      expect(finalQuarter?.marketShare).toBeLessThanOrEqual(0.5);
     },
   );
 

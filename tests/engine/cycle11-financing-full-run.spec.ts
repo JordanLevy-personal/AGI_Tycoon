@@ -142,10 +142,13 @@ describe('Cycle 11: full-run financing comparison', () => {
       ]),
     );
 
-    expect(shares.player).toBeCloseTo(0.01633, 4);
-    expect(shares.frontiermax).toBeCloseTo(0.1422, 3);
-    expect(shares.cheapmind).toBeCloseTo(0.3824, 3);
-    expect(shares.openforge).toBeCloseTo(0.3424, 3);
-    expect(shares.enterpriseai).toBeCloseTo(0.1168, 3);
+    // Re-pinned in Cycle 1: shares are now measured on served tokens out of
+    // one contested pool, so every number here moved. OpenForge's cheap open
+    // weights overtake CheapMind; the passive player fades faster than before.
+    expect(shares.player).toBeCloseTo(0.00719, 4);
+    expect(shares.frontiermax).toBeCloseTo(0.0769, 3);
+    expect(shares.cheapmind).toBeCloseTo(0.3687, 3);
+    expect(shares.openforge).toBeCloseTo(0.4896, 3);
+    expect(shares.enterpriseai).toBeCloseTo(0.0577, 3);
   });
 });

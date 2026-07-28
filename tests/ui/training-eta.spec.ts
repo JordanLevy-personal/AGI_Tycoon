@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPendingOrders } from '../../src/ui/fleetOrders';
 import { trainingEta } from '../../src/ui/trainingEta';
-import { makeRival, makeState } from '../engine/fixtures';
 import type { TrainingRun } from '../../src/engine/types';
 
 function run(overrides: Partial<TrainingRun> = {}): TrainingRun {
@@ -15,69 +13,6 @@ function run(overrides: Partial<TrainingRun> = {}): TrainingRun {
     ...overrides,
   };
 }
-
-describe('pending GPU orders, across the whole market', () => {
-  function field() {
-    return makeState({
-      company: { ...makeState().company, name: 'Aurora Labs' },
-      pendingGpuDeliveries: [
-        { count: 40, orderedOnDay: 48, arrivesOnDay: 62 },
-        { count: 10, orderedOnDay: 50, arrivesOnDay: 55 },
-      ],
-      rivals: [
-        makeRival({
-          id: 'frontiermax',
-          strategy: 'frontier',
-          pendingGpuDeliveries: [{ count: 300, orderedOnDay: 40, arrivesOnDay: 58 }],
-        }),
-        makeRival({ id: 'cheapmind', strategy: 'cheap', pendingGpuDeliveries: [] }),
-      ],
-    });
-  }
-
-  it('lists every lab’s orders, soonest landing first', () => {
-    const rows = buildPendingOrders(field(), 54);
-
-    expect(rows.map((row) => [row.lab, row.count, row.arrivesOnDay])).toEqual([
-      ['Aurora Labs', 10, 55],
-      ['FrontierMax', 300, 58],
-      ['Aurora Labs', 40, 62],
-    ]);
-  });
-
-  it('counts the days left against today, and never counts backwards', () => {
-    const rows = buildPendingOrders(field(), 54);
-
-    expect(rows[0].daysRemaining).toBe(1);
-    expect(rows[2].daysRemaining).toBe(8);
-    expect(buildPendingOrders(field(), 70)[0].daysRemaining).toBe(0);
-  });
-
-  it('says when an order was placed, and says nothing when it cannot', () => {
-    const rows = buildPendingOrders(field(), 54);
-    expect(rows[0].orderedLabel).toBe('D50');
-
-    const legacy = buildPendingOrders(
-      makeState({ pendingGpuDeliveries: [{ count: 5, arrivesOnDay: 60 }] }),
-      54,
-    );
-    expect(legacy[0].orderedOnDay).toBeUndefined();
-    expect(legacy[0].orderedLabel).toBe('—');
-  });
-
-  it('marks the player’s own row and colours every row by its lab', () => {
-    const rows = buildPendingOrders(field(), 54);
-
-    expect(rows.filter((row) => row.isPlayer)).toHaveLength(2);
-    expect(rows.find((row) => row.lab === 'FrontierMax')?.color).toBe('#ff5c5c');
-    expect(rows.find((row) => row.isPlayer)?.color).toBe('#3ddc84');
-    expect(rows.every((row) => row.actorId.length > 0)).toBe(true);
-  });
-
-  it('is empty, not broken, when nobody is expanding', () => {
-    expect(buildPendingOrders(makeState(), 12)).toEqual([]);
-  });
-});
 
 describe('training run finish estimates', () => {
   it('divides the compute still owed by the GPUs actually feeding the run', () => {

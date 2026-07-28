@@ -1936,6 +1936,23 @@ button:disabled {
   border-color: var(--green-dim);
 }
 
+/* The producer's queue carries two columns the in-transit strip does not: your
+ * place in the line, and the price the order locked on the day it was signed. */
+.order-queue-row {
+  grid-template-columns:
+    28px 10px minmax(90px, 1.2fr) minmax(70px, 0.7fr)
+    minmax(46px, 0.5fr) minmax(64px, 0.6fr) minmax(96px, 0.9fr);
+}
+
+.hyperscaler-card {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
 .training-eta {
   display: block;
   font-size: 10px;

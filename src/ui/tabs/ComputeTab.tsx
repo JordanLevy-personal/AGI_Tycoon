@@ -6,7 +6,9 @@ import type { PlayerAction } from '../../engine/types';
 import { money, num, pct, tokens } from '../format';
 import { GpuMarketChart } from '../components/GpuMarketChart';
 import { LabLink } from '../components/LabProfile';
-import { buildPendingOrders } from '../fleetOrders';
+import { buildAutoRentPanel } from '../autoRentPanel';
+import { buildHyperscalerCards } from '../hyperscalerCards';
+import { buildGpuOrderControl, buildOrderQueue } from '../orderQueue';
 import { useGame } from '../store';
 
 const COLORS = {
@@ -40,6 +42,11 @@ export function ComputeTab() {
   // Every number in this panel comes off the one shared compute market, so it
   // moves every day as the other four labs buy and rent against the same shelf.
   const gpuMarket = state.gpuMarket;
+  const orderQueue = buildOrderQueue(state, currentAbsoluteDay);
+  const orderControl = buildGpuOrderControl(
+    state,
+    Number.isFinite(parsedGpuCount) ? Math.max(0, parsedGpuCount) : 0,
+  );
   const orderCost = Number.isFinite(parsedGpuCount) ? Math.max(0, parsedGpuCount) * gpuMarket.pricePerGpu : 0;
   const throughputMultiplier = state.research.multipliers.inferenceThroughput;
   const throughputNodes = TECH_TREE.filter(
@@ -118,38 +125,59 @@ export function ComputeTab() {
           {money(gpuMarket.pricePerGpu)} /GPU
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-          <span className="num">ON THE SHELF: {num(Math.floor(gpuMarket.availableSupply))}</span>
-          <span className="num dim">LEAD TIME: {gpuMarket.leadTimeDays} DAYS</span>
+          <span className="num">RENTABLE NOW: {num(Math.floor(gpuMarket.availableSupply))}</span>
+          <span className="num dim">QUEUE WAIT: {gpuMarket.leadTimeDays} DAYS</span>
+          <span className="num dim">FABS: {num(Math.round(orderQueue.productionPerQuarter))}/QTR</span>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end', marginTop: 12 }}>
           <label>
             <div className="dim">Count</div>
-            <input value={gpuCount} onChange={(event) => setGpuCount(event.target.value)} type="number" min="0" />
+            <input
+              value={gpuCount}
+              onChange={(event) => setGpuCount(event.target.value)}
+              type="number"
+              min="0"
+              disabled={!orderControl.canOrder}
+            />
           </label>
           <span className="num">= {Number.isFinite(parsedGpuCount) ? money(orderCost) : '--'}</span>
           <span className="num dim">
             opex +{Number.isFinite(parsedGpuCount) ? money(Math.max(0, parsedGpuCount) * GPU_OPEX_PER_QUARTER) : '--'}/qtr
           </span>
+          <span className="num" style={{ color: COLORS.amber }}>
+            {orderControl.canOrder && Number.isFinite(parsedGpuCount) && parsedGpuCount > 0
+              ? `~${orderControl.quotedEtaDays}d out`
+              : ''}
+          </span>
           <button
             className="btn-primary"
-            disabled={!Number.isFinite(parsedGpuCount) || parsedGpuCount <= 0}
+            disabled={
+              !orderControl.canOrder || !Number.isFinite(parsedGpuCount) || parsedGpuCount <= 0
+            }
+            title={orderControl.reason}
             onClick={() => act({ type: 'buyGpus', count: Math.max(0, parsedGpuCount) })}
           >
             ORDER GPUS
           </button>
         </div>
-        <div className="dim" style={{ marginTop: 8 }}>
-          Paid on order · online in {gpuMarket.leadTimeDays} days · every lab
-          buys and rents off this shelf
-        </div>
+        {orderControl.reason ? (
+          <div className="warn" style={{ marginTop: 8 }}>
+            {orderControl.reason}
+          </div>
+        ) : (
+          <div className="dim" style={{ marginTop: 8 }}>
+            Paid on order · you join the back of the producer&apos;s queue · one
+            open order per lab, so the size is the decision
+          </div>
+        )}
         <div className="panel-title" style={{ marginTop: 16 }}>
-          COMPUTE IN TRANSIT
+          ORDER QUEUE
         </div>
         <div className="dim" style={{ marginBottom: 8 }}>
-          every lab&apos;s open orders and when they land — who is expanding,
-          and when their capacity arrives
+          one manufacturer, one line. Every lab and every hyperscaler is in it,
+          in the order they signed — what is ahead of you is your wait
         </div>
-        <PendingOrders today={currentAbsoluteDay} />
+        <OrderQueue today={currentAbsoluteDay} />
 
         <div className="panel-title" style={{ marginTop: 16 }}>
           SUPPLY VS DEMAND
@@ -159,6 +187,15 @@ export function ComputeTab() {
           it — the pressure behind the price
         </div>
         <GpuMarketChart height={260} />
+      </section>
+
+      <section className="panel">
+        <div className="panel-title">HYPERSCALERS</div>
+        <div className="dim" style={{ marginBottom: 8 }}>
+          the three pools every lab rents from — they own racks, quote off their
+          own utilization, and stand in the same production queue you do
+        </div>
+        <HyperscalerCards />
       </section>
 
       <section className="panel">
@@ -195,6 +232,11 @@ export function ComputeTab() {
           )}{' '}
           quarters
         </div>
+
+        <div className="panel-title" style={{ marginTop: 16 }}>
+          AUTO-RENT
+        </div>
+        <AutoRent />
       </section>
 
       <section className="panel">
@@ -299,31 +341,187 @@ function TrainingRunRow({
 }
 
 /**
- * Compute on its way to the whole market, soonest first.
+ * The producer's whole order book, in order, plus the tail of it that has
+ * already shipped.
  *
- * The empty state is a line rather than a hidden section on purpose: a player
- * who has never ordered GPUs has to be able to learn that this is where they
- * would watch them arrive.
+ * The empty states are lines rather than hidden sections on purpose: a player
+ * who has never ordered GPUs has to be able to learn that this is the line
+ * they would be standing in.
  */
-function PendingOrders({ today }: { today: number }) {
+function OrderQueue({ today }: { today: number }) {
   const state = useGame((store) => store.state);
-  const rows = buildPendingOrders(state, today);
-
-  if (rows.length === 0) {
-    return <div className="dim num">no orders in transit</div>;
-  }
+  const model = buildOrderQueue(state, today);
 
   return (
-    <ul className="order-strip">
-      {rows.map((row) => (
-        <li className={`order-row ${row.isPlayer ? 'order-row-you' : ''}`} key={row.key}>
-          <span className="lab-swatch" style={{ background: row.color }} aria-hidden="true" />
-          <LabLink actorId={row.actorId} label={row.lab} />
-          <span className="num">{num(row.count)} GPUs</span>
-          <span className="num dim">ordered {row.orderedLabel}</span>
-          <span className={`num ${row.daysRemaining <= 2 ? 'pos' : ''}`}>{row.etaLabel}</span>
-        </li>
+    <div style={{ display: 'grid', gap: 10 }}>
+      {model.rows.length === 0 ? (
+        <div className="dim num">the fabs have an empty book — nobody is waiting</div>
+      ) : (
+        <>
+          <ul className="order-strip">
+            {model.rows.map((row) => (
+              <li
+                className={`order-row order-queue-row ${row.isPlayer ? 'order-row-you' : ''}`}
+                key={row.key}
+              >
+                <span className="num dim">#{row.position}</span>
+                <span className="lab-swatch" style={{ background: row.color }} aria-hidden="true" />
+                {row.hasProfile ? (
+                  <LabLink actorId={row.buyerId} label={row.buyerName} />
+                ) : (
+                  <span title={row.buyerName}>{row.buyerName}</span>
+                )}
+                <span className="num">{num(row.units)} GPUs</span>
+                <span className="num dim">{row.orderedLabel}</span>
+                <span className="num dim">{money(row.pricePerUnit)}</span>
+                <span className={`num ${row.isPlayer ? 'pos' : ''}`}>{row.etaLabel}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="dim">
+            {num(model.totalUnits)} GPUs committed and unbuilt
+            {model.playerOrder
+              ? ` · yours is #${model.playerOrder.position}, behind ${num(
+                  model.playerOrder.unitsAhead,
+                )} GPUs of other people's orders`
+              : ' · you have nothing in the queue'}
+          </div>
+        </>
+      )}
+
+      <div className="panel-title">IN TRANSIT</div>
+      {model.inTransit.length === 0 ? (
+        <div className="dim num">nothing on the road</div>
+      ) : (
+        <ul className="order-strip">
+          {model.inTransit.map((row) => (
+            <li className={`order-row ${row.isPlayer ? 'order-row-you' : ''}`} key={row.key}>
+              <span className="lab-swatch" style={{ background: row.color }} aria-hidden="true" />
+              <span>{row.buyerName}</span>
+              <span className="num">{num(row.units)} GPUs</span>
+              <span className="num dim">ordered {row.orderedLabel}</span>
+              <span className={`num ${row.daysRemaining <= 2 ? 'pos' : ''}`}>{row.etaLabel}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** One compact row per pool: who they are, how full they are, what they charge
+ * today, and what they have on order in the same queue the player is in. */
+function HyperscalerCards() {
+  const state = useGame((store) => store.state);
+  const cards = buildHyperscalerCards(state);
+
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      {cards.map((card) => (
+        <div className="hyperscaler-card" key={card.id}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'baseline' }}>
+            <span style={{ fontWeight: 700 }}>{card.name}</span>
+            {card.isCheapestAvailable ? <span className="chip pos">CHEAPEST</span> : null}
+            {card.yourRentals > 0 ? (
+              <span className="chip" style={{ color: COLORS.rented }}>
+                {num(card.yourRentals)} YOURS
+              </span>
+            ) : null}
+            <span className="num" style={{ marginLeft: 'auto' }}>
+              {money(card.quotePerQuarter)}/GPU/qtr
+            </span>
+          </div>
+          <div className="dim" style={{ fontSize: 12 }}>
+            {card.flavor}
+          </div>
+          <div className="bar">
+            <div
+              className="bar-fill"
+              style={{
+                width: `${Math.min(100, card.utilization * 100)}%`,
+                background: card.utilization > 0.85 ? COLORS.red : COLORS.cyan,
+              }}
+            />
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+            <span className="num dim">fleet {num(card.fleet)}</span>
+            <span className="num">{pct(card.utilization)} rented</span>
+            <span className="num dim">{num(card.freeRacks)} free</span>
+            <span className="num dim">
+              {card.standingOrders > 0
+                ? `${num(card.standingOrders)} on order`
+                : 'not building'}
+            </span>
+            {card.inTransit > 0 ? (
+              <span className="num dim">{num(card.inTransit)} in transit</span>
+            ) : null}
+          </div>
+        </div>
       ))}
-    </ul>
+    </div>
+  );
+}
+
+/** The switch for the engine pass that has run daily since compute market v2
+ * and had no surface: rent the shortfall, never above a rate you named. */
+function AutoRent() {
+  const state = useGame((store) => store.state);
+  const act = useGame((store) => store.act);
+  const panel = buildAutoRentPanel(state);
+  const [maxRate, setMaxRate] = useState(() => String(panel.maxRatePerQuarter));
+  const [maxGpus, setMaxGpus] = useState(() => String(panel.maxGpus));
+  const parsedRate = Number(maxRate);
+  const parsedGpus = Number(maxGpus);
+  const valid =
+    Number.isFinite(parsedRate) && parsedRate >= 0 && Number.isFinite(parsedGpus) && parsedGpus >= 0;
+
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
+        <button
+          className={`chip ${panel.enabled ? 'pos' : 'dim'}`}
+          type="button"
+          onClick={() => act({ type: 'setAutoRent', enabled: !panel.enabled })}
+        >
+          {panel.enabled ? 'ON' : 'OFF'}
+        </button>
+        <label>
+          <div className="dim">Max $/GPU/qtr</div>
+          <input value={maxRate} onChange={(event) => setMaxRate(event.target.value)} type="number" min="0" />
+        </label>
+        <label>
+          <div className="dim">Max GPUs</div>
+          <input value={maxGpus} onChange={(event) => setMaxGpus(event.target.value)} type="number" min="0" />
+        </label>
+        <button
+          className="btn"
+          disabled={!valid}
+          onClick={() =>
+            act({
+              type: 'setAutoRent',
+              enabled: panel.enabled,
+              maxRatePerQuarter: Math.max(0, parsedRate),
+              maxGpus: Math.max(0, parsedGpus),
+            })
+          }
+        >
+          Apply
+        </button>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+        <span className="num" style={{ color: panel.autoRentedGpus > 0 ? COLORS.rented : undefined }}>
+          holding {num(panel.autoRentedGpus)}
+        </span>
+        <span className="num dim">
+          {panel.poolsInReach} of {panel.poolsTotal} pools within your cap
+        </span>
+        <span className="num dim">cheapest today {money(panel.cheapestQuotePerQuarter)}</span>
+      </div>
+      <div className="dim">
+        {panel.poolsInReach === 0
+          ? `No pool quotes at or under ${money(panel.maxRatePerQuarter)} today — auto-rent will not fire until one does.`
+          : 'Rents the gap between your fleet and the book you are being handed, and hands it back when demand fades.'}
+      </div>
+    </div>
   );
 }

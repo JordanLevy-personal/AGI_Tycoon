@@ -1267,6 +1267,12 @@ function _advanceRivalAgents(
       };
     }
 
+    // The fleet yesterday's book asked for. Every capacity decision below —
+    // what to rent, what to buy, what training may hold, what is left to serve
+    // with — is made against this one number, so it is computed once, before
+    // the board meeting, rather than three times with three blind spots.
+    const servingForecastGpus = _rivalServingForecastGpus(shell, rival);
+
     // A lab in wind-down is a going concern that has stopped making plans.
     if (solvency.status === 'active' && day >= decision.nextDecisionDay) {
       const fundingOffer = rival.pendingOffer
@@ -1279,6 +1285,10 @@ function _advanceRivalAgents(
         benchmarkCeiling: state.market.benchmarkCeiling,
         rival,
         rentPerQuarter: state.gpuMarket.rentPerQuarter,
+        gpuSpotPrice: state.gpuMarket.pricePerGpu,
+        openGpuOrderUnits:
+          openOrderFor(state.gpuMarket.producer, rival.id)?.order.units ?? 0,
+        servingForecastGpus,
       });
       const context = _applyActions(shell, plan.actions, rival.id, 'rival');
       deprecationToday = context.deprecationToday;
@@ -1332,6 +1342,11 @@ function _advanceRivalAgents(
           ? { fundingRunwayQuarters: plan.funding.runwayQuarters }
           : {}),
         fundingRationale: plan.funding.rationale,
+        computeRuleId: plan.compute.ruleId,
+        ...(plan.compute.orderedUnits > 0
+          ? { computeOrderedUnits: plan.compute.orderedUnits }
+          : {}),
+        computeRationale: plan.compute.rationale,
         rationale: plan.response.rationale,
       });
       const operatingBook =
@@ -1404,11 +1419,6 @@ function _advanceRivalAgents(
 
     const rivalEvents: GameEvent[] = [];
     _receiveDeliveries(shell, day, rivalEvents);
-    // The fleet yesterday's book asked for. Everything below — what to rent,
-    // what training may hold, what is left to serve with — is decided against
-    // this one number, so it is computed once and passed rather than
-    // re-derived three times with three different blind spots.
-    const servingForecastGpus = _rivalServingForecastGpus(shell, rival);
     // The same auto-rent pass the player gets, off the same kind of forecast:
     // one mechanism, honoured daily, for every lab in the market.
     _applyAutoRentFor(shell, servingForecastGpus);

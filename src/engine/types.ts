@@ -553,6 +553,13 @@ export interface RivalDecisionTelemetry {
   fundingEvidenceQuarter?: number;
   fundingRunwayQuarters?: number;
   fundingRationale?: string;
+  /** The rent-versus-own decision: which rule answered it, and what it
+   * committed. Rivals buying compute is a market event, so it is on the record
+   * beside the financing and service decisions rather than inferred from the
+   * producer's queue. */
+  computeRuleId?: string;
+  computeOrderedUnits?: number;
+  computeRationale?: string;
   rationale: string;
 }
 

@@ -225,24 +225,57 @@ export const cheapPolicy: Policy = (state, quarter, lastDay) => {
   } else {
     actions.push(..._continueResearch(state, CHEAP_RESEARCH));
   }
+  // A second generation, on the same clock the other three identities use.
+  // One Q1 model and eleven quarters of coasting was survivable while
+  // CheapMind was giving half its book away; against a competitor that serves
+  // all of it, a value lab that never ships again is not a value lab.
+  if (
+    quarter >= CHEAP_SUCCESSOR_QUARTER &&
+    !_hasModel(state, 'Base-2') &&
+    state.trainingRuns.length === 0
+  ) {
+    actions.push({
+      type: 'startPretrain',
+      name: 'Base-2',
+      targetGpuDays: 22_000,
+      reservedGpus: 90,
+      rentGpusForRun: 90,
+    });
+  }
+  for (const name of ['Base', 'Base-2']) {
+    const model = state.models.find((m) => m.name === name);
+    if (model?.status === 'ready') {
+      actions.push({ type: 'deploy', modelId: model.id, price: 7 });
+    }
+  }
   const base = state.models.find((m) => m.name === 'Base');
-  if (base?.status === 'ready') {
-    actions.push({ type: 'deploy', modelId: base.id, price: 7 });
-  }
-  const canDistill =
-    state.research.unlocked.includes('distillation') &&
-    base &&
-    (base.status === 'serving' || base.status === 'ready') &&
-    !_hasModel(state, 'Mini') &&
-    !state.trainingRuns.some((r) => r.kind === 'distill');
-  if (canDistill) {
-    // An auto-reserved distill starves in a saturated fleet, so this one gets
-    // rented capacity of its own.
-    actions.push({ type: 'distill', sourceModelId: base.id, name: 'Mini', reservedGpus: 60 });
-  }
-  const mini = state.models.find((m) => m.name === 'Mini' && m.status === 'ready');
-  if (mini) {
-    actions.push({ type: 'deploy', modelId: mini.id, price: 1.75 });
+  const base2 = state.models.find((m) => m.name === 'Base-2');
+  for (const [teacher, child] of [
+    [base, 'Mini'],
+    [base2, 'Mini-2'],
+  ] as const) {
+    const canDistill =
+      state.research.unlocked.includes('distillation') &&
+      teacher &&
+      (teacher.status === 'serving' || teacher.status === 'ready') &&
+      !_hasModel(state, child) &&
+      !state.trainingRuns.some((r) => r.kind === 'distill');
+    if (canDistill) {
+      // An auto-reserved distill starves in a saturated fleet, so this one gets
+      // rented capacity of its own.
+      actions.push({
+        type: 'distill',
+        sourceModelId: teacher.id,
+        name: child,
+        reservedGpus: 60,
+      });
+    }
+    const student = state.models.find(
+      (m) => m.name === child && m.status === 'ready',
+    );
+    if (student) {
+      actions.push({ type: 'deploy', modelId: student.id, price: 1.75 });
+    }
   }
   if (quarter > 1) {
     actions.push(
@@ -252,6 +285,11 @@ export const cheapPolicy: Policy = (state, quarter, lastDay) => {
   }
   return actions;
 };
+
+/** Late enough that Base has paid for itself and the efficiency chain is
+ * unlocked, early enough that the distilled successor is selling before the
+ * final books close. */
+const CHEAP_SUCCESSOR_QUARTER = 6;
 
 /** Give the weights away: train a model worth having, open it, and open the
  * old one too. An open lab lives on the ecosystem its releases compound, so it
@@ -375,11 +413,25 @@ export const mediocrePolicy: Policy = (state, quarter) => {
   return actions;
 };
 
-/** Degenerate: starve inference to train a monster. Should collapse. */
-export const starveInferencePolicy: Policy = (_state, quarter) => {
+/**
+ * Degenerate: starve inference to train a monster. Should collapse.
+ *
+ * The reservation is the whole fleet, not 95 of 100 racks. That five-rack
+ * remainder used to be a rounding detail; against rivals who now serve their
+ * whole book it became a business — the starving lab's demand shrank until five
+ * GPUs covered all of it, degradation went to zero, and trust settled at 42
+ * against a collapse bar of 40. A policy called "starve inference" that quietly
+ * runs a small profitable service is not the control this gradient needs.
+ */
+export const starveInferencePolicy: Policy = (state, quarter) => {
   if (quarter === 1) {
     return [
-      { type: 'startPretrain', name: 'Moloch', targetGpuDays: 1_000_000, reservedGpus: 95 },
+      {
+        type: 'startPretrain',
+        name: 'Moloch',
+        targetGpuDays: 1_000_000,
+        reservedGpus: state.company.gpus + state.company.rentedGpus,
+      },
     ];
   }
   return [];

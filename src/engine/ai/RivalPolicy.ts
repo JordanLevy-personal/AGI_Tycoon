@@ -1,4 +1,5 @@
 import {
+  GPU_RENT_PER_QUARTER,
   REFERENCE_PARAMS_B,
   SCALING_K,
 } from '../constants';
@@ -25,6 +26,10 @@ import {
   selectRivalFundingResponse,
   type RivalFundingResponse,
 } from './RivalFundingResponse';
+import {
+  selectRivalComputePlan,
+  type RivalComputePlan,
+} from './RivalComputePlan';
 import { programAnchorPrice, rivalDoctrinePrice } from './RivalPricing';
 
 /**
@@ -45,6 +50,15 @@ export interface RivalObservation {
    * rate it will actually be billed, not against a constant. Optional so a
    * pre-Cycle-3 caller keeps the old reference-rate behaviour. */
   rentPerQuarter?: number;
+  /** Today's spot price for a GPU bought off the producer's queue. Without it
+   * a lab cannot compare owning with renting, and does neither. */
+  gpuSpotPrice?: number;
+  /** Units this lab already has standing in that queue. One lab, one place in
+   * the line, so any non-zero value means it cannot order again yet. */
+  openGpuOrderUnits?: number;
+  /** The fleet its own settled book asked for. A rival's models carry no
+   * demand curve, so this is the only serving forecast it has. */
+  servingForecastGpus?: number;
 }
 
 /** A deterministic batch of canonical commands plus its player-facing intent. */
@@ -79,6 +93,11 @@ export interface RivalPlan extends RivalCorePlan {
     | 'rationale'
   > & {
     acted: boolean;
+  };
+  compute: Pick<RivalComputePlan, 'ruleId' | 'rationale'> & {
+    acted: boolean;
+    /** Units committed today, if any. Zero is the ordinary answer. */
+    orderedUnits: number;
   };
 }
 
@@ -840,9 +859,28 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
     pendingOffer: rival.pendingOffer,
     priorQuarter: rival.finance.lastClosed,
   });
+  const computePlan = selectRivalComputePlan({
+    day: observation.day,
+    quarter: observation.quarter,
+    strategy: rival.strategy,
+    cash: rival.company.cash,
+    ownedGpus: rival.company.gpus,
+    rentedGpus: rival.company.rentedGpus,
+    inTransitGpus: rival.pendingGpuDeliveries.reduce(
+      (sum, delivery) => sum + delivery.count,
+      0,
+    ),
+    openOrderUnits: observation.openGpuOrderUnits ?? 0,
+    servingForecastGpus: observation.servingForecastGpus ?? 0,
+    spotPricePerGpu: observation.gpuSpotPrice ?? 0,
+    rentPerQuarter: observation.rentPerQuarter ?? GPU_RENT_PER_QUARTER,
+    settledQuarter: rival.finance.lastClosed,
+    autoRent: rival.company.autoRent,
+  });
   const actions = composeRivalActions([
     { source: 'funding', actions: fundingPlan.actions },
     { source: 'service', actions: servicePlan.actions },
+    { source: 'compute', actions: computePlan.actions },
     { source: 'core', actions: corePlan.actions },
     { source: 'program', actions: program },
   ]);
@@ -853,6 +891,11 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
       : '';
   const operatingRationale =
     servicePlan.actions.length > 0 ? servicePlan.rationale : '';
+  const orderedUnits = computePlan.actions.reduce(
+    (sum, action) => sum + (action.type === 'buyGpus' ? action.count : 0),
+    0,
+  );
+  const computeRationale = orderedUnits > 0 ? computePlan.rationale : '';
   const fundingRationale =
     rival.pendingOffer ? fundingPlan.rationale : '';
 
@@ -862,6 +905,7 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
       responseRationale,
       fundingRationale,
       operatingRationale,
+      computeRationale,
       corePlan.rationale,
       programNote(program),
     ]
@@ -903,6 +947,12 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
         ? { runwayQuarters: fundingPlan.runwayQuarters }
         : {}),
       rationale: fundingPlan.rationale,
+    },
+    compute: {
+      ruleId: computePlan.ruleId,
+      acted: computePlan.actions.length > 0,
+      orderedUnits,
+      rationale: computePlan.rationale,
     },
   };
 }

@@ -3,6 +3,7 @@ import type { PlayerAction } from '../types';
 export type RivalActionSource =
   | 'funding'
   | 'service'
+  | 'compute'
   | 'core'
   | 'program';
 
@@ -17,6 +18,11 @@ export const RIVAL_ACTION_PRIORITY: Readonly<
 > = Object.freeze({
   funding: 400,
   service: 300,
+  // Below the service response, which is answering an outage happening now,
+  // and above the core program, whose rental ramp is a floor rather than a
+  // plan. A capacity decision that reads the market beats one that reads a
+  // calendar.
+  compute: 250,
   core: 200,
   program: 100,
 });
@@ -74,6 +80,8 @@ export function actionControlSlot(
       return 'compute:rental';
     case 'buyGpus':
       return 'compute:purchase';
+    case 'setAutoRent':
+      return 'compute:auto-rent';
     case 'setPrice':
       return `price:${action.modelId}`;
     case 'setResearchBudget':

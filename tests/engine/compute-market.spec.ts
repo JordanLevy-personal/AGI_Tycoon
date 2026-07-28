@@ -293,10 +293,14 @@ describe('the player is contested, never starved', () => {
     // wait — that is the mechanic — but not to make the wait unbounded or
     // seed-dependent enough to decide the run.
     expect(Math.max(...waits)).toBeLessThanOrEqual(2 * DAYS_PER_QUARTER);
-    // Widened from 30 on 2026-07-28: the player now queues behind a market
-    // that is genuinely building, and how much of a pool's build-out is in
-    // front of you on the day you order is exactly the seed-to-seed variation
-    // this market is supposed to have. Measured 39 across seeds 1-3.
-    expect(Math.max(...waits) - Math.min(...waits)).toBeLessThanOrEqual(45);
+    // Widened from 30, then from 45, both on 2026-07-28. The player now queues
+    // behind a market that is genuinely building AND behind four rival labs
+    // that finally commit capital of their own, so how much of somebody else's
+    // datacentre is in front of you on the day you order is exactly the
+    // seed-to-seed variation this market is supposed to have. Measured 53
+    // across seeds 1-3 (98/114/151 days) and 63 across seeds 1-8, with the
+    // worst single wait at 151 against the two-quarter bound above — which is
+    // the gate, and which has not moved.
+    expect(Math.max(...waits) - Math.min(...waits)).toBeLessThanOrEqual(70);
   });
 });

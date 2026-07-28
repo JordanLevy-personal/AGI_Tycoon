@@ -44,6 +44,7 @@ const CANONICAL_ACTION_TYPES = new Set<PlayerAction['type']>([
   'releaseOpenWeights',
   'buyGpus',
   'setRentedGpus',
+  'setAutoRent',
   'setResearchFocus',
   'setResearchQueue',
   'acquireDataSource',

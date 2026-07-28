@@ -185,10 +185,21 @@ describe('Cycle 11: full-run financing comparison', () => {
     // drops on those days are exactly the ones OpenForge was picking up
     // (44.1% -> 44.2%). The player, still doing nothing, is unchanged to five
     // figures: 0.628%.
-    expect(shares.player).toBeCloseTo(0.00628, 4);
-    expect(shares.frontiermax).toBeCloseTo(0.1477, 3);
-    expect(shares.cheapmind).toBeCloseTo(0.3543, 3);
-    expect(shares.openforge).toBeCloseTo(0.4424, 3);
-    expect(shares.enterpriseai).toBeCloseTo(0.0494, 3);
+    //
+    // Re-pinned a sixth time, same day, for the second half of the same cycle:
+    // rivals now rent through auto-rent and buy through the producer's queue.
+    // This is the largest move since Cycle 1, and it is one lab's story.
+    // CheapMind is the doctrine whose book most exceeds its fleet, so it is the
+    // one a working rental mechanism helps most: 35.4% -> 45.4%, its owned
+    // fleet up from 110 to 195 racks over the run. OpenForge gives back most of
+    // it (44.2% -> 36.6%) and FrontierMax a little (14.8% -> 13.1%), because a
+    // contested pool is zero-sum and the tokens CheapMind used to drop were
+    // theirs. The passive player fades from 0.628% to 0.539% for the reason it
+    // always does: it is the only lab in the market not answering any of this.
+    expect(shares.player).toBeCloseTo(0.00539, 4);
+    expect(shares.frontiermax).toBeCloseTo(0.1306, 3);
+    expect(shares.cheapmind).toBeCloseTo(0.4536, 3);
+    expect(shares.openforge).toBeCloseTo(0.3659, 3);
+    expect(shares.enterpriseai).toBeCloseTo(0.0446, 3);
   });
 });

@@ -177,6 +177,12 @@ describe('the player toggle and a rival rule are one mechanism', () => {
     rival.company.gpus = 10;
     rival.models[0]!.demandBase = 4_000_000;
     rival.lastDayStats = undefined;
+    // Hold the board meeting off. Since rivals set their own auto-rent caps
+    // from their own doctrine, a review inside the window would replace the
+    // settings this test is handing both labs — and the contract under test is
+    // that the same settings produce the same fleet, not that a rival has no
+    // opinions of its own.
+    rival.decision.nextDecisionDay = 10_000;
 
     const autoRent: PlayerAction = {
       type: 'setAutoRent',

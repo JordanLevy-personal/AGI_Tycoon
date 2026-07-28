@@ -4,7 +4,7 @@ import {
 } from '../engine/constants';
 
 import { runDay } from '../engine/simulation';
-import { createInitialState } from '../engine/state';
+import { createInitialState, currentDay } from '../engine/state';
 import type { DayStats, GameState, PlayerAction } from '../engine/types';
 
 // Scripted strategies for the balance harness. Each plays a straightforward,
@@ -393,12 +393,92 @@ export const POLICIES: Record<string, Policy> = {
 
 export const POLICY_IDS = Object.keys(POLICIES);
 
+// ---------------------------------------------------------------------------
+// Probes
+//
+// A probe is NOT an identity. It does not claim an ending, it is not part of
+// the balance gate, and nothing about its cash or crown means anything. It is
+// a shaped playthrough that puts one specific engine behaviour under a light,
+// so an instrument can be pointed at it.
+// ---------------------------------------------------------------------------
+
+/** Days a finished model sits on the shelf before the slow deployer ships it. */
+export const SLOW_DEPLOYER_HOLD_DAYS = 10;
+
+/**
+ * Trains a frontier model, holds it READY for ten days, then deploys.
+ *
+ * The probe for the bench-at-ready class of bug: while the model is held, the
+ * lab has changed nothing customers can see, so its demand must not move by
+ * more than the announcement is worth. Before the fix this run raised a
+ * demand-jump anomaly on the day the model landed. See
+ * tests/harness/anomaly.spec.ts.
+ *
+ * It carries per-run memory (when each model became ready), so it is
+ * registered as a factory rather than a singleton — one fresh closure per run
+ * keeps a seed sweep deterministic.
+ */
+export function createSlowDeployerPolicy(): Policy {
+  const readySince = new Map<string, number>();
+
+  return (state, quarter) => {
+    const day = currentDay(state);
+    const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
+
+    if (quarter === 1 && state.dayOfQuarter === 1) {
+      actions.push(
+        { type: 'buyGpus', count: 100 },
+        { type: 'setRentedGpus', count: 150 },
+        _researchBudget(15),
+        { type: 'setResearchFocus', nodeId: 'scalingRecipes' },
+        { type: 'startPretrain', name: 'Tortoise', targetGpuDays: 40_000, reservedGpus: 145 },
+      );
+    }
+
+    for (const model of state.models) {
+      if (model.status !== 'ready') {
+        readySince.delete(model.id);
+        continue;
+      }
+      const since = readySince.get(model.id) ?? day;
+      readySince.set(model.id, since);
+      if (day - since >= SLOW_DEPLOYER_HOLD_DAYS) {
+        actions.push({ type: 'deploy', modelId: model.id, price: 15 });
+      }
+    }
+
+    if (state.dayOfQuarter === 1) {
+      actions.push(..._releaseIdleRentals(state));
+    }
+    return actions;
+  };
+}
+
+/** Probes, keyed by CLI id. Factories, because a probe may keep memory. */
+export const PROBE_POLICY_FACTORIES: Record<string, () => Policy> = {
+  'slow-deployer': createSlowDeployerPolicy,
+};
+
+export const PROBE_POLICY_IDS = Object.keys(PROBE_POLICY_FACTORIES);
+
+/** Probes need a finer clock than the once-a-quarter board meeting the
+ * scripted identities run on: a ten-day hold cannot be timed on a 90-day
+ * cadence. Identities keep the quarterly cadence the balance suite uses, so
+ * their runs stay bit-identical. */
+export function decidesDaily(policyId: string): boolean {
+  return PROBE_POLICY_IDS.includes(policyId);
+}
+
 export function policyById(id: string): Policy {
   const policy = POLICIES[id];
-  if (!policy) {
-    throw new Error(
-      `unknown policy "${id}" (known: ${POLICY_IDS.join(', ')})`,
-    );
+  if (policy) {
+    return policy;
   }
-  return policy;
+  const factory = PROBE_POLICY_FACTORIES[id];
+  if (factory) {
+    return factory();
+  }
+  throw new Error(
+    `unknown policy "${id}" (known: ${[...POLICY_IDS, ...PROBE_POLICY_IDS].join(', ')})`,
+  );
 }

@@ -13,7 +13,12 @@ import type {
   RivalLifecycleStatus,
   RivalStrategy,
 } from '../engine/types';
-import { POLICY_IDS, policyById } from './policies';
+import {
+  ANOMALY_HISTORY_DAYS,
+  scanDayForAnomalies,
+  type Anomaly,
+} from './anomalies';
+import { decidesDaily, POLICY_IDS, policyById } from './policies';
 
 // Headless autoplay: the measuring stick for balance work. Every run goes
 // through the real `runDay` and the engine's own run-over policy, so a harness
@@ -114,6 +119,8 @@ export interface AutoplayRun {
   quarters: AutoplayQuarterSample[];
   final: AutoplayFinalSummary;
   compute: AutoplayComputeSummary;
+  /** Every day the run could not explain to itself. Empty is the goal. */
+  anomalies: Anomaly[];
 }
 
 export function runAutoplay(options: AutoplayOptions): AutoplayRun {
@@ -136,17 +143,31 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     peakRentPerQuarter: state.gpuMarket.rentPerQuarter,
   };
   const pending = { revenue: 0, net: 0, days: 0 };
+  const anomalies: Anomaly[] = [];
+  // Newest first, one launch ramp deep — all a detector is allowed to see.
+  const recent: DayResult[] = [];
   let ending: EndingEvaluation | undefined;
   let endingDay: number | null = null;
   let last: DayResult | undefined;
+  const daily = decidesDaily(options.policyId);
 
   for (let day = 1; day <= days; day += 1) {
-    // Scripted policies decide once per quarter, exactly like the balance suite.
+    // Scripted identities decide once per quarter, exactly like the balance
+    // suite. Probes may ask for a daily clock; see `decidesDaily`.
     const actions =
-      state.dayOfQuarter === 1
+      daily || state.dayOfQuarter === 1
         ? policy(state, state.quarter, last?.dayStats)
         : [];
     const result = runDay(state, actions);
+    anomalies.push(
+      ...scanDayForAnomalies({
+        day: result.dayStats.day,
+        today: result,
+        history: recent,
+      }),
+    );
+    recent.unshift(result);
+    recent.length = Math.min(recent.length, ANOMALY_HISTORY_DAYS);
     last = result;
     pending.revenue += result.dayStats.revenueToday;
     pending.net += result.dayStats.netToday;
@@ -186,6 +207,7 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     quarters,
     final: _finalSummary(last, quarters, pending),
     compute,
+    anomalies,
   };
 }
 
@@ -351,6 +373,7 @@ export function renderAutoplayReport(
     }`,
     '',
   ];
+  lines.push(..._anomaliesSection(runs, policies));
   lines.push(..._endingsSection(runs, policies));
   lines.push(..._outcomesSection(runs, policies));
   lines.push(..._seedSpreadSection(runs, policies));
@@ -358,6 +381,68 @@ export function renderAutoplayReport(
   lines.push(..._exitsSection(runs));
   lines.push(..._trajectorySection(runs, policies));
   return `${lines.join('\n')}\n`;
+}
+
+/** The first section, because it is the one that means someone should stop and
+ * look. A clean sweep says so in one line and gets out of the way. */
+const ANOMALY_EXAMPLES = 8;
+
+/** A run written before detectors existed has no `anomalies` key; a report
+ * over archived telemetry should still render. */
+function _anomaliesOf(run: AutoplayRun): readonly Anomaly[] {
+  return run.anomalies ?? [];
+}
+
+function _anomaliesSection(runs: AutoplayRun[], policies: string[]): string[] {
+  const total = runs.reduce((sum, run) => sum + _anomaliesOf(run).length, 0);
+  if (total === 0) {
+    return [
+      '## Anomalies',
+      '',
+      `No day in ${runs.length} runs moved a number the run could not account for.`,
+      '',
+    ];
+  }
+
+  const rows = policies.flatMap((policy) =>
+    runs
+      .filter((run) => run.policy === policy && _anomaliesOf(run).length > 0)
+      .map((run) =>
+        _row([
+          policy,
+          String(run.seed),
+          String(_anomaliesOf(run).length),
+          [...new Set(_anomaliesOf(run).map((entry) => entry.detector))].join(', '),
+        ]),
+      ),
+  );
+  const examples = runs
+    .flatMap((run) =>
+      _anomaliesOf(run).map((entry) => ({ run, entry })),
+    )
+    .slice(0, ANOMALY_EXAMPLES)
+    .map(
+      ({ run, entry }) =>
+        `- \`${run.policy}\` seed ${run.seed} day ${entry.day} — **${entry.detector}**: ${entry.summary}` +
+        (entry.candidateCauses.length > 0
+          ? ` _(leads: ${entry.candidateCauses.join('; ')})_`
+          : ''),
+    );
+
+  return [
+    '## Anomalies',
+    '',
+    `${total} across ${runs.filter((run) => _anomaliesOf(run).length > 0).length} of ${runs.length} runs.`,
+    '',
+    _row(['policy', 'seed', 'count', 'detectors']),
+    _row(['---', '---:', '---:', '---']),
+    ...rows,
+    '',
+    `First ${Math.min(ANOMALY_EXAMPLES, total)}:`,
+    '',
+    ...examples,
+    '',
+  ];
 }
 
 function _endingsSection(runs: AutoplayRun[], policies: string[]): string[] {

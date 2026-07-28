@@ -124,8 +124,16 @@ function _ownCapacityTopUp(
     return [];
   }
   const busyGpus = lastDay.gpusServing / Math.max(0.05, 1 - lastDay.degradation);
-  const incoming = state.pendingGpuDeliveries.reduce((sum, d) => sum + d.count, 0);
-  const shortfall = Math.ceil(busyGpus * headroom) - state.company.gpus - incoming;
+  // Compute market v2: capacity you have already committed to is now in two
+  // places — shipped and on the road, or still standing in the producer's
+  // queue. A policy that counted only the first would re-order the same racks
+  // every quarter it waited for them.
+  const inTransit = state.pendingGpuDeliveries.reduce((sum, d) => sum + d.count, 0);
+  const onOrder = state.gpuMarket.producer.queue
+    .filter((order) => order.buyerId === 'player')
+    .reduce((sum, order) => sum + order.units, 0);
+  const shortfall =
+    Math.ceil(busyGpus * headroom) - state.company.gpus - inTransit - onOrder;
   return shortfall > 0 ? [{ type: 'buyGpus', count: shortfall }] : [];
 }
 

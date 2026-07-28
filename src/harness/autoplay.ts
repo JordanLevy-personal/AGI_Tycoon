@@ -1,5 +1,11 @@
+import { hyperscalerUtilization } from '../engine/_hyperscalers';
 import { playerBenchmarkRank, playerPricePerfRank } from '../engine/_market';
-import { DAYS_PER_QUARTER, GAME_LENGTH_QUARTERS } from '../engine/constants';
+import { producerBacklogUnits } from '../engine/_producer';
+import {
+  DAYS_PER_QUARTER,
+  GAME_LENGTH_QUARTERS,
+  GPU_SHIPPING_FLOOR_DAYS,
+} from '../engine/constants';
 import { resolveEndingForDayResult } from '../engine/endings';
 import { runDay } from '../engine/simulation';
 import { createInitialState } from '../engine/state';
@@ -92,21 +98,41 @@ export interface AutoplayFinalSummary {
   rivals: AutoplayRivalSummary[];
 }
 
-/** Cycle 3: what the one shared compute market did over the run. The shape of
- * the spot-price curve and the worst lead time are how you judge whether the
- * market feels alive or merely noisy. */
+/** What the one shared compute market did over the run. The shape of the
+ * spot-price curve and the worst queue wait are how you judge whether the
+ * market feels alive or merely noisy.
+ *
+ * Compute market v2 re-reads three of these: `maxLeadTimeDays` is the deepest
+ * queue wait a *new* order would have been quoted (derived, not a dial),
+ * `minAvailableSupply` is the thinnest the hyperscalers' free racks ever got,
+ * and `shelfShortDays` counts days a *rental* was clamped — purchases cannot
+ * be clamped any more, because a backorder is never refused. */
 export interface AutoplayComputeSummary {
   spotPriceStart: number;
   spotPricePeak: number;
   spotPriceEnd: number;
-  /** Worst delivery quote seen, in days. */
+  /** Worst queue wait quoted to a new order, in days. */
   maxLeadTimeDays: number;
-  /** Thinnest the shared shelf ever got, in units. */
+  /** Thinnest the hyperscalers' free capacity ever got, in units. */
   minAvailableSupply: number;
-  /** Days on which an order or a rental was clamped by the shelf. */
+  /** Days on which a rental was clamped by the pools. */
   shelfShortDays: number;
-  /** Peak live rental rate, $/GPU/quarter. */
+  /** Peak cheapest live rental quote, $/GPU/quarter. */
   peakRentPerQuarter: number;
+  /** Deepest the producer's order book ever got, in units. */
+  peakBacklogUnits: number;
+  /** Producer capacity at the start and end of the run, units/quarter. */
+  productionStart: number;
+  productionEnd: number;
+  /** Racks the hyperscalers owned at the start and end. */
+  hyperscalerFleetStart: number;
+  hyperscalerFleetEnd: number;
+  /** Peak hyperscaler utilization, 0..1. */
+  peakHyperscalerUtilization: number;
+  /** The player's own orders: how many, and the longest wait one of them
+   * actually took from order day to the day the racks came online. */
+  playerOrders: number;
+  maxPlayerWaitDays: number;
 }
 
 export interface AutoplayRun {
@@ -141,7 +167,18 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     minAvailableSupply: state.gpuMarket.availableSupply,
     shelfShortDays: 0,
     peakRentPerQuarter: state.gpuMarket.rentPerQuarter,
+    peakBacklogUnits: 0,
+    productionStart: state.gpuMarket.producer.productionPerQuarter,
+    productionEnd: state.gpuMarket.producer.productionPerQuarter,
+    hyperscalerFleetStart: _hyperscalerFleet(state),
+    hyperscalerFleetEnd: _hyperscalerFleet(state),
+    peakHyperscalerUtilization: 0,
+    playerOrders: 0,
+    maxPlayerWaitDays: 0,
   };
+  // Order day per live player order, so a delivery can be dated back to when
+  // it was actually committed to.
+  const playerOrderDays = new Map<string, number>();
   const pending = { revenue: 0, net: 0, days: 0 };
   const anomalies: Anomaly[] = [];
   // Newest first, one launch ramp deep — all a detector is allowed to see.
@@ -185,6 +222,7 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
       pending.days = 0;
     }
 
+    _trackPlayerOrders(compute, playerOrderDays, state, result);
     state = result.state;
     _sampleComputeMarket(compute, result);
     ending = resolveEndingForDayResult(result);
@@ -211,6 +249,10 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
   };
 }
 
+function _hyperscalerFleet(state: GameState): number {
+  return state.hyperscalers.reduce((sum, host) => sum + host.fleet, 0);
+}
+
 function _sampleComputeMarket(
   compute: AutoplayComputeSummary,
   result: DayResult,
@@ -227,10 +269,59 @@ function _sampleComputeMarket(
     compute.peakRentPerQuarter,
     market.rentPerQuarter,
   );
+  compute.peakBacklogUnits = Math.max(
+    compute.peakBacklogUnits,
+    producerBacklogUnits(market.producer),
+  );
+  compute.productionEnd = market.producer.productionPerQuarter;
+  compute.hyperscalerFleetEnd = _hyperscalerFleet(result.state);
+  for (const host of result.state.hyperscalers) {
+    compute.peakHyperscalerUtilization = Math.max(
+      compute.peakHyperscalerUtilization,
+      hyperscalerUtilization(host),
+    );
+  }
   if (
-    result.state.accrual.warnings.some((warning) => warning.includes("shelf"))
+    result.state.accrual.warnings.some((warning) =>
+      warning.includes('hyperscalers'),
+    )
   ) {
     compute.shelfShortDays += 1;
+  }
+}
+
+/**
+ * The player-not-starved gate, measured rather than asserted: how long the
+ * player's own committed orders actually took from the day the cash left to
+ * the day the racks came online.
+ */
+function _trackPlayerOrders(
+  compute: AutoplayComputeSummary,
+  orderDays: Map<string, number>,
+  before: GameState,
+  result: DayResult,
+): void {
+  const previous = new Set(
+    before.gpuMarket.producer.queue.map((order) => order.id),
+  );
+  for (const order of result.state.gpuMarket.producer.queue) {
+    if (order.buyerId === 'player' && !previous.has(order.id)) {
+      orderDays.set(order.id, order.orderedOnDay);
+      compute.playerOrders += 1;
+    }
+  }
+  const stillQueued = new Set(
+    result.state.gpuMarket.producer.queue.map((order) => order.id),
+  );
+  for (const order of before.gpuMarket.producer.queue) {
+    if (order.buyerId !== 'player' || stillQueued.has(order.id)) continue;
+    const placed = orderDays.get(order.id) ?? order.orderedOnDay;
+    orderDays.delete(order.id);
+    // Shipped today; the racks come online after the shipping floor.
+    compute.maxPlayerWaitDays = Math.max(
+      compute.maxPlayerWaitDays,
+      result.dayStats.day + GPU_SHIPPING_FLOOR_DAYS - placed,
+    );
   }
 }
 
@@ -530,7 +621,7 @@ function _seedSpreadSection(runs: AutoplayRun[], policies: string[]): string[] {
   ];
 }
 
-/** Cycle 3: what the one shared compute market did. */
+/** What the one shared compute market did. */
 function _computeSection(runs: AutoplayRun[], policies: string[]): string[] {
   const rows = policies.map((policy) => {
     const mine = runs.filter((run) => run.policy === policy);
@@ -540,28 +631,60 @@ function _computeSection(runs: AutoplayRun[], policies: string[]): string[] {
       _money(_median(mine.map((run) => run.compute.spotPricePeak))),
       _money(_median(mine.map((run) => run.compute.spotPriceEnd))),
       _number(Math.max(...mine.map((run) => run.compute.maxLeadTimeDays)), 0),
+      _number(Math.max(...mine.map((run) => run.compute.peakBacklogUnits)), 0),
       _number(Math.min(...mine.map((run) => run.compute.minAvailableSupply)), 0),
       _money(_median(mine.map((run) => run.compute.peakRentPerQuarter))),
       _number(Math.max(...mine.map((run) => run.compute.shelfShortDays)), 0),
     ]);
   });
+  const producerRows = policies.map((policy) => {
+    const mine = runs.filter((run) => run.policy === policy);
+    return _row([
+      policy,
+      _number(_median(mine.map((run) => run.compute.productionStart)), 0),
+      _number(_median(mine.map((run) => run.compute.productionEnd)), 0),
+      _number(_median(mine.map((run) => run.compute.hyperscalerFleetStart)), 0),
+      _number(_median(mine.map((run) => run.compute.hyperscalerFleetEnd)), 0),
+      _percent(_median(mine.map((run) => run.compute.peakHyperscalerUtilization))),
+      _number(_median(mine.map((run) => run.compute.playerOrders)), 0),
+      _number(Math.max(...mine.map((run) => run.compute.maxPlayerWaitDays)), 0),
+    ]);
+  });
   return [
     '## Shared compute market',
     '',
-    'Spot price is a median across seeds; lead time, thinnest shelf and short days are worst-case.',
+    'Spot price is a median across seeds; queue wait, deepest backlog, thinnest rentable capacity and short days are worst-case.',
     '',
     _row([
       'policy',
       'spot start',
       'spot peak',
       'spot end',
-      'max lead (d)',
-      'min shelf',
+      'max queue (d)',
+      'peak backlog',
+      'min rentable',
       'peak rent/qtr',
       'short days',
     ]),
-    _row(['---', '---:', '---:', '---:', '---:', '---:', '---:', '---:']),
+    _row(['---', '---:', '---:', '---:', '---:', '---:', '---:', '---:', '---:']),
     ...rows,
+    '',
+    '### Producer, pools, and the player not being starved',
+    '',
+    'Worst-case player wait is order day to racks online, across seeds — the gate.',
+    '',
+    _row([
+      'policy',
+      'prod start/qtr',
+      'prod end/qtr',
+      'pool fleet start',
+      'pool fleet end',
+      'peak pool util',
+      'player orders',
+      'worst wait (d)',
+    ]),
+    _row(['---', '---:', '---:', '---:', '---:', '---:', '---:', '---:']),
+    ...producerRows,
     '',
   ];
 }

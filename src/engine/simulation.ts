@@ -64,6 +64,7 @@ import {
   benchmarkLeaderboard,
   checkSaturation,
   drawGpuSupply,
+  isBoardEligible,
   playerBenchmarkRank,
   playerPricePerfRank,
   pricePerfEligibleRivals,
@@ -2780,11 +2781,12 @@ function _servableModels(state: GameState): ModelEntity[] {
   );
 }
 
+/** The player's side of the public boards. Delegates to `isBoardEligible` so
+ * benchmark saturation and rival catch-up measure the same published frontier
+ * the leaderboards do — and so a rival, whose own `capability` only moves when
+ * it deploys, is racing the player on identical terms. */
 function _benchmarkEligibleModels(state: GameState): ModelEntity[] {
-  return state.models.filter(
-    (model) =>
-      model.status === 'serving' || model.status === 'openWeights' || model.status === 'ready',
-  );
+  return state.models.filter(isBoardEligible);
 }
 
 function _maxBenchmarkCapability(state: GameState): number {

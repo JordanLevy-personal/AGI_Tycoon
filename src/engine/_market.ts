@@ -36,8 +36,24 @@ import type {
   Rival,
 } from './types';
 
-const _BENCHMARK_STATUSES = new Set<ModelEntity['status']>(['serving', 'openWeights', 'ready']);
-const _PRICE_PERF_STATUSES = new Set<ModelEntity['status']>(['serving', 'openWeights']);
+/**
+ * A model is on the public boards once customers can actually buy it.
+ *
+ * A finished pretrain sitting in `ready` is an announcement, not a product:
+ * it earns completion hype, and nothing else. It used to count here, which
+ * meant finishing a frontier run seized benchmark rank #1 and switched on the
+ * leader halo — real contested demand, landing on whatever the lab happened to
+ * be *serving* that day, for a model nobody could reach. Rivals have always
+ * been measured this way (a rival's published `capability` only moves when it
+ * deploys); this is the player held to the same rule.
+ */
+const _BOARD_STATUSES = new Set<ModelEntity['status']>(['serving', 'openWeights']);
+
+/** Is this model on the public boards — capability, knowledge, alignment,
+ * capability-per-dollar? One predicate, so the boards can never disagree. */
+export function isBoardEligible(model: ModelEntity): boolean {
+  return _BOARD_STATUSES.has(model.status);
+}
 
 /**
  * Which rivals still count on the capability board.
@@ -314,7 +330,7 @@ function _benchLeaderboard(
     isPlayer: false,
   }));
   const playerEntries = state.models
-    .filter((model) => _BENCHMARK_STATUSES.has(model.status))
+    .filter(isBoardEligible)
     .map((model) => ({
       lab: playerLabName(state),
       model: model.name,
@@ -340,7 +356,7 @@ function _bestPlayerPricePerfEntry(models: ModelEntity[]): LeaderboardEntry | un
 
 function _playerBenchmarkEntries(models: ModelEntity[], lab = 'You'): LeaderboardEntry[] {
   return models
-    .filter((model) => _BENCHMARK_STATUSES.has(model.status))
+    .filter(isBoardEligible)
     .map((model) => ({
       lab,
       model: model.name,
@@ -351,7 +367,7 @@ function _playerBenchmarkEntries(models: ModelEntity[], lab = 'You'): Leaderboar
 
 function _playerPricePerfEntries(models: ModelEntity[], lab = 'You'): LeaderboardEntry[] {
   return models
-    .filter((model) => _PRICE_PERF_STATUSES.has(model.status) && model.price > 0)
+    .filter((model) => isBoardEligible(model) && model.price > 0)
     .map((model) => ({
       lab,
       model: model.name,

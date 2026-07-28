@@ -2,7 +2,6 @@ import {
   GPU_RENT_PER_QUARTER,
   HYPERSCALER_EXPANSION_FRACTION,
   HYPERSCALER_EXPANSION_UTILIZATION,
-  HYPERSCALER_MAX_ORDER_BOOK_FRACTION,
   HYPERSCALER_RATE_CEILING,
   HYPERSCALER_RATE_CURVE,
   HYPERSCALER_RATE_FLOOR,
@@ -229,14 +228,20 @@ export function advanceHyperscalerUtilization(hyperscalers: Hyperscaler[]): void
   }
 }
 
-/** Units this pool wants to order today, or 0. Hot trailing utilization and a
- * thin order book are both required: a pool that has already committed to a
- * build-out waits for it rather than doubling down on a queue it can see. */
+/**
+ * Units this pool wants to order today, or 0.
+ *
+ * Hot trailing utilization and an *empty* order book are both required. A pool
+ * stands in the producer's queue on the same terms as a lab — one place in the
+ * line — so a pool that has already committed to a build-out waits for it
+ * rather than doubling down on a queue it can see. `standingOrders` is exactly
+ * "units of mine still unfulfilled", so a nonzero value is an open position.
+ */
 export function hyperscalerExpansionOrder(host: Hyperscaler): number {
   if (host.trailingUtilization < HYPERSCALER_EXPANSION_UTILIZATION) {
     return 0;
   }
-  if (host.standingOrders >= host.fleet * HYPERSCALER_MAX_ORDER_BOOK_FRACTION) {
+  if (host.standingOrders > 0) {
     return 0;
   }
   return Math.max(1, Math.round(host.fleet * HYPERSCALER_EXPANSION_FRACTION));

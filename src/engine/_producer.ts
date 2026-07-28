@@ -77,6 +77,23 @@ export function producerDailyOutput(producer: GpuProducerState): number {
 }
 
 /**
+ * The one unfulfilled order this buyer is holding, if any.
+ *
+ * One buyer, one place in the line (Jordan, 2026-07-28). Holding several
+ * positions at once let a lab opt out of the sizing decision entirely — order
+ * little and often and never wait — so the queue is now single-file per buyer
+ * and "how many" is a commitment. Shipped is fulfilled: what is scarce is the
+ * position, not the lorry.
+ */
+export function openOrderFor(
+  producer: GpuProducerState,
+  buyerId: string,
+): { order: GpuOrder; index: number } | undefined {
+  const index = producer.queue.findIndex((order) => order.buyerId === buyerId);
+  return index < 0 ? undefined : { order: producer.queue[index]!, index };
+}
+
+/**
  * Days until an order at `index` in the queue ships, plus the shipping floor.
  *
  * Per the atomicity rule this counts everything ahead of you *and all of your
@@ -163,9 +180,12 @@ export interface GpuOrderRequest {
 }
 
 /**
- * Join the back of the queue. Nothing is refused and nothing is clamped — a
+ * Join the back of the queue. Nothing is clamped and no *size* is refused — a
  * market with no stock still takes your money, it just makes you wait, and the
- * waiting is the mechanic.
+ * waiting is the mechanic. The one thing that can turn an order away is the
+ * buyer already standing in this queue; that gate lives with the canonical
+ * action, above `openOrderFor`, because it is a rule about buyers rather than
+ * about the line.
  */
 export function placeGpuOrder(
   producer: GpuProducerState,

@@ -181,9 +181,9 @@ export const HYPERSCALER_EXPANSION_UTILIZATION = 0.72;
 /** Order size as a fraction of current fleet when a pool expands. */
 export const HYPERSCALER_EXPANSION_FRACTION = 0.18;
 
-/** A pool with this much already on order does not order again, however hot it
- * runs — the queue is long and it has already committed to it. */
-export const HYPERSCALER_MAX_ORDER_BOOK_FRACTION = 0.3;
+// A pool with anything on order does not order again, however hot it runs: one
+// place in the producer's line per buyer, pools included. That rule superseded
+// HYPERSCALER_MAX_ORDER_BOOK_FRACTION on 2026-07-28.
 
 // --- Auto-rent ---------------------------------------------------------------
 

@@ -84,6 +84,7 @@ import {
 import {
   advanceProducerDaily,
   advanceProducerQuarter,
+  openOrderFor,
   placeGpuOrder,
 } from './_producer';
 import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
@@ -446,12 +447,20 @@ function _applyActions(
           _warn(state, 'buyGpus rejected: count must be a finite positive integer');
           break;
         }
-        // Compute market v2: nothing is clamped and nothing is refused. You
+        // Compute market v2: no size is clamped and no size is refused. You
         // join the back of the producer's FIFO queue against production that
         // has not happened yet — a backorder — and the cash leaves today,
         // which is what "committed to purchase" means. What you buy with the
         // wait is a position: an order placed behind you never touches your
         // ETA, and one placed before you already has.
+        //
+        // One position per lab, though. While your order is unfulfilled you
+        // are out of the market and everybody else keeps ordering into the
+        // queue you are standing in, which is what makes "how many" a
+        // commitment rather than a habit.
+        if (_rejectSecondGpuOrder(state, actorId)) {
+          break;
+        }
         _placeLabGpuOrder(state, actorId, action.count);
         break;
 
@@ -2796,6 +2805,26 @@ function _labRentals(state: GameState): Record<string, number> {
     state.company.rentals = {};
   }
   return state.company.rentals;
+}
+
+/**
+ * True when this lab already has an unfulfilled order, in which case it says so
+ * — naming the order in the way and how long it still has to run, because
+ * "rejected" without a date is not a decision anybody can act on.
+ */
+function _rejectSecondGpuOrder(state: GameState, buyerId: string): boolean {
+  const open = openOrderFor(state.gpuMarket.producer, buyerId);
+  if (!open) {
+    return false;
+  }
+  _warn(
+    state,
+    `buyGpus rejected: one open order per lab — ${open.order.id} for ` +
+      `${open.order.units} GPUs is still in the producer's queue ` +
+      `(ETA ${open.order.etaDays} days, position ${open.index + 1} of ` +
+      `${state.gpuMarket.producer.queue.length})`,
+  );
+  return true;
 }
 
 /** Place one lab's committed backorder and take the cash for it today. */

@@ -43,6 +43,7 @@ import type {
 } from '../engine/types';
 import { playerQuarterFinancials } from './quarterFinance';
 import { advanceTickBatch } from './tickBatch';
+import { randomRunId } from './uuid';
 
 export interface HistoryPoint {
   quarter: number;
@@ -164,7 +165,7 @@ function _createTelemetrySession(
   const currentDay =
     (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
   return {
-    runId: crypto.randomUUID(),
+    runId: randomRunId(),
     startedAt: new Date().toISOString(),
     seed: state.seed,
     eventMode: state.eventsEnabled ? 'experimental' : 'off',
@@ -376,7 +377,7 @@ function _loadTelemetry(state: GameState): TelemetrySession {
       };
     });
     return {
-      runId: saved.runId ?? crypto.randomUUID(),
+      runId: saved.runId ?? randomRunId(),
       startedAt: saved.startedAt ?? new Date().toISOString(),
       seed: state.seed,
       eventMode:

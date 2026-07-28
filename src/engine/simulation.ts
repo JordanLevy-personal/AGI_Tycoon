@@ -4,11 +4,6 @@ import {
   DISTILL_COMPUTE_FRACTION,
   DISTILL_EFFICIENCY,
   DISTILL_PARAMS_FACTOR,
-  GPU_LEAD_TIME_DAYS,
-  GPU_PRICE_DRIFT,
-  GPU_PRICE_SCARCITY,
-  GPU_RENT_PER_QUARTER,
-  GPU_SUPPLY_GROWTH,
   HYPE_DECAY,
   HYPE_ON_MODEL_COMPLETE,
   HYPE_RANK_BONUS,
@@ -62,12 +57,16 @@ import {
   settleQuarterFinance,
 } from './_funding';
 import {
+  advanceGpuMarketDaily,
   benchmarkEligibleRivals,
   benchmarkLeaderboard,
   checkSaturation,
+  drawGpuSupply,
   playerBenchmarkRank,
   playerPricePerfRank,
   pricePerfEligibleRivals,
+  restockGpuMarketQuarterly,
+  returnGpuSupply,
 } from './_market';
 import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
 import { advanceResearchBy, canFocus } from './_research';
@@ -87,13 +86,19 @@ import {
   type RivalDemandRequest,
 } from './ai/RivalOperations';
 import { findTechNode } from './data/techTree';
+import { SCALING_K } from './constants';
 import {
   capabilityFromCompute,
   posttrainBenchGains,
   posttrainCapability,
   pretrainBenchSplit,
 } from './_scaling';
-import { createRng } from './rng';
+import {
+  createRng,
+  rivalCadenceJitterDays,
+  rivalTrainingCompute,
+  segmentDemandWobble,
+} from './rng';
 import { findDataSource } from './data/dataSources';
 import { normalizeRival } from './state';
 import type {
@@ -215,7 +220,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   const rampingModelIds = _advanceDemandRamps(next);
   _switchDemandDaily(next);
   const rivalAdvance = _advanceRivalAgents(next, day, events);
-  const contest = _resolveMarketDay(next, rivalAdvance);
+  const contest = _resolveMarketDay(next, rivalAdvance, day);
   _settleRivalDay(next, day, rivalAdvance, contest, events);
   const reservations = _planReservations(next);
   const momentumKick = _advanceTraining(next, reservations, events);
@@ -291,6 +296,9 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     actorStats,
   };
   _recordRivalMarketEvidence(next, dayStats);
+  // Last thing in the tick: everyone transacted today on the terms quoted at
+  // yesterday's close, so no lab gets a better price for acting earlier.
+  advanceGpuMarketDaily(next.gpuMarket, next.quarter);
 
   if (state.dayOfQuarter === DAYS_PER_QUARTER) {
     const quarterReport = _closeQuarter(next, rng ?? createRng(state.seed + state.quarter), events);
@@ -340,7 +348,6 @@ function _snapshotQuarterStart(state: GameState): void {
     ecosystem: state.company.ecosystem,
     sentiment: state.company.sentiment,
     gpus: state.company.gpus,
-    gpuSupply: state.gpuMarket.availableThisQuarter,
     valuation: state.company.valuation,
     benchmarkRank: playerBenchmarkRank(state),
   };
@@ -372,22 +379,23 @@ function _applyActions(
           break;
         }
         const currentAbsoluteDay = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
-        const filled = Math.min(action.count, Math.floor(state.gpuMarket.availableThisQuarter));
+        // The shelf is shared with every other lab, so an order is filled with
+        // whatever is left after everyone else has been here.
+        const filled = _drawGpus(state, action.count);
         if (filled < action.count) {
-          _warn(state, `buyGpus clamped: only ${filled} GPUs left in this quarter's supply`);
+          _warn(state, `buyGpus clamped: only ${filled} GPUs left on the market's shelf`);
         }
         if (filled === 0) {
           break;
         }
         _mutateCash(state, 'capex', 'GPU purchase', -filled * state.gpuMarket.pricePerGpu);
-        state.gpuMarket.availableThisQuarter -= filled;
         state.pendingGpuDeliveries.push({
           count: filled,
-          arrivesOnDay: currentAbsoluteDay + GPU_LEAD_TIME_DAYS,
+          arrivesOnDay: currentAbsoluteDay + state.gpuMarket.leadTimeDays,
         });
         break;
 
-      case 'setRentedGpus':
+      case 'setRentedGpus': {
         if (Number.isInteger(action.count) && action.count < 0) {
           _warn(state, 'setRentedGpus rejected: count must be non-negative');
           break;
@@ -397,8 +405,21 @@ function _applyActions(
           break;
         }
         // The whole point of renting: the fleet changes the moment you click.
-        state.company.rentedGpus = action.count;
+        // What you cannot do is rent a GPU that nobody has: a rented unit is a
+        // real machine held off the same shelf until you hand it back.
+        const wanted = action.count - state.company.rentedGpus;
+        if (wanted > 0) {
+          const rented = _drawGpus(state, wanted);
+          if (rented < wanted) {
+            _warn(state, `setRentedGpus clamped: only ${rented} more GPUs left on the market's shelf`);
+          }
+          state.company.rentedGpus += rented;
+        } else if (wanted < 0) {
+          state.company.rentedGpus = action.count;
+          returnGpuSupply(state.gpuMarket, -wanted);
+        }
         break;
+      }
 
       case 'setPrice': {
         const model = _findModel(state, action.modelId);
@@ -946,6 +967,8 @@ function _fireSaleFleet(shell: GameState, labName: string): void {
     _mutateCash(shell, 'fireSale', `Fire sale of ${labName}'s GPU fleet`, proceeds);
   }
   shell.company.gpus = 0;
+  // The rented half of a dead lab's fleet goes straight back on the shelf.
+  returnGpuSupply(shell.gpuMarket, shell.company.rentedGpus);
   shell.company.rentedGpus = 0;
   shell.trainingRuns = [];
   shell.pendingGpuDeliveries = [];
@@ -1036,6 +1059,7 @@ function _advanceRivalAgents(
         playerBestCapability,
         benchmarkCeiling: state.market.benchmarkCeiling,
         rival,
+        rentPerQuarter: state.gpuMarket.rentPerQuarter,
       });
       const context = _applyActions(shell, plan.actions, rival.id, 'rival');
       deprecationToday = context.deprecationToday;
@@ -1099,7 +1123,15 @@ function _advanceRivalAgents(
           : undefined;
       decision = {
         ...decision,
-        nextDecisionDay: day + Math.max(1, decision.cadenceDays),
+        // A competitor's board meeting does not run on a metronome, and a
+        // player should not be able to time one to the day.
+        nextDecisionDay:
+          day +
+          Math.max(
+            1,
+            decision.cadenceDays +
+              rivalCadenceJitterDays(state.seed, rival.id, day),
+          ),
         activeProgram: plan.response.activeProgram,
         lastPivotDay: plan.response.lastPivotDay,
         lastResponseRuleId: plan.response.ruleId,
@@ -1154,7 +1186,12 @@ function _advanceRivalAgents(
     const rivalEvents: GameEvent[] = [];
     _receiveDeliveries(shell, day, rivalEvents);
     const reservations = _planReservations(shell);
-    const momentumKick = _advanceTraining(shell, reservations, rivalEvents);
+    const momentumKick = _advanceTraining(
+      shell,
+      reservations,
+      rivalEvents,
+      rivalTrainingCompute(state.seed, rival.id, day),
+    );
     const researchSpend = _advanceResearch(shell, rivalEvents);
     const operatingRival = _projectRivalActions(
       _syncRivalResources(rival, shell, decision),
@@ -1481,7 +1518,9 @@ function _rivalShell(state: GameState, rival: Rival): GameState {
     },
     rivals: [],
     market: { ...state.market },
-    gpuMarket: { ...rival.gpuMarket },
+    // Shared by reference on purpose: this is THE compute market, and a rival
+    // acting through `_applyActions` has to draw the same shelf the player does.
+    gpuMarket: state.gpuMarket,
     pendingGpuDeliveries: rival.pendingGpuDeliveries.map((delivery) => ({
       ...delivery,
     })),
@@ -1504,7 +1543,6 @@ function _syncRivalResources(
     models: shell.models,
     trainingRuns: shell.trainingRuns,
     research: shell.research,
-    gpuMarket: shell.gpuMarket,
     pendingGpuDeliveries: shell.pendingGpuDeliveries,
     dataSources: shell.dataSources,
     pendingOffer: shell.pendingOffer,
@@ -1550,10 +1588,22 @@ function _projectRivalActions(
   return projected;
 }
 
+/**
+ * `computeNoise` is the seeded, bounded multiplier on how much a completed run
+ * *effectively* got out of its cluster. Rivals pass one; the player always
+ * passes 1, so the player's own training stays a promise the UI can keep.
+ *
+ * It multiplies compute, not capability, because the scaling law is
+ * logarithmic: +/-5% of effective compute is +/-0.4 capability points, which
+ * is a real edge over a run without being a coin flip on a close benchmark
+ * race. The same +/-5% applied to capability directly would be +/-3 points at
+ * the frontier — a quarter and a half of growth, decided by a dice roll.
+ */
 function _advanceTraining(
   state: GameState,
   reservations: ReservationPlan,
   events: GameEvent[],
+  computeNoise = 1,
 ): number {
   const remaining: TrainingRun[] = [];
   let momentumKick = 0;
@@ -1584,7 +1634,7 @@ function _advanceTraining(
 
     if (advanced.kind === 'pretrain') {
       const capability = capabilityFromCompute(
-        advanced.investedGpuDays,
+        advanced.investedGpuDays * computeNoise,
         model.algoEfficiency,
         model.dataQuality,
         model.paramsB,
@@ -1615,7 +1665,7 @@ function _advanceTraining(
       model.stats.capability = posttrainCapability(
         model.baseCapability,
         state.research.multipliers.postTrainHeadroom,
-        model.investedPosttrainCompute + advanced.investedGpuDays,
+        model.investedPosttrainCompute + advanced.investedGpuDays * computeNoise,
       );
       const gains = posttrainBenchGains(model.stats.capability - previousCapability);
       model.stats.knowledge += gains.knowledge;
@@ -1629,13 +1679,26 @@ function _advanceTraining(
         modelId: model.id,
       });
     } else {
-      const capability = advanced.distillCapability ?? model.stats.capability;
+      // Distillation has no compute law of its own, so the same compute draw
+      // is converted to the capability points it would have been worth:
+      // SCALING_K points per 10x of effective compute.
+      const noiseShift = SCALING_K * Math.log10(computeNoise);
+      const capability =
+        (advanced.distillCapability ?? model.stats.capability) + noiseShift;
       const split = pretrainBenchSplit(capability);
       model.status = 'ready';
       model.baseCapability = capability;
       model.stats.capability = capability;
-      model.stats.knowledge = advanced.distillKnowledge ?? split.knowledge;
-      model.stats.alignment = advanced.distillAlignment ?? split.alignment;
+      // The bench split rides the same draw as the aggregate, so
+      // capability === (knowledge + alignment) / 2 stays true.
+      model.stats.knowledge =
+        advanced.distillKnowledge !== undefined
+          ? advanced.distillKnowledge + noiseShift
+          : split.knowledge;
+      model.stats.alignment =
+        advanced.distillAlignment !== undefined
+          ? advanced.distillAlignment + noiseShift
+          : split.alignment;
       model.stats.efficiency = DISTILL_EFFICIENCY;
       model.investedPretrainCompute = advanced.investedGpuDays;
       state.accrual.headlines.push(`${model.name} completed distillation`);
@@ -1735,6 +1798,7 @@ interface ContestedMarketDay {
 function _resolveMarketDay(
   state: GameState,
   plan: RivalDayPlan,
+  day: number,
 ): ContestedMarketDay {
   const playerHalo = competitiveHaloMultiplier({
     benchmarkLeader: plan.playerIsBenchmarkLeader,
@@ -1760,6 +1824,9 @@ function _resolveMarketDay(
     offers,
     tamTokens: state.market.tamTokens,
     adoption: state.market.segmentAdoption,
+    // Customers arrive lumpy. Mean-preserving, so the long-run pool is the
+    // deterministic pool and Cycle 1's conservation contract is untouched.
+    demandWobble: (segment) => segmentDemandWobble(state.seed, day, segment),
   });
   state.market.segmentAdoption = outcome.adoption;
 
@@ -2110,7 +2177,8 @@ function _bookRent(state: GameState): number {
   if (state.company.rentedGpus <= 0) {
     return 0;
   }
-  const dailyRent = (state.company.rentedGpus * GPU_RENT_PER_QUARTER) / DAYS_PER_QUARTER;
+  const dailyRent =
+    (state.company.rentedGpus * state.gpuMarket.rentPerQuarter) / DAYS_PER_QUARTER;
   _mutateCash(state, 'rent', 'Hyperscaler rent', -dailyRent);
   return dailyRent;
 }
@@ -2147,7 +2215,10 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
   }
 
   _applyEvent(state, rng);
-  _advanceGpuMarket(state);
+  // The quarterly restock batch lands for the quarter about to begin; the
+  // daily trickle and the price/lead-time/rent re-quote already happened in
+  // `runDay`, before this close.
+  restockGpuMarketQuarterly(state.gpuMarket, quarter + 1, state.seed);
 
   const quarterRevenue = _sumContributions(
     state.accrual.contributions.cash?.filter((contribution) =>
@@ -2259,18 +2330,9 @@ function _applyEvent(state: GameState, rng: Rng): void {
   }
 }
 
-function _advanceGpuMarket(state: GameState): void {
-  const supplyStart = state.accrual.startValues.gpuSupply ?? state.gpuMarket.availableThisQuarter;
-  const bought = supplyStart - state.gpuMarket.availableThisQuarter;
-  const fraction = supplyStart > 0 ? bought / supplyStart : 0;
-
-  state.gpuMarket.pricePerGpu *= GPU_PRICE_DRIFT * (1 + GPU_PRICE_SCARCITY * fraction);
-  state.gpuMarket.availableThisQuarter = Math.round(supplyStart * GPU_SUPPLY_GROWTH);
-}
-
 function _buildTraces(state: GameState): MetricTrace[] {
   return Object.entries(state.accrual.startValues)
-    .filter(([metric]) => metric !== 'benchmarkRank' && metric !== 'gpuSupply')
+    .filter(([metric]) => metric !== 'benchmarkRank')
     .map(([metric, before]) => ({
       metric,
       before,
@@ -2408,15 +2470,33 @@ function _rentForRun(
     _warn(state, `${action} rentGpusForRun ignored: must be non-negative`);
     return undefined;
   }
-  state.company.rentedGpus += requested;
-  return requested;
+  const rented = _drawGpus(state, requested);
+  if (rented < requested) {
+    _warn(state, `${action} rented only ${rented} of ${requested} GPUs: the market's shelf is short`);
+  }
+  if (rented === 0) {
+    return undefined;
+  }
+  state.company.rentedGpus += rented;
+  return rented;
+}
+
+/** Take whole units off the shared shelf. Fractional stock (the daily trickle)
+ * stays on the shelf: you cannot rent or buy two thirds of a GPU. */
+function _drawGpus(state: GameState, requested: number): number {
+  return drawGpuSupply(
+    state.gpuMarket,
+    Math.max(0, Math.floor(Math.min(requested, state.gpuMarket.availableSupply))),
+  );
 }
 
 function _releaseRunRentals(state: GameState, run: TrainingRun, modelName: string): void {
   if (!run.rentedForRun) {
     return;
   }
+  const released = Math.min(state.company.rentedGpus, run.rentedForRun);
   state.company.rentedGpus = Math.max(0, state.company.rentedGpus - run.rentedForRun);
+  returnGpuSupply(state.gpuMarket, released);
   state.accrual.headlines.push(`Released ${run.rentedForRun} rented GPUs after ${modelName}`);
 }
 

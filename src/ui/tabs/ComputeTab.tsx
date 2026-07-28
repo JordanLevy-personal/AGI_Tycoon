@@ -1,11 +1,6 @@
 import { useState } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import {
-  DAYS_PER_QUARTER,
-  GPU_LEAD_TIME_DAYS,
-  GPU_OPEX_PER_QUARTER,
-  GPU_RENT_PER_QUARTER,
-} from '../../engine/constants';
+import { DAYS_PER_QUARTER, GPU_OPEX_PER_QUARTER } from '../../engine/constants';
 import { TECH_TREE } from '../../engine/data/techTree';
 import type { PlayerAction } from '../../engine/types';
 import { money, num, pct, tokens } from '../format';
@@ -36,7 +31,10 @@ export function ComputeTab() {
   const totalForBar = Math.max(fleet, reserved + serving + idle, 1);
   const degradation = lastDay?.degradation ?? 0;
   const currentAbsoluteDay = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
-  const orderCost = Number.isFinite(parsedGpuCount) ? Math.max(0, parsedGpuCount) * state.gpuMarket.pricePerGpu : 0;
+  // Every number in this panel comes off the one shared compute market, so it
+  // moves every day as the other four labs buy and rent against the same shelf.
+  const gpuMarket = state.gpuMarket;
+  const orderCost = Number.isFinite(parsedGpuCount) ? Math.max(0, parsedGpuCount) * gpuMarket.pricePerGpu : 0;
   const throughputMultiplier = state.research.multipliers.inferenceThroughput;
   const throughputNodes = TECH_TREE.filter(
     (node) =>
@@ -111,11 +109,11 @@ export function ComputeTab() {
       <section className="panel">
         <div className="panel-title">GPU MARKET</div>
         <div className="num" style={{ fontSize: 36 }}>
-          {money(state.gpuMarket.pricePerGpu)} /GPU
+          {money(gpuMarket.pricePerGpu)} /GPU
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-          <span className="num">SUPPLY THIS QTR: {num(state.gpuMarket.availableThisQuarter)}</span>
-          <span className="num dim">LEAD TIME: {GPU_LEAD_TIME_DAYS} DAYS</span>
+          <span className="num">ON THE SHELF: {num(Math.floor(gpuMarket.availableSupply))}</span>
+          <span className="num dim">LEAD TIME: {gpuMarket.leadTimeDays} DAYS</span>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end', marginTop: 12 }}>
           <label>
@@ -135,7 +133,8 @@ export function ComputeTab() {
           </button>
         </div>
         <div className="dim" style={{ marginTop: 8 }}>
-          Paid on order · online in {GPU_LEAD_TIME_DAYS} days
+          Paid on order · online in {gpuMarket.leadTimeDays} days · every lab
+          buys and rents off this shelf
         </div>
         <div className="panel-title" style={{ marginTop: 12 }}>
           IN TRANSIT
@@ -158,14 +157,14 @@ export function ComputeTab() {
         <div className="num" style={{ fontSize: 36, color: rented > 0 ? COLORS.rented : undefined }}>
           {num(rented)} rented
         </div>
-        <div className="dim">$15.0K /GPU/qtr · online instantly</div>
+        <div className="dim">{money(gpuMarket.rentPerQuarter)} /GPU/qtr · online instantly</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end', marginTop: 12 }}>
           <label>
             <div className="dim">Rented GPUs</div>
             <input value={rentCount} onChange={(event) => setRentCount(event.target.value)} type="number" min="0" />
           </label>
           <span className="num dim">
-            = {Number.isFinite(parsedRentCount) ? money(Math.max(0, parsedRentCount) * GPU_RENT_PER_QUARTER) : '--'}/qtr
+            = {Number.isFinite(parsedRentCount) ? money(Math.max(0, parsedRentCount) * gpuMarket.rentPerQuarter) : '--'}/qtr
           </span>
           <button
             className="btn-primary"
@@ -176,7 +175,16 @@ export function ComputeTab() {
           </button>
         </div>
         <div className="dim" style={{ marginTop: 8 }}>
-          own: $60K once + $6K/qtr · rent: $15K/qtr — owning wins past ~7 quarters
+          own: {money(gpuMarket.pricePerGpu)} once + {money(GPU_OPEX_PER_QUARTER)}/qtr · rent:{' '}
+          {money(gpuMarket.rentPerQuarter)}/qtr — owning wins past ~
+          {Math.max(
+            1,
+            Math.round(
+              gpuMarket.pricePerGpu /
+                Math.max(1, gpuMarket.rentPerQuarter - GPU_OPEX_PER_QUARTER),
+            ),
+          )}{' '}
+          quarters
         </div>
       </section>
 

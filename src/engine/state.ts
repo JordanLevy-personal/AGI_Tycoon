@@ -1,8 +1,6 @@
 import {
   BASE_POST_TRAIN_HEADROOM,
   BENCHMARK_CEILING_START,
-  GPU_MARKET_SUPPLY_BASE,
-  GPU_PRICE,
   REFERENCE_PARAMS_B,
   REFERENCE_PRICE,
   RIVAL_ALIGNMENT_RATIO,
@@ -12,6 +10,7 @@ import {
   TAM_START,
 } from './constants';
 import { emptyQuarterFinanceLedger } from './_funding';
+import { initialGpuMarket } from './_market';
 import type {
   Company,
   GameState,
@@ -170,10 +169,6 @@ function createRival(id: string, strategy: RivalStrategy): Rival {
     models: [rivalModel(id, modelName, modelVersion, setup.capability, setup.price)],
     trainingRuns: [],
     research: blankResearch(),
-    gpuMarket: {
-      pricePerGpu: GPU_PRICE,
-      availableThisQuarter: GPU_MARKET_SUPPLY_BASE,
-    },
     pendingGpuDeliveries: [],
     dataSources: [],
     finance: {
@@ -287,12 +282,6 @@ export function normalizeRival(
     models,
     trainingRuns: (rival.trainingRuns ?? []).map((run) => ({ ...run })),
     research,
-    gpuMarket: rival.gpuMarket
-      ? { ...rival.gpuMarket }
-      : {
-          pricePerGpu: GPU_PRICE,
-          availableThisQuarter: GPU_MARKET_SUPPLY_BASE,
-        },
     pendingGpuDeliveries: (rival.pendingGpuDeliveries ?? []).map((delivery) => ({
       ...delivery,
     })),
@@ -403,7 +392,7 @@ export function createInitialState(
       tamTokens: TAM_START,
       tamGrowthPerQuarter: TAM_GROWTH_PER_QUARTER,
     },
-    gpuMarket: { pricePerGpu: GPU_PRICE, availableThisQuarter: GPU_MARKET_SUPPLY_BASE },
+    gpuMarket: initialGpuMarket(),
     pendingGpuDeliveries: [],
     dataSources: [],
     eventsEnabled: options.experimentalEvents ?? false,

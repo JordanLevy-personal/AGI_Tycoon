@@ -503,7 +503,8 @@ export interface Rival {
   models: ModelEntity[];
   trainingRuns: TrainingRun[];
   research: ResearchState;
-  gpuMarket: GpuMarketState;
+  // No `gpuMarket`: since Cycle 3 there is one shared compute market on
+  // GameState, and a rival buys and rents off the same shelf as the player.
   pendingGpuDeliveries: GpuDelivery[];
   dataSources: string[];
   pendingOffer?: FundingOffer;
@@ -532,13 +533,22 @@ export interface MarketState {
   segmentAdoption?: Record<Segment, number>;
 }
 
-/** The compute market: GPUs are scarce, competitively priced, and slow to
- * arrive — you plan capacity ahead instead of conjuring it. */
+/**
+ * The compute market. Since Cycle 3 there is exactly ONE of these, on
+ * `GameState`, contested by the player and every rival: purchases take units
+ * off the shelf permanently, rentals hold units off it until released, and all
+ * four numbers below are re-quoted every day from what is left.
+ */
 export interface GpuMarketState {
-  /** Current market $ per GPU; drifts up with the race and with scarcity. */
+  /** Live spot $ per GPU. Eases toward a scarcity target day over day. */
   pricePerGpu: number;
-  /** GPUs still purchasable this quarter; supply resets and grows quarterly. */
-  availableThisQuarter: number;
+  /** Units on the shelf right now: unsold, unrented, available to anyone. */
+  availableSupply: number;
+  /** Days between paying for an order and it coming online. Stretches as the
+   * shelf thins — a sold-out market queues you, it does not refuse you. */
+  leadTimeDays: number;
+  /** Live $ per rented GPU per quarter, inside a band around the reference. */
+  rentPerQuarter: number;
 }
 
 /** A paid GPU order in transit; lands at the start of `arrivesOnDay`. */

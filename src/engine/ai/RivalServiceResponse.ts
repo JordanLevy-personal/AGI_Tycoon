@@ -48,6 +48,9 @@ export interface RivalServiceResponseInput {
   day: number;
   strategy: RivalStrategy;
   currentRentedGpus: number;
+  /** Live $/GPU/quarter from the shared compute market. Defaults to the
+   * reference rate, which is what a pre-Cycle-3 caller assumed. */
+  rentPerQuarter?: number;
   evidence?: RivalServiceEvidence;
   servingModel?: RivalServiceModel;
   trainingRuns: readonly RivalServiceTrainingRun[];
@@ -322,7 +325,8 @@ export function selectRivalServiceResponse(
   }
 
   const doctrine = RIVAL_SERVICE_DOCTRINES[input.strategy];
-  const dailyRentPerGpu = GPU_RENT_PER_QUARTER / DAYS_PER_QUARTER;
+  const dailyRentPerGpu =
+    (input.rentPerQuarter ?? GPU_RENT_PER_QUARTER) / DAYS_PER_QUARTER;
   const servingGpus = finiteNonNegative(evidence.gpusServing);
   const revenuePerServingGpu =
     servingGpus > 0

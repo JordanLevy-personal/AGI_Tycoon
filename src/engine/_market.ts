@@ -2,6 +2,21 @@ import {
   BENCHMARK_CEILING_STEP,
   CHEAP_RIVAL_PRICE_CUT,
   DAYS_PER_QUARTER,
+  GPU_LEAD_TIME_DAYS,
+  GPU_LEAD_TIME_MAX_DAYS,
+  GPU_MARKET_SUPPLY_BASE,
+  GPU_PRICE,
+  GPU_PRICE_ADJUST_PER_DAY,
+  GPU_PRICE_BAND_MAX,
+  GPU_PRICE_BAND_MIN,
+  GPU_PRICE_DRIFT,
+  GPU_RENT_BAND_MAX,
+  GPU_RENT_BAND_MIN,
+  GPU_RENT_PER_QUARTER,
+  GPU_SCARCITY_CURVE,
+  GPU_SUPPLY_GROWTH,
+  GPU_SUPPLY_PRODUCTION_SHARE,
+  GPU_SUPPLY_TRICKLE_SHARE,
   RIVAL_ALIGNMENT_RATIO,
   RIVAL_CATCHUP_WEIGHT,
   RIVAL_GROWTH,
@@ -10,7 +25,15 @@ import {
   MOMENTUM_DECAY_DAILY,
   MOMENTUM_ON_RELEASE,
 } from './constants';
-import type { GameState, LeaderboardEntry, MarketState, ModelEntity, Rival } from './types';
+import { gpuRestockVariance } from './rng';
+import type {
+  GameState,
+  GpuMarketState,
+  LeaderboardEntry,
+  MarketState,
+  ModelEntity,
+  Rival,
+} from './types';
 
 const _BENCHMARK_STATUSES = new Set<ModelEntity['status']>(['serving', 'openWeights', 'ready']);
 const _PRICE_PERF_STATUSES = new Set<ModelEntity['status']>(['serving', 'openWeights']);
@@ -129,6 +152,138 @@ export function applyRivalReleases(rivals: Rival[], quarter: number): { rivals: 
   });
 
   return { rivals: advanced, headlines };
+}
+
+// --- The shared compute market (Cycle 3) ------------------------------------
+//
+// One shelf, five labs. Purchases take units off it permanently; rentals hold
+// units off it until they are handed back. What is left is the only state the
+// market has, and `gpuMarketScarcity` turns it into the one signal that the
+// spot price, the delivery lead time, and the rental rate all read.
+//
+// The curves live here, pure and separately testable; `simulation.ts` owns
+// *when* they are applied (once a day, after every actor has placed its
+// orders, so no lab gets a better price for acting earlier in the tick).
+
+/** The shelf capacity the market is sized against in a given quarter. */
+export function gpuStockReference(quarter: number): number {
+  return GPU_MARKET_SUPPLY_BASE * GPU_SUPPLY_GROWTH ** Math.max(0, quarter - 1);
+}
+
+/** 0 on a full shelf, 1 when it is sold out. Linear in what is left, so the
+ * number itself stays readable; the bite comes from `_scarcityResponse`. */
+export function gpuMarketScarcity(availableSupply: number, quarter: number): number {
+  const reference = gpuStockReference(quarter);
+  if (reference <= 0) {
+    return 1;
+  }
+  return Math.min(1, Math.max(0, 1 - availableSupply / reference));
+}
+
+/** Where the spot price wants to be today, before the daily easing. */
+export function gpuSpotPriceTarget(scarcity: number, quarter: number): number {
+  const base = GPU_PRICE * GPU_PRICE_DRIFT ** Math.max(0, quarter - 1);
+  return base * _band(GPU_PRICE_BAND_MIN, GPU_PRICE_BAND_MAX, scarcity);
+}
+
+/** Delivery lead time in whole days. A tight market queues you, it does not
+ * turn you away — which is why this is the number that hurts, not a refusal. */
+export function gpuLeadTimeDays(scarcity: number): number {
+  return Math.round(
+    _band(GPU_LEAD_TIME_DAYS, GPU_LEAD_TIME_MAX_DAYS, scarcity),
+  );
+}
+
+/** The live hyperscaler rate, inside its band. */
+export function gpuRentPerQuarter(scarcity: number): number {
+  return GPU_RENT_PER_QUARTER * _band(GPU_RENT_BAND_MIN, GPU_RENT_BAND_MAX, scarcity);
+}
+
+/** Take units off the shelf. Returns what the shelf could actually fill, which
+ * is the whole point of a contested market. */
+export function drawGpuSupply(market: GpuMarketState, requested: number): number {
+  const filled = Math.max(0, Math.min(requested, market.availableSupply));
+  market.availableSupply = Math.max(0, market.availableSupply - filled);
+  return filled;
+}
+
+/** Hand units back: a rental released, a fleet fire-sold out of a dead lab.
+ * Uncapped, because these are real machines that already exist — only *new*
+ * production is throttled by what the shelf can hold. */
+export function returnGpuSupply(market: GpuMarketState, count: number): void {
+  if (count > 0) {
+    market.availableSupply += count;
+  }
+}
+
+/** New units off the line. Capped at the reference shelf: a market that
+ * already has a quarter of stock sitting idle does not keep making more. */
+function _produceGpuSupply(
+  market: GpuMarketState,
+  count: number,
+  quarter: number,
+): void {
+  const room = gpuStockReference(quarter) - market.availableSupply;
+  if (room > 0) {
+    market.availableSupply += Math.min(count, room);
+  }
+}
+
+/**
+ * One day of the compute market: the day's production lands, then price, lead
+ * time, and rent ease toward today's scarcity. Price eases rather than jumping
+ * so the Compute tab shows a trend a player can plan against; lead time and
+ * rent are quoted fresh, because those are terms, not a traded price.
+ */
+export function advanceGpuMarketDaily(market: GpuMarketState, quarter: number): void {
+  _produceGpuSupply(
+    market,
+    (_quarterlyProduction(quarter) * GPU_SUPPLY_TRICKLE_SHARE) / DAYS_PER_QUARTER,
+    quarter,
+  );
+
+  const scarcity = gpuMarketScarcity(market.availableSupply, quarter);
+  const target = gpuSpotPriceTarget(scarcity, quarter);
+  market.pricePerGpu += (target - market.pricePerGpu) * GPU_PRICE_ADJUST_PER_DAY;
+  market.leadTimeDays = gpuLeadTimeDays(scarcity);
+  market.rentPerQuarter = gpuRentPerQuarter(scarcity);
+}
+
+/** The quarterly production batch, with its seeded quantity variance. */
+export function restockGpuMarketQuarterly(
+  market: GpuMarketState,
+  nextQuarter: number,
+  seed: number,
+): void {
+  _produceGpuSupply(
+    market,
+    _quarterlyProduction(nextQuarter) *
+      (1 - GPU_SUPPLY_TRICKLE_SHARE) *
+      gpuRestockVariance(seed, nextQuarter),
+    nextQuarter,
+  );
+}
+
+/** New units the fabs make in one quarter. */
+function _quarterlyProduction(quarter: number): number {
+  return gpuStockReference(quarter) * GPU_SUPPLY_PRODUCTION_SHARE;
+}
+
+/** A fresh market: full shelf, base price, best-case terms. */
+export function initialGpuMarket(): GpuMarketState {
+  return {
+    pricePerGpu: GPU_PRICE,
+    availableSupply: GPU_MARKET_SUPPLY_BASE,
+    leadTimeDays: gpuLeadTimeDays(0),
+    rentPerQuarter: gpuRentPerQuarter(0),
+  };
+}
+
+/** Lerp across a band on the *curved* scarcity, so a half-empty shelf is a
+ * mild inconvenience and a nearly sold-out one is the story of the quarter. */
+function _band(min: number, max: number, scarcity: number): number {
+  const bounded = Math.min(1, Math.max(0, scarcity));
+  return min + (max - min) * bounded ** GPU_SCARCITY_CURVE;
 }
 
 export function checkSaturation(market: MarketState, maxCapability: number): { market: MarketState; headline?: string } {

@@ -40,6 +40,11 @@ export interface RivalObservation {
   playerBestCapability: number;
   benchmarkCeiling: number;
   rival: Rival;
+  /** Cycle 3: today's live rental quote off the one shared compute market.
+   * A lab decides whether one more rented GPU pays for itself against the
+   * rate it will actually be billed, not against a constant. Optional so a
+   * pre-Cycle-3 caller keeps the old reference-rate behaviour. */
+  rentPerQuarter?: number;
 }
 
 /** A deterministic batch of canonical commands plus its player-facing intent. */
@@ -812,6 +817,7 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
     day: observation.day,
     strategy: rival.strategy,
     currentRentedGpus: rival.company.rentedGpus,
+    rentPerQuarter: observation.rentPerQuarter,
     evidence: rival.lastDayStats,
     servingModel: pricedModel,
     doctrinePrice: pricedModel

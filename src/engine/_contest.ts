@@ -61,6 +61,14 @@ export interface ContestedMarketInput {
   tamTokens: number;
   /** Yesterday's adoption per segment — the ratchet's memory. */
   adoption?: Record<Segment, number>;
+  /**
+   * Cycle 3: a seeded, mean-preserving multiplier on how much of a segment the
+   * market can absorb *today*. Customers arrive in a lumpy stream. It scales
+   * the addressable side only, never what labs asked for, so the pool is still
+   * bounded by requested demand and conservation is still exact — the pool is
+   * wobbled, then split.
+   */
+  demandWobble?: (segment: Segment) => number;
 }
 
 export interface ContestedMarketOutcome {
@@ -190,10 +198,12 @@ function _segmentPool(
     segmentAdoptionTarget(quality),
   );
 
+  const wobble = Math.max(0, input.demandWobble?.(segment) ?? 1);
   const addressable =
     ((Math.max(0, input.tamTokens) * SEGMENTS[segment].tamShare) /
       DAYS_PER_QUARTER) *
-    adoption[segment];
+    adoption[segment] *
+    wobble;
   const requested = input.offers.reduce(
     (sum, offer) => sum + Math.max(0, offer.appealBySegment[segment]),
     0,

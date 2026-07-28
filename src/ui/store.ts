@@ -1,9 +1,12 @@
 import { create } from 'zustand';
 import {
+  gpuLeadTimeDays,
+  gpuMarketScarcity,
+  gpuRentPerQuarter,
   playerBenchmarkRank,
   playerPricePerfRank,
 } from '../engine/_market';
-import { DAYS_PER_QUARTER } from '../engine/constants';
+import { DAYS_PER_QUARTER, GPU_MARKET_SUPPLY_BASE } from '../engine/constants';
 import { applyActions } from '../engine/simulation';
 import {
   createInitialState,
@@ -34,6 +37,7 @@ import type {
   EndingEvaluation,
   GameEvent,
   GameState,
+  GpuMarketState,
   PlayerAction,
   QuarterReport,
 } from '../engine/types';
@@ -634,6 +638,26 @@ function _notice(store: GameStore, message: string): string[] {
 
 /** Patch saves from older builds in place (e.g. a Safari profile whose save
  * predates the bench split) instead of crashing the render or wiping runs. */
+/** Cycle 3 folded five private compute markets into one shared shelf. A
+ * pre-Cycle-3 save carries a per-quarter allowance and no terms; adopt the
+ * allowance as the opening shelf, quote today's terms off it, and drop the
+ * rivals' private copies. */
+function _migrateComputeMarket(state: GameState): void {
+  const legacy = state.gpuMarket as GpuMarketState & {
+    availableThisQuarter?: number;
+  };
+  if (legacy.availableSupply === undefined) {
+    legacy.availableSupply = legacy.availableThisQuarter ?? GPU_MARKET_SUPPLY_BASE;
+  }
+  delete legacy.availableThisQuarter;
+  const scarcity = gpuMarketScarcity(legacy.availableSupply, state.quarter);
+  legacy.leadTimeDays = legacy.leadTimeDays ?? gpuLeadTimeDays(scarcity);
+  legacy.rentPerQuarter = legacy.rentPerQuarter ?? gpuRentPerQuarter(scarcity);
+  for (const rival of state.rivals ?? []) {
+    delete (rival as { gpuMarket?: unknown }).gpuMarket;
+  }
+}
+
 function _migrateSave(state: GameState): void {
   if (typeof state.eventsEnabled !== 'boolean') {
     state.eventsEnabled = false;
@@ -643,6 +667,7 @@ function _migrateSave(state: GameState): void {
   state.company.momentum = state.company.momentum ?? 0;
   state.dataSources = state.dataSources ?? [];
   state.pendingGpuDeliveries = state.pendingGpuDeliveries ?? [];
+  _migrateComputeMarket(state);
   state.research.queue = state.research.queue ?? [];
   if (state.market.tamTokens === undefined) {
     state.market.tamTokens = 1_000_000;

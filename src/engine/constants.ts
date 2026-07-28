@@ -28,23 +28,72 @@ export const RIVAL_ALIGNMENT_RATIO = 0.95;
 /** Days per quarter: the engine ticks daily, reports quarterly. */
 export const DAYS_PER_QUARTER = 90;
 
-/** Starting market $ per GPU (H100-equivalent); the live price drifts. */
+// --- The shared compute market (Cycle 3) ------------------------------------
+//
+// One shelf, contested by every lab. Before Cycle 3 the player and each rival
+// carried a private `gpuMarket` with its own 150-unit quarterly allowance, so
+// no order any lab placed was ever visible to any other lab. Now purchases
+// draw the one shelf down permanently and rentals hold units off it until
+// released; `gpuMarketScarcity` (`_market.ts`) turns what is left into the one
+// signal that the spot price, the delivery lead time, and the rental rate all
+// read, and it is recomputed every day.
+
+/** Base market $ per GPU (H100-equivalent) at a full shelf in quarter 1. */
 export const GPU_PRICE = 60_000;
 
-/** Days between paying for GPUs and them coming online — plan ahead. */
+/** Delivery lead time in days when the shelf is full — the best case. */
 export const GPU_LEAD_TIME_DAYS = 15;
 
-/** GPUs purchasable in quarter 1; supply grows each quarter. */
-export const GPU_MARKET_SUPPLY_BASE = 150;
+/** Delivery lead time in days when the shelf is sold out. Three times the
+ * best case: a sold-out market does not refuse your order, it queues it. */
+export const GPU_LEAD_TIME_MAX_DAYS = 45;
 
-/** Quarterly multiplicative growth of GPU market supply. */
-export const GPU_SUPPLY_GROWTH = 1.2;
+/** Units on the shared shelf on day one, and the shelf level at which scarcity
+ * reads zero in quarter 1. Sized so the four rivals' opening rentals (104) plus
+ * a frontier player's opening move (100 bought + 150 rented) together clear
+ * most of it: the first quarter is where compute decisions are supposed to
+ * hurt. Was 150 *per lab*, which is why nothing was ever contested. */
+export const GPU_MARKET_SUPPLY_BASE = 480;
 
-/** Quarterly multiplicative drift of the GPU price as the race heats up. */
+/** Quarterly multiplicative growth of that reference shelf. Deliberately equal
+ * to `TAM_GROWTH_PER_QUARTER` + 1: fabs scale with the market they feed, so
+ * compute stays a live constraint for the whole run rather than going free.
+ * (Was 1.2, which outgrew every lab's appetite before Q4.) */
+export const GPU_SUPPLY_GROWTH = 1.08;
+
+/** New units the fabs make each quarter, as a fraction of the reference shelf:
+ * 48 units in Q1, 112 by Q12. This is a *flow*, deliberately of the same order
+ * as the labs' net new appetite (~50-90/quarter) — which is the whole reason
+ * the shelf stays scarce after a big order instead of refilling by Tuesday.
+ * Units already in someone's fleet are not on the shelf and are not remade. */
+export const GPU_SUPPLY_PRODUCTION_SHARE = 0.12;
+
+/** Share of a quarter's production that arrives as a daily trickle; the rest
+ * lands as one batch at the quarter close. A sold-out shelf therefore recovers
+ * a little every day and a lot every ninety. */
+export const GPU_SUPPLY_TRICKLE_SHARE = 0.5;
+
+/** Seeded +/- variance on the quarterly production batch. Fab output is not a
+ * promise, and this is the market's own contribution to seed-to-seed spread. */
+export const GPU_RESTOCK_VARIANCE = 0.15;
+
+/** Quarterly multiplicative secular drift of the base GPU price. */
 export const GPU_PRICE_DRIFT = 1.02;
 
-/** Extra quarterly price rise at 100% of supply bought: price *= (1 + this * boughtFraction). */
-export const GPU_PRICE_SCARCITY = 0.25;
+/** Exponent applied to scarcity before price, lead time, and rent read it.
+ * Above 1, so a half-empty shelf is a mild inconvenience and a nearly sold-out
+ * one is the story of the quarter. */
+export const GPU_SCARCITY_CURVE = 1.5;
+
+/** Spot price band as a multiple of the drifted base price: floor on a full
+ * shelf, ceiling when it is sold out. */
+export const GPU_PRICE_BAND_MIN = 0.85;
+export const GPU_PRICE_BAND_MAX = 1.9;
+
+/** Fraction of the gap to today's target that the spot price closes each day.
+ * 0.06 is an ~11-day half-life: fast enough to read on the Compute tab within
+ * a couple of weeks, slow enough that one big order is a trend, not a spike. */
+export const GPU_PRICE_ADJUST_PER_DAY = 0.06;
 
 /** Parameter count (B) at which serving throughput and the scaling law are calibrated. */
 export const REFERENCE_PARAMS_B = 10;
@@ -58,11 +107,19 @@ export const DISTILL_PARAMS_FACTOR = 0.25;
 /** $ per owned GPU per quarter (power, ops, depreciation). */
 export const GPU_OPEX_PER_QUARTER = 6_000;
 
-/** $ per rented GPU per quarter (hyperscaler rate). Zero capex and online
- * instantly, versus owning at $60K capex + $6K/qtr opex + a 15-day lead —
- * breakeven ≈ 7 quarters ($60K / ($15K − $6K)), so rent for bursts, own for
- * the long haul. */
+/** Reference $ per rented GPU per quarter (hyperscaler rate). Zero capex and
+ * online instantly, versus owning at $60K capex + $6K/qtr opex + a 15-day
+ * lead — breakeven ≈ 7 quarters ($60K / ($15K − $6K)), so rent for bursts, own
+ * for the long haul. Since Cycle 3 the live rate moves inside the band below;
+ * this is the number the band is a multiple of. */
 export const GPU_RENT_PER_QUARTER = 15_000;
+
+/** Rental rate band as a multiple of the reference rate. Narrower than the
+ * spot band on purpose: a hyperscaler re-prices a contract, it does not
+ * auction one. Renting stays the answer to a burst even in a tight market —
+ * it just stops being cheap. */
+export const GPU_RENT_BAND_MIN = 0.9;
+export const GPU_RENT_BAND_MAX = 1.35;
 
 /** $ of R&D budget that buys one research point. $300K/qtr ≈ 25 pts/qtr. */
 export const RESEARCH_DOLLARS_PER_POINT = 12_000;
@@ -244,6 +301,30 @@ export const RIVAL_WIND_DOWN_DAYS = 30;
 /** Fraction of book value a fire-sold GPU fleet recovers. Everyone knows why
  * the fleet is for sale. */
 export const RIVAL_FIRE_SALE_FRACTION = 0.35;
+
+// --- Seeded variance (Cycle 3) ----------------------------------------------
+//
+// Cycle 0's baseline finding: `state.seed` reached exactly one consumer (the
+// opt-in event deck), so a seed sweep with the deck out replayed one identical
+// game. These four bounds are the fix. They are deliberately small — the point
+// is that two runs of the same strategy feel different, not that a strategy
+// stops working on an unlucky seed. Every draw goes through `rng.ts`, keyed by
+// stream tag so no two subsystems correlate.
+
+/** Days a rival's next review may slip early or late. A competitor's board
+ * meeting does not run on a metronome, and a player should not be able to time
+ * one to the day. */
+export const RIVAL_CADENCE_JITTER_DAYS = 2;
+
+/** Bound on the multiplier applied to a rival's capability gain from a
+ * completed run. Training is not a spreadsheet: two labs spending the same
+ * compute do not land in the same place. */
+export const RIVAL_TRAINING_NOISE = 0.05;
+
+/** Bound on the mean-preserving day-over-day wobble applied to each segment's
+ * addressable pool. Customers arrive in a lumpy stream; the long-run average
+ * is untouched, so Cycle 1's conservation contract is untouched with it. */
+export const SEGMENT_DEMAND_WOBBLE = 0.03;
 
 /** Ceiling on a rival's price repair drift, as a multiple of its strategy's
  * doctrine price. Repair is emergency margin defence, not a new identity: a

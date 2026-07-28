@@ -11,6 +11,7 @@ import { applyActions, previewDay } from '../engine/simulation';
 import {
   createInitialState,
   currentDay,
+  normalizeComputeMarket,
   normalizeRival,
   type InitialGameOptions,
 } from '../engine/state';
@@ -761,6 +762,12 @@ function _migrateSave(state: GameState): void {
       state.dayOfQuarter,
     ),
   );
+  // Last, because it re-books every lab's rentals onto real pools and the
+  // rivals have only just been brought up to shape. A pre-v2 save carries no
+  // producer and no hyperscalers at all, and the first tick of such a save
+  // walks straight into an undefined order book — this is the migration the
+  // engine already owned and the front door was not running.
+  normalizeComputeMarket(state);
 }
 
 function _stopTickLoop(): void {

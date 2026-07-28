@@ -309,6 +309,52 @@ harness comparison (once cycle 0 lands) → browser spot-check → commit.
   problem 8 shrank by one: the Cycle 7 share-chart source-grep is now an
   executed test against the `shareSeries` view-model.
 
+- **GPU allocation fix batch — SHIPPED 2026-07-27.** Four defects in
+  `_planReservations`, the one place a day's fleet splits between training
+  reservations and serving headroom. Related to ranked problem 13 (GPU vitals
+  lying about idle capacity): the vitals were reporting a plan that was itself
+  wrong, so the numbers now agree because the plan does.
+  1. *Phantom degradation (P0).* Headroom was sized from the **uncontested**
+     `dailyDemandTokens` while `_serveDaily` settles against the **contested**
+     `contest.playerRequests`. A lab carrying the competitive halo
+     (1.75 leader x 1.35 trusted) is asked for well over its own demand curve
+     — ~1.24x in the new fixture — and an AUTO run ate the gap. Measured:
+     18.66% degradation on a fleet that could serve the whole book, violating
+     the v2.3 contract "auto training never causes degradation". The quiet
+     test fixture uses `rivals: []`, which is exactly why nothing caught it:
+     uncontested, the two sizings agree by accident. `_planReservations` now
+     takes the contested map and reads it the way `computeDailyServing` does.
+  2. *Final-day reservation squat (P1).* A run one GPU-day from done still
+     withheld its whole 90-GPU reservation. `_plannedManualHold` caps a hold
+     at `_remainingGpuDays`, and the cap lands *before* `idle` is computed, so
+     the freed 89 reach auto runs and serving the same day.
+     `_shareIdleAcrossAutoRuns` applies the same cap to auto runs and
+     re-shares what it frees.
+  3. *Silent AUTO starvation (P1).* An auto run pinned at zero for days logged
+     nothing. `_warnOnStarvedAutoRuns` now names both claimants.
+  4. *Same-day rental ghost capacity (P2).* `_releaseRunRentals` runs inside
+     `_advanceTraining`, after the plan fixed `freeGpus` from the pre-handback
+     fleet, so serving ran on 250 GPUs of a 100-GPU fleet.
+     `_servingGpusAfterTraining` re-checks headroom against the fleet still on
+     the floor, for the player and for rivals, and `_chainPosttrain` clamps
+     its inherited reservation the way `startPosttrain` already does.
+  Harness (`gpufix-before` vs `gpufix-after`, seeds 1-3, 1080 days): the
+  endings table is unchanged — all seven policies keep their ending on all
+  three seeds — and outcome magnitudes move under 3% (open final cash
+  $7.18M → $7.32M, frontier net/day $20.4k → $20.8k, enterprise cash
+  $16.89M → $16.47M). The one real movement is `starve-inference`, whose
+  seed spread collapsed from 18.5% to 0.0% (min cash $9.00M → $11.04M): the
+  policy reserves its whole fleet on purpose, and the rental clamp made its
+  collapse consistent across seeds instead of seed-dependent. Still
+  `operatingCollapse` on all three.
+  Left open: a chained post-train still inherits the pretrain's *number*, so
+  a manual 90-GPU pretrain chained to a 100k GPU-day post-train keeps a
+  concurrent AUTO run at zero indefinitely. That is the player's own
+  reservation and `tests/engine/bench-split.spec.ts` locks the inheritance as
+  a v2.6 contract, so this batch made it *audible* (the new warning) rather
+  than silently changing it. If pre-allocated post-training should default to
+  auto-reserve instead, that is a design change with its own contract test.
+
 Ordering rationale: instrument before balance (evidence over vibes); market
 truth before difficulty tuning (no point tuning a fake market); rival
 failure states before compute contention (stakes first, then scarcity);

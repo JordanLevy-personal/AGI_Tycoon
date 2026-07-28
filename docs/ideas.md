@@ -152,6 +152,15 @@ differently. The next depth comes from:
   (serving nothing). They should rebalance train/serve splits like a
   competent operator and rent extra when it pays. Check
   RivalOperations/RivalPolicy fleet math against actor_days telemetry.
+  Partly addressed by the GPU allocation fix batch (2026-07-27): rival
+  serving headroom no longer counts rentals a completed run already handed
+  back. Still open is the *policy* side — rivals only ever reserve manually
+  (`RivalPolicy.startPretrain/startPosttrain`), never auto-reserve, so they
+  cannot soak their own idle fleet. That is also what lets rivals plan
+  reservations before the market is contested; the tripwire is in
+  `tests/engine/gpu-allocation.spec.ts` ("keeps rival training runs manual"),
+  and giving rivals auto-reserve means moving their planning into
+  `_settleRivalDay` first.
 - **Event markers on market graphs** (Jordan 2026-07-27, visual polish;
   still QUEUED — the UI drill-down pass shipped without them by design) —
   vertical marker lines on time-series charts at significant events (model

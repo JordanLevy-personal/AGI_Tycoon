@@ -83,6 +83,10 @@ differently. The next depth comes from:
   prefill, the served drill-down wiring, the market-wide compute-in-transit
   strip and live training-run ETAs. Notes in
   docs/design/ui-drilldown-pass.md ("Batch 2").
+- **UI batch 3 — SHIPPED 2026-07-28.** The Events tab (the searchable
+  record, with GPU orders and deliveries now on the spine), the per-model
+  demand popup, and the Pareto frontier chart. Notes in
+  docs/design/ui-drilldown-pass.md ("Batch 3").
 
 ## Next up (in order)
 1. **Deeper market segments** — the per-segment demand/share foundation, the
@@ -150,34 +154,40 @@ differently. The next depth comes from:
   "explanations", which is the instrument conceding a design wart. Ease the
   halos in over days (or make them smooth functions of the gap) with a
   contract test; re-baseline the harness after.
-- **Pareto frontier chart** (Jordan 2026-07-28, UI batch 3) — price vs
-  performance scatter of every purchasable model on the market (doctrine
-  colors, player models highlighted), with the Pareto frontier traced
-  through the undominated points. Anything below-right of the line is
-  strictly dominated. Log-x on price probably (CheapMind $2 to premium $27
-  spans an order of magnitude). Hover = model card; click = lab profile.
-  Natural home: Market tab near the capability-per-dollar chart.
-- **UI batch 3 scope note (2026-07-28, revised)**: Events tab, per-model
-  demand popup, Pareto frontier chart. The other three — hyperscaler cards,
-  the producer order queue, and the auto-rent toggle + caps — were pulled
-  forward and SHIPPED on fable/deeper-replayable the same day, because Jordan
-  could not see the compute market he was being asked to play against. The
-  Compute tab now carries the producer's whole FIFO (positions, units, locked
-  price, live ETA, your row emphasised), a compact card per pool, and the
-  auto-rent switch. Notes: docs/design/compute-market-v2.md ("Pre-batch-3 fix
-  cycle").
-- **Events tab** (Jordan 2026-07-27, UI batch 3 headline) — a main-nav tab
-  with the full chronological event log across all labs (releases,
-  post-train enhancements, exits/wind-downs, funding, price changes),
-  grouped by quarter/day, reusing the batch-2 event spine and its per-lab +
-  per-type filters; rows link into lab profiles. The Wire stays the
-  recent-activity ticker; this is the searchable record.
-- **Per-model demand chart popup** (Jordan 2026-07-27, UI batch 3) — click
-  a model name in Models & API → popup chart of that model's tokens/day
-  over time, requested vs served lines (the gap = undersupply), with the
-  model's own price-change markers overlaid (event spine) so price
-  elasticity is readable before repricing. Data already in
-  dailySeries.models.
+- ~~**Pareto frontier chart**~~ **SHIPPED 2026-07-28** as `THE FRONTIER —
+  WHAT YOU CAN BUY TODAY`, Market tab, under capability-per-dollar. Every
+  purchasable model (the engine's own `isBoardEligible` /
+  `pricePerfEligibleRivals`), price on a log axis against capability,
+  doctrine colours, the player's points larger with a rim. Filled = on the
+  frontier, hollow = dominated; hover is a card that says *which* model beats
+  it, click opens the lab. `src/ui/paretoFrontier.ts`.
+- **UI batch 3 scope note (2026-07-28, closed)**: Events tab, per-model
+  demand popup, Pareto frontier chart — all three SHIPPED on
+  fable/deeper-replayable. The other three — hyperscaler cards, the producer
+  order queue, and the auto-rent toggle + caps — were pulled forward and
+  shipped the same day, because Jordan could not see the compute market he
+  was being asked to play against. The Compute tab carries the producer's
+  whole FIFO (positions, units, locked price, live ETA, your row emphasised),
+  a compact card per pool, and the auto-rent switch. Notes:
+  docs/design/compute-market-v2.md ("Pre-batch-3 fix cycle") and
+  docs/design/ui-drilldown-pass.md ("Batch 3").
+- ~~**Events tab**~~ **SHIPPED 2026-07-28** as a main-nav tab between Market
+  and Finance: every event by every lab, grouped by quarter then day, newest
+  first, with per-lab and per-type filter chips, lab names opening profiles
+  and model names opening that lab's catalogue entry. The spine gained a
+  `compute` category (GPU orders placed and delivered, derived from the
+  producer's FIFO — no engine state added), so the hyperscaler pools appear
+  as buyers that are deliberately not doors. `src/ui/eventLog.ts`.
+  *Left open:* the log's filters are its own state, not the charts' — see the
+  reasoning in `eventLog.ts`. If a player ever asks for one shared filter,
+  that is a deliberate redesign, not a wiring job.
+- ~~**Per-model demand chart popup**~~ **SHIPPED 2026-07-28**: clicking a
+  model NAME in the portfolio (the row still selects) opens a drawer with
+  asked-vs-delivered tokens/day, the model's own price moves as dashed
+  verticals, and fill / unserved / price-move counts in the header.
+  `src/ui/modelDemandSeries.ts`. *Player models only:* `DayStats.models` is
+  the player's own per-model book and a rival equivalent does not exist —
+  adding one is an engine change, deliberately not smuggled into a UI batch.
 - ~~**Hyperscalers as market actors — compute market v2**~~ **SHIPPED
   2026-07-28** (fable/deeper-replayable). Three pools — Stratus Cloud (300
   racks, lists 1.05x), Meridian Compute (250, 1.0x), Nimbus Spot (170, 0.85x)

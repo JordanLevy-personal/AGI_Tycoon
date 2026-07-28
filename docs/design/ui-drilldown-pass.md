@@ -338,3 +338,135 @@ the `∞` the post-train panel used to print.
 - CheapMind's profile: catalogue CM-3 `released D188 · cap 35 · $2.02/1M tok
   · 17.15 cap/$ · $1.73 at launch`; history from D0 to D234 including
   `D208 FrontierMax post-trained FM-3 · alignment 57 → 65`.
+
+---
+
+# Batch 3 — the record, one model's demand, and the frontier
+
+**STATUS: SHIPPED 2026-07-28** on `fable/deeper-replayable`. Same shape as
+batches 1 and 2: a pure view-model in `src/ui/` with executed vitest
+coverage, plus a thin component. New modules: `eventLog.ts`,
+`modelDemandSeries.ts`, `paretoFrontier.ts`. 955 tests before, 998 after.
+
+## The Events tab — `eventLog.ts`
+
+A main-nav tab **between Market and Finance**: the whole market's record,
+grouped by quarter then by day, newest first at both levels. Per-lab and
+per-type filter chips; every lab name opens its profile and every model name
+opens that lab's catalogue entry, highlighted in the drawer.
+
+Placement: after Market, because the record is market intelligence — you
+arrive at it from "who has been doing what to me", not from the books.
+
+### Shared filter state: considered, rejected, documented
+
+The brief said a shared filter between the charts and the tab would be
+better *if it doesn't tangle*. It tangles. `ChartFilter` carries a `series`
+switch (hide a rival's BAND but keep its flags — real on a chart, meaningless
+on a list) and a per-chart default table. Sharing the state would mean that
+hiding CheapMind's band on the Market tab silently deleted CheapMind from the
+searchable archive: a viewing choice quietly editing the record.
+
+What IS shared is what should be: the event types, `LAB_EVENT_CATEGORIES`,
+`LAB_EVENT_TYPE_LABELS`, `labColor`, `LabLink`. The reasoning lives at the
+top of `eventLog.ts` so the next person does not re-litigate it silently.
+
+### Compute events, with no engine state
+
+GPU orders were the one thing every lab does daily that no timeline recorded.
+They are derivable exactly, from what the store already keeps:
+
+- **Placed** — an order in today's `gpuMarket.producer.queue` that was not in
+  yesterday's.
+- **Delivered** — one in yesterday's that is not in today's. Sound because
+  `_producer.ts` only ever removes the head order by *shipping* it.
+
+Both are collected in `collectLabEvents`, which already walks before/after
+per day. `deriveLabEvents` recovers the orders still standing in the queue,
+so a save loaded cold knows who is in the line; a delivery that already
+happened is not recoverable from state and is deliberately not guessed.
+
+A **hyperscaler pool is a buyer but not a lab**. Its rows carry `noProfile`,
+render as plain text, and never become a door that goes nowhere. The charts
+filter markers by their lab roster, so pool events simply never reach them —
+no regression, no special case.
+
+New category `compute`, defaulting ON only for the GPU supply/demand chart,
+where the orders ARE the demand side of the very series they annotate.
+
+## Per-model demand — `modelDemandSeries.ts`
+
+Clicking a model's **name** in the portfolio opens a drawer (the row still
+selects, so repricing is undisturbed): asked and delivered tokens/day as two
+lines — the gap is undersupply — with this model's own price moves as dashed
+verticals, and fill / unserved / price-move counts in the header.
+
+Both halves of the price-move match are load-bearing: `actorId === 'player'`
+AND `modelId`, because ids are numbered per lab and a marker taken from the
+wrong lab is a fabricated cause for a curve it never touched.
+
+Days before the model existed contribute nothing rather than zero — a zero
+floor followed by a cliff reads as demand collapsing before it existed.
+Fill is one ratio over the summed window, matching `uptime.ts`.
+
+Player models only: `DayStats.models` is the player's own per-model book.
+A rival equivalent would be an engine change and is not smuggled in here.
+
+## The Pareto frontier — `paretoFrontier.ts`
+
+`CAPABILITY PER DOLLAR` is one number per lab over time. This is the
+cross-section: every model anybody can buy today, price (log) against
+capability. Dominance is strict on both axes, so two identical offers both
+stay on the frontier rather than one being deleted by array order.
+
+Eligibility is the engine's own — `isBoardEligible`,
+`pricePerfEligibleRivals` — so the board and the leaderboards cannot
+disagree about what is for sale. Free models are off it: a free model has no
+value FOR MONEY, not an infinite one.
+
+Drawing: filled = on the frontier, hollow = dominated, player larger with a
+rim. Only the frontier is labelled (those points are spread along the price
+axis by construction); everything else answers on hover, and the card says
+*which* model beats it — a diagnosis, where "your price is high" is a mood.
+Price ticks are a 1-2-5 ladder inside the padded domain, because a log axis
+left to itself ticks wherever the data happened to sit.
+
+## Live verification (one run, D1 → D181, unnamed lab)
+
+- **Fresh run, D1:** the record already reads 8 events — four opening
+  releases at `AT LAUNCH` and the three pools' opening queue orders. The
+  empty state is therefore unreachable in practice; it stays for safety.
+- **Compute on the record, D82:** `GPUS LANDED · Nimbus Spot took delivery
+  of 12 GPUs · ordered D72 · $618K paid at order time`, directly above
+  `GPU ORDER · Nimbus Spot ordered 14 GPUs · $721K committed · quoted 22
+  days (D104)`. Nimbus is the pool that sells out first, exactly as the
+  compute-v2 notes predicted.
+- **Filters:** all labs off except CheapMind → `10 of 40 events`; then all
+  types off except PRICING → `8 of 40`, every row a CheapMind price move
+  (`$2.56 → $2.32 (-9%)`, `$1.99 → $2.28 (+15%)`, …).
+- **Model link:** clicking `CM-2` in a row opens CheapMind's profile with
+  the catalogue entry highlighted: `CM-2 · SERVING · released D8 · 10B
+  params · cap 32 · $2.28/1M tok · 13.90 cap/$ · $1.60 at launch`.
+- **Demand popup, before:** Nova-1 at $10.0, cap 30, 3.00 cap/$, FILL 100%,
+  0 price moves, the two lines exactly on top of each other.
+- **Demand popup, after a -60% cut on D91:** header `$4.00/1M tok · cap 30 ·
+  7.50 cap/$`, one dashed marker at D91, `D91 CUT $10.0 → $4.00/1M tok
+  (-60%)` in the price-move list. Read off the rendered path against the
+  y-axis ticks: ~288M tok/day the day before the cut, peaking ~1.27B and
+  settling ~877M by D180. Elasticity, visible.
+- **Drawer geometry:** popup top 80px, the sticky dock's bottom 98px and
+  z-index 40 — `elementFromPoint(900, 90)` returns `panel time-dock-main`,
+  so the playhead stays on top and clickable, same contract as the profile.
+- **Frontier, D181:** 10 models on sale. Frontier traced through
+  `CM-2 $1.63 cap 32` → `OF-1 $8.00 cap 35` → `OF-2 $11.1 cap 61` →
+  `FM-2 $16.6 cap 65` — strictly increasing on both axes.
+  Checked by hand: the player's `Nova-1 $4.00 cap 30` is hollow and reads
+  `DOMINATED BY CM-2 (CheapMind)`, and CM-2 is both cheaper ($1.63 < $4.00)
+  and better (32 > 30). `EA-2 $23.5 cap 56` reads `DOMINATED BY OF-2`, which
+  is $11.1 at cap 61.
+- **Labels:** four frontier labels measured in the live DOM, zero pairwise
+  overlaps. Axis reads `$2.00 $5.00 $10.0 $20.0` and `0 20 40 60 70`.
+- **Mobile (375x812):** the Events tab has zero horizontal overflow
+  (scrollWidth 375 = clientWidth) and its rows stack into type/lab/body/model
+  areas. The Market tab's pre-existing overflow (its wide panels) is
+  unchanged — the frontier panel is exactly as wide as its neighbours.

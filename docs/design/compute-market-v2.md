@@ -14,10 +14,21 @@ core to this cycle).
 **The producer** (NVIDIA-like, one). Owns manufacturing:
 - `productionPerQuarter` chases trailing total demand (labs + hyperscalers)
   with a ≥2-quarter lag; daily trickle delivery (Cycle 3's flow survives).
-- **Order backlog**: all purchases queue. ETA = f(backlog depth ahead of
-  you, production rate). Spot price from a supply/demand curve on backlog
-  depth (replaces the Cycle 3 scarcity band as the *purchase* price driver).
-  Every pending order shows its ETA (player UI + rival telemetry).
+- **True backorders** (Jordan 2026-07-27, supersedes Cycle 3's lead-time
+  curve entirely): all purchases join a FIFO order queue, and you can order
+  GPUs that are NOT in stock — the order is a committed purchase placed in
+  line against future production, real-life "backordered for years" style.
+  Lead time is never a curve or a dial: it is DERIVED — units queued ahead
+  of you ÷ current production rate (+ fixed shipping floor). It therefore
+  *continues to move after you order*: production ramping up pulls your ETA
+  in, a hyperscaler placing a giant order behind you doesn't touch you, but
+  a backlog that grew before you ordered means you waited longer from the
+  start. The displayed ETA per order is exactly this estimate, recomputed
+  daily. Spot price from a supply/demand curve on backlog depth (replaces
+  the Cycle 3 scarcity band as the *purchase* price driver). Cash is
+  committed at order time (that is what "committed to purchase" means);
+  cancellation, deposits, and secondary-market resale are explicitly
+  out of scope for v2 (queued ideas if wanted).
 
 **Hyperscalers** (2-3, simple state machines — NOT full agents):
 - State: `fleet`, `rentedOut`, `standingOrders`, `pricingRule`.

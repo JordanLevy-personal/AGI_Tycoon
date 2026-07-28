@@ -794,6 +794,7 @@ function _labEventSteps(
       before,
       after: result.state,
       actorActions: result.actorActions,
+      events: result.events,
     };
     before = result.state;
     return step;

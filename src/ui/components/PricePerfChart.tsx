@@ -11,7 +11,12 @@ import {
 import { buildPricePerfSeries } from '../pricePerfSeries';
 import { useGame } from '../store';
 import { MarkerDetail, MarkerLegend } from './EventMarkers';
-import { markerLines, useChartMarkers, useLabEvents } from './chartMarkers';
+import {
+  MARKER_GUTTER_HEIGHT,
+  markerLines,
+  useChartMarkers,
+  useLabEvents,
+} from './chartMarkers';
 
 /**
  * Capability per dollar, every day, per lab.
@@ -52,7 +57,10 @@ export function PricePerfChart({ height = 260 }: { height?: number }) {
       <MarkerLegend control={control} />
       <div style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={series.points} margin={{ left: 8, right: 20, top: 12, bottom: 8 }}>
+        <LineChart
+          data={series.points}
+          margin={{ left: 8, right: 20, top: MARKER_GUTTER_HEIGHT, bottom: 8 }}
+        >
           <CartesianGrid stroke="#1d2635" vertical={false} />
           <XAxis
             dataKey="day"

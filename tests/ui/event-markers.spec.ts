@@ -216,9 +216,11 @@ describe('marker tooltips', () => {
   });
 
   it('reads a post-train as the training event it is', () => {
+    // Post-trains are marked on the value chart by default and left off the
+    // share stack, which is the filter this asserts through.
     const [marker] = buildEventMarkers(
       [event(44, 'cheapmind', 'posttrain')],
-      defaultChartFilter(LABS, 'share'),
+      defaultChartFilter(LABS, 'pricePerf'),
     );
 
     expect(markerTooltip(marker)[1]).toContain('post-train');

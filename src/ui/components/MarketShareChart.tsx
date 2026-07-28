@@ -16,7 +16,12 @@ import {
   type ShareMode,
 } from '../shareSeries';
 import { MarkerDetail, MarkerLegend } from './EventMarkers';
-import { markerLines, useChartMarkers, useLabEvents } from './chartMarkers';
+import {
+  MARKER_GUTTER_HEIGHT,
+  markerLines,
+  useChartMarkers,
+  useLabEvents,
+} from './chartMarkers';
 
 /**
  * Market share as a stack, not as lines.
@@ -80,7 +85,12 @@ export function MarketShareChart({
       ) : null}
       <div style={{ height }}>
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={series.points} margin={{ left: 8, right: 20, top: 12, bottom: 8 }}>
+          <AreaChart
+            data={series.points}
+            // Top margin IS the flag gutter: badges are drawn into it, so they
+            // never overlap the plot — a percentage stack has no headroom.
+            margin={{ left: 8, right: 20, top: MARKER_GUTTER_HEIGHT, bottom: 8 }}
+          >
             <CartesianGrid stroke="#1d2635" vertical={false} />
             <XAxis
               dataKey="day"

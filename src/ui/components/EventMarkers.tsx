@@ -81,24 +81,37 @@ export function MarkerLegend({
   );
 }
 
-/** What happened on the day the player clicked — every lab name a door. */
+/**
+ * What happened on the day the player is pointing at — every lab name a door.
+ *
+ * Hovering previews it and clicking pins it, so a flag answers "what is this"
+ * before the player has to commit to finding out.
+ */
 export function MarkerDetail({ control }: { control: ChartMarkerControl }) {
-  const marker = control.selected;
+  const marker = control.selected ?? control.hovered;
   if (!marker) return null;
+  const pinned = control.selected !== undefined;
 
   return (
-    <div className="marker-detail">
+    <div className={`marker-detail ${pinned ? '' : 'marker-detail-preview'}`}>
       <div className="marker-detail-head">
-        <span className="panel-title">DAY {marker.day}</span>
-        <button
-          className="notice-dismiss"
-          type="button"
-          data-timecontrol="1"
-          onClick={() => control.select(undefined)}
-          aria-label="Close day detail"
-        >
-          ✕
-        </button>
+        <span className="panel-title">
+          DAY {marker.day}
+          {marker.count > 1 ? ` · ${marker.count} events` : ''}
+        </span>
+        {pinned ? (
+          <button
+            className="notice-dismiss"
+            type="button"
+            data-timecontrol="1"
+            onClick={() => control.select(undefined)}
+            aria-label="Close day detail"
+          >
+            ✕
+          </button>
+        ) : (
+          <span className="dim num">hover</span>
+        )}
       </div>
       <ul className="marker-detail-list">
         {marker.events.map((event) => (

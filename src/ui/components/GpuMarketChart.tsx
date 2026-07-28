@@ -18,7 +18,12 @@ import { money, num } from '../format';
 import { useGame } from '../store';
 import { buildMarketBoard } from '../marketBoard';
 import { MarkerDetail, MarkerLegend } from './EventMarkers';
-import { markerLines, useChartMarkers, useLabEvents } from './chartMarkers';
+import {
+  MARKER_GUTTER_HEIGHT,
+  markerLines,
+  useChartMarkers,
+  useLabEvents,
+} from './chartMarkers';
 
 /**
  * Why compute costs what it costs.
@@ -74,7 +79,10 @@ export function GpuMarketChart({ height = 280 }: { height?: number }) {
       <MarkerLegend control={control} showSeriesToggle={false} />
       <div style={{ height }}>
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={flow} margin={{ left: 8, right: 8, top: 12, bottom: 8 }}>
+          <ComposedChart
+            data={flow}
+            margin={{ left: 8, right: 8, top: MARKER_GUTTER_HEIGHT, bottom: 8 }}
+          >
             <CartesianGrid stroke="#1d2635" vertical={false} />
             <XAxis
               dataKey="day"

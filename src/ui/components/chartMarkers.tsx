@@ -9,6 +9,7 @@ import {
 import {
   buildEventMarkers,
   defaultChartFilter,
+  markerTooltip,
   toggleChartCategory,
   toggleChartLab,
   type ChartFilter,
@@ -42,6 +43,8 @@ export interface ChartMarkerControl {
   hiddenSeries: string[];
   selected?: EventMarker;
   select: (marker: EventMarker | undefined) => void;
+  hovered?: EventMarker;
+  hover: (marker: EventMarker | undefined) => void;
   openLab: (actorId: string) => void;
   toggleLab: (actorId: string, kind: LabToggleKind) => void;
   toggleCategory: (category: LabEventCategory) => void;
@@ -62,6 +65,7 @@ export function useChartMarkers(
 ): ChartMarkerControl {
   const [filter, setFilter] = useState<ChartFilter>(() => defaultChartFilter(labs, chart));
   const [selected, setSelected] = useState<EventMarker | undefined>();
+  const [hovered, setHovered] = useState<EventMarker | undefined>();
   const openLab = useGame((store) => store.openLabProfile);
 
   // Re-derived every render rather than memoized: the roster is five entries
@@ -84,11 +88,23 @@ export function useChartMarkers(
     hiddenSeries: synced.labs.filter((lab) => !lab.series).map((lab) => lab.actorId),
     selected,
     select: setSelected,
+    hovered,
+    hover: setHovered,
     openLab,
     toggleLab: (actorId, kind) => setFilter(toggleChartLab(synced, actorId, kind)),
     toggleCategory: (category) => setFilter(toggleChartCategory(synced, category)),
   };
 }
+
+/**
+ * Height of the flag gutter: the strip reserved ABOVE the plot for marker
+ * badges. Charts pass it as their top margin, so a flag never covers the data
+ * it annotates — a percentage stack reaches 100% and has no headroom to lend.
+ */
+export const MARKER_GUTTER_HEIGHT = 30;
+
+/** Vertical pitch between the gutter's two rows. */
+const MARKER_ROW_HEIGHT = 13;
 
 /**
  * Recharts wants reference lines as direct children of the chart, so this is a
@@ -123,7 +139,10 @@ function _badge(
   viewBox?: { x?: number; y?: number },
 ) {
   const x = viewBox?.x ?? 0;
-  const y = (viewBox?.y ?? 0) + 5;
+  // `viewBox.y` is the top of the PLOT; the badge sits above it, in the gutter
+  // the chart reserved as its top margin. Row 1 sits one pitch higher again.
+  const y =
+    (viewBox?.y ?? 0) - 6 - (marker.row === 1 ? MARKER_ROW_HEIGHT : 0);
 
   const onSelect = () => {
     // One event, one lab, no ambiguity: go straight to the lab that did it.
@@ -140,8 +159,10 @@ function _badge(
       role="button"
       tabIndex={0}
       aria-label={`${marker.count} event${marker.count === 1 ? '' : 's'} on day ${marker.day}`}
+      onMouseEnter={() => control.hover(marker)}
+      onMouseLeave={() => control.hover(undefined)}
     >
-      <title>{marker.events.map((event) => event.title).join(' · ')}</title>
+      <title>{markerTooltip(marker).join('\n')}</title>
       <rect width={12} height={12} rx={2} fill="#0a0e14" stroke={marker.color} />
       <text
         x={6}

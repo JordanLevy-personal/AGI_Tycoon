@@ -1938,3 +1938,8 @@ button:disabled {
   display: block;
   font-size: 10px;
 }
+
+.marker-detail-preview {
+  border-style: dashed;
+  opacity: 0.9;
+}

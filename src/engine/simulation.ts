@@ -1366,6 +1366,14 @@ function _advanceRivalAgents(
       rivalTrainingCompute(state.seed, rival.id, day),
     );
     const researchSpend = _advanceResearch(shell, rivalEvents);
+    // A rival's routine training noise stays off the player's wire, but a
+    // completed post-train is market news for the same reason a release is:
+    // it moved a competitor's benchmark, and the player can see benchmarks.
+    for (const rivalEvent of rivalEvents) {
+      if (rivalEvent.kind === 'posttrainComplete') {
+        events.push({ ...rivalEvent, actorId: rival.id });
+      }
+    }
     const operatingRival = _projectRivalActions(
       _syncRivalResources(rival, shell, decision),
       todayActions,
@@ -1840,6 +1848,7 @@ function _advanceTraining(
       _chainPosttrain(state, remaining, advanced, model);
     } else if (advanced.kind === 'posttrain') {
       const previousCapability = model.stats.capability;
+      const previousAlignment = model.stats.alignment;
       model.stats.capability = posttrainCapability(
         model.baseCapability,
         state.research.multipliers.postTrainHeadroom,
@@ -1851,9 +1860,16 @@ function _advanceTraining(
       model.stats.capability = (model.stats.knowledge + model.stats.alignment) / 2;
       model.investedPosttrainCompute += advanced.investedGpuDays;
       state.accrual.headlines.push(`${model.name} completed post-training`);
+      // Its own kind, not `modelReady`: a post-train on a model that is already
+      // serving has nothing to deploy, and stopping the clock to say so is an
+      // interruption that asks the player for a decision they cannot make.
       events.push({
-        kind: 'modelReady',
-        message: `${model.name} post-training complete`,
+        kind: 'posttrainComplete',
+        message: `${model.name} post-training complete — alignment ${previousAlignment.toFixed(
+          0,
+        )} → ${model.stats.alignment.toFixed(0)}, capability ${previousCapability.toFixed(
+          0,
+        )} → ${model.stats.capability.toFixed(0)}`,
         modelId: model.id,
       });
     } else {

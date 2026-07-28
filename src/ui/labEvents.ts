@@ -2,6 +2,7 @@ import { playerLabName } from '../engine/state';
 import type {
   ActorActionOutcome,
   FundingOffer,
+  GameEvent,
   GameState,
   ModelEntity,
   PlayerAction,
@@ -28,13 +29,25 @@ import { money, num, price } from './format';
 export type LabEventType =
   | 'release'
   | 'openWeights'
+  | 'posttrain'
   | 'windDown'
   | 'exit'
   | 'funding'
   | 'price';
 
-/** The filter buckets the charts offer, per Jordan's spec. */
-export type LabEventCategory = 'releases' | 'exits' | 'funding' | 'pricing';
+/**
+ * The filter buckets the charts offer.
+ *
+ * Post-training gets its own bucket rather than folding into `releases`: a
+ * player watching for launches should not have to watch every RL run to see
+ * them, and a player reading a capability chart wants exactly the opposite.
+ */
+export type LabEventCategory =
+  | 'releases'
+  | 'training'
+  | 'exits'
+  | 'funding'
+  | 'pricing';
 
 export interface LabEvent {
   /** Stable identity of the happening, not of the report of it. */
@@ -54,6 +67,7 @@ export interface LabEvent {
 const CATEGORY_OF: Record<LabEventType, LabEventCategory> = {
   release: 'releases',
   openWeights: 'releases',
+  posttrain: 'training',
   windDown: 'exits',
   exit: 'exits',
   funding: 'funding',
@@ -71,27 +85,55 @@ export interface LabEventCategoryView {
 
 export const LAB_EVENT_CATEGORIES: readonly LabEventCategoryView[] = [
   { id: 'releases', label: 'RELEASES' },
+  { id: 'training', label: 'POST-TRAINS' },
   { id: 'exits', label: 'EXITS' },
   { id: 'funding', label: 'FUNDING' },
   { id: 'pricing', label: 'PRICING' },
 ];
 
-/** One simulated step: the state before it, the commands it accepted. */
+/** One simulated step: the state before it, the commands it accepted, and what
+ * the engine announced — some happenings are commands, some are completions. */
 export interface LabEventStep {
   day: number;
   before: GameState;
   after: GameState;
   actorActions: readonly ActorActionOutcome[];
+  events?: readonly GameEvent[];
 }
 
 // --- Collected from ticks ---------------------------------------------------
 
 export function collectLabEvents(steps: readonly LabEventStep[]): LabEvent[] {
-  return steps.flatMap((step) =>
-    step.actorActions.flatMap((outcome) =>
+  return steps.flatMap((step) => [
+    ...step.actorActions.flatMap((outcome) =>
       outcome.outcome === 'accepted' ? _fromAction(step, outcome) : [],
     ),
-  );
+    ...(step.events ?? []).flatMap((event) => _fromAnnouncement(step, event)),
+  ]);
+}
+
+/**
+ * The happenings nobody commanded.
+ *
+ * A post-train completing is not an action a lab took today — it is compute
+ * finally adding up — so it arrives as an engine announcement rather than in
+ * the day's accepted commands.
+ */
+function _fromAnnouncement(step: LabEventStep, event: GameEvent): LabEvent[] {
+  if (event.kind !== 'posttrainComplete' || !event.actorId) return [];
+  const lab = _lab(step.after, event.actorId) ?? _lab(step.before, event.actorId);
+  if (!lab) return [];
+  const model = _findModel(lab.models, event.modelId ?? '');
+
+  return [
+    _event(step.day, lab, 'posttrain', {
+      modelId: event.modelId,
+      title: `${lab.name} post-trained ${model?.name ?? event.modelId ?? 'a model'}`,
+      // The engine already phrased the before/after; re-deriving it here would
+      // be a second opinion about the same arithmetic.
+      detail: event.message.split('—').slice(1).join('—').trim() || event.message,
+    }),
+  ];
 }
 
 function _fromAction(step: LabEventStep, outcome: ActorActionOutcome): LabEvent[] {

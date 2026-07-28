@@ -262,6 +262,7 @@ export type GameEventKind =
   | 'modelReady'
   | 'gpusOnline'
   | 'researchComplete'
+  | 'posttrainComplete'
   | 'offerReceived'
   | 'rivalRelease'
   | 'rivalWindDown'

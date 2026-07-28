@@ -1,4 +1,4 @@
-import type { LabEvent, LabEventCategory } from './labEvents';
+import type { LabEvent, LabEventCategory, LabEventType } from './labEvents';
 
 /**
  * What a chart marks, and what it draws.
@@ -46,13 +46,34 @@ const MIXED_COLOR = '#8b98ad';
 
 const CHART_DEFAULTS: Record<MarkerChart, Record<LabEventCategory, boolean>> = {
   // The stack is about who holds the market: launches and deaths move it,
-  // and a rival's mean-reverting price nudge does not.
-  share: { releases: true, exits: true, funding: true, pricing: false },
-  // Value for money is a function of price and capability; both belong here.
-  pricePerf: { releases: true, exits: true, funding: false, pricing: true },
+  // and a rival's mean-reverting price nudge does not. Post-trains move
+  // capability, which moves share slowly — worth marking, but they are the
+  // frequent one, so they are the first thing a crowded chart turns off.
+  share: {
+    releases: true,
+    training: false,
+    exits: true,
+    funding: true,
+    pricing: false,
+  },
+  // Value for money is a function of price and capability; both belong here,
+  // and a post-train is where capability comes from between launches.
+  pricePerf: {
+    releases: true,
+    training: true,
+    exits: true,
+    funding: false,
+    pricing: true,
+  },
   // Nothing about a model release moves the GPU shelf. A lab raising money or
   // liquidating a fleet does.
-  gpuMarket: { releases: false, exits: true, funding: true, pricing: false },
+  gpuMarket: {
+    releases: false,
+    training: false,
+    exits: true,
+    funding: true,
+    pricing: false,
+  },
 };
 
 export function defaultChartFilter(
@@ -112,7 +133,20 @@ export interface EventMarker {
   /** Distinct lab names on this day, in the order the filter lists them. */
   labs: string[];
   color: string;
+  /**
+   * Which row of the flag gutter this marker's badge sits on, 0 or 1.
+   *
+   * Flags live in a strip reserved ABOVE the plot — a percentage stack reaches
+   * 100% and leaves no headroom to borrow, so a flag drawn inside the plot
+   * covers the data it is annotating. Two rows absorb a dense week; anything
+   * tighter than that is what clustering is for.
+   */
+  row: 0 | 1;
 }
+
+/** Flags closer together than this fraction of the plotted window would
+ * collide horizontally, so the second one moves up a row. */
+const FLAG_COLLISION_FRACTION = 0.03;
 
 export interface MarkerWindow {
   from: number;
@@ -146,20 +180,55 @@ export function buildEventMarkers(
     else byDay.set(event.day, [event]);
   }
 
-  return [...byDay.entries()]
-    .sort(([a], [b]) => a - b)
-    .map(([day, dayEvents]) => {
-      const actorIds = [...new Set(dayEvents.map((event) => event.actorId))];
-      return {
-        key: `marker-${day}`,
-        day,
-        events: dayEvents,
-        count: dayEvents.length,
-        labs: [...new Set(dayEvents.map((event) => event.lab))],
-        color:
-          actorIds.length === 1
-            ? colorOf.get(actorIds[0]) ?? MIXED_COLOR
-            : MIXED_COLOR,
-      };
-    });
+  const days = [...byDay.entries()].sort(([a], [b]) => a - b);
+  const span = window ? Math.max(1, window.to - window.from) : Number.POSITIVE_INFINITY;
+  const minGap = span * FLAG_COLLISION_FRACTION;
+  let previousDay: number | undefined;
+  let previousRow: 0 | 1 = 0;
+
+  return days.map(([day, dayEvents]) => {
+    const actorIds = [...new Set(dayEvents.map((event) => event.actorId))];
+    const row: 0 | 1 =
+      previousDay !== undefined && day - previousDay < minGap && previousRow === 0
+        ? 1
+        : 0;
+    previousDay = day;
+    previousRow = row;
+
+    return {
+      key: `marker-${day}`,
+      day,
+      events: dayEvents,
+      count: dayEvents.length,
+      labs: [...new Set(dayEvents.map((event) => event.lab))],
+      color:
+        actorIds.length === 1 ? colorOf.get(actorIds[0]) ?? MIXED_COLOR : MIXED_COLOR,
+      row,
+    };
+  });
+}
+
+const TYPE_WORDS: Record<LabEventType, string> = {
+  release: 'release',
+  openWeights: 'open weights',
+  posttrain: 'post-train',
+  windDown: 'wind-down',
+  exit: 'exit',
+  funding: 'funding',
+  price: 'price move',
+};
+
+/**
+ * What hovering a flag says.
+ *
+ * A clustered day lists every one of its events rather than a count, because
+ * "3 events" answers none of the question the player hovered to ask.
+ */
+export function markerTooltip(marker: EventMarker): string[] {
+  return [
+    marker.count === 1 ? `DAY ${marker.day}` : `DAY ${marker.day} · ${marker.count} events`,
+    ...marker.events.map(
+      (event) => `${event.lab} · ${TYPE_WORDS[event.type]} — ${event.title}`,
+    ),
+  ];
 }

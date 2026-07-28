@@ -126,7 +126,11 @@ differently. The next depth comes from:
   vertical marker lines on time-series charts at significant events (model
   releases, rival exits, funding rounds); clickable, jumping to the model /
   event details. Applies to share, capability-per-dollar, and GPU market
-  charts once the UI drill-down pass lands.
+  charts once the UI drill-down pass lands. Per-lab filtering: clicking a
+  lab (in the chart legend) can filter (a) its share series + its event
+  markers together, (b) just its events, or (c) both independently — i.e.
+  each lab gets two toggles, series and events, settable separately or as
+  one.
 - **Rival model inspector + espionage gating** (Jordan 2026-07-27) — a per-
   rival view of every deployed model and its details (params, capability mix,
   price, serving footprint, demand). Near-term: show everything, as a debug

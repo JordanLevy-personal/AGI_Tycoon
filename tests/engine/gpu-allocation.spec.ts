@@ -98,22 +98,40 @@ describe('auto-reserve sizes idle GPUs from contested demand', () => {
   });
 
   /**
-   * Rival labs plan their reservations one pass *before* `_resolveMarketDay`,
-   * so their serving headroom can only be sized from the uncontested estimate.
-   * That is sound for exactly one reason: no rival policy ever opens an
-   * auto-reserve run, and with no auto runs the estimate is unused — headroom
-   * is fleet minus manual reservations. This test is the tripwire on that
-   * assumption: if rivals ever gain auto runs, their planning has to move
-   * after the contest the way the player's now is.
+   * The tripwire this replaces (2026-07-28) said: rivals never open an
+   * auto-reserve run, so sizing their serving headroom from the uncontested
+   * demand curve costs nothing. Both halves were false, and the test could not
+   * see it because it only ran thirty days.
+   *
+   * Rivals *do* gain auto runs — `selectRivalServiceResponse` sets
+   * `setTrainingAutoReserve` on every manual run when serving is unprofitable,
+   * which is the cheap doctrine's ordinary weather from about Q5. And the
+   * uncontested curve is not merely imprecise for a rival, it is *zero*: rival
+   * models carry no `demandBase`. So "take only the idle capacity" meant "take
+   * the whole cluster", and a lab with a full order book served nobody for a
+   * week at a time (measured: CheapMind, 127 days of a 1080-day frontier run,
+   * seed 1, holding $30M in cash).
+   *
+   * The successor invariant is the one that made it safe rather than the one
+   * that assumed it away: a rival plans against the fleet its own settled book
+   * asked for, so an auto run can only ever take what serving is not using.
    */
-  it('keeps rival training runs manual, which is what lets them plan pre-contest', () => {
+  it('never lets a rival auto run take the GPUs its own book needs', () => {
     let state: GameState = contestedState();
-    for (let day = 1; day <= 30; day += 1) {
+    for (let day = 1; day <= 400; day += 1) {
       const result = runDay(state, []);
       for (const rival of result.state.rivals) {
-        for (const run of rival.trainingRuns ?? []) {
-          expect(run.autoReserve, `rival ${rival.id} run ${run.id}`).toBeFalsy();
-        }
+        const book = rival.lastDayStats;
+        const hasAutoRun = (rival.trainingRuns ?? []).some(
+          (run) => run.autoReserve,
+        );
+        if (!hasAutoRun || !book || book.demandTokens <= 1) continue;
+        // Whatever the run is holding, the fleet the book asked for is either
+        // free or was never there to begin with.
+        expect(
+          book.freeGpus,
+          `rival ${rival.id} on day ${book.day}`,
+        ).toBeGreaterThan(0);
       }
       state = result.state;
     }

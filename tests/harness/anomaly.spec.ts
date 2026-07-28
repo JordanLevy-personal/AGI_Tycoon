@@ -142,10 +142,11 @@ const CALM = { actorId: 'player', labName: 'You', demandTokens: 1_000 };
 const SPIKE = { actorId: 'player', labName: 'You', demandTokens: 1_400 };
 
 describe('the detector registry', () => {
-  it('publishes both detectors by id', () => {
+  it('publishes every detector by id', () => {
     expect([...ANOMALY_DETECTOR_IDS].sort()).toEqual([
       'demand-jump',
       'idle-fleet-degradation',
+      'starved-serving',
     ]);
   });
 });
@@ -313,6 +314,105 @@ describe('detector: idle-fleet degradation', () => {
     );
 
     expect(anomalies.filter((entry) => entry.detector === 'idle-fleet-degradation')).toHaveLength(0);
+  });
+});
+
+describe('detector: starved-serving', () => {
+  /**
+   * The class Jordan reported twice and neither existing detector could see.
+   *
+   * `idle-fleet-degradation` asks "did the allocator leave capacity on the
+   * floor?" and answers no whenever a training run legitimately holds the
+   * fleet — which is precisely the state complained about. This one asks the
+   * operator's question instead: a solvent lab with a full order book that
+   * delivered almost none of it, while its GPUs sat on a training reservation,
+   * has made a mistake no market can be blamed for.
+   *
+   * A lab that is genuinely out of money is exempt, because cutting inference
+   * when you cannot pay for capacity is a decision rather than a defect.
+   */
+  const STARVED = {
+    actorId: 'rival-cheap',
+    actorKind: 'rival' as const,
+    labName: 'CheapMind',
+    demandTokens: 9_500,
+    servedTokens: 0,
+    degradation: 1,
+    cash: 30_000_000,
+    netToday: -50_000,
+    ownedGpus: 110,
+    rentedGpus: 40,
+    reservedGpus: 150,
+    freeGpus: 0,
+    gpusServing: 0,
+    gpusRequested: 120,
+  };
+
+  it('flags a solvent lab that trained through its own order book', () => {
+    const anomalies = scanDayForAnomalies(
+      windowOf([
+        ...quietDaysBefore(20, 2, STARVED),
+        { day: 20, rows: [STARVED] },
+      ]),
+    );
+
+    const starved = anomalies.filter(
+      (entry) => entry.detector === 'starved-serving',
+    );
+    expect(starved).toHaveLength(1);
+    expect(starved[0]!.lab).toBe('CheapMind');
+    expect(starved[0]!.metrics.servedShare).toBeLessThan(0.05);
+  });
+
+  it('stays quiet for a lab that is genuinely out of money', () => {
+    const anomalies = scanDayForAnomalies(
+      windowOf([
+        { day: 20, rows: [{ ...STARVED, cash: 500_000, netToday: -400_000 }] },
+      ]),
+    );
+
+    expect(
+      anomalies.filter((entry) => entry.detector === 'starved-serving'),
+    ).toEqual([]);
+  });
+
+  it('stays quiet when the fleet was the constraint and nothing was reserved', () => {
+    const anomalies = scanDayForAnomalies(
+      windowOf([
+        { day: 20, rows: [{ ...STARVED, reservedGpus: 0, gpusServing: 5, servedTokens: 300 }] },
+      ]),
+    );
+
+    expect(
+      anomalies.filter((entry) => entry.detector === 'starved-serving'),
+    ).toEqual([]);
+  });
+
+  it('stays quiet for a lab serving above the floor', () => {
+    const anomalies = scanDayForAnomalies(
+      windowOf([
+        {
+          day: 20,
+          rows: [{ ...STARVED, servedTokens: 8_000, degradation: 0.16, gpusServing: 100 }],
+        },
+      ]),
+    );
+
+    expect(
+      anomalies.filter((entry) => entry.detector === 'starved-serving'),
+    ).toEqual([]);
+  });
+
+  it('ignores the player, who is allowed to make this mistake on purpose', () => {
+    const anomalies = scanDayForAnomalies(
+      windowOf([
+        { day: 20, rows: [{ ...STARVED, actorId: 'player', actorKind: 'player' as const, labName: 'You' }] },
+      ]),
+    );
+
+    expect(
+      anomalies.filter((entry) => entry.detector === 'starved-serving'),
+    ).toEqual([]);
   });
 });
 

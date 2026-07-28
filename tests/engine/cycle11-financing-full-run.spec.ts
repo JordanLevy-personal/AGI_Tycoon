@@ -174,10 +174,21 @@ describe('Cycle 11: full-run financing comparison', () => {
     // (15.4% -> 14.8%), EnterpriseAI slips (5.2% -> 5.0%), and the passive
     // player fades a shade further (0.653% -> 0.628%) for the usual reason:
     // it is the only lab in the market not answering any of this.
+    //
+    // Re-pinned a fifth time for the serve-first contract, and this is the
+    // smallest move any re-pin has produced. A rival's serving forecast was
+    // structurally zero — its models carry no `demandBase`, so its own
+    // allocator read the whole cluster as idle — which let an auto-reserved
+    // training run take the lot. On a passive-player seed the labs that lost
+    // days to that are CheapMind above all (35.6% -> 35.4%, the doctrine whose
+    // margins make its serving "unprofitable" most often), and the tokens it
+    // drops on those days are exactly the ones OpenForge was picking up
+    // (44.1% -> 44.2%). The player, still doing nothing, is unchanged to five
+    // figures: 0.628%.
     expect(shares.player).toBeCloseTo(0.00628, 4);
-    expect(shares.frontiermax).toBeCloseTo(0.1480, 3);
-    expect(shares.cheapmind).toBeCloseTo(0.3557, 3);
-    expect(shares.openforge).toBeCloseTo(0.4405, 3);
-    expect(shares.enterpriseai).toBeCloseTo(0.0496, 3);
+    expect(shares.frontiermax).toBeCloseTo(0.1477, 3);
+    expect(shares.cheapmind).toBeCloseTo(0.3543, 3);
+    expect(shares.openforge).toBeCloseTo(0.4424, 3);
+    expect(shares.enterpriseai).toBeCloseTo(0.0494, 3);
   });
 });

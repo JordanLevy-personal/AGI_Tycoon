@@ -117,6 +117,29 @@ differently. The next depth comes from:
    findings before the next balance pass.
 
 ## Queued
+- **Hyperscalers as market actors — compute market v2** (Jordan + Fable
+  2026-07-27) — split the compute market into a producer (the NVIDIA-like
+  supply/backlog) and 2-3 hyperscaler entities that buy fleets from the same
+  shelf the labs buy from, and rent capacity out. Rent price follows each
+  hyperscaler's utilization (labs renting more → utilization up → rent up);
+  sustained high utilization makes hyperscalers order more GPUs, arriving
+  through the production-lag backlog — so purchase prices move even when no
+  lab is buying, and the rental pool stops being a magic number. Keep them
+  simple state machines (fleet, utilization, pricing rule, standing orders),
+  not full agents; rivals rent through the same pool (parity). Layer on:
+  **multi-quarter/multi-year compute contracts** (lock rate + reserved
+  capacity for N quarters, take-or-pay — you pay whether you use it or not;
+  merges with the queued "contracted rental rates" idea and gives
+  hyperscalers guaranteed revenue that funds their expansion). Later still:
+  subletting your own excess compute / selling contract capacity back.
+  Sequencing: build on GPU order backlog + production ramp below — the
+  hyperscalers are the demand side of that backlog.
+- **Day-0 dashboard prefill** (Jordan 2026-07-27, UX) — demand, serving,
+  revenue projections and market numbers should be computed and visible
+  BEFORE the first unpause, so a new run opens on a populated dashboard
+  instead of n/a placeholders. Likely a read-only preview evaluation of the
+  day-1 contest/serving pipeline at newGame time (engine is pure; no state
+  mutation).
 - **GPU order backlog + production ramp** (Jordan 2026-07-27) — orders queue
   against a backlog; price follows a supply/demand curve and production
   catches up with a ≥2-quarter lag, so a long backlog means a long wait.

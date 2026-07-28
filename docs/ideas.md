@@ -146,6 +146,27 @@ differently. The next depth comes from:
    findings before the next balance pass.
 
 ## Queued
+- **Users, not just tokens: per-segment user counts + WAU/MAU valuation**
+  (Jordan 2026-07-28) — each segment carries a COUNT of individual users,
+  with tokens/day per user drawn from a right-tailed distribution (a small
+  share of power users burns most of the tokens — lognormal/power-law per
+  segment; enterprise likely fatter-tailed than massMarket). Demand tokens
+  become emergent (users × their draw) instead of a single pool number.
+  Track WAU/MAU as first-class metrics and key VALUATION substantially on
+  them (user-based multiples — realistic for consumer AI) rather than pure
+  revenue run-rate. Ties into the untouched model EFFICIENCY stat later:
+  token-efficient models serve more users per GPU, so efficiency becomes a
+  user-capacity lever, not just a cost lever. Big engine change — touches
+  contest/demand, valuation, telemetry; deserves its own design doc before
+  a cycle.
+- **Pareto frontier: ghost retired releases** (Jordan 2026-07-28, small UI)
+  — show ALL historical releases on the Pareto chart, with no-longer-
+  purchasable models (deprecated, shelved-on-exit) rendered as dimmed
+  ghosts at their final price/capability; frontier math stays
+  purchasable-only. Lets you watch the frontier's evolution — where old
+  models once stood vs. today's line. Needs release history retention for
+  models that leave state (the event spine has release day + launch price;
+  final stats may need a tombstone record).
 - **Ease the halo step functions** (Fable 2026-07-27, market truth follow-up)
   — benchmarkLeaderHalo (1.75x) and trustedLabHalo (1.35x) are step functions
   on continuously drifting variables: a lab creeping across trust 70 or the

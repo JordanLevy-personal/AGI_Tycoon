@@ -4,10 +4,11 @@ import {
   defaultChartFilter,
   hiddenSeriesActorIds,
   toggleChartCategory,
+  markerTooltip,
   toggleChartLab,
   type ChartFilter,
 } from '../../src/ui/eventMarkers';
-import type { LabEvent, LabEventType } from '../../src/ui/labEvents';
+import { labEventCategory, type LabEvent, type LabEventType } from '../../src/ui/labEvents';
 
 const LABS = [
   { actorId: 'player', lab: 'Aurora Labs', color: '#3ddc84', isPlayer: true },
@@ -20,14 +21,7 @@ function event(
   actorId: string,
   type: LabEventType = 'release',
 ): LabEvent {
-  const category =
-    type === 'release' || type === 'openWeights'
-      ? 'releases'
-      : type === 'price'
-        ? 'pricing'
-        : type === 'funding'
-          ? 'funding'
-          : 'exits';
+  const category = labEventCategory(type);
   return {
     id: `${day}:${actorId}:${type}`,
     day,
@@ -187,5 +181,74 @@ describe('markers', () => {
       filtered = toggleChartCategory(filtered, category);
     }
     expect(buildEventMarkers([event(30, 'player')], filtered)).toEqual([]);
+  });
+});
+
+describe('marker tooltips', () => {
+  it('summarizes one event as day, lab and what happened', () => {
+    const [marker] = buildEventMarkers(
+      [event(30, 'cheapmind', 'release')],
+      defaultChartFilter(LABS, 'share'),
+    );
+
+    expect(markerTooltip(marker)).toEqual([
+      'DAY 30',
+      'CheapMind · release — cheapmind release',
+    ]);
+  });
+
+  it('lists every event of a clustered day in the one tooltip', () => {
+    const [marker] = buildEventMarkers(
+      [
+        event(30, 'cheapmind', 'release'),
+        event(30, 'player', 'openWeights'),
+        event(30, 'openforge', 'exit'),
+      ],
+      defaultChartFilter(LABS, 'share'),
+    );
+
+    expect(markerTooltip(marker)).toEqual([
+      'DAY 30 · 3 events',
+      'CheapMind · release — cheapmind release',
+      'Aurora Labs · open weights — player openWeights',
+      'OpenForge · exit — openforge exit',
+    ]);
+  });
+
+  it('reads a post-train as the training event it is', () => {
+    const [marker] = buildEventMarkers(
+      [event(44, 'cheapmind', 'posttrain')],
+      defaultChartFilter(LABS, 'share'),
+    );
+
+    expect(markerTooltip(marker)[1]).toContain('post-train');
+  });
+});
+
+describe('the flag gutter', () => {
+  it('staggers flags that would collide, and never uses a third row', () => {
+    const events = [
+      event(10, 'player'),
+      event(11, 'cheapmind'),
+      event(12, 'openforge'),
+      event(80, 'player', 'exit'),
+    ];
+
+    const markers = buildEventMarkers(events, defaultChartFilter(LABS, 'share'), {
+      from: 1,
+      to: 100,
+    });
+
+    expect(markers.map((marker) => marker.row)).toEqual([0, 1, 0, 0]);
+  });
+
+  it('leaves well-separated flags all on the front row', () => {
+    const markers = buildEventMarkers(
+      [event(10, 'player'), event(60, 'player', 'exit')],
+      defaultChartFilter(LABS, 'share'),
+      { from: 1, to: 100 },
+    );
+
+    expect(markers.every((marker) => marker.row === 0)).toBe(true);
   });
 });

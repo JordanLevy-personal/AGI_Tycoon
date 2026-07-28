@@ -253,9 +253,9 @@ describe('hiding a lab’s series', () => {
   });
 });
 
-describe('one axis across the three segment views', () => {
+describe('one axis across all four token views', () => {
   // The fixture splits each lab's tokens 1/2 developers, 1/4 enterprise,
-  // 1/4 massMarket — so developers is twice either of the others.
+  // 1/4 massMarket, over an 800-token market.
   const window = [
     day(1, [
       { actorId: 'player', lab: 'You', share: 0.25, servedTokens: 400 },
@@ -263,23 +263,20 @@ describe('one axis across the three segment views', () => {
     ]),
   ];
 
-  it('scales every segment to the tallest one, so a small segment looks small', () => {
-    const developers = buildShareSeries(window, 'developers', 'tokens');
-    const enterprise = buildShareSeries(window, 'enterprise', 'tokens');
-    const massMarket = buildShareSeries(window, 'massMarket', 'tokens');
+  it('scales every view to the whole market, so a segment is visibly a fraction', () => {
+    // The total is by definition the tallest stack, so the headroom rule
+    // anchors there and the tick labels never move between views.
+    const shared = 800 / SHARE_AXIS_HEADROOM;
 
-    // Tallest segment stack is developers: 200 + 200.
-    const shared = 400 / SHARE_AXIS_HEADROOM;
-    expect(developers.axisMax).toBeCloseTo(shared, 6);
-    expect(enterprise.axisMax).toBeCloseTo(shared, 6);
-    expect(massMarket.axisMax).toBeCloseTo(shared, 6);
+    for (const view of [undefined, 'developers', 'enterprise', 'massMarket'] as const) {
+      expect(buildShareSeries(window, view, 'tokens').axisMax).toBeCloseTo(shared, 6);
+    }
   });
 
-  it('leaves the all-labs total on its own axis, because it is a different scale', () => {
-    expect(buildShareSeries(window, undefined, 'tokens').axisMax).toBeCloseTo(
-      800 / SHARE_AXIS_HEADROOM,
-      6,
-    );
+  it('leaves percentage mode pinned at a hundred regardless of the view', () => {
+    for (const view of [undefined, 'developers', 'massMarket'] as const) {
+      expect(buildShareSeries(window, view).axisMax).toBe(100);
+    }
   });
 });
 

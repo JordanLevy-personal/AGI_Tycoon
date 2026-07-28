@@ -25,6 +25,7 @@ function step(overrides: Partial<LabEventStep> & { before: GameState }): LabEven
     day: 12,
     after: overrides.after ?? overrides.before,
     actorActions: [],
+    events: [],
     ...overrides,
   };
 }
@@ -387,5 +388,60 @@ describe('resolveFeedLab', () => {
     expect(
       resolveFeedLab(board(), { day: 4, kind: 'gpusOnline', message: '20 GPUs came online' }),
     ).toBeUndefined();
+  });
+});
+
+describe('post-training on the timeline', () => {
+  it('reads a completion event as a training event on that lab’s timeline', () => {
+    const before = makeState({
+      rivals: [
+        makeRival({
+          id: 'cheapmind',
+          strategy: 'cheap',
+          models: [makeModel({ id: 'cm-1', name: 'CM-1' })],
+        }),
+      ],
+    });
+
+    const [labEvent] = collectLabEvents([
+      step({
+        day: 44,
+        before,
+        events: [
+          {
+            kind: 'posttrainComplete',
+            actorId: 'cheapmind',
+            modelId: 'cm-1',
+            message: 'CM-1 post-training complete — alignment 42 → 55',
+          },
+        ],
+      }),
+    ]);
+
+    expect(labEvent.type).toBe('posttrain');
+    expect(labEvent.category).toBe('training');
+    expect(labEvent.actorId).toBe('cheapmind');
+    expect(labEvent.lab).toBe('CheapMind');
+    expect(labEvent.modelId).toBe('cm-1');
+    expect(labEvent.detail).toContain('42');
+    expect(labEvent.detail).toContain('55');
+  });
+
+  it('ignores the day’s other announcements — they are not lab events', () => {
+    expect(
+      collectLabEvents([
+        step({
+          before: makeState(),
+          events: [
+            { kind: 'gpusOnline', actorId: 'player', message: '25 GPUs came online' },
+            { kind: 'offerReceived', actorId: 'player', message: 'Investors are offering a round' },
+          ],
+        }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('folds post-training under its own filter, not under releases', () => {
+    expect(labEventCategory('posttrain')).toBe('training');
   });
 });

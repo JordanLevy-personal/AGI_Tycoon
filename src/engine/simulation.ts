@@ -102,7 +102,7 @@ import {
   segmentDemandWobble,
 } from './rng';
 import { findDataSource } from './data/dataSources';
-import { normalizeRival, playerLabName } from './state';
+import { currentDay, normalizeRival, playerLabName } from './state';
 import type {
   ActorActionOutcome,
   ActorDayStats,
@@ -210,7 +210,7 @@ export function applyRivalActions(
 export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): DayResult {
   const next = _cloneState(state);
   next.accrual = _cloneAccrual(state.accrual);
-  const day = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
+  const day = currentDay(state);
   const events: GameEvent[] = [];
   const playerTrustBefore = next.company.trust;
 
@@ -344,6 +344,20 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     ],
     rivalDecisions: rivalAdvance.rivalDecisions,
   };
+}
+
+/**
+ * What the next day looks like if nothing changes — a projection, not a tick.
+ *
+ * The dashboard opens paused, so before the first unpause there is no settled
+ * day and every vital reads `--`: the opening decision, which the whole run
+ * branches from, is made against a blank screen. This runs the real pipeline
+ * and keeps only the numbers, discarding the state it produced. `runDay` clones
+ * before it touches anything, so the state passed in is never written to; the
+ * contract test pins that rather than trusting the comment.
+ */
+export function previewDay(state: GameState, rng?: Rng): DayStats {
+  return runDay(state, [], rng).dayStats;
 }
 
 export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng): QuarterResult {
@@ -656,6 +670,10 @@ function _applyActions(
         model.status = 'serving';
         model.price = action.price;
         model.releasedQuarter = state.quarter;
+        // Provenance, written once: the day it went on sale and what it cost
+        // that day. A relaunch of the same entity keeps the original launch.
+        model.releasedDay = model.releasedDay ?? currentDay(state);
+        model.launchPrice = model.launchPrice ?? action.price;
         const seeds = emptySegments();
         for (const segment of _segmentKeys()) {
           const score = segmentScore(model, segment);
@@ -735,6 +753,7 @@ function _applyActions(
         const previousDemandBase = model.demandBase;
         const outcome = openReleaseOutcome(model);
         model.status = 'openWeights';
+        model.openWeightsDay = model.openWeightsDay ?? currentDay(state);
         model.demandMix = normalizeFromTotals(model.demandMix);
         model.demandRamp = _foldRamp(
           model.demandRamp,

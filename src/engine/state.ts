@@ -1,6 +1,7 @@
 import {
   BASE_POST_TRAIN_HEADROOM,
   BENCHMARK_CEILING_START,
+  DAYS_PER_QUARTER,
   REFERENCE_PARAMS_B,
   REFERENCE_PRICE,
   RIVAL_ALIGNMENT_RATIO,
@@ -146,6 +147,10 @@ function rivalModel(
     demandBase: 0,
     demandMix: { developers: 0.3, enterprise: 0.3, massMarket: 0.4 },
     releasedQuarter: 0,
+    // Day 0: already on sale when the run opened, which is a fact worth
+    // stating in the catalogue rather than a gap for the reader to interpret.
+    releasedDay: 0,
+    launchPrice: price,
     lifetime: { revenue: 0, cost: 0 },
   };
 }
@@ -331,6 +336,17 @@ export interface InitialGameOptions {
 
 export const DEFAULT_LAB_NAME = 'You';
 
+/**
+ * The absolute day index of the day this state is *about to* run — the same
+ * numbering `DayStats.day` reports. Computed in half a dozen places before it
+ * had a name; anything that stamps a day on a record should say it once, here.
+ */
+export function currentDay(
+  state: Pick<GameState, 'quarter' | 'dayOfQuarter'>,
+): number {
+  return (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
+}
+
 /** The player's lab name, tolerating legacy saves that predate the field. */
 export function playerLabName(state: Pick<GameState, 'company'>): string {
   return _normalizeLabName(state.company.name);
@@ -378,6 +394,8 @@ export function createInitialState(
         demandBase: 100_000,
         demandMix: { developers: 0.3, enterprise: 0.3, massMarket: 0.4 },
         releasedQuarter: 0,
+        releasedDay: 0,
+        launchPrice: REFERENCE_PRICE,
         lifetime: { revenue: 0, cost: 0 },
       },
     ],

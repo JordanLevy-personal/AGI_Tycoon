@@ -53,6 +53,16 @@ export interface ModelEntity {
    * sources (codeArchive -> developers, publisherDeal -> enterprise, ...). */
   segmentBias?: Partial<Record<Segment, number>>;
   releasedQuarter?: number;
+  /** Absolute day index (same numbering as `DayStats.day`) the model was first
+   * deployed. Undefined on anything that predates the record — including every
+   * lab's opening model, which was already on sale when the run began. */
+  releasedDay?: number;
+  /** The price the model launched at, kept frozen while `price` moves. What a
+   * lab charged on day one is the only baseline a repricing can be read against. */
+  launchPrice?: number;
+  /** Absolute day index the weights were opened; distinct from `releasedDay`,
+   * because opening a model that has been selling for a quarter is its own event. */
+  openWeightsDay?: number;
   /** In-flight gradual demand change (launch ramp-in / open-weights ramp-out):
    * `remaining` (can be negative) transfers into demandBase over `days` with
    * a slow-fast-slow schedule; `day` counts days elapsed. */

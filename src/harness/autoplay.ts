@@ -87,6 +87,23 @@ export interface AutoplayFinalSummary {
   rivals: AutoplayRivalSummary[];
 }
 
+/** Cycle 3: what the one shared compute market did over the run. The shape of
+ * the spot-price curve and the worst lead time are how you judge whether the
+ * market feels alive or merely noisy. */
+export interface AutoplayComputeSummary {
+  spotPriceStart: number;
+  spotPricePeak: number;
+  spotPriceEnd: number;
+  /** Worst delivery quote seen, in days. */
+  maxLeadTimeDays: number;
+  /** Thinnest the shared shelf ever got, in units. */
+  minAvailableSupply: number;
+  /** Days on which an order or a rental was clamped by the shelf. */
+  shelfShortDays: number;
+  /** Peak live rental rate, $/GPU/quarter. */
+  peakRentPerQuarter: number;
+}
+
 export interface AutoplayRun {
   config: AutoplayConfig;
   seed: number;
@@ -96,6 +113,7 @@ export interface AutoplayRun {
   endingDay: number | null;
   quarters: AutoplayQuarterSample[];
   final: AutoplayFinalSummary;
+  compute: AutoplayComputeSummary;
 }
 
 export function runAutoplay(options: AutoplayOptions): AutoplayRun {
@@ -108,6 +126,15 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
   };
 
   const quarters: AutoplayQuarterSample[] = [];
+  const compute: AutoplayComputeSummary = {
+    spotPriceStart: state.gpuMarket.pricePerGpu,
+    spotPricePeak: state.gpuMarket.pricePerGpu,
+    spotPriceEnd: state.gpuMarket.pricePerGpu,
+    maxLeadTimeDays: state.gpuMarket.leadTimeDays,
+    minAvailableSupply: state.gpuMarket.availableSupply,
+    shelfShortDays: 0,
+    peakRentPerQuarter: state.gpuMarket.rentPerQuarter,
+  };
   const pending = { revenue: 0, net: 0, days: 0 };
   let ending: EndingEvaluation | undefined;
   let endingDay: number | null = null;
@@ -138,6 +165,7 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     }
 
     state = result.state;
+    _sampleComputeMarket(compute, result);
     ending = resolveEndingForDayResult(result);
     if (ending) {
       endingDay = result.dayStats.day;
@@ -157,7 +185,31 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     endingDay,
     quarters,
     final: _finalSummary(last, quarters, pending),
+    compute,
   };
+}
+
+function _sampleComputeMarket(
+  compute: AutoplayComputeSummary,
+  result: DayResult,
+): void {
+  const market = result.state.gpuMarket;
+  compute.spotPricePeak = Math.max(compute.spotPricePeak, market.pricePerGpu);
+  compute.spotPriceEnd = market.pricePerGpu;
+  compute.maxLeadTimeDays = Math.max(compute.maxLeadTimeDays, market.leadTimeDays);
+  compute.minAvailableSupply = Math.min(
+    compute.minAvailableSupply,
+    market.availableSupply,
+  );
+  compute.peakRentPerQuarter = Math.max(
+    compute.peakRentPerQuarter,
+    market.rentPerQuarter,
+  );
+  if (
+    result.state.accrual.warnings.some((warning) => warning.includes("shelf"))
+  ) {
+    compute.shelfShortDays += 1;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -301,6 +353,8 @@ export function renderAutoplayReport(
   ];
   lines.push(..._endingsSection(runs, policies));
   lines.push(..._outcomesSection(runs, policies));
+  lines.push(..._seedSpreadSection(runs, policies));
+  lines.push(..._computeSection(runs, policies));
   lines.push(..._exitsSection(runs));
   lines.push(..._trajectorySection(runs, policies));
   return `${lines.join('\n')}\n`;
@@ -358,6 +412,70 @@ function _outcomesSection(runs: AutoplayRun[], policies: string[]): string[] {
       'median final bench rank',
     ]),
     _row(['---', '---:', '---:', '---:', '---:', '---:', '---:']),
+    ...rows,
+    '',
+  ];
+}
+
+/** Cycle 3: seeds finally matter, so a single median hides the story. Min and
+ * max across the seed sweep are the honest picture of a policy's spread. */
+function _seedSpreadSection(runs: AutoplayRun[], policies: string[]): string[] {
+  const rows = policies.map((policy) => {
+    const cash = runs
+      .filter((run) => run.policy === policy)
+      .map((run) => run.final.cash);
+    const min = Math.min(...cash);
+    const max = Math.max(...cash);
+    const median = _median(cash);
+    return _row([
+      policy,
+      _money(min),
+      _money(median),
+      _money(max),
+      median === 0 ? '-' : `${(((max - min) / Math.abs(median)) * 100).toFixed(1)}%`,
+    ]);
+  });
+  return [
+    '## Seed spread (final cash)',
+    '',
+    _row(['policy', 'min', 'median', 'max', 'spread / median']),
+    _row(['---', '---:', '---:', '---:', '---:']),
+    ...rows,
+    '',
+  ];
+}
+
+/** Cycle 3: what the one shared compute market did. */
+function _computeSection(runs: AutoplayRun[], policies: string[]): string[] {
+  const rows = policies.map((policy) => {
+    const mine = runs.filter((run) => run.policy === policy);
+    return _row([
+      policy,
+      _money(_median(mine.map((run) => run.compute.spotPriceStart))),
+      _money(_median(mine.map((run) => run.compute.spotPricePeak))),
+      _money(_median(mine.map((run) => run.compute.spotPriceEnd))),
+      _number(Math.max(...mine.map((run) => run.compute.maxLeadTimeDays)), 0),
+      _number(Math.min(...mine.map((run) => run.compute.minAvailableSupply)), 0),
+      _money(_median(mine.map((run) => run.compute.peakRentPerQuarter))),
+      _number(Math.max(...mine.map((run) => run.compute.shelfShortDays)), 0),
+    ]);
+  });
+  return [
+    '## Shared compute market',
+    '',
+    'Spot price is a median across seeds; lead time, thinnest shelf and short days are worst-case.',
+    '',
+    _row([
+      'policy',
+      'spot start',
+      'spot peak',
+      'spot end',
+      'max lead (d)',
+      'min shelf',
+      'peak rent/qtr',
+      'short days',
+    ]),
+    _row(['---', '---:', '---:', '---:', '---:', '---:', '---:', '---:']),
     ...rows,
     '',
   ];

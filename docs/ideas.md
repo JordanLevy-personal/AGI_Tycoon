@@ -127,6 +127,13 @@ differently. The next depth comes from:
   releases, rival exits, funding rounds); clickable, jumping to the model /
   event details. Applies to share, capability-per-dollar, and GPU market
   charts once the UI drill-down pass lands.
+- **Rival model inspector + espionage gating** (Jordan 2026-07-27) — a per-
+  rival view of every deployed model and its details (params, capability mix,
+  price, serving footprint, demand). Near-term: show everything, as a debug
+  tool. Full game: obscure most details, unlocked progressively via an
+  espionage/competitive-intel research track (estimates with error bars
+  before then). Pairs with the Market tab comparison table from the UI
+  drill-down pass.
 - **Rivals run multi-model price ladders** (Jordan 2026-07-27) — rivals
   should keep several models deployed at once at different price points
   (flagship premium + cheap workhorse), with capability and lab priorities

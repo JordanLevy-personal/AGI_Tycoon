@@ -1,6 +1,9 @@
 # Compute market v2 — hyperscalers + dynamic rent
 
-Next engine cycle on fable/deeper-replayable. Jordan approved the direction
+**SHIPPED 2026-07-28** on fable/deeper-replayable. Delivery notes, measured
+numbers and the one cut item are at the bottom under "As shipped".
+
+Jordan approved the direction
 2026-07-27 ("first i think we want hyperscalers as a separate entity from
 the frontier labs" + "lets plan the next engine cycle with hyperscalers
 added and dynamic rent"). Builds on Cycle 3's single shared market and
@@ -102,3 +105,144 @@ gains backlog depth. Big Compute tab UX work stays out of scope.
 Harness before/after (computev2-before/-after), including per-seed spread;
 report GPU purchase price + rent + backlog ETA trajectories for a frontier
 run; browser check that Compute tab numbers move daily and ETAs count down.
+
+---
+
+## As shipped (2026-07-28)
+
+Three commits: contract tests (Red), engine (Green), harness. Everything in
+"Entities" and "Mechanics" 1-3 landed; the stretch item (compute contracts) was
+cut as planned and stays queued as the headline of a later cycle.
+
+### The producer — `src/engine/_producer.ts`
+
+No stock, one FIFO order book. `buyGpus` places a committed backorder and the
+cash leaves the same day; nothing is ever clamped or refused, because an order
+against production that has not happened yet is exactly what a backorder is.
+`orderEtaDays` divides everything ahead of you *plus all of your own units* by
+today's production rate and adds `GPU_SHIPPING_FLOOR_DAYS` (10). Every live
+order is re-stamped daily, so the ETA keeps moving after you sign: production
+ramping pulls it in, an order placed behind you never touches it, and a backlog
+that grew before you ordered means you waited longer from the moment you paid.
+
+**Atomic fulfilment** (Jordan, 2026-07-28, superseding an earlier partial-fill
+reading of this spec): daily output accrues against the *head* of the queue and
+that order ships whole or not at all. This is the rule that makes order
+*sizing* a decision. Measured on the opening 200/quarter line: one 300-unit
+order is quoted 145 days; the same 300 split into three 100s is quoted 55 / 100
+/ 145, so the first third lands roughly ninety days earlier — at the cost of
+three queue positions and three backlog-depth prices. An idle line builds
+nothing (`buildProgress` resets on an empty queue), because letting it
+accumulate would quietly re-create the stock v2 exists to remove.
+
+Capacity chases the order book from `GPU_PRODUCTION_LAG_QUARTERS` (2) quarters
+ago, closing `GPU_PRODUCTION_CHASE` (0.45) of the gap, capped at
+`GPU_PRODUCTION_MAX_GROWTH` (1.25) per quarter, times the existing seeded
+`gpuRestockVariance` (0.15). Spot price reads backlog depth *in quarters of
+production* — 500 units is nothing to a fab making 2,000 a quarter and a
+catastrophe to one making 200 — through the Cycle 3 curve and band
+(`GPU_BACKLOG_PRESSURE_QUARTERS` 1.5, band 0.85x-1.9x, easing 0.06/day).
+
+### Hyperscalers — `src/engine/_hyperscalers.ts`
+
+Three pools with real postures: Stratus Cloud (300 racks, lists 1.05x the
+reference), Meridian Compute (250, 1.0x), Nimbus Spot (170, 0.85x). Each quotes
+off its own utilization on a convex curve — `HYPERSCALER_RATE_FLOOR` 0.85x below
+the knee at 70%, rising squared to `HYPERSCALER_RATE_CEILING` 2.0x at full — so
+the last tenth of a pool costs many times the first, and shopping between pools
+matters. Renting fills cheapest-first and marks a *named* pool
+(`company.rentals`); releasing returns priciest-first; rent is billed pool by
+pool, so `gpuMarket.rentPerQuarter` is the cheapest *quote*, not what anyone is
+paying. A pool past `HYPERSCALER_EXPANSION_UTILIZATION` (0.72) trailing orders
+18% of its fleet into the same producer queue the labs stand in.
+
+The emergent behaviour is the one the spec hoped for: Nimbus sells out first in
+every run (peak per-pool utilization 100% on the frontier identity, 80-90%
+elsewhere) while the market as a whole never runs out — no rental was clamped
+in any of the 21 balance-gate runs.
+
+### Dynamic rent + auto-rent
+
+A new canonical `setAutoRent` action (enabled, `maxRatePerQuarter`, `maxGpus`)
+and one engine pass run daily for the player and every rival: rent the shortfall
+between the fleet and the serving book plus manual training holds, times
+`AUTO_RENT_HEADROOM` (1.05); never from a pool quoting above the cap; never past
+the unit cap; release only what auto-rent itself took and only past
+`AUTO_RENT_RELEASE_SLACK` (1.25). Sizing off each lab's *own* demand curve
+rather than the contested book is deliberate — that is the forecast every actor
+has at its point in the tick, and it is what makes the player toggle and the
+rival rule one mechanism rather than two with the same name.
+
+### Rival GPU allocation sanity
+
+The defect was not in `RivalOperations` fleet math. A rival policy sizes its
+training reservation as a fraction of the fleet when it opens a run
+(`reserveFraction`, up to 0.78 for the frontier doctrine) and never revisits
+it, while `_planReservations` honours a *manual* hold in full and gives serving
+whatever is left — so a lab whose book grew after the run started drops paying
+requests with GPUs sat on a reservation the run finishes no sooner for holding.
+`_rebalanceRivalTrainingHolds` scales manual holds down, daily, against
+yesterday's settled book, never below `RIVAL_TRAINING_HOLD_FLOOR_FRACTION` (0.2)
+of the fleet and never upward: a safety valve on the policy's decision, not a
+second policy quietly outbidding the first. A lab that opened the day with 100%
+of its cluster on a run is serving customers again within three days.
+
+### Also
+
+- A wound-down lab's fire-sold racks are absorbed into the pools instead of
+  evaporating, which makes market-wide fleet conservation an *exact* invariant
+  (`rival-allocation-sanity.spec.ts` walks it every day for six quarters).
+- The producer/hyperscaler/auto-rent passes run *after* the day's actions.
+  Load-bearing: `applyActions(s, a)` then `runDay(_, [])` must equal
+  `runDay(s, a)`, and a producer that ran first gave the two paths different
+  queues to build against.
+- `normalizeComputeMarket` migrates a Cycle 3 save: producer and pools start
+  empty/idle (they cannot be reconstructed), in-transit deliveries are honoured
+  exactly as written, and existing `rentedGpus` are re-attributed onto real
+  pools cheapest-first so both sides of every loan agree.
+- `GpuMarketState.availableSupply` and `.leadTimeDays` survive with honest new
+  meanings — free racks across the pools, and the queue wait a *new* order
+  would be quoted.
+
+### Harness (seeds 1-3, events off, `computev2-before` -> `computev2-after`)
+
+All seven scripted endings hold on all three seeds, and both anomaly detectors
+stay silent on all 21 runs. Median net/day, served share, final cash:
+
+| identity | net/day | share (served) | final cash |
+| --- | --- | --- | --- |
+| frontier | $12.2k -> $15.1k | 17.1% -> 17.8% | $9.77M -> $11.65M |
+| cheap | $3.7k -> $3.4k | 54.6% -> 56.2% | $12.66M -> $12.95M |
+| open | $11.2k -> $13.4k | 29.4% -> 34.4% | $7.29M -> $8.10M |
+| enterprise | $34.3k -> $36.5k | 27.7% -> 32.1% | $17.27M -> $16.60M |
+
+Every identity is slightly better off, for one reason: the pools open at 0.85x
+their own list rate against Cycle 3's 0.9x of the reference, so early rent is
+about 20% cheaper, and the labs that were renting hardest gain most. Rival
+exits stay unreachable inside the twelve-quarter horizon — hyperscaler-era
+costs did not change that, and were not forced to.
+
+Frontier identity, market shape: spot $60.0k -> $66.8k peak (seed 1) -> $63.4k
+end; deepest queue quote 76 days; deepest backlog 123 units; peak rent quote
+$13.5k; producer 200 -> 209-244 units/quarter; the pools grow 720 -> 992 racks.
+
+**Player-not-starved gate, as reported rather than asserted:** the worst wait
+any player order took, from the day the cash left to the day the racks came
+online, was 54 days (frontier, identical on all three seeds), 29-39 days
+(enterprise, 4-5 orders), 35 days (open). No order and no rental was clamped in
+any run.
+
+### Left open
+
+- **Compute contracts** (the stretch item, cut as planned): lock rate and
+  reserved capacity for N quarters, take-or-pay. Jordan wants it and the
+  realism is well established; it is the headline of the next compute cycle,
+  and it also answers Cycle 3's open note about a rental re-pricing daily.
+- Hyperscalers cannot fail. A pool with no customers gets cheap and stays.
+- Cancellation, deposits and secondary-market resale of a queued order remain
+  explicitly out of scope, as the spec said.
+- Producer capacity *falls* toward `GPU_PRODUCTION_MIN_PER_QUARTER` in runs
+  where the labs rent rather than buy (open/enterprise end at 152-168/quarter
+  against a 200 start). That is the lagged chase working as designed, but it
+  means a late-game buying spree meets a smaller fab than the one that opened
+  the game — worth a playtest look before deciding it is a feature.

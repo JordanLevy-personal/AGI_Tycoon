@@ -66,7 +66,15 @@ differently. The next depth comes from:
   the delivery lead time and the rental quote are all re-derived from what is
   left of it every single day, and `state.seed` finally reaches four bounded
   stochastic inputs so two runs of the same strategy are different games.
-  Next: Cycle 4, training-run depth.
+  Compute market v2 is shipped: the shelf is gone, replaced by a producer with
+  one shared FIFO order book you place true backorders against (no stock, no
+  clamping, atomic fulfilment, ETAs derived from queue position and re-stamped
+  daily) and three hyperscaler pools that quote rent off their own utilization
+  and compete with the labs for the same production queue. Auto-rent is one
+  canonical action honoured daily for the player and every rival, and rivals no
+  longer park their whole cluster on a training run while dropping paying
+  requests. Notes: docs/design/compute-market-v2.md.
+  Next: Cycle 4, training-run depth; then compute contracts.
   Builds on codex/agi-autonomous-rivals (rival agency via action parity —
   ideas item "Rival agency" is now substantially shipped there, with gaps
   documented in the plan).
@@ -142,44 +150,47 @@ differently. The next depth comes from:
   model's own price-change markers overlaid (event spine) so price
   elasticity is readable before repricing. Data already in
   dailySeries.models.
-- **Hyperscalers as market actors — compute market v2** (Jordan + Fable
-  2026-07-27) — split the compute market into a producer (the NVIDIA-like
-  supply/backlog) and 2-3 hyperscaler entities that buy fleets from the same
-  shelf the labs buy from, and rent capacity out. Rent price follows each
-  hyperscaler's utilization (labs renting more → utilization up → rent up);
-  sustained high utilization makes hyperscalers order more GPUs, arriving
-  through the production-lag backlog — so purchase prices move even when no
-  lab is buying, and the rental pool stops being a magic number. Keep them
-  simple state machines (fleet, utilization, pricing rule, standing orders),
-  not full agents; rivals rent through the same pool (parity). Layer on:
-  **multi-quarter/multi-year compute contracts** (lock rate + reserved
-  capacity for N quarters, take-or-pay — you pay whether you use it or not;
-  merges with the queued "contracted rental rates" idea and gives
-  hyperscalers guaranteed revenue that funds their expansion). Later still:
-  subletting your own excess compute / selling contract capacity back.
-  Sequencing: build on GPU order backlog + production ramp below — the
-  hyperscalers are the demand side of that backlog.
-- **GPU order backlog + production ramp** (Jordan 2026-07-27) — orders queue
-  against a backlog; price follows a supply/demand curve and production
-  catches up with a ≥2-quarter lag, so a long backlog means a long wait.
-  Show delivery ETA estimates for pending orders. Extends Cycle 3's shared
-  market (which already has scarcity pricing + stretched lead times) with an
-  explicit order queue and lagged production response. Rivals size their
-  purchases from cash on hand + training/inference needs.
-- **Rival GPU allocation sanity** (Jordan 2026-07-27, bug-flavored) — rivals
-  are seen with fleets idle while training, or 100% of GPUs on training
-  (serving nothing). They should rebalance train/serve splits like a
-  competent operator and rent extra when it pays. Check
-  RivalOperations/RivalPolicy fleet math against actor_days telemetry.
-  Partly addressed by the GPU allocation fix batch (2026-07-27): rival
-  serving headroom no longer counts rentals a completed run already handed
-  back. Still open is the *policy* side — rivals only ever reserve manually
-  (`RivalPolicy.startPretrain/startPosttrain`), never auto-reserve, so they
-  cannot soak their own idle fleet. That is also what lets rivals plan
-  reservations before the market is contested; the tripwire is in
-  `tests/engine/gpu-allocation.spec.ts` ("keeps rival training runs manual"),
-  and giving rivals auto-reserve means moving their planning into
-  `_settleRivalDay` first.
+- ~~**Hyperscalers as market actors — compute market v2**~~ **SHIPPED
+  2026-07-28** (fable/deeper-replayable). Three pools — Stratus Cloud (300
+  racks, lists 1.05x), Meridian Compute (250, 1.0x), Nimbus Spot (170, 0.85x)
+  — each quoting off its own utilization on a convex curve (0.85x below a 70%
+  knee, squared to 2.0x at full). Renting draws down a *named* pool
+  cheapest-first and bills pool by pool; a pool past 72% trailing utilization
+  orders 18% of its fleet into the same producer queue the labs stand in, so
+  purchase prices and ETAs move in a quarter when no lab bought anything.
+  Nimbus sells out first in every run while the market never runs out. Rivals
+  rent through the same pools and the same action. Notes:
+  docs/design/compute-market-v2.md.
+  *Still queued from this item:* **multi-quarter compute contracts** (lock rate
+  + reserved capacity, take-or-pay) — the stretch item, cut as planned, and now
+  the headline of the next compute cycle; and subletting your own excess
+  compute. Hyperscalers also still cannot fail.
+- ~~**GPU order backlog + production ramp**~~ **SHIPPED 2026-07-28** as *true
+  backorders* (Jordan's freshest reading, 2026-07-27/28): there is no stock at
+  all. Every purchase is a committed backorder in one shared FIFO queue against
+  production that has not happened yet, the cash leaves at order time, and
+  nothing is ever clamped or refused. Lead time is never a curve — it is
+  derived from queue position (units ahead + all of your own units, over
+  today's production rate, plus a 10-day shipping floor) and re-stamped daily,
+  so it keeps moving after you sign. Fulfilment is atomic, which makes order
+  *sizing* a decision: one 300-unit order is quoted 145 days, three 100s are
+  quoted 55/100/145. Production chases the order book from two quarters ago,
+  closing 45% of the gap, capped at 1.25x a quarter; spot price reads backlog
+  depth in quarters of production.
+- ~~**Rival GPU allocation sanity**~~ **SHIPPED 2026-07-28** with compute
+  market v2. The remaining defect was the policy side, as flagged: a rival
+  sizes its training reservation once when it opens a run and never revisits
+  it, and `_planReservations` honours a manual hold in full — so a lab whose
+  book grew afterwards drops paying requests with GPUs sat on a reservation the
+  run finishes no sooner for holding. Fixed without giving rivals auto-reserve
+  (which would have meant moving their planning into `_settleRivalDay` and is
+  still the tripwire in `gpu-allocation.spec.ts`):
+  `_rebalanceRivalTrainingHolds` scales manual holds down daily against
+  yesterday's settled book, never below 20% of the fleet and never upward — a
+  valve on the policy's decision, not a second policy outbidding it. A lab that
+  opened the day at 100%-on-training is serving again within three days. Rivals
+  also rent when the marginal token pays, through the same auto-rent mechanism
+  the player's toggle uses.
 - **Espionage / competitive intel track** (carved out of the shipped lab
   profile, 2026-07-27) — the lab profile page ships showing EVERYTHING about
   every lab, as a debug tool. The full-game version obscures most of a
@@ -194,11 +205,17 @@ differently. The next depth comes from:
   determining each price. Today rival portfolios effectively lead with one
   strongest offer per segment; a ladder makes their market presence—and the
   price/perf frontier—much richer. Engine: RivalPolicy deploy/pricing logic.
-- **Dynamic rent autoscale** (priority bumped, Jordan 2026-07-27) — toggle:
-  automatically rent hyperscaler GPUs beyond the owned fleet whenever serving
-  demand needs them. Worth more since Cycle 3: the rental rate is a live
-  quote now, so an autoscaler is a real bet on where the shelf is going
-  rather than a convenience.
+- ~~**Dynamic rent autoscale**~~ **SHIPPED 2026-07-28** with compute market v2
+  as `setAutoRent`: a canonical action carrying an enable flag, a
+  `maxRatePerQuarter` cap and a `maxGpus` cap, honoured by one daily engine
+  pass for the player and every rival alike. It rents the shortfall between the
+  fleet and the serving book (plus manual training holds, with 5% headroom),
+  never from a pool quoting above the cap, and releases only what it took and
+  only once the fleet has real slack. Sized off each lab's own demand curve,
+  which is the forecast every actor has at its point in the tick — and what
+  makes the player toggle and the rival rule one mechanism rather than two with
+  the same name. **Needs UI**: the toggle and the rate cap are engine state
+  with no surface yet.
 - **Contracted rental rates** — a rental currently re-prices to the live quote
   every day, so a lab that rents 150 GPUs for a three-quarter training run is
   fully exposed to the scarcity it created by renting them. A signed rate for

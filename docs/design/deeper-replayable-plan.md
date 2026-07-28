@@ -287,6 +287,75 @@ harness comparison (once cycle 0 lands) → browser spot-check → commit.
   Rival exits are still unreachable inside the 12-quarter horizon; compute
   scarcity did not change that, because rival rentals are bounded by doctrine
   caps rather than by what they can afford.
+- **Compute market v2 — hyperscalers + true backorders + dynamic rent.
+  SHIPPED 2026-07-28.** Spec and full delivery notes in
+  `docs/design/compute-market-v2.md`. Cycle 3 gave the market one shelf and one
+  scarcity number; v2 replaces both with the two institutions a compute market
+  actually has.
+  **The producer.** No stock, one shared FIFO order book. A purchase is a
+  committed backorder against production that has not happened yet — nothing is
+  clamped, nothing is refused, and the cost of ordering big is the wait. Lead
+  time is never a curve: it is derived from queue position (everything ahead of
+  you plus all of your own units, over today's rate, plus a 10-day shipping
+  floor) and re-stamped daily, so it keeps moving after you sign. Fulfilment is
+  atomic — output accrues against the head of the queue and that order ships
+  whole — which is what makes order *sizing* a decision: one 300 is quoted 145
+  days, three 100s are quoted 55/100/145. Capacity chases the order book from
+  two quarters ago, closing 45% of the gap, capped at 1.25x growth a quarter.
+  Spot price reads backlog depth in *quarters of production*.
+  **Hyperscalers.** Three pools (Stratus 300 racks at 1.05x list, Meridian 250
+  at 1.0x, Nimbus Spot 170 at 0.85x), each quoting off its own utilization on a
+  convex curve: 0.85x below a 70% knee, squared to 2.0x at full. Renting fills
+  cheapest-first and marks a named pool; releasing returns priciest-first; rent
+  bills pool by pool. A pool past 72% trailing utilization orders 18% of its
+  fleet into the same queue the labs stand in — so purchase prices and ETAs
+  move in a quarter when no lab bought anything. Nimbus sells out first in every
+  run while the market never runs out, which is the shape the spec wanted.
+  **Auto-rent.** One canonical `setAutoRent` action and one daily engine pass,
+  for the player and every rival: rent the shortfall between fleet and book,
+  never above the rate cap, never past the unit cap, release only what it took.
+  Sized off each lab's own demand curve, which is the forecast every actor has
+  at its point in the tick — that is what makes the toggle and the rival rule
+  one mechanism instead of two with the same name.
+  **Rival allocation sanity** (Jordan's bug report). The defect was the policy
+  side, not the fleet math: a rival sizes its training reservation once when it
+  opens a run, `_planReservations` honours a manual hold in full, and a lab
+  whose book grew afterwards drops paying requests with GPUs sat on a
+  reservation the run finishes no sooner for holding.
+  `_rebalanceRivalTrainingHolds` scales manual holds down daily against
+  yesterday's settled book, never below 20% of the fleet and never upward — a
+  valve on the policy's decision, not a second policy outbidding the first. A
+  lab that opened the day at 100%-on-training is serving again within 3 days.
+  Also: a wound-down lab's fire-sold racks are absorbed into the pools rather
+  than evaporating, which makes market-wide fleet conservation an exact daily
+  invariant; the new passes run *after* the day's actions so the instant-actions
+  contract still holds; and `normalizeComputeMarket` loads a Cycle 3 save
+  without granting or destroying anything.
+  Harness (`computev2-before` -> `computev2-after`, seeds 1-3): all seven
+  endings hold on all three seeds and both anomaly detectors stay silent on all
+  21 runs. Median net/day and final cash: frontier $12.2k/$9.77M ->
+  $15.1k/$11.65M; cheap $3.7k/$12.66M -> $3.4k/$12.95M; open $11.2k/$7.29M ->
+  $13.4k/$8.10M; enterprise $34.3k/$17.27M -> $36.5k/$16.60M. Every identity is
+  a little better off for one reason: the pools open at 0.85x their own list
+  against Cycle 3's 0.9x of the reference, so early rent is ~20% cheaper and the
+  labs renting hardest gain most.
+  Player-not-starved gate, measured per order rather than asserted from a
+  constant: worst wait from cash-out to racks-online was 54 days (frontier, all
+  three seeds), 29-39 (enterprise), 35 (open). Nothing was ever clamped.
+  Retunes, all with in-file reasoning: `compute-market.spec.ts` rewritten around
+  what v2 supersedes (the shelf, the lead-time dial, the market-wide rent band)
+  while keeping every Cycle 3 contract that survives; `gpu-market.spec.ts`'s
+  "clamps to the shelf" becomes "never clamps"; `cycle11-financing-full-run`'s
+  seed-7 shares re-pinned (OpenForge 41.7% -> 44.1% at CheapMind's expense, the
+  passive player 0.653% -> 0.628%).
+  Left open: compute contracts (the stretch item, cut as planned — it is the
+  headline of the next compute cycle and also answers Cycle 3's note about a
+  rental re-pricing daily); hyperscalers cannot fail; order cancellation and
+  resale stay out of scope; and producer capacity *falls* toward its floor in
+  runs where labs rent rather than buy, so a late-game buying spree meets a
+  smaller fab than the one that opened the game — deliberate lag, worth a
+  playtest look before calling it a feature.
+
 - **Cycle 4 — training-run depth.** (ideas.md #3) Chinchilla explainer,
   capability RANGE projection, dataset selection per pretrain.
 - **Cycle 5 — UX pass.** Pause-reason banner, auto-name fix, vitals fix,

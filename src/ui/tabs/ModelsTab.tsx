@@ -16,6 +16,7 @@ import { capabilityFromCompute, posttrainCeiling } from '../../engine/_scaling';
 import { DATA_SOURCES } from '../../engine/data/dataSources';
 import type { DayStats, ModelEntity, ModelStatus, Segment } from '../../engine/types';
 import { money, num, tokens } from '../format';
+import { ModelDemandPopup } from '../components/ModelDemandPopup';
 import { useGame } from '../store';
 import { trainingEta } from '../trainingEta';
 
@@ -91,6 +92,9 @@ export function ModelsTab() {
   const { state, lastDay } = useGame();
   const visibleModels = state.models;
   const [selectedId, setSelectedId] = useState<string | undefined>();
+  // The row selects (repricing, post-training); the NAME opens the curve. Two
+  // affordances, because reading a model and operating one are different jobs.
+  const [demandModelId, setDemandModelId] = useState<string | undefined>();
   const selected = visibleModels.find((model) => model.id === selectedId);
   const nextName = `Model-${state.models.length + state.trainingRuns.length + 1}`;
   const fallbackReserved = state.trainingRuns.reduce((sum, run) => sum + run.reservedGpus, 0);
@@ -151,7 +155,20 @@ export function ModelsTab() {
                       }
                     }}
                   >
-                    <td>{model.name}</td>
+                    <td>
+                      <button
+                        className="lab-link"
+                        type="button"
+                        data-timecontrol="1"
+                        title={`Open ${model.name}'s demand chart`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setDemandModelId(model.id);
+                        }}
+                      >
+                        {model.name}
+                      </button>
+                    </td>
                     <td>
                       <span className={`chip ${STATUS_CLASS[model.status]}`}>{model.status}</span>
                       {postTraining ? (
@@ -198,6 +215,11 @@ export function ModelsTab() {
           </table>
         )}
       </section>
+
+      <ModelDemandPopup
+        modelId={demandModelId}
+        onClose={() => setDemandModelId(undefined)}
+      />
 
       <ModelControls model={selected} />
 

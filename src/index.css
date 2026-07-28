@@ -2060,3 +2060,23 @@ button:disabled {
   .event-log-body { grid-area: body; }
   .event-log-model { grid-area: model; }
 }
+
+/* --- One model's demand curve --------------------------------------------- */
+
+.model-demand {
+  width: min(560px, 100vw);
+}
+
+.model-demand-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+}
+
+.model-demand-legend {
+  justify-content: space-between;
+  font-size: 11px;
+}

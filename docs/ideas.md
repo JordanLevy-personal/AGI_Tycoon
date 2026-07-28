@@ -122,6 +122,18 @@ differently. The next depth comes from:
    findings before the next balance pass.
 
 ## Queued
+- **Events tab** (Jordan 2026-07-27, UI batch 3 headline) — a main-nav tab
+  with the full chronological event log across all labs (releases,
+  post-train enhancements, exits/wind-downs, funding, price changes),
+  grouped by quarter/day, reusing the batch-2 event spine and its per-lab +
+  per-type filters; rows link into lab profiles. The Wire stays the
+  recent-activity ticker; this is the searchable record.
+- **Per-model demand chart popup** (Jordan 2026-07-27, UI batch 3) — click
+  a model name in Models & API → popup chart of that model's tokens/day
+  over time, requested vs served lines (the gap = undersupply), with the
+  model's own price-change markers overlaid (event spine) so price
+  elasticity is readable before repricing. Data already in
+  dailySeries.models.
 - **Hyperscalers as market actors — compute market v2** (Jordan + Fable
   2026-07-27) — split the compute market into a producer (the NVIDIA-like
   supply/backlog) and 2-3 hyperscaler entities that buy fleets from the same

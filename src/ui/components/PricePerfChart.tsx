@@ -1,6 +1,6 @@
+import { useMemo } from 'react';
 import {
   CartesianGrid,
-  Legend,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -10,6 +10,8 @@ import {
 } from 'recharts';
 import { buildPricePerfSeries } from '../pricePerfSeries';
 import { useGame } from '../store';
+import { MarkerDetail, MarkerLegend } from './EventMarkers';
+import { markerLines, useChartMarkers, useLabEvents } from './chartMarkers';
 
 /**
  * Capability per dollar, every day, per lab.
@@ -22,14 +24,33 @@ import { useGame } from '../store';
  */
 export function PricePerfChart({ height = 260 }: { height?: number }) {
   const samples = useGame((store) => store.marketSeries.pricePerf);
+  const events = useLabEvents();
   const series = buildPricePerfSeries(samples);
+  const window = useMemo(
+    () =>
+      series.points.length > 0
+        ? {
+            from: series.points[0].day,
+            to: series.points[series.points.length - 1].day,
+          }
+        : undefined,
+    [series.points],
+  );
+  // Price moves default ON here and OFF on the share stack: repricing IS the
+  // story of a value chart, and background noise on a share chart.
+  const control = useChartMarkers(series.labs, 'pricePerf', events, window);
+  const visible = series.labs.filter(
+    (lab) => !control.hiddenSeries.includes(lab.actorId),
+  );
 
   if (series.points.length === 0) {
     return <div className="dim num">run a few days to chart value for money</div>;
   }
 
   return (
-    <div style={{ height }}>
+    <div style={{ display: 'grid', gap: 8 }}>
+      <MarkerLegend control={control} />
+      <div style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={series.points} margin={{ left: 8, right: 20, top: 12, bottom: 8 }}>
           <CartesianGrid stroke="#1d2635" vertical={false} />
@@ -55,8 +76,7 @@ export function PricePerfChart({ height = 260 }: { height?: number }) {
             formatter={(value, name) => [`${Number(value).toFixed(2)} cap/$`, name]}
             labelFormatter={(label) => `Day ${label}`}
           />
-          <Legend />
-          {series.labs.map((lab) => (
+          {visible.map((lab) => (
             <Line
               key={lab.actorId}
               type="monotone"
@@ -68,8 +88,11 @@ export function PricePerfChart({ height = 260 }: { height?: number }) {
               isAnimationActive={false}
             />
           ))}
+          {markerLines(control)}
         </LineChart>
       </ResponsiveContainer>
+      </div>
+      <MarkerDetail control={control} />
     </div>
   );
 }

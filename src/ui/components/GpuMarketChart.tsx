@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import {
   Area,
   CartesianGrid,
@@ -15,6 +16,9 @@ import {
 } from '../computeMarketSeries';
 import { money, num } from '../format';
 import { useGame } from '../store';
+import { buildMarketBoard } from '../marketBoard';
+import { MarkerDetail, MarkerLegend } from './EventMarkers';
+import { markerLines, useChartMarkers, useLabEvents } from './chartMarkers';
 
 /**
  * Why compute costs what it costs.
@@ -27,8 +31,30 @@ import { useGame } from '../store';
  */
 export function GpuMarketChart({ height = 280 }: { height?: number }) {
   const samples = useGame((store) => store.marketSeries.gpuMarket);
+  const state = useGame((store) => store.state);
+  const events = useLabEvents();
   const flow = buildGpuMarketFlow(samples);
   const latest = flow.at(-1);
+  const window = useMemo(
+    () =>
+      flow.length > 0
+        ? { from: flow[0].day, to: flow[flow.length - 1].day }
+        : undefined,
+    [flow],
+  );
+  const roster = useMemo(
+    () =>
+      buildMarketBoard(state).map((row) => ({
+        actorId: row.actorId,
+        lab: row.lab,
+        color: row.color,
+        isPlayer: row.isPlayer,
+      })),
+    [state],
+  );
+  // The shelf does not care who shipped a model; it cares who raised money and
+  // who liquidated a fleet on the way out.
+  const control = useChartMarkers(roster, 'gpuMarket', events, window);
 
   if (flow.length === 0) {
     return <div className="dim num">run a few days to chart the compute market</div>;
@@ -45,6 +71,7 @@ export function GpuMarketChart({ height = 280 }: { height?: number }) {
         </span>
         <span className="num dim">{GPU_FLOW_WINDOW_DAYS}-day trailing average</span>
       </div>
+      <MarkerLegend control={control} showSeriesToggle={false} />
       <div style={{ height }}>
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={flow} margin={{ left: 8, right: 8, top: 12, bottom: 8 }}>
@@ -115,9 +142,11 @@ export function GpuMarketChart({ height = 280 }: { height?: number }) {
               dot={false}
               isAnimationActive={false}
             />
+            {markerLines(control, 'units')}
           </ComposedChart>
         </ResponsiveContainer>
       </div>
+      <MarkerDetail control={control} />
     </div>
   );
 }

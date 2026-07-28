@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -14,8 +14,9 @@ import {
   SHARE_SEGMENT_VIEWS,
   buildShareSeries,
   type ShareMode,
-  type ShareSeriesLab,
 } from '../shareSeries';
+import { MarkerDetail, MarkerLegend } from './EventMarkers';
+import { markerLines, useChartMarkers, useLabEvents } from './chartMarkers';
 
 /**
  * Market share as a stack, not as lines.
@@ -24,9 +25,9 @@ import {
  * sum to the whole, and a lab that gains is visibly taking it off a neighbour.
  * Five crossing lines said none of that.
  *
- * Both the bands and the legend map the view-model's single ordered lab array,
- * which is the fix for a legend that used to drift out of step with the colours
- * it was labelling.
+ * Bands draw bottom-up from the view-model's ordered array; the legend renders
+ * the SAME array reversed, which is the order the stack reads on screen. Event
+ * markers come from the shared timeline and are filtered by that same legend.
  */
 export function MarketShareChart({
   dailySeries,
@@ -41,7 +42,26 @@ export function MarketShareChart({
   segment?: Segment;
   mode?: ShareMode;
 }) {
-  const series = buildShareSeries(dailySeries, segment, mode);
+  const events = useLabEvents();
+  const window = useMemo(
+    () =>
+      dailySeries.length > 0
+        ? { from: dailySeries[0].day, to: dailySeries[dailySeries.length - 1].day }
+        : undefined,
+    [dailySeries],
+  );
+  const roster = useMemo(
+    () =>
+      buildShareSeries(dailySeries).labs.map((lab) => ({
+        actorId: lab.actorId,
+        lab: lab.lab,
+        color: lab.color,
+        isPlayer: lab.isPlayer,
+      })),
+    [dailySeries],
+  );
+  const control = useChartMarkers(roster, 'share', events, window);
+  const series = buildShareSeries(dailySeries, segment, mode, control.hiddenSeries);
   const isPercent = series.mode === 'percent';
   const format = (value: number) =>
     isPercent ? `${value.toFixed(1)}%` : formatTokens(value);
@@ -52,7 +72,12 @@ export function MarketShareChart({
 
   return (
     <div style={{ display: 'grid', gap: 8 }}>
-      {showLegend ? <ShareLegend labs={series.legend} /> : null}
+      {showLegend ? (
+        <MarkerLegend
+          control={control}
+          labs={series.legendOrder.map((lab) => lab.actorId)}
+        />
+      ) : null}
       <div style={{ height }}>
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={series.points} margin={{ left: 8, right: 20, top: 12, bottom: 8 }}>
@@ -66,7 +91,9 @@ export function MarketShareChart({
               stroke="#6b7a90"
               // Percentage: pinned, so per-lab rounding cannot push the top
               // tick to 100.0001%. Tokens: rescaled by the view-model to keep
-              // a quarter of the axis clear above the tallest stack.
+              // a quarter of the axis clear above the tallest stack — measured
+              // on the WHOLE market in every view, so a segment reads as the
+              // fraction of the market it is instead of filling the frame.
               domain={[0, series.axisMax]}
               ticks={isPercent ? [0, 25, 50, 75, 100] : undefined}
               allowDataOverflow={isPercent}
@@ -88,7 +115,7 @@ export function MarketShareChart({
               formatter={(value, name) => [format(Number(value)), name]}
               labelFormatter={(label) => `Day ${label}`}
             />
-            {series.labs.map((lab) => (
+            {series.bands.map((lab) => (
               <Area
                 key={lab.actorId}
                 type="monotone"
@@ -102,23 +129,11 @@ export function MarketShareChart({
                 isAnimationActive={false}
               />
             ))}
+            {markerLines(control)}
           </AreaChart>
         </ResponsiveContainer>
       </div>
-    </div>
-  );
-}
-
-/** Rendered from the same array the bands are, in the same order. */
-function ShareLegend({ labs }: { labs: readonly ShareSeriesLab[] }) {
-  return (
-    <div className="share-legend">
-      {labs.map((lab) => (
-        <span className="share-legend-item" key={lab.actorId}>
-          <span className="lab-swatch" style={{ background: lab.color }} aria-hidden="true" />
-          <span className={lab.isPlayer ? 'pos' : 'dim'}>{lab.lab}</span>
-        </span>
-      ))}
+      <MarkerDetail control={control} />
     </div>
   );
 }

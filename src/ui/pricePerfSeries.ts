@@ -1,6 +1,6 @@
 import { pricePerfEligibleRivals } from '../engine/_market';
 import type { GameState, ModelEntity, RivalStrategy } from '../engine/types';
-import { labColor, type ShareSeriesLab } from './shareSeries';
+import { labColor } from './shareSeries';
 import { playerLabName } from '../engine/state';
 
 /**
@@ -35,8 +35,17 @@ export interface PricePerfSample {
   labs: PricePerfLabSample[];
 }
 
+/** Identity and colour of one plotted line — the same four fields the stacked
+ * chart keys its bands on, without the stack's visibility flag. */
+export interface PricePerfLab {
+  actorId: string;
+  lab: string;
+  isPlayer: boolean;
+  color: string;
+}
+
 export interface PricePerfSeries {
-  labs: ShareSeriesLab[];
+  labs: PricePerfLab[];
   /** One row per sampled day; a lab with nothing for sale is simply absent,
    * which recharts draws as a gap rather than a collapse to zero. */
   points: Array<{ day: number } & Record<string, number>>;

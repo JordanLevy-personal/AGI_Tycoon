@@ -442,7 +442,7 @@ export function segmentScore(model: ModelEntity, segment: Segment): number {
   );
 }
 
-function sumSegments(values: Record<Segment, number>): number {
+export function sumSegments(values: Record<Segment, number>): number {
   return segmentKeys().reduce((sum, segment) => sum + values[segment], 0);
 }
 

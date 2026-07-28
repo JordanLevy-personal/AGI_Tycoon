@@ -42,6 +42,7 @@ import {
   normalizeFromTotals,
   perGpuDailyThroughput,
   segmentScore,
+  sumSegments,
 } from './_demand';
 import {
   competitiveHaloMultiplier,
@@ -224,12 +225,13 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   const rivalAdvance = _advanceRivalAgents(next, day, events);
   const contest = _resolveMarketDay(next, rivalAdvance, day);
   _settleRivalDay(next, day, rivalAdvance, contest, events);
-  const reservations = _planReservations(next);
+  const reservations = _planReservations(next, contest.playerRequests);
   const momentumKick = _advanceTraining(next, reservations, events);
   const researchSpend = _advanceResearch(next, events);
+  const servingGpus = _servingGpusAfterTraining(next, reservations);
   const serving = _serveDaily(
     next,
-    reservations.freeGpus,
+    servingGpus,
     rampingModelIds,
     contest.playerRequests,
   );
@@ -265,7 +267,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     ownedGpus: next.company.gpus,
     rentedGpus: next.company.rentedGpus,
     reservedGpus: reservations.totalEffectiveReserved,
-    freeGpus: reservations.freeGpus,
+    freeGpus: servingGpus,
     gpusServing: serving.gpusServing,
     trust: next.company.trust,
     trustDelta: next.company.trust - playerTrustBefore,
@@ -285,7 +287,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     demandTokens: serving.demandTokens,
     servedTokens: serving.servedTokens,
     degradation: serving.degradation,
-    freeGpus: reservations.freeGpus,
+    freeGpus: servingGpus,
     reservedGpus: reservations.totalEffectiveReserved,
     cash: next.company.cash,
     revenueToday: serving.revenueToday,
@@ -784,14 +786,79 @@ function _applyActions(
   return { deprecationToday, actorActions };
 }
 
-function _planReservations(state: GameState): ReservationPlan {
+/**
+ * Split today's fleet between training reservations and serving headroom.
+ *
+ * `requestedBySegment` is the *contested* book — the tokens `_resolveMarketDay`
+ * actually assigned this lab, which is what `_serveDaily` is about to settle
+ * against. Sizing headroom from the uncontested demand curve instead is not a
+ * rounding error: a lab carrying the competitive halo is asked for well over
+ * its own curve, and every GPU of the gap is one an auto run takes from
+ * serving. Callers that have to plan before the market is contested pass
+ * nothing and get the uncontested estimate (see `_advanceRivalAgents`).
+ */
+function _planReservations(
+  state: GameState,
+  requestedBySegment?: ReadonlyMap<string, Record<Segment, number>>,
+): ReservationPlan {
   const fleet = _fleetGpus(state);
   const autoRuns = state.trainingRuns.filter((run) => run.autoReserve);
   const manualReserved = state.trainingRuns.reduce(
-    (sum, run) => sum + (run.autoReserve ? 0 : Math.max(0, run.reservedGpus)),
+    (sum, run) => sum + (run.autoReserve ? 0 : _plannedManualHold(run)),
     0,
   );
-  const demandGpus = _servableModels(state).reduce((sum, model) => {
+  const demandGpus = _servingHeadroomGpus(state, requestedBySegment);
+  const idle = Math.max(0, fleet - manualReserved - demandGpus);
+  const autoByRunId = _shareIdleAcrossAutoRuns(autoRuns, idle);
+  const totalReserved =
+    manualReserved +
+    autoRuns.reduce((sum, run) => sum + (autoByRunId.get(run.id) ?? 0), 0);
+  const scale = totalReserved > fleet && totalReserved > 0 ? fleet / totalReserved : 1;
+  const effectiveByRunId = new Map<string, number>();
+  let totalEffectiveReserved = 0;
+
+  for (const run of state.trainingRuns) {
+    const planned = run.autoReserve
+      ? (autoByRunId.get(run.id) ?? 0)
+      : _plannedManualHold(run);
+    const effective = planned * scale;
+    effectiveByRunId.set(run.id, effective);
+    totalEffectiveReserved += effective;
+  }
+
+  _warnOnStarvedAutoRuns(state, autoRuns, idle);
+
+  return {
+    effectiveByRunId,
+    totalEffectiveReserved,
+    freeGpus: Math.max(0, fleet - totalEffectiveReserved),
+  };
+}
+
+/** Compute a run can still absorb. A 271 GPU-day run at 90 GPUs/day needs 1
+ * on its fourth day, and `_advanceTraining` will only invest 1 — so the day's
+ * plan must withhold 1, not 90. The other 89 belong to serving and auto runs
+ * *today*, not tomorrow. */
+function _remainingGpuDays(run: TrainingRun): number {
+  return Math.max(0, run.targetGpuDays - run.investedGpuDays);
+}
+
+function _plannedManualHold(run: TrainingRun): number {
+  return Math.min(Math.max(0, run.reservedGpus), _remainingGpuDays(run));
+}
+
+/**
+ * GPUs the serving book will ask for today.
+ *
+ * With `requested` present this is the contested allocation, matched to how
+ * `computeDailyServing` reads the same map: a servable model missing from it
+ * was allocated nothing.
+ */
+function _servingHeadroomGpus(
+  state: GameState,
+  requested?: ReadonlyMap<string, Record<Segment, number>>,
+): number {
+  return _servableModels(state).reduce((sum, model) => {
     const throughput = perGpuDailyThroughput(
       model,
       state.research.multipliers.inferenceThroughput,
@@ -799,30 +866,84 @@ function _planReservations(state: GameState): ReservationPlan {
     if (throughput <= 0) {
       return sum;
     }
-    return (
-      sum +
-      dailyDemandTokens(model, state.company.hype, state.company.ecosystem) / throughput
-    );
+    const tokens = requested
+      ? sumSegments(requested.get(model.id) ?? emptySegments())
+      : dailyDemandTokens(model, state.company.hype, state.company.ecosystem);
+    return sum + tokens / throughput;
   }, 0);
-  const idle = Math.max(0, fleet - manualReserved - demandGpus);
-  const autoReserved = autoRuns.length > 0 ? idle / autoRuns.length : 0;
-  const totalReserved = manualReserved + autoReserved * autoRuns.length;
-  const scale = totalReserved > fleet && totalReserved > 0 ? fleet / totalReserved : 1;
-  const effectiveByRunId = new Map<string, number>();
-  let totalEffectiveReserved = 0;
+}
 
-  for (const run of state.trainingRuns) {
-    const planned = run.autoReserve ? autoReserved : Math.max(0, run.reservedGpus);
-    const effective = planned * scale;
-    effectiveByRunId.set(run.id, effective);
-    totalEffectiveReserved += effective;
+/**
+ * Hand the idle pool to the auto runs, evenly, capping each at the compute it
+ * can still absorb and re-sharing whatever that frees. Without the re-share, a
+ * run one GPU-day from done would sit on an equal slice it cannot spend.
+ */
+function _shareIdleAcrossAutoRuns(
+  autoRuns: readonly TrainingRun[],
+  idle: number,
+): Map<string, number> {
+  const shares = new Map<string, number>(autoRuns.map((run) => [run.id, 0]));
+  let pool = Math.max(0, idle);
+  let open = autoRuns.filter((run) => _remainingGpuDays(run) > 0);
+
+  while (open.length > 0 && pool > 1e-12) {
+    const share = pool / open.length;
+    const capped = open.filter((run) => _remainingGpuDays(run) <= share);
+    if (capped.length === 0) {
+      for (const run of open) {
+        shares.set(run.id, share);
+      }
+      break;
+    }
+    for (const run of capped) {
+      const remaining = _remainingGpuDays(run);
+      shares.set(run.id, remaining);
+      pool -= remaining;
+    }
+    const settled = new Set(capped.map((run) => run.id));
+    open = open.filter((run) => !settled.has(run.id));
   }
 
-  return {
-    effectiveByRunId,
-    totalEffectiveReserved,
-    freeGpus: Math.max(0, fleet - totalEffectiveReserved),
-  };
+  return shares;
+}
+
+/** An auto run pinned at zero is a legitimate outcome — manual reservations
+ * and customers both outrank it — but a run that makes no progress for days
+ * with nothing in the log reads as a broken simulation rather than a full one. */
+function _warnOnStarvedAutoRuns(
+  state: GameState,
+  autoRuns: readonly TrainingRun[],
+  idle: number,
+): void {
+  if (idle > 1e-12 || !autoRuns.some((run) => _remainingGpuDays(run) > 0)) {
+    return;
+  }
+  const warning =
+    'auto-reserve training is getting 0 GPUs: manual reservations and serving demand already claim the whole fleet';
+  if (!state.accrual.warnings.includes(warning)) {
+    _warn(state, warning);
+  }
+}
+
+/**
+ * Serving headroom, re-checked against the fleet still on the floor.
+ *
+ * A run that completes hands its rentals back inside `_advanceTraining` —
+ * after the day's plan fixed `freeGpus` from the pre-handback fleet. Serving
+ * must not run on GPUs the lab has already returned to the shared shelf.
+ */
+function _servingGpusAfterTraining(
+  state: GameState,
+  reservations: ReservationPlan,
+): number {
+  const stillHeld = state.trainingRuns.reduce(
+    (sum, run) => sum + (reservations.effectiveByRunId.get(run.id) ?? 0),
+    0,
+  );
+  return Math.min(
+    reservations.freeGpus,
+    Math.max(0, _fleetGpus(state) - stillHeld),
+  );
 }
 
 function _receiveDeliveries(
@@ -1201,6 +1322,12 @@ function _advanceRivalAgents(
 
     const rivalEvents: GameEvent[] = [];
     _receiveDeliveries(shell, day, rivalEvents);
+    // Pass one runs before `_resolveMarketDay`, so this is necessarily the
+    // uncontested estimate. That is sound for exactly one reason: no rival
+    // policy ever opens an auto-reserve run, and with no auto runs the estimate
+    // is unused — headroom is fleet minus manual reservations either way. If
+    // rivals ever gain auto runs, this planning has to move into
+    // `_settleRivalDay` the way the player's sits after the contest.
     const reservations = _planReservations(shell);
     const momentumKick = _advanceTraining(
       shell,
@@ -1274,10 +1401,11 @@ function _settleRivalDay(
       // redistributes its demand simply because it stopped bidding.
       return { ...operatingRival, solvency };
     }
+    const servingGpus = _servingGpusAfterTraining(shell, reservations);
     const serving = computeRivalServing(
       operatingRival,
       contest.rivalRequests.get(operatingRival.id) ?? _emptyRivalRequest(),
-      reservations.freeGpus,
+      servingGpus,
     );
     for (const modelOutcome of serving.models) {
       const model = shell.models.find(
@@ -1346,7 +1474,7 @@ function _settleRivalDay(
       ownedGpus: rival.company.gpus,
       rentedGpus: rival.company.rentedGpus,
       reservedGpus: reservations.totalEffectiveReserved,
-      freeGpus: reservations.freeGpus,
+      freeGpus: servingGpus,
       gpusServing: serving.models.reduce(
         (sum, model) => sum + model.gpusUsed,
         0,
@@ -1748,7 +1876,15 @@ function _chainPosttrain(
     id: _nextRunId(state, remaining),
     kind: 'posttrain',
     modelId: model.id,
-    reservedGpus: completedPretrain.reservedGpus,
+    // The chain inherits the pretrain's reservation — that is the point of
+    // pre-allocating — but `_releaseRunRentals` has already run, so a pretrain
+    // that rented its own cluster leaves a number the fleet can no longer
+    // honour. `startPosttrain` clamps an explicit reservation to the fleet;
+    // chaining is the same claim and gets the same clamp.
+    reservedGpus: Math.min(
+      Math.max(0, completedPretrain.reservedGpus),
+      _fleetGpus(state),
+    ),
     autoReserve: completedPretrain.autoReserve,
     targetGpuDays: budget,
     investedGpuDays: 0,

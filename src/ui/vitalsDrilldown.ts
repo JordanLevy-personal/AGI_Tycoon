@@ -60,6 +60,9 @@ export interface DrilldownRow {
   tone?: RowTone;
   /** The player's own row, or a roll-up: rendered brighter. */
   emphasis?: boolean;
+  /** Set when the row IS a lab, so the component can make its name a door
+   * into that lab's profile rather than re-deriving who the row is about. */
+  actorId?: string;
 }
 
 export interface DrilldownSection {
@@ -621,6 +624,7 @@ function _share(
     .sort((a, b) => b.share - a.share)
     .map((entry) => ({
       key: entry.actorId,
+      actorId: entry.actorId,
       label: entry.lab,
       raw: entry.share,
       value: `${(entry.share * 100).toFixed(1)}%`,
@@ -781,6 +785,7 @@ function _fieldRows(
     .sort((a, b) => weight(b) - weight(a))
     .map((actor) => ({
       key: actor.actorId,
+      actorId: actor.actorId,
       label: actor.labName,
       raw: weight(actor),
       value: `${tokens(weight(actor))}/day`,

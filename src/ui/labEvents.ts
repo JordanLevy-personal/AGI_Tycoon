@@ -354,6 +354,28 @@ function _sorted(events: LabEvent[]): LabEvent[] {
   return events.sort((a, b) => (a.day !== b.day ? a.day - b.day : a.id.localeCompare(b.id)));
 }
 
+/**
+ * Which lab a Wire row is about.
+ *
+ * The feed is prose plus, for a release, the model id. Both point at a lab, and
+ * neither was ever used for that — so a headline about a rival was a dead end
+ * exactly where the player was most curious. Model id first (exact), lab name
+ * in the copy second (the announcements all open with it).
+ */
+export function resolveFeedLab(
+  state: GameState,
+  item: { message: string; modelId?: string },
+): string | undefined {
+  if (item.modelId) {
+    if (state.models.some((model) => model.id === item.modelId)) return 'player';
+    const owner = state.rivals.find((rival) =>
+      (rival.models ?? []).some((model) => model.id === item.modelId),
+    );
+    if (owner) return owner.id;
+  }
+  return state.rivals.find((rival) => item.message.includes(rival.name))?.id;
+}
+
 export function labEventsForActor(
   events: readonly LabEvent[],
   actorId: string,

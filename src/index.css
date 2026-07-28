@@ -1631,3 +1631,183 @@ button:disabled {
 .market-board-you td {
   color: var(--text-bright);
 }
+
+/* --- Lab profile drawer ---------------------------------------------------
+   Fixed BELOW the sticky playhead, never over it: reading a lab and running
+   the simulation must never be mutually exclusive. */
+
+.lab-link {
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  border-bottom: 1px dotted var(--line-bright);
+  cursor: pointer;
+}
+
+.lab-link:hover,
+.lab-link:focus-visible {
+  color: var(--text-bright);
+  border-bottom-color: currentColor;
+}
+
+.lab-profile {
+  position: fixed;
+  z-index: 35;
+  top: calc(72px + env(safe-area-inset-top));
+  right: 0;
+  bottom: 0;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  width: min(460px, 100vw);
+  padding: 14px;
+  overflow-y: auto;
+  background: var(--bg-raised);
+  border-left: 1px solid var(--line-bright);
+  box-shadow: -18px 0 42px rgba(0, 0, 0, 0.45);
+}
+
+.lab-profile-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lab-profile-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.lab-profile-status {
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.lab-profile-block {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+}
+
+.lab-profile-block-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lab-profile-program-chips {
+  display: flex;
+  gap: 6px;
+}
+
+.lab-profile-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 10px;
+}
+
+.lab-profile-stat-note {
+  font-size: 10px;
+}
+
+.lab-profile-rationale {
+  font-size: 12px;
+}
+
+.lab-profile-decision {
+  display: grid;
+  gap: 3px;
+  padding: 8px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line-bright);
+  font-size: 12px;
+}
+
+.lab-profile-models,
+.lab-profile-events {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lab-profile-model {
+  display: grid;
+  gap: 2px;
+  padding: 8px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+}
+
+.lab-profile-model-dim {
+  opacity: 0.62;
+}
+
+.lab-profile-model-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lab-profile-model-line {
+  font-size: 11px;
+}
+
+.lab-profile-events {
+  gap: 6px;
+}
+
+.lab-profile-event {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 8px;
+  padding-left: 6px;
+  border-left: 2px solid var(--line-bright);
+  font-size: 12px;
+}
+
+.lab-profile-event-releases { border-left-color: var(--green); }
+.lab-profile-event-pricing { border-left-color: var(--amber); }
+.lab-profile-event-exits { border-left-color: var(--red); }
+.lab-profile-event-funding { border-left-color: var(--cyan); }
+
+.lab-profile-event-day {
+  padding-top: 1px;
+  font-size: 10px;
+}
+
+.lab-profile-event-title {
+  display: block;
+}
+
+.lab-profile-event-detail {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+@media (max-width: 900px) {
+  .lab-profile {
+    top: auto;
+    width: 100vw;
+    max-height: 72vh;
+    border-left: none;
+    border-top: 1px solid var(--line-bright);
+    box-shadow: 0 -18px 42px rgba(0, 0, 0, 0.45);
+  }
+}

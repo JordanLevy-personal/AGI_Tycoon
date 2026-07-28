@@ -6,6 +6,8 @@ import { type HistoryPoint, useGame } from './ui/store';
 import { buildUptime } from './ui/uptime';
 import { QuarterCheckin } from './ui/components/QuarterCheckin';
 import { CommandBrief, CurrentNextMove } from './ui/components/CommandBrief';
+import { LabLink, LabProfileDrawer } from './ui/components/LabProfile';
+import { resolveFeedLab } from './ui/labEvents';
 import { WhyPopover } from './ui/components/WhyPopover';
 import { spacebarIntent } from './ui/keyboardShortcuts';
 import type { GuidanceTab, NavigationTarget } from './engine/guidance/types';
@@ -332,6 +334,7 @@ function SaveRow({
 }
 
 function NoticesStrip({ onOpenMarket }: { onOpenMarket: () => void }) {
+  const state = useGame((store) => store.state);
   const notices = useGame((store) => store.notices);
   const lastReceipt = useGame((store) => store.lastReceipt);
   const feed = useGame((store) => store.feed);
@@ -380,27 +383,33 @@ function NoticesStrip({ onOpenMarket }: { onOpenMarket: () => void }) {
       {latestFeed.length > 0 && (
         <div className="feed-group">
           <div className="feed-rows">
-            {latestFeed.map((item) =>
-              item.kind === 'rivalRelease' ? (
-                <button
-                  className="chip notice-row feed-row"
-                  type="button"
-                  key={`${item.day}-${item.kind}-${item.message}`}
-                  onClick={onOpenMarket}
-                  title="See how it stacks up"
-                >
-                  <span className="notice-copy">
-                    D{item.day} · {item.message} → MARKET
-                  </span>
-                </button>
-              ) : (
+            {latestFeed.map((item) => {
+              const actorId = resolveFeedLab(state, item);
+              return (
                 <div className="chip notice-row feed-row" key={`${item.day}-${item.kind}-${item.message}`}>
                   <span className="notice-copy">
-                    D{item.day} · {item.message}
+                    D{item.day} ·{' '}
+                    {actorId ? (
+                      <LabLink actorId={actorId} label={item.message} />
+                    ) : (
+                      item.message
+                    )}
                   </span>
+                  {item.kind === 'rivalRelease' ? (
+                    <button
+                      className="notice-dismiss"
+                      type="button"
+                      data-timecontrol="1"
+                      onClick={onOpenMarket}
+                      title="See how it stacks up"
+                      aria-label="Open the market board"
+                    >
+                      ▸
+                    </button>
+                  ) : null}
                 </div>
-              ),
-            )}
+              );
+            })}
           </div>
           <button className="notice-dismiss feed-dismiss" type="button" onClick={clearFeed} aria-label="Clear feed">
             ✕
@@ -835,6 +844,7 @@ function App() {
       </section>
 
       {whyTrace && <WhyPopover trace={whyTrace} onClose={() => setWhyTrace(undefined)} />}
+      <LabProfileDrawer />
       <QuarterCheckin onNavigate={navigateTo} />
       <EndingOverlay onRequestNewGame={() => setNewGameOpen(true)} />
       <NewGameDialog

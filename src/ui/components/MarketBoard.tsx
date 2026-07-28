@@ -1,6 +1,7 @@
 import { buildMarketBoard } from '../marketBoard';
-import { money, num, pct, tokens } from '../format';
+import { money, num, pct, price, tokens } from '../format';
 import { useGame } from '../store';
+import { LabLink } from './LabProfile';
 
 const STATUS_LABEL: Record<string, string> = {
   windingDown: 'WINDING DOWN',
@@ -47,7 +48,7 @@ export function MarketBoard() {
           >
             <td>
               <span className="lab-swatch" style={{ background: row.color }} aria-hidden="true" />
-              {row.lab}
+              <LabLink actorId={row.actorId} label={row.lab} />
               {row.isPlayer ? <span className="chip pos">YOU</span> : null}
               {STATUS_LABEL[row.status] ? (
                 <span className="chip warn">{STATUS_LABEL[row.status]}</span>
@@ -55,7 +56,7 @@ export function MarketBoard() {
             </td>
             <td className="dim">{row.model}</td>
             <td className="num">{row.capability.toFixed(1)}</td>
-            <td className="num">{money(row.price)}</td>
+            <td className="num">{price(row.price)}</td>
             <td className="num">{row.capabilityPerDollar.toFixed(2)}</td>
             <td className="num">{tokens(row.servedTokens)}</td>
             <td className="num">{(row.share * 100).toFixed(1)}%</td>

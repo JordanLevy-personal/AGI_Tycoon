@@ -11,6 +11,7 @@ import type {
   Segment,
 } from '../../engine/types';
 import { money, num, pct, signed, signedMoney, tokens } from '../format';
+import { LabLink } from '../components/LabProfile';
 import { MarketShareStack } from '../components/MarketShareChart';
 import { MarketBoard } from '../components/MarketBoard';
 import { PricePerfChart } from '../components/PricePerfChart';
@@ -242,7 +243,9 @@ function RivalCard({
     <section className="panel" style={{ display: 'grid', gap: 10 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'start' }}>
         <div>
-          <div className="panel-title">{rival.name}</div>
+          <div className="panel-title">
+            <LabLink actorId={rival.id} label={rival.name} />
+          </div>
           <div className="dim">{PERSONALITY[rival.strategy]}</div>
         </div>
         <div
@@ -556,6 +559,12 @@ function RivalCard({
 }
 
 function LeaderboardPanel({ title, subtitle, entries }: { title: string; subtitle: string; entries: LeaderboardEntry[] }) {
+  const state = useGame((store) => store.state);
+  const actorFor = (entry: LeaderboardEntry): string | undefined =>
+    entry.isPlayer
+      ? 'player'
+      : state.rivals.find((rival) => rival.name === entry.lab)?.id;
+
   return (
     <section className="panel">
       <div className="panel-title">{title}</div>
@@ -577,7 +586,12 @@ function LeaderboardPanel({ title, subtitle, entries }: { title: string; subtitl
               <tr key={`${entry.lab}-${entry.model}`} style={entry.isPlayer ? { color: '#3ddc84' } : undefined}>
                 <td>{index + 1}</td>
                 <td>
-                  {entry.lab} {entry.isPlayer ? <span className="chip pos">YOU</span> : null}
+                  {actorFor(entry) ? (
+                    <LabLink actorId={actorFor(entry)!} label={entry.lab} />
+                  ) : (
+                    entry.lab
+                  )}{' '}
+                  {entry.isPlayer ? <span className="chip pos">YOU</span> : null}
                 </td>
                 <td>{entry.model}</td>
                 <td className="num">{entry.score.toFixed(2)}</td>

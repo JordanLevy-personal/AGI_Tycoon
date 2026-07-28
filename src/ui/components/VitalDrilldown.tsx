@@ -1,6 +1,7 @@
 import type { DrilldownRow, DrilldownSection, VitalId } from '../vitalsDrilldown';
 import { buildVitalDrilldown } from '../vitalsDrilldown';
 import { useGame } from '../store';
+import { LabLink } from './LabProfile';
 import { MarketShareStack } from './MarketShareChart';
 
 /**
@@ -87,7 +88,13 @@ function DrilldownSectionBlock({ section }: { section: DrilldownSection }) {
 function DrilldownRowItem({ row }: { row: DrilldownRow }) {
   return (
     <li className={`drilldown-row ${row.emphasis ? 'drilldown-row-strong' : ''}`}>
-      <span className="drilldown-label">{row.label}</span>
+      <span className="drilldown-label">
+        {row.actorId ? (
+          <LabLink actorId={row.actorId} label={row.label} />
+        ) : (
+          row.label
+        )}
+      </span>
       <span className="drilldown-bar" aria-hidden="true">
         {row.ratio === undefined ? null : (
           <span

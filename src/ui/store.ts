@@ -121,6 +121,11 @@ export interface GameStore {
   feed: FeedItem[];
   attention?: FeedItem;
   slots: SaveSlotMeta[];
+  /** The lab whose profile is open, if any. Pure UI state: never persisted,
+   * because which lab you were reading is not part of the run. */
+  labProfileActorId?: string;
+  openLabProfile: (actorId: string) => void;
+  closeLabProfile: () => void;
   /** Apply an action INSTANTLY via engine applyActions; returns its warnings. */
   act: (action: PlayerAction) => string[];
   dismissNotice: (index: number) => void;
@@ -907,6 +912,10 @@ export const useGame = create<GameStore>((set, get) => ({
     _persistTelemetry(get().reports);
     return result.warnings;
   },
+
+  openLabProfile: (actorId) => set({ labProfileActorId: actorId }),
+
+  closeLabProfile: () => set({ labProfileActorId: undefined }),
 
   dismissNotice: (index) => {
     const notices = get().notices.filter((_, itemIndex) => itemIndex !== index);

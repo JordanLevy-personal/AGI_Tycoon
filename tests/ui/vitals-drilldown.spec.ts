@@ -210,6 +210,97 @@ describe('GPU drill-down', () => {
     expect(rows[0].label).toBe('posttrain · Nova-2');
   });
 
+  // The allocation must reconcile to the day the engine actually simulated,
+  // not to the nominal numbers sitting on the runs. An auto-reserving run
+  // soaks idle GPUs without ever writing the total back, and a run that
+  // finished today held its GPUs for that day and is already gone from state.
+  // Deriving idle from the run records alone invented 248 idle GPUs on a day
+  // the fleet was fully committed.
+  it('credits an auto-reserving run with the GPUs it actually soaked', () => {
+    const state = makeState({
+      models: [makeModel({ id: 'm1', name: 'Nova-1' })],
+      trainingRuns: [
+        {
+          id: 'run-1',
+          kind: 'pretrain',
+          modelId: 'm2',
+          reservedGpus: 0,
+          autoReserve: true,
+          targetGpuDays: 900,
+          investedGpuDays: 100,
+        },
+      ],
+    });
+    state.company.gpus = 250;
+    const rows = buildVitalDrilldown('gpus', {
+      state,
+      lastDay: makeDayStats({
+        gpusServing: 2,
+        reservedGpus: 248,
+        models: [makeDayModel({ modelId: 'm1', gpusUsed: 2 })],
+      }),
+    }).sections[0].rows;
+
+    expect(rows.map((row) => [row.label, row.raw])).toEqual([
+      ['Nova-1', 2],
+      ['pretrain · run-1', 248],
+      ['Idle', 0],
+    ]);
+  });
+
+  it('still accounts for a run that held its GPUs and then finished today', () => {
+    const state = makeState({
+      models: [makeModel({ id: 'm1', name: 'Nova-1' })],
+      trainingRuns: [],
+    });
+    state.company.gpus = 250;
+    const rows = buildVitalDrilldown('gpus', {
+      state,
+      lastDay: makeDayStats({
+        gpusServing: 2,
+        reservedGpus: 248,
+        models: [makeDayModel({ modelId: 'm1', gpusUsed: 2 })],
+      }),
+    }).sections[0].rows;
+
+    expect(rows.map((row) => [row.label, row.raw])).toEqual([
+      ['Nova-1', 2],
+      ['Training runs', 248],
+      ['Idle', 0],
+    ]);
+  });
+
+  it('splits the day’s reservation across several runs by their weight', () => {
+    const state = makeState({
+      models: [],
+      trainingRuns: [
+        {
+          id: 'a',
+          kind: 'pretrain',
+          modelId: 'x',
+          reservedGpus: 30,
+          targetGpuDays: 900,
+          investedGpuDays: 0,
+        },
+        {
+          id: 'b',
+          kind: 'posttrain',
+          modelId: 'y',
+          reservedGpus: 10,
+          targetGpuDays: 90,
+          investedGpuDays: 0,
+        },
+      ],
+    });
+    state.company.gpus = 100;
+    const rows = buildVitalDrilldown('gpus', {
+      state,
+      lastDay: makeDayStats({ gpusServing: 0, reservedGpus: 80, models: [] }),
+    }).sections[0].rows;
+
+    expect(rows.map((row) => row.raw)).toEqual([60, 20, 20]);
+  });
+
   it('lists GPUs in transit when an order has been paid for', () => {
     const state = makeState({
       pendingGpuDeliveries: [{ count: 25, arrivesOnDay: 40 }],

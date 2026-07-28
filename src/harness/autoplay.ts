@@ -1,6 +1,6 @@
 import { hyperscalerUtilization } from '../engine/_hyperscalers';
 import { playerBenchmarkRank, playerPricePerfRank } from '../engine/_market';
-import { producerBacklogUnits } from '../engine/_producer';
+import { producerBacklogUnits, quotedEtaDays } from '../engine/_producer';
 import {
   DAYS_PER_QUARTER,
   GAME_LENGTH_QUARTERS,
@@ -133,6 +133,34 @@ export interface AutoplayComputeSummary {
    * actually took from order day to the day the racks came online. */
   playerOrders: number;
   maxPlayerWaitDays: number;
+  /** Quarter by quarter, what the queue actually looked like. */
+  scarcityByQuarter: ScarcityQuarterSample[];
+}
+
+/** Units a mid-size order asks for. The number the "is the queue a presence?"
+ * question is asked in: small enough that a lab might buy it in Q1, big enough
+ * that a market with any pressure in it should make you wait. */
+export const MID_SIZE_ORDER_UNITS = 100;
+
+/**
+ * One quarter of the producer's queue, read from outside.
+ *
+ * A peak backlog over twelve quarters says nothing about whether compute felt
+ * scarce in Q1 — a run can spend its first year with an empty book and still
+ * post a deep one in Q9. `nonemptyShare` is the honest headline: the fraction
+ * of days a player looking at the Compute tab would have seen anybody standing
+ * in the queue at all.
+ */
+export interface ScarcityQuarterSample {
+  quarter: number;
+  /** Fraction of the quarter's days with a nonempty producer queue, 0..1. */
+  nonemptyShare: number;
+  /** Median backlog depth across the quarter, in units. */
+  medianBacklogUnits: number;
+  /** Median ETA a fresh `MID_SIZE_ORDER_UNITS` order would have been quoted. */
+  medianQuoteDays: number;
+  /** Median number of orders — anybody's — standing in the queue. */
+  medianQueueLength: number;
 }
 
 export interface AutoplayRun {
@@ -175,7 +203,9 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     peakHyperscalerUtilization: 0,
     playerOrders: 0,
     maxPlayerWaitDays: 0,
+    scarcityByQuarter: [],
   };
+  const scarcity = new Map<number, ScarcityDayReadings>();
   // Order day per live player order, so a delivery can be dated back to when
   // it was actually committed to.
   const playerOrderDays = new Map<string, number>();
@@ -223,6 +253,7 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     }
 
     _trackPlayerOrders(compute, playerOrderDays, state, result);
+    _sampleScarcity(scarcity, state.quarter, result);
     state = result.state;
     _sampleComputeMarket(compute, result);
     ending = resolveEndingForDayResult(result);
@@ -235,6 +266,7 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
   if (!last) {
     throw new Error('runAutoplay requires a positive day budget');
   }
+  compute.scarcityByQuarter = _summariseScarcity(scarcity);
 
   return {
     config: { days, eventsEnabled },
@@ -251,6 +283,59 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
 
 function _hyperscalerFleet(state: GameState): number {
   return state.hyperscalers.reduce((sum, host) => sum + host.fleet, 0);
+}
+
+interface ScarcityDayReadings {
+  nonempty: number;
+  days: number;
+  backlog: number[];
+  quotes: number[];
+  lengths: number[];
+}
+
+/**
+ * One day's reading of the queue, filed under the quarter it happened in.
+ *
+ * Read at the close of the day, so it is the book the *next* morning's player
+ * would be looking at, and the quote is what that player would be offered for
+ * a mid-size order — the two numbers Jordan's "compute seems very abundant"
+ * has to be answered in.
+ */
+function _sampleScarcity(
+  byQuarter: Map<number, ScarcityDayReadings>,
+  quarter: number,
+  result: DayResult,
+): void {
+  const producer = result.state.gpuMarket.producer;
+  const readings = byQuarter.get(quarter) ?? {
+    nonempty: 0,
+    days: 0,
+    backlog: [],
+    quotes: [],
+    lengths: [],
+  };
+  readings.days += 1;
+  if (producer.queue.length > 0) {
+    readings.nonempty += 1;
+  }
+  readings.backlog.push(producerBacklogUnits(producer));
+  readings.quotes.push(quotedEtaDays(producer, MID_SIZE_ORDER_UNITS));
+  readings.lengths.push(producer.queue.length);
+  byQuarter.set(quarter, readings);
+}
+
+function _summariseScarcity(
+  byQuarter: Map<number, ScarcityDayReadings>,
+): ScarcityQuarterSample[] {
+  return [...byQuarter.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([quarter, readings]) => ({
+      quarter,
+      nonemptyShare: readings.days > 0 ? readings.nonempty / readings.days : 0,
+      medianBacklogUnits: _median(readings.backlog),
+      medianQuoteDays: _median(readings.quotes),
+      medianQueueLength: _median(readings.lengths),
+    }));
 }
 
 function _sampleComputeMarket(
@@ -686,6 +771,74 @@ function _computeSection(runs: AutoplayRun[], policies: string[]): string[] {
     _row(['---', '---:', '---:', '---:', '---:', '---:', '---:', '---:']),
     ...producerRows,
     '',
+    ..._earlyScarcitySection(runs, policies),
+  ];
+}
+
+/** Quarters the "compute constrained EARLY" direction is judged over. */
+const EARLY_QUARTERS = 4;
+
+/**
+ * Is the queue a presence, or a thing that happens to other people?
+ *
+ * A peak backlog posted in Q9 does not answer that. This reads the first four
+ * quarters one at a time: how often anybody was standing in the queue, how
+ * deep it was, and what a hundred units would have been quoted — the number a
+ * player is actually looking at when they decide how many to order.
+ */
+function _earlyScarcitySection(runs: AutoplayRun[], policies: string[]): string[] {
+  const quarters = Array.from({ length: EARLY_QUARTERS }, (_, index) => index + 1);
+  const sampleAt = (run: AutoplayRun, quarter: number) =>
+    run.compute.scarcityByQuarter.find((sample) => sample.quarter === quarter);
+
+  const section = (
+    title: string,
+    read: (sample: ScarcityQuarterSample) => number,
+    format: (value: number) => string,
+  ): string[] => {
+    const rows = policies.map((policy) => {
+      const mine = runs.filter((run) => run.policy === policy);
+      return _row([
+        policy,
+        ...quarters.map((quarter) => {
+          const values = mine.flatMap((run) => {
+            const sample = sampleAt(run, quarter);
+            return sample ? [read(sample)] : [];
+          });
+          return values.length === 0 ? '-' : format(_median(values));
+        }),
+      ]);
+    });
+    return [
+      title,
+      '',
+      _row(['policy', ...quarters.map((quarter) => `Q${quarter}`)]),
+      _row(['---', ...quarters.map(() => '---:')]),
+      ...rows,
+      '',
+    ];
+  };
+
+  return [
+    '### Early scarcity — is the queue a presence?',
+    '',
+    `Medians across seeds, first ${EARLY_QUARTERS} quarters. The quote is what a ` +
+      `fresh ${MID_SIZE_ORDER_UNITS}-unit order would have been told that day; the ` +
+      `floor is ${GPU_SHIPPING_FLOOR_DAYS} days of shipping plus your own build time, ` +
+      'so anything near it means nobody was ahead of you.',
+    '',
+    ...section('**Days with anybody in the queue**', (s) => s.nonemptyShare, _percent),
+    ...section('**Backlog depth (units)**', (s) => s.medianBacklogUnits, (value) =>
+      _number(value, 0),
+    ),
+    ...section(
+      `**Quote for ${MID_SIZE_ORDER_UNITS} units (days)**`,
+      (s) => s.medianQuoteDays,
+      (value) => _number(value, 0),
+    ),
+    ...section('**Orders standing in the queue**', (s) => s.medianQueueLength, (value) =>
+      _number(value, 1),
+    ),
   ];
 }
 

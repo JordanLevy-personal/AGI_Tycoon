@@ -462,9 +462,64 @@ export function createSlowDeployerPolicy(): Policy {
   };
 }
 
+/** What the compute-hungry probe tries to have on order at all times. */
+export const COMPUTE_HUNGRY_ORDER_UNITS = 200;
+
+/**
+ * Buys compute as fast as the market will let it, from day one.
+ *
+ * The probe for "is compute actually scarce?" (Jordan, 2026-07-28: "compute
+ * seems very abundant... there never got to be a waitlist based on the amount
+ * available"). The scripted identities are polite about capacity — they size
+ * to a book they are already being handed, which in the opening quarters is
+ * small — so they can leave the producer's queue empty for a year and tell you
+ * nothing about whether it *could* have filled.
+ *
+ * This one behaves like a player who has decided compute is the constraint:
+ * two hundred units on the table the moment the previous order clears, held up
+ * for the whole run. Since one open order per lab, that is exactly one queue
+ * position at a time — so what it measures is how long the market makes an
+ * eager buyer wait, which is the question.
+ *
+ * It is a probe, not an identity: it will run itself out of cash and its
+ * ending means nothing.
+ */
+export function createComputeHungryPolicy(): Policy {
+  return (state) => {
+    const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
+    if (state.quarter === 1 && state.dayOfQuarter === 1) {
+      actions.push(_researchBudget(10), {
+        type: 'startPretrain',
+        name: 'Glutton',
+        targetGpuDays: 20_000,
+        reservedGpus: 80,
+      });
+    }
+    const model = state.models.find((m) => m.name === 'Glutton' && m.status === 'ready');
+    if (model) {
+      actions.push({ type: 'deploy', modelId: model.id, price: 12 });
+    }
+    // One position at a time; re-queue the day it clears, as big as half the
+    // cash on hand will carry, so the probe keeps buying instead of committing
+    // suicide on day one and then telling you nothing for eleven quarters.
+    const open = state.gpuMarket.producer.queue.some(
+      (order) => order.buyerId === 'player',
+    );
+    const affordable = Math.floor(
+      (state.company.cash * 0.5) / Math.max(1, state.gpuMarket.pricePerGpu),
+    );
+    const units = Math.min(COMPUTE_HUNGRY_ORDER_UNITS, affordable);
+    if (!open && units >= 25) {
+      actions.push({ type: 'buyGpus', count: units });
+    }
+    return actions;
+  };
+}
+
 /** Probes, keyed by CLI id. Factories, because a probe may keep memory. */
 export const PROBE_POLICY_FACTORIES: Record<string, () => Policy> = {
   'slow-deployer': createSlowDeployerPolicy,
+  'compute-hungry': createComputeHungryPolicy,
 };
 
 export const PROBE_POLICY_IDS = Object.keys(PROBE_POLICY_FACTORIES);

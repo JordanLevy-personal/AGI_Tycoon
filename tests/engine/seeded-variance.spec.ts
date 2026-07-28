@@ -88,7 +88,8 @@ describe('different seeds are different games', () => {
     });
 
     expect(Math.max(...spreads)).toBeGreaterThan(0.05);
-  });
+    // 12 full 1080-day sims: comfortably over vitest's 5s default under load.
+  }, 30_000);
 
   it('moves at least one quarterly bench-rank sample across the seed sweep', () => {
     const policies = ['frontier', 'cheap', 'open', 'enterprise'];
@@ -105,7 +106,8 @@ describe('different seeds are different games', () => {
       }
     }
     expect(differing).toBeGreaterThan(0);
-  });
+    // Same 12-sim sweep as above; needs the same headroom.
+  }, 30_000);
 
   it('gives every actor a different world, not just the player', () => {
     const one = playDays(1, DAYS_PER_QUARTER * 4);

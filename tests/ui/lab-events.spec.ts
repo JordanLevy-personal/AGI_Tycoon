@@ -5,6 +5,7 @@ import {
   labEventCategory,
   labEventsForActor,
   mergeLabEvents,
+  resolveFeedLab,
   type LabEvent,
   type LabEventStep,
 } from '../../src/ui/labEvents';
@@ -337,5 +338,54 @@ describe('labEventCategory', () => {
     expect(labEventCategory('exit')).toBe('exits');
     expect(labEventCategory('funding')).toBe('funding');
     expect(labEventCategory('price')).toBe('pricing');
+  });
+});
+
+describe('resolveFeedLab', () => {
+  function board(): GameState {
+    return makeState({
+      models: [makeModel({ id: 'nova-1' })],
+      rivals: [
+        makeRival({
+          id: 'cheapmind',
+          strategy: 'cheap',
+          models: [makeModel({ id: 'cm-2', name: 'CM-2' })],
+        }),
+        makeRival({ id: 'openforge', strategy: 'open', models: [] }),
+      ],
+    });
+  }
+
+  it('finds the lab behind a Wire release from the model it names', () => {
+    expect(
+      resolveFeedLab(board(), {
+        day: 30,
+        kind: 'rivalRelease',
+        message: 'CheapMind deployed CM-2 — capability 51',
+        modelId: 'cm-2',
+      }),
+    ).toBe('cheapmind');
+  });
+
+  it('finds the lab behind a wind-down that names no model at all', () => {
+    expect(
+      resolveFeedLab(board(), {
+        day: 210,
+        kind: 'rivalWindDown',
+        message: 'OpenForge is insolvent and has begun winding down — its investors declined another round.',
+      }),
+    ).toBe('openforge');
+  });
+
+  it('resolves a player-owned model to the player', () => {
+    expect(
+      resolveFeedLab(board(), { day: 4, kind: 'modelReady', message: 'Nova-1 is ready', modelId: 'nova-1' }),
+    ).toBe('player');
+  });
+
+  it('leaves an item that names nobody unlinked', () => {
+    expect(
+      resolveFeedLab(board(), { day: 4, kind: 'gpusOnline', message: '20 GPUs came online' }),
+    ).toBeUndefined();
   });
 });

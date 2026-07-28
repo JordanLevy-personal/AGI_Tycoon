@@ -435,7 +435,7 @@ export function DashboardTab() {
               {lastDay?.marketShare === undefined ? '--' : `${(lastDay.marketShare * 100).toFixed(1)}%`}
             </span>
           </div>
-          <MarketShareStack dailySeries={dailySeries} height={200} showLegend={false} />
+          <MarketShareStack dailySeries={dailySeries} height={200} />
         </section>
 
         {benchmark.length > 0 ? (

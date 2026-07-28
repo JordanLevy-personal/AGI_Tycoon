@@ -42,7 +42,7 @@ export function VitalDrilldown({
       ) : (
         <>
           {vital === 'share' ? (
-            <MarketShareStack dailySeries={dailySeries} height={220} showLegend={false} />
+            <MarketShareStack dailySeries={dailySeries} height={220} />
           ) : null}
           <div className="drilldown-sections">
             {drilldown.sections.map((section) => (

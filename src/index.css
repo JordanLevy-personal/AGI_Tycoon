@@ -1656,7 +1656,9 @@ button:disabled {
 .lab-profile {
   position: fixed;
   z-index: 35;
-  top: calc(72px + env(safe-area-inset-top));
+  /* Clears the sticky dock (min-height 56 + 2x10 padding) rather than sliding
+     under it: the playhead is the one control that must never be obscured. */
+  top: calc(80px + env(safe-area-inset-top));
   right: 0;
   bottom: 0;
   display: grid;

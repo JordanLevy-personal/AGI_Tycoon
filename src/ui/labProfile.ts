@@ -8,7 +8,7 @@ import type {
   RivalLifecycleStatus,
   RivalStrategy,
 } from '../engine/types';
-import { money, num, pct, price } from './format';
+import { money, num, pct, price, tokens } from './format';
 import { labEventsForActor, type LabEvent } from './labEvents';
 import { buildMarketBoard, type MarketBoardRow } from './marketBoard';
 import type { RowTone } from './vitalsDrilldown';
@@ -247,7 +247,7 @@ function _market(row: MarketBoardRow, lastDay?: DayStats): LabProfileStat[] {
     _stat('price', 'PRICE', price(row.price), 'per 1M tokens'),
     _stat('perDollar', 'CAP / $', row.capabilityPerDollar.toFixed(2), 'capability per dollar'),
     _stat('share', 'SHARE', `${(row.share * 100).toFixed(1)}%`, 'of tokens delivered today'),
-    _stat('served', 'SERVED', `${num(row.servedTokens)}M tok`, 'delivered today'),
+    _stat('served', 'SERVED', `${tokens(row.servedTokens)}`, 'delivered today'),
     _stat('revenue', 'REV / DAY', money(row.revenuePerDay)),
     _stat('trust', 'TRUST', num(row.trust)),
     _stat(

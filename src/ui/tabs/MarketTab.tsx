@@ -11,7 +11,9 @@ import type {
   Segment,
 } from '../../engine/types';
 import { money, num, pct, signed, signedMoney, tokens } from '../format';
-import { MarketShareChart } from '../components/MarketShareChart';
+import { MarketShareStack } from '../components/MarketShareChart';
+import { MarketBoard } from '../components/MarketBoard';
+import { PricePerfChart } from '../components/PricePerfChart';
 import { useGame } from '../store';
 
 const PERSONALITY: Record<RivalStrategy, string> = {
@@ -36,7 +38,10 @@ const SEGMENT_LINES: Record<Segment, string> = {
 const SEGMENT_KEYS = Object.keys(SEGMENTS) as Segment[];
 
 export function MarketTab() {
-  const { state, history, dailySeries, lastDay } = useGame();
+  const state = useGame((store) => store.state);
+  const history = useGame((store) => store.history);
+  const dailySeries = useGame((store) => store.dailySeries);
+  const lastDay = useGame((store) => store.lastDay);
   const benchmark = benchmarkLeaderboard(state);
   const knowledge = knowledgeLeaderboard(state);
   const alignment = alignmentLeaderboard(state);
@@ -66,8 +71,26 @@ export function MarketTab() {
           </div>
         </div>
         <div style={{ marginTop: 12 }}>
-          <MarketShareChart dailySeries={dailySeries} height={300} />
+          <MarketShareStack dailySeries={dailySeries} height={300} />
         </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-title">YOU VS THE FIELD</div>
+        <div className="dim">
+          every lab on the same columns — flagship model, what it costs, what it
+          delivered today
+        </div>
+        <MarketBoard />
+      </section>
+
+      <section className="panel">
+        <div className="panel-title">CAPABILITY PER DOLLAR</div>
+        <div className="dim">
+          each lab&apos;s best value-for-money model, every day — higher is
+          better value
+        </div>
+        <PricePerfChart height={280} />
       </section>
 
       <section className="panel">

@@ -1393,3 +1393,203 @@ button:disabled {
     min-width: 0;
   }
 }
+
+/* --- Vitals drill-downs (UI drill-down pass) ---------------------------- */
+
+.vital-cell {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: inherit;
+  text-align: left;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.vital-cell:hover,
+.vital-cell:focus-visible {
+  background: var(--bg-raised);
+  border-color: var(--line-bright);
+  outline: none;
+}
+
+.vital-cell-active {
+  border-color: var(--green-dim);
+  background: var(--bg-raised);
+}
+
+.vital-cell strong {
+  display: block;
+  margin-top: 7px;
+  color: var(--text-bright);
+  font-size: 14px;
+}
+
+.vital-cue {
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.vital-cell-active .vital-cue {
+  color: var(--green);
+}
+
+.drilldown {
+  margin-top: 12px;
+  background: var(--bg-inset);
+  border-color: var(--line-bright);
+}
+
+.drilldown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.drilldown-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 18px;
+  margin-top: 10px;
+}
+
+.drilldown-caption {
+  margin-bottom: 8px;
+  font-size: 11px;
+}
+
+.drilldown-rows {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drilldown-row {
+  display: grid;
+  grid-template-columns: minmax(80px, 1.2fr) minmax(40px, 0.9fr) auto;
+  grid-template-areas: 'label bar value' 'label bar note';
+  align-items: center;
+  gap: 2px 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.drilldown-label {
+  grid-area: label;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drilldown-bar {
+  grid-area: bar;
+  height: 5px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.drilldown-fill {
+  display: block;
+  height: 100%;
+  background: var(--green);
+}
+
+.drilldown-fill.neg {
+  background: var(--red);
+}
+
+.drilldown-fill.warn {
+  background: var(--amber);
+}
+
+.drilldown-fill.dim {
+  background: var(--text-dim);
+}
+
+.drilldown-value {
+  grid-area: value;
+  align-self: end;
+  color: var(--text-bright);
+  font-size: 12px;
+  text-align: right;
+}
+
+.drilldown-note-cell {
+  grid-area: note;
+  align-self: start;
+  font-size: 10px;
+  text-align: right;
+}
+
+.drilldown-total {
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line-bright);
+}
+
+.drilldown-total .drilldown-row {
+  border-bottom: none;
+}
+
+.drilldown-row-strong .drilldown-label,
+.drilldown-row-strong .drilldown-value {
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+.drilldown-note {
+  margin-top: 12px;
+  font-size: 11px;
+}
+
+.segment-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.segment-tab {
+  color: var(--text-dim);
+  background: transparent;
+}
+
+.segment-tab-active {
+  color: var(--text-bright);
+  border-color: var(--green-dim);
+  background: rgba(61, 220, 132, 0.08);
+}
+
+.market-board td:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.lab-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.market-board-you {
+  background: rgba(61, 220, 132, 0.07);
+}
+
+.market-board-you td {
+  color: var(--text-bright);
+}

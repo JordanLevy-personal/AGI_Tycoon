@@ -1,38 +1,54 @@
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import type { DayStats } from '../../engine/types';
+import { useState } from 'react';
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import type { DayStats, Segment } from '../../engine/types';
+import { SHARE_SEGMENT_VIEWS, buildShareSeries } from '../shareSeries';
 
-const RIVAL_COLORS = ['#ff5c5c', '#ffb454', '#5ccfe6', '#d975d0'];
-
-/** Daily share-of-market lines per lab, shared by the Dashboard and Market
- * tabs. Tolerates series entries from older saves without `shares`. */
+/**
+ * Market share as a stack, not as lines.
+ *
+ * The market is one contested pool: every band is somebody's, the bands always
+ * sum to the whole, and a lab that gains is visibly taking it off a neighbour.
+ * Five crossing lines said none of that.
+ */
 export function MarketShareChart({
   dailySeries,
   height = 300,
   showLegend = true,
+  segment,
 }: {
   dailySeries: DayStats[];
   height?: number;
   showLegend?: boolean;
+  segment?: Segment;
 }) {
-  const shareDays = dailySeries.filter((day) => day.shares);
-  const shareData = shareDays.map((day) => ({
-    day: day.day,
-    ...Object.fromEntries(day.shares.map((share) => [share.lab, +(share.share * 100).toFixed(2)])),
-  }));
-  const shareLabs = shareDays.at(-1)?.shares ?? [];
+  const series = buildShareSeries(dailySeries, segment);
 
-  if (shareData.length === 0) {
+  if (series.points.length === 0) {
     return <div className="dim num">run a few days to chart the market</div>;
   }
 
   return (
     <div style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={shareData} margin={{ left: 8, right: 20, top: 12, bottom: 8 }}>
-          <CartesianGrid stroke="#1d2635" />
-          <XAxis dataKey="day" stroke="#6b7a90" tick={{ fill: '#6b7a90', fontFamily: 'IBM Plex Mono', fontSize: 10 }} />
+        <AreaChart data={series.points} margin={{ left: 8, right: 20, top: 12, bottom: 8 }}>
+          <CartesianGrid stroke="#1d2635" vertical={false} />
+          <XAxis
+            dataKey="day"
+            stroke="#6b7a90"
+            tick={{ fill: '#6b7a90', fontFamily: 'IBM Plex Mono', fontSize: 10 }}
+          />
           <YAxis
             stroke="#6b7a90"
+            domain={[0, 100]}
             tick={{ fill: '#6b7a90', fontFamily: 'IBM Plex Mono', fontSize: 10 }}
             tickFormatter={(value) => `${value}%`}
             width={44}
@@ -50,23 +66,62 @@ export function MarketShareChart({
             labelFormatter={(label) => `Day ${label}`}
           />
           {showLegend ? <Legend /> : null}
-          {shareLabs.map((share, index) => {
-            const isPlayer = share.isPlayer || share.lab === 'You';
-            const rivalIndex = shareLabs.slice(0, index).filter((entry) => !entry.isPlayer && entry.lab !== 'You').length;
-            return (
-              <Line
-                key={share.lab}
-                type="monotone"
-                dataKey={share.lab}
-                name={share.lab}
-                stroke={isPlayer ? '#3ddc84' : RIVAL_COLORS[rivalIndex % RIVAL_COLORS.length]}
-                strokeWidth={isPlayer ? 2 : 1.5}
-                dot={false}
-              />
-            );
-          })}
-        </LineChart>
+          {series.labs.map((lab) => (
+            <Area
+              key={lab.actorId}
+              type="monotone"
+              stackId="share"
+              dataKey={lab.actorId}
+              name={lab.lab}
+              stroke={lab.color}
+              strokeWidth={lab.isPlayer ? 2 : 1}
+              fill={lab.color}
+              fillOpacity={lab.isPlayer ? 0.55 : 0.3}
+              isAnimationActive={false}
+            />
+          ))}
+        </AreaChart>
       </ResponsiveContainer>
+    </div>
+  );
+}
+
+/** The overall stack plus the three segment stacks behind a tab strip. A
+ * segment is its own market with its own leader, and hiding that behind an
+ * aggregate is how a player misses that they own enterprise and nothing else. */
+export function MarketShareStack({
+  dailySeries,
+  height = 300,
+  showLegend = true,
+}: {
+  dailySeries: DayStats[];
+  height?: number;
+  showLegend?: boolean;
+}) {
+  const [view, setView] = useState<(typeof SHARE_SEGMENT_VIEWS)[number]['id']>('all');
+
+  return (
+    <div style={{ display: 'grid', gap: 10 }}>
+      <div className="segment-tabs" role="group" aria-label="Market share view">
+        {SHARE_SEGMENT_VIEWS.map((option) => (
+          <button
+            className={`chip segment-tab ${option.id === view ? 'segment-tab-active' : ''}`}
+            type="button"
+            key={option.id}
+            data-timecontrol="1"
+            aria-pressed={option.id === view}
+            onClick={() => setView(option.id)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <MarketShareChart
+        dailySeries={dailySeries}
+        height={height}
+        showLegend={showLegend}
+        segment={view === 'all' ? undefined : view}
+      />
     </div>
   );
 }

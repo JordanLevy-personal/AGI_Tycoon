@@ -18,8 +18,10 @@ import { TECH_TREE } from '../../engine/data/techTree';
 import type { DayStats, MetricTrace, Segment } from '../../engine/types';
 import { money, num, pct, quarterLabel, signed, tokens } from '../format';
 import { useGame } from '../store';
-import { MarketShareChart } from '../components/MarketShareChart';
+import { MarketShareStack } from '../components/MarketShareChart';
+import { VitalDrilldown } from '../components/VitalDrilldown';
 import { WhyPopover } from '../components/WhyPopover';
+import type { VitalId } from '../vitalsDrilldown';
 
 const COLORS = {
   line: '#1d2635',
@@ -55,6 +57,49 @@ function EmptyChart() {
   return <div className="empty-state num">No quarter history yet — close Q1 to establish a trend.</div>;
 }
 
+/** A vitals cell that opens its own books. Cells without a drill-down (Served,
+ * Degradation, Net) stay plain, so a highlight always means "there is more
+ * here" rather than decorating everything equally. */
+function Vital({
+  label,
+  value,
+  valueClass,
+  vital,
+  active,
+  onOpen,
+}: {
+  label: string;
+  value: string;
+  valueClass?: string;
+  vital?: VitalId;
+  active?: boolean;
+  onOpen?: (vital: VitalId) => void;
+}) {
+  const body = (
+    <>
+      <span className="kpi-label">{label}</span>
+      <strong className={`num ${valueClass ?? ''}`}>{value}</strong>
+    </>
+  );
+
+  if (!vital || !onOpen) return <div>{body}</div>;
+
+  return (
+    <button
+      className={`vital-cell ${active ? 'vital-cell-active' : ''}`}
+      type="button"
+      data-timecontrol="1"
+      aria-expanded={active}
+      onClick={() => onOpen(vital)}
+    >
+      {body}
+      <span className="vital-cue" aria-hidden="true">
+        {active ? '▴' : '▾'}
+      </span>
+    </button>
+  );
+}
+
 export function DashboardTab() {
   const history = useGame((store) => store.history);
   const reports = useGame((store) => store.reports);
@@ -70,6 +115,9 @@ export function DashboardTab() {
   const researchIdleWithBudget =
     state.research.budgetPerQuarter > 0 && !state.research.focusNodeId && state.research.queue.length === 0;
   const [whyTrace, setWhyTrace] = useState<MetricTrace | undefined>();
+  const [openVital, setOpenVital] = useState<VitalId | undefined>();
+  const toggleVital = (vital: VitalId) =>
+    setOpenVital((current) => (current === vital ? undefined : vital));
   const degradationClass = (lastDay?.degradation ?? 0) > 0.3 ? 'neg' : (lastDay?.degradation ?? 0) > 0 ? 'warn' : 'pos';
   const momentum = lastDay?.momentum;
   const sentiment = lastDay?.sentiment;
@@ -92,43 +140,69 @@ export function DashboardTab() {
             </span>
           </div>
           <div className="today-grid">
-            <div>
-              <span className="kpi-label">Demand</span>
-              <strong className="num">{lastDay ? tokens(lastDay.demandTokens) : '--'}</strong>
-            </div>
-            <div>
-              <span className="kpi-label">Served</span>
-              <strong className="num pos">{lastDay ? tokens(lastDay.servedTokens) : '--'}</strong>
-            </div>
-            <div>
-              <span className="kpi-label">Degradation</span>
-              <strong className={`num ${degradationClass}`}>{lastDay ? pct(lastDay.degradation) : '--'}</strong>
-            </div>
-            <div>
-              <span className="kpi-label">GPUs</span>
-              <strong className="num">
-                {lastDay ? `${num(lastDay.gpusServing)} serving / ${num(Math.max(0, lastDay.freeGpus - lastDay.gpusServing))} idle / ${num(state.company.gpus + state.company.rentedGpus)}` : '--'}
-              </strong>
-            </div>
-            <div>
-              <span className="kpi-label">Rev</span>
-              <strong className="num pos">{lastDay ? money(lastDay.revenueToday) : '--'}</strong>
-            </div>
-            <div>
-              <span className="kpi-label">Cost</span>
-              <strong className="num neg">{lastDay ? money(lastDay.costToday) : '--'}</strong>
-            </div>
-            <div>
-              <span className="kpi-label">Net</span>
-              <strong className={`num ${lastDay ? (lastDay.netToday >= 0 ? 'pos' : 'neg') : ''}`}>
-                {lastDay ? money(lastDay.netToday) : '--'}
-              </strong>
-            </div>
-            <div>
-              <span className="kpi-label">Share</span>
-              <strong className="num">{lastDay?.marketShare === undefined ? '--' : `${(lastDay.marketShare * 100).toFixed(1)}%`}</strong>
-            </div>
+            <Vital
+              label="Demand"
+              value={lastDay ? tokens(lastDay.demandTokens) : '--'}
+              vital="demand"
+              active={openVital === 'demand'}
+              onOpen={toggleVital}
+            />
+            <Vital label="Served" value={lastDay ? tokens(lastDay.servedTokens) : '--'} valueClass="pos" />
+            <Vital
+              label="Degradation"
+              value={lastDay ? pct(lastDay.degradation) : '--'}
+              valueClass={degradationClass}
+            />
+            <Vital
+              label="GPUs"
+              value={
+                lastDay
+                  ? `${num(lastDay.gpusServing)} serving / ${num(Math.max(0, lastDay.freeGpus - lastDay.gpusServing))} idle / ${num(state.company.gpus + state.company.rentedGpus)}`
+                  : '--'
+              }
+              vital="gpus"
+              active={openVital === 'gpus'}
+              onOpen={toggleVital}
+            />
+            <Vital
+              label="Rev"
+              value={lastDay ? money(lastDay.revenueToday) : '--'}
+              valueClass="pos"
+              vital="revenue"
+              active={openVital === 'revenue'}
+              onOpen={toggleVital}
+            />
+            <Vital
+              label="Cost"
+              value={lastDay ? money(lastDay.costToday) : '--'}
+              valueClass="neg"
+              vital="cost"
+              active={openVital === 'cost'}
+              onOpen={toggleVital}
+            />
+            <Vital
+              label="Net"
+              value={lastDay ? money(lastDay.netToday) : '--'}
+              valueClass={lastDay ? (lastDay.netToday >= 0 ? 'pos' : 'neg') : ''}
+            />
+            <Vital
+              label="Share"
+              value={lastDay?.marketShare === undefined ? '--' : `${(lastDay.marketShare * 100).toFixed(1)}%`}
+              vital="share"
+              active={openVital === 'share'}
+              onOpen={toggleVital}
+            />
+            <Vital
+              label="Valuation"
+              value={lastDay ? money(lastDay.valuation) : money(state.company.valuation)}
+              vital="valuation"
+              active={openVital === 'valuation'}
+              onOpen={toggleVital}
+            />
           </div>
+          {openVital ? (
+            <VitalDrilldown vital={openVital} onClose={() => setOpenVital(undefined)} />
+          ) : null}
           <TodaySegmentBar lastDay={lastDay} />
           <div className="chart-wrap today-chart">
             {dailySeries.length === 0 ? (
@@ -345,7 +419,7 @@ export function DashboardTab() {
               {lastDay?.marketShare === undefined ? '--' : `${(lastDay.marketShare * 100).toFixed(1)}%`}
             </span>
           </div>
-          <MarketShareChart dailySeries={dailySeries} height={200} showLegend={false} />
+          <MarketShareStack dailySeries={dailySeries} height={200} showLegend={false} />
         </section>
 
         {benchmark.length > 0 ? (

@@ -747,10 +747,14 @@ function App() {
       traceMetric: 'ecosystem',
     },
     {
+      // Live mark since the drill-down pass: the last close is a fact about
+      // ninety days ago, and a number that moves four times a game teaches
+      // nothing about the decision that moved it.
       label: 'Valuation',
-      value: money(state.company.valuation),
+      value: money(lastDay?.valuation ?? state.company.valuation),
       delta: _historyDelta(history, 'valuation'),
       deltaMoney: true,
+      sub: lastDay ? `close ${money(state.company.valuation)}` : 'awaiting tick',
       traceMetric: 'valuation',
     },
     {

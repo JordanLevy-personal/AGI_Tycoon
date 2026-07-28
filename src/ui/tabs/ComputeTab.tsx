@@ -4,6 +4,7 @@ import { DAYS_PER_QUARTER, GPU_OPEX_PER_QUARTER } from '../../engine/constants';
 import { TECH_TREE } from '../../engine/data/techTree';
 import type { PlayerAction } from '../../engine/types';
 import { money, num, pct, tokens } from '../format';
+import { GpuMarketChart } from '../components/GpuMarketChart';
 import { useGame } from '../store';
 
 const COLORS = {
@@ -17,7 +18,10 @@ const COLORS = {
 };
 
 export function ComputeTab() {
-  const { state, lastDay, dailySeries, act } = useGame();
+  const state = useGame((store) => store.state);
+  const lastDay = useGame((store) => store.lastDay);
+  const dailySeries = useGame((store) => store.dailySeries);
+  const act = useGame((store) => store.act);
   const [gpuCount, setGpuCount] = useState('10');
   const [rentCount, setRentCount] = useState(() => String(state.company.rentedGpus));
   const parsedGpuCount = Number(gpuCount);
@@ -136,6 +140,14 @@ export function ComputeTab() {
           Paid on order · online in {gpuMarket.leadTimeDays} days · every lab
           buys and rents off this shelf
         </div>
+        <div className="panel-title" style={{ marginTop: 16 }}>
+          SUPPLY VS DEMAND
+        </div>
+        <div className="dim" style={{ marginBottom: 8 }}>
+          what all five labs took off the shelf against what the fabs put on
+          it — the pressure behind the price
+        </div>
+        <GpuMarketChart height={260} />
         <div className="panel-title" style={{ marginTop: 12 }}>
           IN TRANSIT
         </div>

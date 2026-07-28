@@ -105,12 +105,24 @@ const BUILDERS: Record<
   valuation: _valuation,
 };
 
+/**
+ * Fields a vital cannot be honest without. A run saved before the drill-down
+ * pass has a `lastDay` that predates them, and inventing the numbers would put
+ * fiction in the one panel whose entire job is showing the player the truth —
+ * so the vital says what is missing and heals on the next tick.
+ */
+const REQUIRES: Partial<Record<VitalId, ReadonlyArray<keyof DayStats>>> = {
+  cost: ['costBreakdown'],
+  valuation: ['valuation', 'revenueQuarterToDate'],
+};
+
 export function buildVitalDrilldown(
   id: VitalId,
   input: DrilldownInput,
 ): VitalDrilldown {
   const title = TITLES[id];
-  if (!input.lastDay) {
+  const { lastDay } = input;
+  if (!lastDay) {
     return {
       id,
       title,
@@ -118,7 +130,16 @@ export function buildVitalDrilldown(
       empty: 'No simulated day yet — press play to open the books.',
     };
   }
-  return { id, title, ...BUILDERS[id](input, input.lastDay) };
+  if ((REQUIRES[id] ?? []).some((field) => lastDay[field] === undefined)) {
+    return {
+      id,
+      title,
+      sections: [],
+      empty:
+        'This day came from an older build and never recorded these numbers — one more simulated day fills them in.',
+    };
+  }
+  return { id, title, ...BUILDERS[id](input, lastDay) };
 }
 
 // --- Demand ----------------------------------------------------------------

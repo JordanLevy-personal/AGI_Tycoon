@@ -3,6 +3,7 @@ import type { MetricTrace } from './engine/types';
 import { money, num, pct, signed, signedMoney } from './ui/format';
 import { buildEndingPresentation } from './ui/endingPresentation';
 import { type HistoryPoint, useGame } from './ui/store';
+import { buildUptime } from './ui/uptime';
 import { QuarterCheckin } from './ui/components/QuarterCheckin';
 import { CommandBrief, CurrentNextMove } from './ui/components/CommandBrief';
 import { WhyPopover } from './ui/components/WhyPopover';
@@ -616,8 +617,11 @@ function App() {
   const history = useGame((store) => store.history);
   const reports = useGame((store) => store.reports);
   const lastDay = useGame((store) => store.lastDay);
+  const dailySeries = useGame((store) => store.dailySeries);
   const pause = useGame((store) => store.pause);
   const latest = history.at(-1);
+  // Trust is whether the market likes you; uptime is whether you served it.
+  const uptime = useMemo(() => buildUptime(dailySeries).player, [dailySeries]);
   const latestReport = reports.at(-1);
   const netBurn = latest ? latest.burn - latest.revenue : 0;
   const runway = netBurn > 0 ? Math.max(0, Math.floor(state.company.cash / netBurn)) : undefined;
@@ -736,8 +740,9 @@ function App() {
       value: num(state.company.trust),
       delta: _historyDelta(history, 'trust'),
       sub: lastDay
-        ? `sentiment ${Math.round(lastDay.sentiment)} · momentum ${lastDay.momentum >= 0 ? '+' : ''}${lastDay.momentum.toFixed(2)}`
+        ? `uptime ${uptime === undefined ? '--' : pct(uptime)} · sentiment ${Math.round(lastDay.sentiment)} · momentum ${lastDay.momentum >= 0 ? '+' : ''}${lastDay.momentum.toFixed(2)}`
         : 'n/a',
+      subClass: uptime !== undefined && uptime < 0.9 ? 'neg' : uptime !== undefined && uptime < 0.99 ? 'warn' : 'dim',
       traceMetric: 'trust',
     },
     {

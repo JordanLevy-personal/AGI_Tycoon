@@ -15,6 +15,7 @@ import { MarketShareStack } from '../components/MarketShareChart';
 import { MarketBoard } from '../components/MarketBoard';
 import { PricePerfChart } from '../components/PricePerfChart';
 import { useGame } from '../store';
+import { buildUptime } from '../uptime';
 
 const PERSONALITY: Record<RivalStrategy, string> = {
   frontier: 'outspends everyone',
@@ -42,6 +43,7 @@ export function MarketTab() {
   const history = useGame((store) => store.history);
   const dailySeries = useGame((store) => store.dailySeries);
   const lastDay = useGame((store) => store.lastDay);
+  const uptime = buildUptime(dailySeries);
   const benchmark = benchmarkLeaderboard(state);
   const knowledge = knowledgeLeaderboard(state);
   const alignment = alignmentLeaderboard(state);
@@ -147,6 +149,7 @@ export function MarketTab() {
             operations={lastDay?.actorStats?.find(
               (entry) => entry.actorId === rival.id,
             )}
+            uptime={uptime[rival.id]}
           />
         ))}
       </div>
@@ -183,10 +186,12 @@ function RivalCard({
   rival,
   market,
   operations,
+  uptime,
 }: {
   rival: Rival;
   market?: MarketShareEntry;
   operations?: ActorDayStats;
+  uptime?: number;
 }) {
   const activeRun = rival.trainingRuns[0];
   const trainingModel = activeRun
@@ -288,6 +293,11 @@ function RivalCard({
           <div className={`dim ${trustClass}`} title={trustReason}>
             {trustConsequence}
           </div>
+        </div>
+        <div>
+          <div className="dim">UPTIME</div>
+          <div className="num">{uptime === undefined ? '--' : pct(uptime)}</div>
+          <div className="dim">30d delivered</div>
         </div>
         <div>
           <div className="dim">ECOSYSTEM</div>

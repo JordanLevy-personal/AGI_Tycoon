@@ -1,4 +1,5 @@
 import type {
+  ActorDayStats,
   DayStats,
   MarketShareEntry,
   RivalStrategy,
@@ -35,10 +36,34 @@ export interface ShareSeriesLab {
 /** One day, one column per lab, in percent. `day` is the x axis. */
 export type ShareSeriesPoint = { day: number } & Record<string, number>;
 
+/** Percentage of the contested market, or the absolute tokens delivered. */
+export type ShareMode = 'percent' | 'tokens';
+
 export interface ShareSeries {
+  /** THE ordered, coloured list. Bands are drawn from it bottom-up and the
+   * legend is rendered from it — one array, so the two cannot drift apart
+   * the way two separate derivations did. */
   labs: ShareSeriesLab[];
+  /** The same array, named for the reader at the legend call site. */
+  legend: ShareSeriesLab[];
   points: ShareSeriesPoint[];
+  mode: ShareMode;
+  /** Upper bound for the y axis. */
+  axisMax: number;
 }
+
+/**
+ * How much of the y axis the tallest stack is allowed to fill.
+ *
+ * In absolute mode the axis rescales as the market grows, and a stack that
+ * touches the ceiling reads as a market at its limit. A quarter of the axis
+ * kept clear above the peak says the opposite — there is more market coming —
+ * which is the true story of a TAM compounding 8% a quarter.
+ */
+export const SHARE_AXIS_HEADROOM = 0.75;
+
+/** A tokens axis on a day nobody served anything still needs a scale. */
+const MIN_TOKEN_AXIS = 1;
 
 export interface ShareSegmentView {
   id: 'all' | Segment;
@@ -56,12 +81,34 @@ export const SHARE_SEGMENT_VIEWS: readonly ShareSegmentView[] = [
 export function buildShareSeries(
   dailySeries: readonly DayStats[],
   segment?: Segment,
+  mode: ShareMode = 'percent',
 ): ShareSeries {
   const days = dailySeries.filter((day) => Array.isArray(day.shares));
   const labs = _collectLabs(days);
-  const points = days.map((day) => _point(day, labs, segment));
+  const points = days.map((day) => _point(day, labs, segment, mode));
 
-  return { labs, points };
+  return {
+    labs,
+    legend: labs,
+    points,
+    mode,
+    axisMax: mode === 'percent' ? 100 : _tokenAxisMax(points, labs),
+  };
+}
+
+/** The tallest stack in the window, plus its headroom. */
+function _tokenAxisMax(
+  points: readonly ShareSeriesPoint[],
+  labs: readonly ShareSeriesLab[],
+): number {
+  const peak = points.reduce((tallest, point) => {
+    const stacked = labs.reduce(
+      (sum, lab) => sum + ((point[lab.actorId] as number) ?? 0),
+      0,
+    );
+    return Math.max(tallest, stacked);
+  }, 0);
+  return Math.max(MIN_TOKEN_AXIS, peak / SHARE_AXIS_HEADROOM);
 }
 
 /**
@@ -117,12 +164,17 @@ export function labColor(
 function _point(
   day: DayStats,
   labs: readonly ShareSeriesLab[],
-  segment?: Segment,
+  segment: Segment | undefined,
+  mode: ShareMode,
 ): ShareSeriesPoint {
   const point = { day: day.day } as ShareSeriesPoint;
   for (const lab of labs) {
     const entry = day.shares.find((share) => share.actorId === lab.actorId);
-    point[lab.actorId] = +(_share(entry, segment) * 100).toFixed(4);
+    const actor = day.actorStats?.find((row) => row.actorId === lab.actorId);
+    point[lab.actorId] =
+      mode === 'percent'
+        ? +(_share(entry, segment) * 100).toFixed(4)
+        : +_tokens(entry, actor, segment).toFixed(4);
   }
   return point;
 }
@@ -131,6 +183,20 @@ function _share(entry: MarketShareEntry | undefined, segment?: Segment): number 
   if (!entry) return 0;
   if (!segment) return entry.share;
   return entry.segmentShares?.[segment] ?? 0;
+}
+
+/**
+ * Delivered tokens. The share rows carry a lab's total, but only the operating
+ * rows carry its per-segment split, so a segment view reads those — and a day
+ * from a build that predates them contributes nothing rather than a guess.
+ */
+function _tokens(
+  entry: MarketShareEntry | undefined,
+  actor: ActorDayStats | undefined,
+  segment?: Segment,
+): number {
+  if (segment) return actor?.segmentServed?.[segment] ?? 0;
+  return entry?.servedTokens ?? actor?.servedTokens ?? 0;
 }
 
 /** Older saves carry `lab: 'You'` without the flag. */

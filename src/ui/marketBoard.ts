@@ -7,6 +7,7 @@ import type {
   RivalStrategy,
 } from '../engine/types';
 import { labColor } from './shareSeries';
+import { buildUptime, type UptimeByActor } from './uptime';
 
 /**
  * You and the field, lined up on the same columns.
@@ -35,6 +36,9 @@ export interface MarketBoardRow {
   /** Owned + rented + paid-for and in transit. */
   gpus: number;
   trust: number;
+  /** Trailing delivered-over-requested, 0..1. Trust says whether a lab is
+   * liked; this says whether it served. */
+  uptime: number;
 }
 
 const SELLABLE = new Set<ModelEntity['status']>(['serving', 'openWeights']);
@@ -42,10 +46,15 @@ const SELLABLE = new Set<ModelEntity['status']>(['serving', 'openWeights']);
 export function buildMarketBoard(
   state: GameState,
   lastDay?: DayStats,
+  dailySeries: readonly DayStats[] = [],
 ): MarketBoardRow[] {
+  // Before the store has a window, today's own book is the whole history.
+  const uptime = buildUptime(
+    dailySeries.length > 0 ? dailySeries : lastDay ? [lastDay] : [],
+  );
   const rows = [
-    _playerRow(state, lastDay),
-    ...state.rivals.map((rival) => _rivalRow(rival, lastDay)),
+    _playerRow(state, lastDay, uptime),
+    ...state.rivals.map((rival) => _rivalRow(rival, lastDay, uptime)),
   ];
 
   // Before the first tick nobody has a share, so rank on the only claim
@@ -55,7 +64,11 @@ export function buildMarketBoard(
   );
 }
 
-function _playerRow(state: GameState, lastDay?: DayStats): MarketBoardRow {
+function _playerRow(
+  state: GameState,
+  lastDay: DayStats | undefined,
+  uptime: UptimeByActor,
+): MarketBoardRow {
   const flagship = _flagship(state.models);
   const actor = lastDay?.actorStats?.find((row) => row.actorId === 'player');
   const share = lastDay?.shares?.find((entry) => entry.actorId === 'player');
@@ -78,10 +91,15 @@ function _playerRow(state: GameState, lastDay?: DayStats): MarketBoardRow {
     revenuePerDay: actor?.revenueToday ?? 0,
     gpus: _fleet(state.company.gpus, state.company.rentedGpus, state.pendingGpuDeliveries),
     trust: actor?.trust ?? state.company.trust,
+    uptime: uptime.player ?? 1,
   };
 }
 
-function _rivalRow(rival: Rival, lastDay?: DayStats): MarketBoardRow {
+function _rivalRow(
+  rival: Rival,
+  lastDay: DayStats | undefined,
+  uptime: UptimeByActor,
+): MarketBoardRow {
   const actor = lastDay?.actorStats?.find((row) => row.actorId === rival.id);
   const share = lastDay?.shares?.find((entry) => entry.actorId === rival.id);
 
@@ -107,6 +125,7 @@ function _rivalRow(rival: Rival, lastDay?: DayStats): MarketBoardRow {
       rival.pendingGpuDeliveries,
     ),
     trust: actor?.trust ?? rival.company.trust,
+    uptime: uptime[rival.id] ?? 1,
   };
 }
 

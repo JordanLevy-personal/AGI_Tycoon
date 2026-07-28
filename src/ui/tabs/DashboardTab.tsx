@@ -22,6 +22,7 @@ import { MarketShareStack } from '../components/MarketShareChart';
 import { VitalDrilldown } from '../components/VitalDrilldown';
 import { WhyPopover } from '../components/WhyPopover';
 import type { VitalId } from '../vitalsDrilldown';
+import { buildUptime } from '../uptime';
 
 const COLORS = {
   line: '#1d2635',
@@ -128,6 +129,8 @@ export function DashboardTab() {
       .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount))
       .slice(0, 4) ?? [];
   const vitalsSeries = dailySeries.filter((day) => day.hype !== undefined);
+  // Trust is whether the market likes you; uptime is whether you served it.
+  const uptime = buildUptime(dailySeries).player;
 
   return (
     <div className="dashboard-grid">
@@ -194,7 +197,9 @@ export function DashboardTab() {
             />
             <Vital
               label="Valuation"
-              value={lastDay ? money(lastDay.valuation) : money(state.company.valuation)}
+              // A day saved by an older build has no live mark; fall back to
+              // the last close rather than rendering $NaN.
+              value={money(lastDay?.valuation ?? state.company.valuation)}
               vital="valuation"
               active={openVital === 'valuation'}
               onOpen={toggleVital}
@@ -271,7 +276,15 @@ export function DashboardTab() {
           ) : (
             <div style={{ display: 'grid', gap: 10 }}>
               <VitalSparkline label="HYPE" dataKey="hype" color={COLORS.magenta} data={vitalsSeries} value={lastDay?.hype} />
-              <VitalSparkline label="TRUST" dataKey="trust" color={COLORS.cyan} data={vitalsSeries} value={lastDay?.trust} />
+              <VitalSparkline
+                label="TRUST"
+                dataKey="trust"
+                color={COLORS.cyan}
+                data={vitalsSeries}
+                value={lastDay?.trust}
+                sub={uptime === undefined ? undefined : `${pct(uptime)} uptime`}
+                subClass={uptime === undefined ? 'dim' : uptime < 0.9 ? 'neg' : uptime < 0.99 ? 'warn' : 'pos'}
+              />
               <VitalSparkline label="SENTIMENT" dataKey="sentiment" color="#ffb454" data={vitalsSeries} value={lastDay?.sentiment} />
             </div>
           )}
@@ -518,12 +531,16 @@ function VitalSparkline({
   color,
   data,
   value,
+  sub,
+  subClass,
 }: {
   label: string;
   dataKey: 'hype' | 'trust' | 'sentiment';
   color: string;
   data: Array<{ day: number; hype?: number; trust?: number; sentiment?: number }>;
   value?: number;
+  sub?: string;
+  subClass?: string;
 }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '72px 1fr', gap: 10, alignItems: 'center' }}>
@@ -532,6 +549,7 @@ function VitalSparkline({
         <div className="num" style={{ color }}>
           {value === undefined ? '--' : num(value)}
         </div>
+        {sub ? <span className={`chip ${subClass ?? 'dim'}`}>{sub}</span> : null}
       </div>
       <div style={{ height: 60 }}>
         <ResponsiveContainer width="100%" height="100%">

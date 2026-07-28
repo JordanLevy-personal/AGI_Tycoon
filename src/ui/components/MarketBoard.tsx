@@ -1,5 +1,5 @@
 import { buildMarketBoard } from '../marketBoard';
-import { money, num, tokens } from '../format';
+import { money, num, pct, tokens } from '../format';
 import { useGame } from '../store';
 
 const STATUS_LABEL: Record<string, string> = {
@@ -7,12 +7,20 @@ const STATUS_LABEL: Record<string, string> = {
   exited: 'EXITED',
 };
 
+/** Anything under a nine is a lab turning customers away. */
+function _uptimeTone(uptime: number): string {
+  if (uptime >= 0.99) return 'pos';
+  if (uptime >= 0.9) return 'warn';
+  return 'neg';
+}
+
 /** You and the field on one row shape — the at-a-glance "how am I doing
  * against these people" the rival cards could never give. */
 export function MarketBoard() {
   const state = useGame((store) => store.state);
   const lastDay = useGame((store) => store.lastDay);
-  const rows = buildMarketBoard(state, lastDay);
+  const dailySeries = useGame((store) => store.dailySeries);
+  const rows = buildMarketBoard(state, lastDay, dailySeries);
 
   return (
     <table className="data-table market-board">
@@ -28,6 +36,7 @@ export function MarketBoard() {
           <th className="num">REV/DAY</th>
           <th className="num">GPUS</th>
           <th className="num">TRUST</th>
+          <th className="num">UPTIME</th>
         </tr>
       </thead>
       <tbody>
@@ -53,6 +62,7 @@ export function MarketBoard() {
             <td className="num">{money(row.revenuePerDay)}</td>
             <td className="num">{num(row.gpus)}</td>
             <td className="num">{num(row.trust)}</td>
+            <td className={`num ${_uptimeTone(row.uptime)}`}>{pct(row.uptime)}</td>
           </tr>
         ))}
       </tbody>

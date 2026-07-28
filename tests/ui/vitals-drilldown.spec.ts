@@ -396,6 +396,122 @@ describe('cost drill-down', () => {
   });
 });
 
+describe('net drill-down: the day’s income statement', () => {
+  function tradingDay() {
+    return makeDayStats({
+      revenueToday: 4_000,
+      costToday: 30_000,
+      netToday: -26_000,
+      costBreakdown: {
+        opex: 20_000,
+        rent: 6_000,
+        research: 3_000,
+        dataLicenses: 1_000,
+      },
+      models: [
+        makeDayModel({ modelId: 'm1', revenue: 1_000, cost: 400, gpusUsed: 6 }),
+        makeDayModel({ modelId: 'm2', revenue: 3_000, cost: 1_600, gpusUsed: 24 }),
+      ],
+    });
+  }
+
+  const state = makeState({
+    models: [
+      makeModel({ id: 'm1', name: 'Nova-1' }),
+      makeModel({ id: 'm2', name: 'Nova-2' }),
+    ],
+  });
+
+  it('shows both sides converging on the number on the card', () => {
+    const drilldown = buildVitalDrilldown('net', { state, lastDay: tradingDay() });
+    const [revenue, expenses] = drilldown.sections;
+
+    expect(revenue.title).toBe('REVENUE IN');
+    expect(revenue.rows.map((row) => row.label)).toEqual(['Nova-2', 'Nova-1']);
+    expect(revenue.total?.raw).toBe(4_000);
+
+    expect(expenses.title).toBe('COSTS OUT');
+    expect(expenses.total?.raw).toBe(30_000);
+  });
+
+  it('reconciles exactly: revenue in minus costs out is the net on the card', () => {
+    const lastDay = tradingDay();
+    const drilldown = buildVitalDrilldown('net', { state, lastDay });
+    const [revenue, expenses] = drilldown.sections;
+
+    const revenueIn = revenue.rows.reduce((sum, row) => sum + row.raw, 0);
+    const costsOut = expenses.rows.reduce((sum, row) => sum + row.raw, 0);
+
+    expect(revenueIn).toBeCloseTo(lastDay.revenueToday, 9);
+    expect(costsOut).toBeCloseTo(lastDay.costToday, 9);
+    expect(revenueIn - costsOut).toBeCloseTo(lastDay.netToday, 9);
+    expect(drilldown.bottomLine?.raw).toBeCloseTo(lastDay.netToday, 9);
+    expect(drilldown.bottomLine?.tone).toBe('neg');
+  });
+
+  it('reports a profitable day as such', () => {
+    const lastDay = makeDayStats({
+      revenueToday: 90_000,
+      costToday: 30_000,
+      netToday: 60_000,
+      costBreakdown: { opex: 20_000, rent: 6_000, research: 3_000, dataLicenses: 1_000 },
+      models: [makeDayModel({ modelId: 'm1', revenue: 90_000, cost: 400 })],
+    });
+    const drilldown = buildVitalDrilldown('net', { state, lastDay });
+
+    expect(drilldown.bottomLine?.raw).toBe(60_000);
+    expect(drilldown.bottomLine?.tone).toBe('pos');
+  });
+
+  it('shows where the compute bill went without double-counting it', () => {
+    const training = makeState({
+      models: [makeModel({ id: 'm1', name: 'Nova-1' })],
+      trainingRuns: [
+        {
+          id: 'run-1',
+          kind: 'pretrain',
+          modelId: 'm2',
+          reservedGpus: 60,
+          targetGpuDays: 900,
+          investedGpuDays: 0,
+        },
+      ],
+    });
+    training.company.gpus = 100;
+    const lastDay = makeDayStats({
+      revenueToday: 1_000,
+      costToday: 30_000,
+      netToday: -29_000,
+      costBreakdown: { opex: 20_000, rent: 6_000, research: 3_000, dataLicenses: 1_000 },
+      gpusServing: 20,
+      reservedGpus: 60,
+      models: [makeDayModel({ modelId: 'm1', revenue: 1_000, cost: 1_200, gpusUsed: 20 })],
+    });
+
+    const compute = buildVitalDrilldown('net', {
+      state: training,
+      lastDay,
+    }).sections[2];
+
+    expect(compute.title).toBe('WHERE THE COMPUTE BILL WENT');
+    expect(compute.rows.map((row) => row.label)).toEqual([
+      'Serving · Nova-1',
+      'Training · pretrain · run-1',
+      'Idle',
+    ]);
+    // An allocation of the GPU-opex line already counted above, so the slices
+    // sum to that line and never to more than it.
+    const gpuOpex = 20_000 - BASE_OPEX / DAYS_PER_QUARTER;
+    expect(
+      compute.rows.reduce((sum, row) => sum + row.raw, 0),
+    ).toBeCloseTo(gpuOpex, 6);
+  });
+
+  it('is offered as a clickable vital', () => {
+    expect(VITAL_IDS).toContain('net');
+  });
+});
+
 describe('share drill-down', () => {
   it('ranks the field on served share and marks the player', () => {
     const lastDay = makeDayStats({

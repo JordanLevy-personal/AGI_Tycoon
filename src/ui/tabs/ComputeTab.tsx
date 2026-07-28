@@ -9,6 +9,7 @@ import { LabLink } from '../components/LabProfile';
 import { buildAutoRentPanel } from '../autoRentPanel';
 import { buildHyperscalerCards } from '../hyperscalerCards';
 import { buildGpuOrderControl, buildOrderQueue } from '../orderQueue';
+import { applyRentInput, editRentInput, reconcileRentInput, seedRentInput } from '../rentInput';
 import { useGame } from '../store';
 
 const COLORS = {
@@ -27,7 +28,15 @@ export function ComputeTab() {
   const dailySeries = useGame((store) => store.dailySeries);
   const act = useGame((store) => store.act);
   const [gpuCount, setGpuCount] = useState('10');
-  const [rentCount, setRentCount] = useState(() => String(state.company.rentedGpus));
+  const [rentInput, setRentInput] = useState(() => seedRentInput(state.company.rentedGpus));
+  // Auto-rent moves rentedGpus without the player touching this box; follow
+  // the engine unless they have an edit in flight. Render-time state adjust,
+  // no-op guarded by reference equality.
+  const reconciledRentInput = reconcileRentInput(rentInput, state.company.rentedGpus);
+  if (reconciledRentInput !== rentInput) {
+    setRentInput(reconciledRentInput);
+  }
+  const rentCount = reconciledRentInput.draft;
   const parsedGpuCount = Number(gpuCount);
   const parsedRentCount = Number(rentCount);
   const fallbackReserved = state.trainingRuns.reduce((sum, run) => sum + Math.max(0, run.reservedGpus), 0);
@@ -207,7 +216,12 @@ export function ComputeTab() {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end', marginTop: 12 }}>
           <label>
             <div className="dim">Rented GPUs</div>
-            <input value={rentCount} onChange={(event) => setRentCount(event.target.value)} type="number" min="0" />
+            <input
+              value={rentCount}
+              onChange={(event) => setRentInput(editRentInput(event.target.value))}
+              type="number"
+              min="0"
+            />
           </label>
           <span className="num dim">
             = {Number.isFinite(parsedRentCount) ? money(Math.max(0, parsedRentCount) * gpuMarket.rentPerQuarter) : '--'}/qtr
@@ -215,7 +229,10 @@ export function ComputeTab() {
           <button
             className="btn-primary"
             disabled={!Number.isFinite(parsedRentCount) || parsedRentCount < 0}
-            onClick={() => act({ type: 'setRentedGpus', count: Math.max(0, parsedRentCount) })}
+            onClick={() => {
+              act({ type: 'setRentedGpus', count: Math.max(0, parsedRentCount) });
+              setRentInput(applyRentInput(reconciledRentInput));
+            }}
           >
             APPLY
           </button>

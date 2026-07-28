@@ -70,6 +70,11 @@ differently. The next depth comes from:
   Builds on codex/agi-autonomous-rivals (rival agency via action parity —
   ideas item "Rival agency" is now substantially shipped there, with gaps
   documented in the plan).
+- **UI batch 2 — SHIPPED 2026-07-27.** The lab event spine, clickable lab
+  profiles, event markers on every day-indexed chart, day-0 dashboard
+  prefill, the served drill-down wiring, the market-wide compute-in-transit
+  strip and live training-run ETAs. Notes in
+  docs/design/ui-drilldown-pass.md ("Batch 2").
 
 ## Next up (in order)
 1. **Deeper market segments** — the per-segment demand/share foundation, the
@@ -134,12 +139,6 @@ differently. The next depth comes from:
   subletting your own excess compute / selling contract capacity back.
   Sequencing: build on GPU order backlog + production ramp below — the
   hyperscalers are the demand side of that backlog.
-- **Day-0 dashboard prefill** (Jordan 2026-07-27, UX) — demand, serving,
-  revenue projections and market numbers should be computed and visible
-  BEFORE the first unpause, so a new run opens on a populated dashboard
-  instead of n/a placeholders. Likely a read-only preview evaluation of the
-  day-1 contest/serving pipeline at newGame time (engine is pure; no state
-  mutation).
 - **GPU order backlog + production ramp** (Jordan 2026-07-27) — orders queue
   against a backlog; price follows a supply/demand curve and production
   catches up with a ≥2-quarter lag, so a long backlog means a long wait.
@@ -161,33 +160,14 @@ differently. The next depth comes from:
   `tests/engine/gpu-allocation.spec.ts` ("keeps rival training runs manual"),
   and giving rivals auto-reserve means moving their planning into
   `_settleRivalDay` first.
-- **Event markers on market graphs** (Jordan 2026-07-27, visual polish;
-  still QUEUED — the UI drill-down pass shipped without them by design) —
-  vertical marker lines on time-series charts at significant events (model
-  releases, rival exits, funding rounds); clickable, jumping to the model /
-  event details. Applies to share, capability-per-dollar, and GPU market
-  charts once the UI drill-down pass lands. Price changes are events too
-  (any lab repricing a model gets a marker — Cycle 2's mean-reverting rival
-  pricing makes these frequent, so they need their own filter). Per-lab
-  filtering: clicking a lab (in the chart legend) can filter (a) its share
-  series + its event markers together, (b) just its events, or (c) both
-  independently — i.e. each lab gets two toggles, series and events,
-  settable separately or as one. Plus event-TYPE filters (releases, exits,
-  funding, pricing) that compose with the per-lab toggles.
-- **Lab profile page + rival model inspector, espionage-gated later**
-  (Jordan 2026-07-27) — every lab name, anywhere it appears (Wire, standings,
-  charts, comparison table), is clickable and opens that lab's profile:
-  overview + Market-tab metrics (share, price, capability, trust, momentum),
-  its event history (Wire filtered to this lab), the live action/program
-  card (strategy, active program, recent decisions with evidence), and its
-  released models — release date, capabilities, price at launch, current
-  status. Player's own lab gets the same page for symmetry. Near-term: show
-  everything as a debug tool. Full game: obscure most details, unlocked
-  progressively via an espionage/competitive-intel research track (estimates
-  with error bars before then). Data note: verify rival models carry a
-  deploy/release day on state (the Wire knows it; the model record should
-  too). Pairs with the Market tab comparison table from the UI drill-down
-  pass.
+- **Espionage / competitive intel track** (carved out of the shipped lab
+  profile, 2026-07-27) — the lab profile page ships showing EVERYTHING about
+  every lab, as a debug tool. The full-game version obscures most of a
+  rival's detail and unlocks it progressively through a research track,
+  with estimates and error bars before then. The gate belongs in exactly one
+  place: `buildLabProfile` in `src/ui/labProfile.ts`, which is where the
+  comment marking it already sits — every surface reads the profile it
+  returns, so nothing can leak what the builder withheld.
 - **Rivals run multi-model price ladders** (Jordan 2026-07-27) — rivals
   should keep several models deployed at once at different price points
   (flagship premium + cheap workhorse), with capability and lab priorities

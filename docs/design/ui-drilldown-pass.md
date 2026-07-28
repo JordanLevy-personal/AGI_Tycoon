@@ -157,3 +157,184 @@ each rival card's operating grid.
 - Tests: this repo has no DOM renderer; keep UI tests to view-model modules
   (pure functions over state → drilldown rows / chart series) with real
   executed tests, NOT source-greps. Extract view-models deliberately.
+
+---
+
+# Batch 2 — the event spine, lab profiles, chart markers
+
+**STATUS: SHIPPED 2026-07-27** on `fable/deeper-replayable`. Same shape as
+batch 1: every feature is a pure view-model in `src/ui/` with executed
+vitest coverage, plus a thin component that renders it. New modules:
+`labEvents.ts`, `labProfile.ts`, `eventMarkers.ts`, `fleetOrders.ts`,
+`trainingEta.ts`, `todayVitals.ts`.
+
+## The event spine — `labEvents.ts`
+
+One normalized timeline for the whole market: releases, open-weights drops,
+post-train completions, price moves, funding rounds, wind-downs and exits.
+
+Two sources, one shape, agreeing on ids so a happening both of them see
+still counts once:
+
+- **Collected from ticks** (`collectLabEvents`) — the only place a price
+  *change* exists, because state keeps the new price and forgets the old
+  one. Fed from the tick loop AND from `act`, since a player's own release
+  happens outside the tick loop.
+- **Derived from durable state** (`deriveLabEvents`) — launches from the
+  models' own provenance, lifecycles from `solvency`. A save loaded fresh
+  still knows every launch day and every lab that died.
+
+Store: `labEvents`, capped at 400, persisted.
+
+### Engine additions (all additive, all contract-tested)
+
+- `ModelEntity.releasedDay` / `launchPrice` / `openWeightsDay` — written
+  once by the canonical `deploy` / `releaseOpenWeights` actions, so a
+  rival's catalogue is recorded on exactly the same terms as the player's.
+  Opening models carry day 0. (`tests/engine/lab-provenance.spec.ts`)
+- `currentDay(state)` in `state.ts` — the six places that computed the
+  absolute day index now say it once.
+- `GameEvent.actorId` — **load-bearing**, see the bug below.
+- `GameEventKind` gains `posttrainComplete`, carrying the alignment and
+  capability move. A rival's is forwarded onto the player's wire (market
+  news, like a rival release); it no longer fires `modelReady`, which used
+  to stop the clock to send the player to deploy a model already serving.
+- `GpuDelivery.orderedOnDay`, `TrainingRun.lastInvestedGpus` —
+  see the Compute tab below. (`tests/engine/order-and-run-provenance.spec.ts`)
+- `previewDay(state)` — see day-0 prefill.
+
+### Bug found and fixed: every Wire link opened the player's profile
+
+`_nextModelId` numbers models **per lab**, so a rival's second model and the
+player's second model are both literally `model-2`. The first resolver
+matched a feed row to a lab by model id, hit the player's portfolio first,
+and sent every rival headline to the player's own page.
+
+Fixed at the source: the engine attributes every event it emits, `runDay`
+stamps `player` on whatever is left (correct, because rival training and
+delivery events go to a separate list the player's feed never sees), and
+`resolveFeedLab` prefers that. Text is a fallback for rows saved before it;
+a model id is used only when exactly one lab owns it; an ambiguous row
+renders as plain text, never as the player. Test fixtures are real messages
+captured from a running game (`tests/ui/feed-lab-resolution.spec.ts`).
+
+## Lab profiles — `labProfile.ts`
+
+Every lab name in the game is a door: the comparison board, the standings
+and field rows of the drill-downs, the rival cards, the three leaderboards,
+the share-chart legend, and The Wire. One profile per lab, built the same
+way for the player as for a rival — asymmetry would contradict four cycles
+of action parity.
+
+Contents: overview (fleet incl. rented and in transit, cash, live mark,
+founder %, hype, ecosystem, sentiment, momentum, runway, assets), the
+Market-tab columns for that lab alone, the live program card with its
+evidence, the full catalogue (release day, params, cap/knowledge/alignment,
+current price, capability per dollar, launch price, status), and this lab's
+slice of the timeline, newest first.
+
+A drawer fixed BELOW the sticky playhead and never over it. Everything is
+visible for now; the espionage gate goes in `buildLabProfile` — one place,
+so no surface can leak what the builder withheld.
+
+## Event markers — `eventMarkers.ts`
+
+Two axes of filtering, composed: each lab has two switches (its series and
+its markers, settable apart or together via `both`), each event TYPE has
+one, and an event is marked only if both are on.
+
+Defaults differ per chart on purpose:
+
+| | releases | post-trains | exits | funding | pricing |
+|---|---|---|---|---|---|
+| share stack | on | off | on | on | **off** |
+| capability per dollar | on | **on** | on | off | **on** |
+| GPU supply/demand | off | off | on | on | off |
+
+Same-day events cluster into one flag with a count badge, coloured by the
+lab when the day belongs to one lab and neutral when it does not. Clicking a
+single-event flag opens that lab's profile; a cluster pins a strip listing
+the day, every name a door. Hovering previews the same strip and fills a
+native tooltip.
+
+**Flags live in a dedicated gutter** — the charts' top margin
+(`MARKER_GUTTER_HEIGHT`) is reserved for them, so a flag never covers the
+bands it annotates. "Fit them in the headroom" is not available: a
+percentage stack reaches 100%. Flags closer than 3% of the plotted window
+stagger onto a second row; tighter than that is what clustering handles.
+
+### Legend order — the batch-1 test pinned the bug
+
+Bands stack bottom-up from `labs[0]`, and the legend rendered that same
+array top-down, so it named the market upside down. `ShareSeries` now hands
+out `labs` (draw order, stable day to day so bands never weave), `bands`
+(minus anything switched off) and `legendOrder` (`labs` reversed — the order
+the stack READS). Verified geometrically in the live DOM, not by reasoning:
+band paths sampled by rendered y-extent, sorted screen-top first, compared
+against legend DOM order. They match in % mode, tokens mode and all three
+segment tabs.
+
+A hidden lab stays in the legend with a hollow swatch rather than
+disappearing — you cannot switch back on an entry that has vanished.
+
+### One axis for all four token views
+
+`axisMax` is the whole market's peak over the window / 0.75, in every view.
+Rescaling each segment to its own peak makes a segment serving an eighth of
+the market look exactly like the market. Measured live: ALL, DEVELOPERS,
+ENTERPRISE and MASS MARKET all read `0M / 3.5B / 7.0B / 10.5B / 13.3B tok`.
+
+## Day-0 dashboard prefill — `previewDay` + `todayVitals.ts`
+
+`previewDay(state)` returns the `DayStats` the next tick would produce and
+throws the state away. `runDay` already clones before it writes, so this
+names an existing guarantee rather than adding one — pinned by a
+`structuredClone` equality test.
+
+The store computes it once per game start (and on a save loaded before its
+first tick), never per render, and drops it the moment a real day exists. A
+save too broken to project still loads. `useToday()` is the single read, so
+the KPI strip, the vitals, the drill-downs, the comparison board and the
+Market tab cannot disagree about which day is on screen. Projected figures
+are marked `PROJECTED` on the panel and `projected` under every number.
+
+## Served figures are doors
+
+`VITAL_FOR_FIGURE` maps the dashboard cells that are not vitals of their own
+— Served, Degradation — onto the drill-down that already answers them
+(demand: delivered against asked, per model, plus the field). Wiring, not a
+second breakdown free to disagree with the first.
+
+## Compute tab: the market's orders, and live run ETAs
+
+`fleetOrders.ts` puts **every lab's** in-transit GPU orders above the
+supply/demand chart, soonest landing first: units, day ordered, arrival day
+and days remaining, each lab name a door. The empty state is a visible line,
+not a hidden section, so the affordance is learnable. This reframes a
+private logistics note as market intelligence — the chart below explains why
+the price moved, this says who is about to move it next.
+
+`trainingEta.ts` gives every active run an estimated finish from the GPUs
+actually feeding it: the reservation while manual (capped at what the run
+can still absorb, so the estimate re-derives the instant the slider moves),
+`lastInvestedGpus` while automatic, and `— stalled, no idle GPUs` instead of
+the `∞` the post-train panel used to print.
+
+## Live verification (D237-D354, seed from a fresh named run)
+
+- Day 0, before any unpause: DEMAND 346M tok, SERVED 346M tok, GPUS
+  12 serving / 88 idle / 100, NET -$20K, SHARE 10.7%, all marked PROJECTED;
+  the comparison board fully populated on the same projection.
+- Legend vs geometry, % mode: bands top-down `#d975d0, #5ccfe6, #ffb454,
+  #ff5c5c, #3ddc84`; legend `EnterpriseAI, OpenForge, CheapMind,
+  FrontierMax, Aurora Labs`. Identical in tokens mode and every segment tab.
+- Flags: plot rect top 652.3; flag rows at 640.3 and 627.3 — zero
+  intersections, desktop and mobile (375x812, 6 flags, 0 overlapping).
+- Filters: PRICING on took the share stack from 4 flags to 38; switching
+  CheapMind's markers off dropped it to 25 with its band still drawn.
+- Hover then click the same flag: tooltip `DAY 204 · 2 EVENTS / OpenForge
+  opened the weights of OF-3 / OpenForge released OF-3 · capability 71 ·
+  $12.9/1M tok`, then the click opens the profile.
+- CheapMind's profile: catalogue CM-3 `released D188 · cap 35 · $2.02/1M tok
+  · 17.15 cap/$ · $1.73 at launch`; history from D0 to D234 including
+  `D208 FrontierMax post-trained FM-3 · alignment 57 → 65`.

@@ -165,6 +165,46 @@ describe('buildLabProfile — the player', () => {
     expect(nova3.statusLabel.toLowerCase()).toContain('training');
   });
 
+  it('prices capability on every model card, and divides by zero on none', () => {
+    const state = world({
+      models: [
+        makeModel({
+          id: 'nova-2',
+          name: 'Nova-2',
+          status: 'serving',
+          price: 8,
+          launchPrice: 8,
+          releasedDay: 34,
+          stats: {
+            capability: 72,
+            knowledge: 78,
+            alignment: 66,
+            efficiency: 55,
+            safety: 60,
+          },
+        }),
+        makeModel({
+          id: 'nova-open',
+          name: 'Nova-Open',
+          status: 'openWeights',
+          price: 0,
+          releasedDay: 12,
+        }),
+      ],
+    });
+
+    const models = buildLabProfile({ state, actorId: 'player', lastDay: today() })!.models;
+
+    const priced = models.find((model) => model.name === 'Nova-2')!;
+    expect(priced.capabilityPerDollar).toBe(9);
+    // Same two decimals the YOU VS THE FIELD board uses.
+    expect(priced.capabilityPerDollarLabel).toBe('9.00');
+
+    const free = models.find((model) => model.name === 'Nova-Open')!;
+    expect(free.capabilityPerDollar).toBeUndefined();
+    expect(free.capabilityPerDollarLabel).toBe('—');
+  });
+
   it('shows this lab’s timeline and nobody else’s', () => {
     const state = world();
     const profile = buildLabProfile({

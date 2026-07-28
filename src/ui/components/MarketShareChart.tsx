@@ -16,6 +16,7 @@ import {
   type ShareMode,
 } from '../shareSeries';
 import { MarkerDetail, MarkerLegend } from './EventMarkers';
+import { getShareChartPrefs, rememberShareChartPrefs } from '../chartPrefs';
 import {
   MARKER_GUTTER_HEIGHT,
   markerLines,
@@ -167,8 +168,17 @@ export function MarketShareStack({
   height?: number;
   showLegend?: boolean;
 }) {
-  const [view, setView] = useState<(typeof SHARE_SEGMENT_VIEWS)[number]['id']>('all');
-  const [mode, setMode] = useState<ShareMode>('percent');
+  const prefs = getShareChartPrefs();
+  const [view, setViewState] = useState<(typeof SHARE_SEGMENT_VIEWS)[number]['id']>(prefs.view);
+  const [mode, setModeState] = useState<ShareMode>(prefs.mode);
+  const setView = (next: typeof view) => {
+    rememberShareChartPrefs({ view: next });
+    setViewState(next);
+  };
+  const setMode = (next: ShareMode) => {
+    rememberShareChartPrefs({ mode: next });
+    setModeState(next);
+  };
 
   return (
     <div style={{ display: 'grid', gap: 10 }}>
@@ -192,7 +202,7 @@ export function MarketShareStack({
           type="button"
           data-timecontrol="1"
           aria-label="Toggle between share and tokens"
-          onClick={() => setMode((current) => (current === 'percent' ? 'tokens' : 'percent'))}
+          onClick={() => setMode(mode === 'percent' ? 'tokens' : 'percent')}
         >
           {mode === 'percent' ? '% SHARE' : 'TOKENS/DAY'}
         </button>

@@ -1,12 +1,19 @@
 import { hyperscalerUtilization } from '../engine/_hyperscalers';
-import { playerBenchmarkRank, playerPricePerfRank } from '../engine/_market';
+import {
+  benchmarkLeaderboard,
+  playerBenchmarkRank,
+  playerPricePerfRank,
+} from '../engine/_market';
 import { producerBacklogUnits, quotedEtaDays } from '../engine/_producer';
 import {
   DAYS_PER_QUARTER,
   GAME_LENGTH_QUARTERS,
   GPU_SHIPPING_FLOOR_DAYS,
+  RIVAL_SERVE_FLOOR_SHARE,
 } from '../engine/constants';
 import { resolveEndingForDayResult } from '../engine/endings';
+import { runwayQuartersFromDailyNet } from '../engine/_funding';
+import { DISTRESSED_RUNWAY_QUARTERS } from '../engine/ai/RivalFundingResponse';
 import { runDay } from '../engine/simulation';
 import { createInitialState } from '../engine/state';
 import type {
@@ -65,6 +72,9 @@ export interface AutoplayQuarterSample {
   marketShareServed: number;
   bestCapability: number;
   rivalCapabilities: Record<string, number>;
+  /** Who actually held the benchmark lead when the books closed. `benchmarkRank`
+   * says whether it was the player; this says who it was when it was not. */
+  benchLeaderLab: string;
 }
 
 export interface AutoplayRivalSummary {
@@ -95,6 +105,10 @@ export interface AutoplayFinalSummary {
   bestCapability: number;
   revenuePerDay: number;
   netPerDay: number;
+  /** Quarters the player closed at benchmark rank 1. The number "I just always
+   * go frontier" is really about: a crown that is decided in Q4 and never
+   * contested again is a different game from one re-won every quarter. */
+  quartersAtRank1: number;
   rivals: AutoplayRivalSummary[];
 }
 
@@ -135,6 +149,22 @@ export interface AutoplayComputeSummary {
   maxPlayerWaitDays: number;
   /** Quarter by quarter, what the queue actually looked like. */
   scarcityByQuarter: ScarcityQuarterSample[];
+  /** Every order a *rival lab* placed — the demand side the queue was missing
+   * while rivals only ever rented. Hyperscaler standing orders are not here:
+   * those are the pools, and they have their own line in the report. */
+  rivalOrders: RivalGpuOrderSample[];
+}
+
+/** One rival's committed backorder, as it looked on the day it was signed. */
+export interface RivalGpuOrderSample {
+  lab: string;
+  strategy: string;
+  units: number;
+  day: number;
+  quarter: number;
+  pricePerUnit: number;
+  /** The ETA the queue quoted it on the day it joined. */
+  etaDays: number;
 }
 
 /** Units a mid-size order asks for. The number the "is the queue a presence?"
@@ -163,6 +193,39 @@ export interface ScarcityQuarterSample {
   medianQueueLength: number;
 }
 
+/**
+ * How one rival lab actually operated over a whole run.
+ *
+ * Written for two questions that a per-quarter median cannot answer. First,
+ * Jordan's: "CheapMind spends all its compute on training and serves nobody" —
+ * which is a count of *days*, not a quarterly average, and needs the lab's cash
+ * beside it to tell a starving operator from a broke one. Second, this cycle's
+ * own: are rivals really renting and buying, or is the mechanism merely present?
+ */
+export interface RivalOperationsSample {
+  lab: string;
+  strategy: RivalStrategy;
+  /** Days the market asked this lab for a book worth measuring. */
+  daysWithDemand: number;
+  /** ...of which it delivered essentially nothing. */
+  daysZeroServed: number;
+  /** ...of which it delivered less than the serve-first floor. */
+  daysBelowServeFloor: number;
+  /** ...of which it was NOT cash-strapped, which is the class that is a bug. */
+  daysBelowFloorWithHealthyCash: number;
+  /** Mean share of its requested book actually delivered, across the run. */
+  meanServedShare: number;
+  peakAutoRentedGpus: number;
+  meanAutoRentedGpus: number;
+  /** Days auto-rent was holding at least one rack. */
+  daysAutoRenting: number;
+  peakRentedGpus: number;
+  ownedGpusStart: number;
+  ownedGpusEnd: number;
+  ordersPlaced: number;
+  unitsOrdered: number;
+}
+
 export interface AutoplayRun {
   config: AutoplayConfig;
   seed: number;
@@ -173,6 +236,8 @@ export interface AutoplayRun {
   quarters: AutoplayQuarterSample[];
   final: AutoplayFinalSummary;
   compute: AutoplayComputeSummary;
+  /** One row per rival lab: how it served, rented and bought over the run. */
+  rivalOperations: RivalOperationsSample[];
   /** Every day the run could not explain to itself. Empty is the goal. */
   anomalies: Anomaly[];
 }
@@ -204,8 +269,10 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     playerOrders: 0,
     maxPlayerWaitDays: 0,
     scarcityByQuarter: [],
+    rivalOrders: [],
   };
   const scarcity = new Map<number, ScarcityDayReadings>();
+  const rivalOps = new Map<string, RivalOperationsReadings>();
   // Order day per live player order, so a delivery can be dated back to when
   // it was actually committed to.
   const playerOrderDays = new Map<string, number>();
@@ -253,6 +320,8 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     }
 
     _trackPlayerOrders(compute, playerOrderDays, state, result);
+    _trackRivalOrders(compute, state, result);
+    _sampleRivalOperations(rivalOps, result);
     _sampleScarcity(scarcity, state.quarter, result);
     state = result.state;
     _sampleComputeMarket(compute, result);
@@ -277,8 +346,124 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     quarters,
     final: _finalSummary(last, quarters, pending),
     compute,
+    rivalOperations: _summariseRivalOperations(rivalOps, compute),
     anomalies,
   };
+}
+
+interface RivalOperationsReadings {
+  lab: string;
+  strategy: RivalStrategy;
+  daysWithDemand: number;
+  daysZeroServed: number;
+  daysBelowServeFloor: number;
+  daysBelowFloorWithHealthyCash: number;
+  servedShareTotal: number;
+  peakAutoRentedGpus: number;
+  autoRentedTotal: number;
+  daysAutoRenting: number;
+  peakRentedGpus: number;
+  ownedGpusStart: number;
+  ownedGpusEnd: number;
+  days: number;
+}
+
+/** A book this thin is rounding error, in M tokens/day. Shared with the
+ * anomaly detector's own floor for the same reason: a lab with nothing to sell
+ * is not a lab refusing to serve. */
+const RIVAL_DEMAND_FLOOR = 1;
+
+/**
+ * One day of every rival's operating record.
+ *
+ * The serving numbers come off the settled `actorStats` row; the compute
+ * numbers come off the rival's own company, because `autoRentedGpus` is the
+ * only place that says how many of today's racks auto-rent is responsible for
+ * — which is the question "do rivals actually use auto-rent?" is asking.
+ */
+function _sampleRivalOperations(
+  byLab: Map<string, RivalOperationsReadings>,
+  result: DayResult,
+): void {
+  for (const rival of result.state.rivals) {
+    const row = result.dayStats.actorStats.find(
+      (entry) => entry.actorId === rival.id,
+    );
+    const readings = byLab.get(rival.id) ?? {
+      lab: rival.name,
+      strategy: rival.strategy,
+      daysWithDemand: 0,
+      daysZeroServed: 0,
+      daysBelowServeFloor: 0,
+      daysBelowFloorWithHealthyCash: 0,
+      servedShareTotal: 0,
+      peakAutoRentedGpus: 0,
+      autoRentedTotal: 0,
+      daysAutoRenting: 0,
+      peakRentedGpus: 0,
+      ownedGpusStart: rival.company.gpus,
+      ownedGpusEnd: rival.company.gpus,
+      days: 0,
+    };
+    readings.days += 1;
+    readings.ownedGpusEnd = rival.company.gpus;
+    const autoRented = rival.company.autoRentedGpus ?? 0;
+    readings.autoRentedTotal += autoRented;
+    readings.peakAutoRentedGpus = Math.max(readings.peakAutoRentedGpus, autoRented);
+    readings.peakRentedGpus = Math.max(
+      readings.peakRentedGpus,
+      rival.company.rentedGpus,
+    );
+    if (autoRented > 0) {
+      readings.daysAutoRenting += 1;
+    }
+    if (row && row.demandTokens > RIVAL_DEMAND_FLOOR) {
+      const share = row.servedTokens / row.demandTokens;
+      readings.daysWithDemand += 1;
+      readings.servedShareTotal += share;
+      if (share < 0.05) readings.daysZeroServed += 1;
+      if (share < RIVAL_SERVE_FLOOR_SHARE) {
+        readings.daysBelowServeFloor += 1;
+        const runway = runwayQuartersFromDailyNet(row.cash, row.netToday);
+        if (runway === null || runway >= DISTRESSED_RUNWAY_QUARTERS) {
+          readings.daysBelowFloorWithHealthyCash += 1;
+        }
+      }
+    }
+    byLab.set(rival.id, readings);
+  }
+}
+
+function _summariseRivalOperations(
+  byLab: Map<string, RivalOperationsReadings>,
+  compute: AutoplayComputeSummary,
+): RivalOperationsSample[] {
+  return [...byLab.values()].map((readings) => {
+    const orders = compute.rivalOrders.filter(
+      (order) => order.lab === readings.lab,
+    );
+    return {
+      lab: readings.lab,
+      strategy: readings.strategy,
+      daysWithDemand: readings.daysWithDemand,
+      daysZeroServed: readings.daysZeroServed,
+      daysBelowServeFloor: readings.daysBelowServeFloor,
+      daysBelowFloorWithHealthyCash: readings.daysBelowFloorWithHealthyCash,
+      meanServedShare:
+        readings.daysWithDemand > 0
+          ? readings.servedShareTotal / readings.daysWithDemand
+          : 0,
+      peakAutoRentedGpus: readings.peakAutoRentedGpus,
+      meanAutoRentedGpus:
+        readings.days > 0 ? readings.autoRentedTotal / readings.days : 0,
+      daysAutoRenting: readings.daysAutoRenting,
+      peakRentedGpus: readings.peakRentedGpus,
+      ownedGpusStart: readings.ownedGpusStart,
+      ownedGpusEnd: readings.ownedGpusEnd,
+      ordersPlaced: orders.length,
+      unitsOrdered: orders.reduce((sum, order) => sum + order.units, 0),
+    };
+  });
 }
 
 function _hyperscalerFleet(state: GameState): number {
@@ -410,6 +595,37 @@ function _trackPlayerOrders(
   }
 }
 
+/**
+ * The other half of the queue: what the rival labs committed to.
+ *
+ * Read the same way the player's orders are — an id that was not in the book
+ * yesterday and is today — so a lab that ordered, waited and ordered again
+ * appears as two commitments rather than one running total.
+ */
+function _trackRivalOrders(
+  compute: AutoplayComputeSummary,
+  before: GameState,
+  result: DayResult,
+): void {
+  const previous = new Set(
+    before.gpuMarket.producer.queue.map((order) => order.id),
+  );
+  for (const order of result.state.gpuMarket.producer.queue) {
+    if (order.buyerKind !== 'lab' || order.buyerId === 'player') continue;
+    if (previous.has(order.id)) continue;
+    const rival = result.state.rivals.find((entry) => entry.id === order.buyerId);
+    compute.rivalOrders.push({
+      lab: rival?.name ?? order.buyerId,
+      strategy: rival?.strategy ?? 'unknown',
+      units: order.units,
+      day: order.orderedOnDay,
+      quarter: Math.floor((order.orderedOnDay - 1) / DAYS_PER_QUARTER) + 1,
+      pricePerUnit: order.pricePerUnit,
+      etaDays: order.etaDays,
+    });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Sampling
 // ---------------------------------------------------------------------------
@@ -431,6 +647,7 @@ function _quarterSample(
     marketShareServed: result.dayStats.marketShare,
     bestCapability: _bestCapability(result.state),
     rivalCapabilities: _rivalCapabilities(result.state),
+    benchLeaderLab: benchmarkLeaderboard(result.state)[0]?.lab ?? 'nobody',
   };
 }
 
@@ -463,6 +680,8 @@ function _finalSummary(
         : (trailing?.revenuePerDay ?? 0),
     netPerDay:
       pending.days > 0 ? pending.net / pending.days : (trailing?.netPerDay ?? 0),
+    quartersAtRank1: quarters.filter((sample) => sample.benchmarkRank === 1)
+      .length,
     rivals: state.rivals.map((rival) => ({
       id: rival.id,
       name: rival.name,
@@ -554,8 +773,11 @@ export function renderAutoplayReport(
   lines.push(..._outcomesSection(runs, policies));
   lines.push(..._seedSpreadSection(runs, policies));
   lines.push(..._computeSection(runs, policies));
+  lines.push(..._rivalOrdersSection(runs, policies));
+  lines.push(..._rivalOperationsSection(runs));
   lines.push(..._exitsSection(runs));
   lines.push(..._trajectorySection(runs, policies));
+  lines.push(..._benchLeadSection(runs, policies));
   return `${lines.join('\n')}\n`;
 }
 
@@ -842,6 +1064,199 @@ function _earlyScarcitySection(runs: AutoplayRun[], policies: string[]): string[
       _number(value, 1),
     ),
   ];
+}
+
+/**
+ * The demand side of the queue: rivals buying, not just renting.
+ *
+ * Before this cycle the answer was a single number — zero — and it was the
+ * documented reason the producer's book emptied out after Q2 on the identities
+ * that rent lightly. Orders per quarter is the honest read: a market where a
+ * lab commits capital twice a year is a market with somebody in front of you.
+ */
+function _rivalOrdersSection(runs: AutoplayRun[], policies: string[]): string[] {
+  const ordersOf = (run: AutoplayRun) => run.compute.rivalOrders ?? [];
+  const total = runs.reduce((sum, run) => sum + ordersOf(run).length, 0);
+  if (total === 0) {
+    return [
+      '## Rival GPU orders',
+      '',
+      'No rival lab committed to a GPU order in any run — they only rented.',
+      '',
+    ];
+  }
+  const rows = policies.map((policy) => {
+    const mine = runs.filter((run) => run.policy === policy);
+    const orders = mine.flatMap(ordersOf);
+    const byLab = new Map<string, number>();
+    for (const order of orders) {
+      byLab.set(order.lab, (byLab.get(order.lab) ?? 0) + 1);
+    }
+    return _row([
+      policy,
+      _number(_median(mine.map((run) => ordersOf(run).length)), 1),
+      _number(_median(orders.map((order) => order.units)), 0),
+      _number(Math.max(...orders.map((order) => order.units), 0), 0),
+      _number(_median(orders.map((order) => order.day)), 0),
+      [...byLab.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([lab, count]) => `${lab} x${count}`)
+        .join(', ') || '-',
+    ]);
+  });
+  return [
+    '## Rival GPU orders',
+    '',
+    _row([
+      'policy',
+      'median orders/run',
+      'median units',
+      'largest order',
+      'median order day',
+      'who bought',
+    ]),
+    _row(['---', '---:', '---:', '---:', '---:', '---']),
+    ...rows,
+    '',
+  ];
+}
+
+/**
+ * Did the rivals actually operate, or merely exist?
+ *
+ * Pooled across every run, one row per lab. The two columns that matter are
+ * `zero-served days` — Jordan's bug report, as a count — and `auto-rented`,
+ * which is the whole claim that rivals use the player's own rental mechanism
+ * rather than having one described for them in a design document.
+ */
+function _rivalOperationsSection(runs: AutoplayRun[]): string[] {
+  const byLab = new Map<string, RivalOperationsSample[]>();
+  for (const run of runs) {
+    for (const sample of run.rivalOperations ?? []) {
+      byLab.set(sample.lab, [...(byLab.get(sample.lab) ?? []), sample]);
+    }
+  }
+  if (byLab.size === 0) {
+    return [];
+  }
+  const rows = [...byLab.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([lab, samples]) =>
+      _row([
+        lab,
+        samples[0]!.strategy,
+        _percent(_median(samples.map((entry) => entry.meanServedShare))),
+        _number(_median(samples.map((entry) => entry.daysZeroServed)), 0),
+        _number(
+          _median(samples.map((entry) => entry.daysBelowFloorWithHealthyCash)),
+          0,
+        ),
+        _number(_median(samples.map((entry) => entry.daysAutoRenting)), 0),
+        _number(_median(samples.map((entry) => entry.peakAutoRentedGpus)), 0),
+        _number(_median(samples.map((entry) => entry.ownedGpusStart)), 0),
+        _number(_median(samples.map((entry) => entry.ownedGpusEnd)), 0),
+        _number(_median(samples.map((entry) => entry.ordersPlaced)), 1),
+      ]),
+    );
+  return [
+    '## Rival operations',
+    '',
+    `Medians across every run. "Starved" counts days a lab delivered under ` +
+      `${(RIVAL_SERVE_FLOOR_SHARE * 100).toFixed(0)}% of its book while NOT ` +
+      `cash-strapped — the class that is a bug rather than a market.`,
+    '',
+    _row([
+      'lab',
+      'doctrine',
+      'mean served',
+      'zero-served days',
+      'starved days',
+      'days auto-renting',
+      'peak auto-rented',
+      'owned start',
+      'owned end',
+      'orders',
+    ]),
+    _row(['---', '---', '---:', '---:', '---:', '---:', '---:', '---:', '---:', '---:']),
+    ...rows,
+    '',
+  ];
+}
+
+/**
+ * Who held the benchmark lead, and for how long the player held it.
+ *
+ * A crown decided in Q4 and never contested again reads identically to a
+ * hard-won one in the endings table, which is why "I just always go frontier"
+ * survived every balance gate this project has. This section is the baseline
+ * snapshot that difficulty work will be judged against.
+ */
+function _benchLeadSection(runs: AutoplayRun[], policies: string[]): string[] {
+  const rows = policies.map((policy) => {
+    const mine = runs.filter((run) => run.policy === policy);
+    const leaders = new Map<string, number>();
+    for (const run of mine) {
+      for (const sample of run.quarters) {
+        const lab = sample.benchLeaderLab ?? '-';
+        leaders.set(lab, (leaders.get(lab) ?? 0) + 1);
+      }
+    }
+    return _row([
+      policy,
+      _number(
+        _median(
+          mine.map(
+            (run) =>
+              run.final.quartersAtRank1 ??
+              run.quarters.filter((sample) => sample.benchmarkRank === 1).length,
+          ),
+        ),
+        1,
+      ),
+      _number(_median(mine.map((run) => _firstRank1Quarter(run))), 1),
+      [...leaders.entries()]
+        .sort(([, left], [, right]) => right - left)
+        .map(([lab, count]) => `${lab} ${count}`)
+        .join(', ') || '-',
+    ]);
+  });
+  return [
+    '## Who held the bench lead',
+    '',
+    'Quarter closes only. "Lead changes" counts every quarter whose leader ' +
+      'differs from the quarter before it, across all seeds of a policy.',
+    '',
+    _row([
+      'policy',
+      'median quarters at #1',
+      'median first quarter at #1',
+      'quarter closes by leader',
+    ]),
+    _row(['---', '---:', '---:', '---']),
+    ...rows,
+    '',
+    `Lead changes across all runs: ${runs.reduce(
+      (sum, run) => sum + _leadChanges(run),
+      0,
+    )}`,
+    '',
+  ];
+}
+
+/** The quarter the player first closed at rank 1; the horizon if never. */
+function _firstRank1Quarter(run: AutoplayRun): number {
+  const found = run.quarters.find((sample) => sample.benchmarkRank === 1);
+  return found ? found.quarter : (run.quarters.length + 1);
+}
+
+function _leadChanges(run: AutoplayRun): number {
+  let changes = 0;
+  for (let index = 1; index < run.quarters.length; index += 1) {
+    if (run.quarters[index]!.benchLeaderLab !== run.quarters[index - 1]!.benchLeaderLab) {
+      changes += 1;
+    }
+  }
+  return changes;
 }
 
 /** Cycle 2: which rivals ran out of investors, in which run, and when. Exits

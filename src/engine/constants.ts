@@ -238,6 +238,23 @@ export const AUTO_RENT_DEFAULT_MAX_GPUS = 200;
  * does not park the whole cluster on a run and drop every paying request. */
 export const RIVAL_TRAINING_HOLD_FLOOR_FRACTION = 0.2;
 
+/**
+ * The share of its requested book a solvent rival with demand is expected to
+ * deliver on any given day — the serve-first contract.
+ *
+ * Jordan, 2026-07-28: "far too often in my playtests cheapmind will spend all
+ * their compute on training and just not serve anyone, this shouldn't happen
+ * that often, unless they are truly cash strapped." The floor is deliberately
+ * well under 1: a contested market hands a lab more than its fleet can carry
+ * most days, and losing the *tail* of a book to capacity is the game working.
+ * Losing all of it while GPUs sit on a training reservation is not.
+ *
+ * Measured rather than guessed — see docs/design/compute-market-v2.md, "Rivals
+ * buy compute": with the serving forecast fixed, the worst day any solvent
+ * rival posted across the 21-run balance sweep was 62% of its book delivered.
+ */
+export const RIVAL_SERVE_FLOOR_SHARE = 0.35;
+
 /** $ of R&D budget that buys one research point. $300K/qtr ≈ 25 pts/qtr. */
 export const RESEARCH_DOLLARS_PER_POINT = 12_000;
 

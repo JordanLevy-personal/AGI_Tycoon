@@ -14,6 +14,26 @@ import type {
   QuarterFinanceLedger,
 } from './types';
 
+/**
+ * Runway from a *daily* net, in quarters — the same quantity
+ * `settleQuarterFinance` reports, read off the day's book instead of the
+ * quarter's.
+ *
+ * A lab deciding today whether it can afford to commit capital cannot wait for
+ * the quarter to close, and a detector asking "was this lab starving or merely
+ * broke?" has only the day in front of it. `null` is unbounded runway, exactly
+ * as the quarterly version means it.
+ */
+export function runwayQuartersFromDailyNet(
+  cash: number,
+  netPerDay: number,
+): number | null {
+  if (!Number.isFinite(netPerDay) || netPerDay >= 0) {
+    return null;
+  }
+  return Math.max(0, cash) / (-netPerDay * DAYS_PER_QUARTER);
+}
+
 /** Positive realized expenses booked during one completed quarter. Keeping the
  * streams named prevents a caller from silently dropping rent or licenses from
  * runway math. */

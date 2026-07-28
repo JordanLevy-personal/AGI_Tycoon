@@ -283,4 +283,90 @@ describe('renderAutoplayReport', () => {
       renderAutoplayReport(runs, { runstamp: 'x' }),
     );
   });
+
+  it('renders who held the bench lead and how long the player held it', () => {
+    const report = renderAutoplayReport(runs, { runstamp: 'x' });
+
+    expect(report).toContain('## Who held the bench lead');
+    expect(report).toContain('median quarters at #1');
+  });
+
+  it('renders the labs standing in the producer queue, rivals included', () => {
+    const report = renderAutoplayReport(runs, { runstamp: 'x' });
+
+    expect(report).toContain('## Rival GPU orders');
+  });
+});
+
+/**
+ * Difficulty instrumentation (2026-07-28).
+ *
+ * "I just always go frontier" is a claim about a *trajectory*, not an ending:
+ * the frontier identity takes the benchmark lead and nobody ever takes it back.
+ * Measuring that needs two numbers the harness did not have — who actually held
+ * the lead at each quarter close, and how many quarters the player spent at #1 —
+ * plus the missing demand side of the compute queue, which is rivals buying.
+ */
+describe('difficulty and rival-compute instrumentation', () => {
+  it('names the lab holding the benchmark lead at every quarter close', () => {
+    const run = runAutoplay({ seed: 1, policyId: 'frontier', days: FULL_RUN });
+
+    expect(run.quarters.length).toBeGreaterThan(0);
+    for (const sample of run.quarters) {
+      expect(typeof sample.benchLeaderLab).toBe('string');
+      expect(sample.benchLeaderLab.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('counts the quarters the player closed at benchmark rank 1', () => {
+    const run = runAutoplay({ seed: 1, policyId: 'frontier', days: FULL_RUN });
+
+    expect(run.final.quartersAtRank1).toBe(
+      run.quarters.filter((sample) => sample.benchmarkRank === 1).length,
+    );
+  });
+
+  it('records every GPU order a rival lab placed, with its size and day', () => {
+    const run = runAutoplay({ seed: 1, policyId: 'frontier', days: FULL_RUN });
+
+    expect(Array.isArray(run.compute.rivalOrders)).toBe(true);
+    for (const order of run.compute.rivalOrders) {
+      expect(order.units).toBeGreaterThan(0);
+      expect(order.day).toBeGreaterThan(0);
+      expect(order.quarter).toBeGreaterThanOrEqual(1);
+      expect(order.lab.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('reports how each rival lab actually operated: serving, renting, owning', () => {
+    const run = runAutoplay({ seed: 1, policyId: 'frontier', days: FULL_RUN });
+
+    expect(run.rivalOperations.length).toBeGreaterThan(0);
+    for (const sample of run.rivalOperations) {
+      expect(sample.lab.length).toBeGreaterThan(0);
+      expect(sample.daysWithDemand).toBeGreaterThan(0);
+      expect(sample.daysZeroServed).toBeGreaterThanOrEqual(0);
+      expect(sample.daysZeroServed).toBeLessThanOrEqual(sample.daysWithDemand);
+      expect(sample.peakAutoRentedGpus).toBeGreaterThanOrEqual(0);
+      expect(sample.ownedGpusEnd).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('renders the rival operating table so a run can be read without the JSON', () => {
+    const report = renderAutoplayReport(
+      [runAutoplay({ seed: 1, policyId: 'frontier', days: DAYS_PER_QUARTER * 2 })],
+      { runstamp: 'x' },
+    );
+
+    expect(report).toContain('## Rival operations');
+    expect(report).toContain('auto-rented');
+  });
+
+  it('samples queue occupancy for every quarter of the run, not just the first four', () => {
+    const run = runAutoplay({ seed: 1, policyId: 'frontier', days: FULL_RUN });
+
+    expect(run.compute.scarcityByQuarter.length).toBeGreaterThanOrEqual(
+      run.quarters.length,
+    );
+  });
 });

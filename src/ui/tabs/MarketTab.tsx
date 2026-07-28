@@ -14,7 +14,18 @@ import { money, num, pct, signed, signedMoney, tokens } from '../format';
 import { LabLink } from '../components/LabProfile';
 import { MarketShareStack } from '../components/MarketShareChart';
 import { MarketBoard } from '../components/MarketBoard';
+import { PlayerOperatingCard } from '../components/PlayerOperatingCard';
 import { PricePerfChart } from '../components/PricePerfChart';
+import {
+  CARD_BOOKS_HEADING_STYLE,
+  CARD_CAPITAL_STYLE,
+  CARD_CHIPS_STYLE,
+  CARD_HEADER_STYLE,
+  CARD_OPERATIONS_STYLE,
+  CARD_ROW_STYLE,
+  CARD_STYLE,
+  CARD_VITALS_STYLE,
+} from '../components/operatingCard';
 import { useGame, useToday } from '../store';
 import { buildUptime } from '../uptime';
 
@@ -142,6 +153,7 @@ export function MarketTab() {
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
+        <PlayerOperatingCard />
         {state.rivals.map((rival) => (
           <RivalCard
             key={rival.id}
@@ -240,22 +252,15 @@ function RivalCard({
         : 'dim';
 
   return (
-    <section className="panel" style={{ display: 'grid', gap: 10 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'start' }}>
+    <section className="panel" style={CARD_STYLE}>
+      <div style={CARD_HEADER_STYLE}>
         <div>
           <div className="panel-title">
             <LabLink actorId={rival.id} label={rival.name} />
           </div>
           <div className="dim">{PERSONALITY[rival.strategy]}</div>
         </div>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'auto auto',
-            gap: '4px 12px',
-            alignItems: 'center',
-          }}
-        >
+        <div style={CARD_CHIPS_STYLE}>
           <div className="dim">CORE</div>
           <div className="dim">PROGRAM</div>
           <div className="chip">{rival.strategy.toUpperCase()}</div>
@@ -271,16 +276,7 @@ function RivalCard({
         <div className="num dim">{money(rival.price)}/1M tokens</div>
       </div>
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-          gap: 8,
-          padding: 10,
-          background: '#0b101a',
-          border: '1px solid #1d2635',
-        }}
-      >
+      <div style={CARD_VITALS_STYLE}>
         <div>
           <div className="dim">SHARE</div>
           <div className="num">{market === undefined ? '--' : `${(market.share * 100).toFixed(1)}%`}</div>
@@ -339,20 +335,12 @@ function RivalCard({
         </div>
       </div>
 
-      <div
-        style={{
-          display: 'grid',
-          gap: 8,
-          padding: 10,
-          background: '#0b101a',
-          border: '1px solid #1d2635',
-        }}
-      >
+      <div style={CARD_OPERATIONS_STYLE}>
         <div className="panel-title">LIVE OPERATIONS</div>
         {operations ? (
           <>
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <div style={CARD_ROW_STYLE}>
                 <span className="dim">SERVICE</span>
                 <span className={`num ${operations.degradation > 0 ? 'warn' : 'pos'}`}>
                   {pct(1 - operations.degradation)} served
@@ -363,7 +351,7 @@ function RivalCard({
               </div>
             </div>
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <div style={CARD_ROW_STYLE}>
                 <span className="dim">COMPUTE</span>
                 <span className="num">{num(operations.gpusServing)} serving</span>
               </div>
@@ -372,7 +360,7 @@ function RivalCard({
               </div>
             </div>
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <div style={CARD_ROW_STYLE}>
                 <span className="dim">REVENUE</span>
                 <span className="num pos">{money(operations.revenueToday)}/day</span>
               </div>
@@ -395,23 +383,8 @@ function RivalCard({
       ) : null}
 
       {finance ? (
-        <div
-          style={{
-            display: 'grid',
-            gap: 5,
-            padding: 10,
-            background: '#10141c',
-            border: '1px solid #30394a',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              gap: 8,
-              alignItems: 'baseline',
-            }}
-          >
+        <div style={CARD_CAPITAL_STYLE}>
+          <div style={CARD_BOOKS_HEADING_STYLE}>
             <div className="panel-title">CAPITAL</div>
             <div className="num dim">
               Q{finance.quarter} books · D{finance.closedDay}
@@ -477,7 +450,7 @@ function RivalCard({
 
       {activeRun ? (
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+          <div style={CARD_ROW_STYLE}>
             <span className="chip pos">TRAINING</span>
             <span className="num dim">{progress?.toFixed(0)}%</span>
           </div>

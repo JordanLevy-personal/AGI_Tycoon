@@ -59,8 +59,8 @@ function EmptyChart() {
 }
 
 /** A vitals cell that opens its own books. Cells without a drill-down (Served,
- * Degradation, Net) stay plain, so a highlight always means "there is more
- * here" rather than decorating everything equally. */
+ * Degradation) stay plain, so a highlight always means "there is more here"
+ * rather than decorating everything equally. */
 function Vital({
   label,
   value,
@@ -187,6 +187,9 @@ export function DashboardTab() {
               label="Net"
               value={lastDay ? money(lastDay.netToday) : '--'}
               valueClass={lastDay ? (lastDay.netToday >= 0 ? 'pos' : 'neg') : ''}
+              vital="net"
+              active={openVital === 'net'}
+              onOpen={toggleVital}
             />
             <Vital
               label="Share"

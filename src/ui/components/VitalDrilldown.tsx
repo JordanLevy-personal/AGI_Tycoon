@@ -49,6 +49,11 @@ export function VitalDrilldown({
               <DrilldownSectionBlock key={section.title} section={section} />
             ))}
           </div>
+          {drilldown.bottomLine ? (
+            <div className="drilldown-bottom-line">
+              <DrilldownRowItem row={drilldown.bottomLine} />
+            </div>
+          ) : null}
           {drilldown.note ? <div className="warn drilldown-note">{drilldown.note}</div> : null}
         </>
       )}

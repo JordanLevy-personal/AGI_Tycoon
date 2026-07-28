@@ -29,6 +29,7 @@ export type VitalId =
   | 'gpus'
   | 'revenue'
   | 'cost'
+  | 'net'
   | 'share'
   | 'valuation';
 
@@ -37,6 +38,7 @@ export const VITAL_IDS: readonly VitalId[] = [
   'gpus',
   'revenue',
   'cost',
+  'net',
   'share',
   'valuation',
 ];
@@ -77,6 +79,8 @@ export interface VitalDrilldown {
   empty?: string;
   /** A caveat worth saying out loud, e.g. the valuation floor binding. */
   note?: string;
+  /** The one number the whole panel adds up to, under every section. */
+  bottomLine?: DrilldownRow;
 }
 
 export interface DrilldownInput {
@@ -89,6 +93,7 @@ const TITLES: Record<VitalId, string> = {
   gpus: 'COMPUTE — where the fleet went',
   revenue: 'REVENUE — what pays for it',
   cost: "COST — today's expenses",
+  net: "TODAY — the day's income statement",
   share: 'SHARE — the contested market',
   valuation: 'VALUATION — the live mark',
 };
@@ -101,6 +106,7 @@ const BUILDERS: Record<
   gpus: _gpus,
   revenue: _revenue,
   cost: _cost,
+  net: _net,
   share: _share,
   valuation: _valuation,
 };
@@ -113,6 +119,7 @@ const BUILDERS: Record<
  */
 const REQUIRES: Partial<Record<VitalId, ReadonlyArray<keyof DayStats>>> = {
   cost: ['costBreakdown'],
+  net: ['costBreakdown'],
   valuation: ['valuation', 'revenueQuarterToDate'],
 };
 
@@ -215,23 +222,11 @@ function _gpus(
       tone: 'pos' as const,
     }));
 
-  const training = state.trainingRuns.map((run) => {
-    const model = state.models.find((candidate) => candidate.id === run.modelId);
-    return {
-      key: `run:${run.id}`,
-      label: `${run.kind} · ${model?.name ?? run.id}`,
-      raw: run.reservedGpus,
-      value: `${num(run.reservedGpus)} GPUs`,
-      ratio: fleet > 0 ? run.reservedGpus / fleet : 0,
-      note: run.autoReserve ? 'reserved · auto' : 'reserved',
-      tone: 'warn' as const,
-    } satisfies DrilldownRow;
-  });
-
-  const allocated =
-    serving.reduce((sum, row) => sum + row.raw, 0) +
-    training.reduce((sum, row) => sum + row.raw, 0);
-  const idle = Math.max(0, fleet - allocated);
+  const training = _trainingRows(state, lastDay.reservedGpus, fleet);
+  const idle = Math.max(
+    0,
+    fleet - serving.reduce((sum, row) => sum + row.raw, 0) - lastDay.reservedGpus,
+  );
 
   const fleetRows: DrilldownRow[] = [
     {
@@ -302,13 +297,12 @@ function _gpus(
 
 // --- Revenue ---------------------------------------------------------------
 
-function _revenue(
-  input: DrilldownInput,
-  lastDay: DayStats,
-): Omit<VitalDrilldown, 'id' | 'title'> {
+/** Per-model revenue, biggest book first. Shared by the Revenue vital and the
+ * income statement, so the two can never disagree about a day. */
+function _revenueRows(state: GameState, lastDay: DayStats): DrilldownRow[] {
   const total = lastDay.revenueToday;
-  const rows = _sortedModelRows(input.state, lastDay.models, (model) => model.revenue)
-    .map(({ model, stats }) => ({
+  return _sortedModelRows(state, lastDay.models, (model) => model.revenue).map(
+    ({ model, stats }) => ({
       key: stats.modelId,
       label: model?.name ?? stats.modelId,
       raw: stats.revenue,
@@ -318,7 +312,16 @@ function _revenue(
         ? `${money(model.price)}/1M tok · ${tokens(stats.servedTokens)} served`
         : `${tokens(stats.servedTokens)} served`,
       tone: 'pos' as const,
-    }));
+    }),
+  );
+}
+
+function _revenue(
+  input: DrilldownInput,
+  lastDay: DayStats,
+): Omit<VitalDrilldown, 'id' | 'title'> {
+  const total = lastDay.revenueToday;
+  const rows = _revenueRows(input.state, lastDay);
 
   return {
     sections: [
@@ -340,28 +343,26 @@ function _revenue(
 
 // --- Cost ------------------------------------------------------------------
 
-function _cost(
-  input: DrilldownInput,
-  lastDay: DayStats,
-): Omit<VitalDrilldown, 'id' | 'title'> {
+/** Today's expense items. Named individually — including the ones a lab is not
+ * using — and summing exactly to `costToday`. */
+function _expenseRows(state: GameState, lastDay: DayStats): DrilldownRow[] {
   const { costBreakdown } = lastDay;
   const baseOpex = BASE_OPEX / DAYS_PER_QUARTER;
-  const gpuOpex = costBreakdown.opex - baseOpex;
-  const expenses: DrilldownRow[] = [
+  return [
     _expense('baseOpex', 'Base opex', baseOpex, lastDay.costToday, 'salaries and overhead'),
     _expense(
       'gpuOpex',
       'GPU opex (owned)',
-      gpuOpex,
+      costBreakdown.opex - baseOpex,
       lastDay.costToday,
-      `${num(input.state.company.gpus)} owned GPUs`,
+      `${num(state.company.gpus)} owned GPUs`,
     ),
     _expense(
       'rent',
       'Hyperscaler rent',
       costBreakdown.rent,
       lastDay.costToday,
-      `${num(input.state.company.rentedGpus)} rented GPUs`,
+      `${num(state.company.rentedGpus)} rented GPUs`,
     ),
     _expense('research', 'R&D', costBreakdown.research, lastDay.costToday, 'budget actually spent'),
     _expense(
@@ -369,9 +370,16 @@ function _cost(
       'Data licences',
       costBreakdown.dataLicenses,
       lastDay.costToday,
-      `${input.state.dataSources.length} sources`,
+      `${state.dataSources.length} sources`,
     ),
   ];
+}
+
+function _cost(
+  input: DrilldownInput,
+  lastDay: DayStats,
+): Omit<VitalDrilldown, 'id' | 'title'> {
+  const expenses = _expenseRows(input.state, lastDay);
 
   const serving = _sortedModelRows(input.state, lastDay.models, (model) => model.cost)
     .filter(({ stats }) => stats.cost > 0)
@@ -414,6 +422,61 @@ function _cost(
   return { sections };
 }
 
+/**
+ * Training rows that reconcile to the day the engine simulated.
+ *
+ * `run.reservedGpus` is a request, not a fact: an auto-reserving run soaks
+ * whatever serving did not need and never writes the total back, and a run
+ * that completed today held its GPUs all day and has already left state.
+ * `dayReserved` is what actually happened, so the rows are scaled to it and
+ * a reservation with no surviving run still gets a line.
+ */
+function _trainingRows(
+  state: GameState,
+  dayReserved: number,
+  fleet: number,
+): DrilldownRow[] {
+  const runs = state.trainingRuns;
+  if (dayReserved <= 0) return [];
+  if (runs.length === 0) {
+    return [_trainingRow('runs', 'Training runs', dayReserved, fleet, 'reserved')];
+  }
+
+  const nominal = runs.reduce((sum, run) => sum + Math.max(0, run.reservedGpus), 0);
+  return runs.map((run, index) => {
+    const model = state.models.find((candidate) => candidate.id === run.modelId);
+    const weight =
+      nominal > 0 ? Math.max(0, run.reservedGpus) / nominal : 1 / runs.length;
+    return _trainingRow(
+      run.id,
+      `${run.kind} · ${model?.name ?? run.id}`,
+      dayReserved * weight,
+      fleet,
+      run.autoReserve ? 'reserved · auto' : 'reserved',
+      index,
+    );
+  });
+}
+
+function _trainingRow(
+  id: string,
+  label: string,
+  amount: number,
+  fleet: number,
+  note: string,
+  index = 0,
+): DrilldownRow {
+  return {
+    key: `run:${id}:${index}`,
+    label,
+    raw: amount,
+    value: `${num(amount)} GPUs`,
+    ratio: fleet > 0 ? amount / fleet : 0,
+    note,
+    tone: 'warn',
+  };
+}
+
 function _expense(
   key: string,
   label: string,
@@ -429,6 +492,122 @@ function _expense(
     ratio: total > 0 ? amount / total : 0,
     note,
     tone: amount > 0 ? 'neg' : 'dim',
+  };
+}
+
+// --- Net: the day's income statement ---------------------------------------
+
+/**
+ * Both sides of the day, converging on the number on the card.
+ *
+ * Revenue and Cost each answer half a question; a player deciding whether to
+ * cut price or buy compute is asking the whole one. The identity is exact by
+ * construction — the same attribution the engine books — so the panel can be
+ * read as an arithmetic proof rather than a set of related figures.
+ */
+function _net(
+  input: DrilldownInput,
+  lastDay: DayStats,
+): Omit<VitalDrilldown, 'id' | 'title'> {
+  const revenue = _revenueRows(input.state, lastDay);
+  const expenses = _expenseRows(input.state, lastDay);
+
+  return {
+    bottomLine: {
+      key: 'net',
+      label: 'NET TODAY',
+      raw: lastDay.netToday,
+      value: `${money(lastDay.netToday)}/day`,
+      note: `${money(lastDay.revenueToday)} in − ${money(lastDay.costToday)} out`,
+      tone: lastDay.netToday >= 0 ? 'pos' : 'neg',
+      emphasis: true,
+    },
+    sections: [
+      {
+        title: 'REVENUE IN',
+        caption: 'serving revenue booked today, per model',
+        rows: revenue,
+        total: {
+          key: 'revenueTotal',
+          label: 'TOTAL IN',
+          raw: lastDay.revenueToday,
+          value: `${money(lastDay.revenueToday)}/day`,
+          tone: 'pos',
+          emphasis: true,
+        },
+      },
+      {
+        title: 'COSTS OUT',
+        caption: 'every stream booked today; capex and funding are not costs',
+        rows: expenses,
+        total: {
+          key: 'costTotal',
+          label: 'TOTAL OUT',
+          raw: lastDay.costToday,
+          value: `${money(lastDay.costToday)}/day`,
+          tone: 'neg',
+          emphasis: true,
+        },
+      },
+      _computeAllocation(input.state, lastDay),
+    ],
+  };
+}
+
+/**
+ * Where the GPU-opex line above actually went. An allocation, not an addition:
+ * these slices sum to that one line, which is why training compute can be made
+ * visible without being counted twice.
+ */
+function _computeAllocation(
+  state: GameState,
+  lastDay: DayStats,
+): DrilldownSection {
+  const gpuOpex = lastDay.costBreakdown.opex - BASE_OPEX / DAYS_PER_QUARTER;
+  const fleet = Math.max(1, state.company.gpus + state.company.rentedGpus);
+  const perGpu = gpuOpex / fleet;
+  const serving = _sortedModelRows(state, lastDay.models, (model) => model.gpusUsed)
+    .filter(({ stats }) => stats.gpusUsed > 0)
+    .map(({ model, stats }) => ({
+      key: `alloc:${stats.modelId}`,
+      label: `Serving · ${model?.name ?? stats.modelId}`,
+      raw: stats.gpusUsed * perGpu,
+      value: `${money(stats.gpusUsed * perGpu)}/day`,
+      ratio: gpuOpex > 0 ? (stats.gpusUsed * perGpu) / gpuOpex : 0,
+      note: `${num(stats.gpusUsed)} GPUs`,
+      tone: 'pos' as const,
+    }));
+
+  const training = _trainingRows(state, lastDay.reservedGpus, fleet).map((row) => ({
+    ...row,
+    key: `alloc:${row.key}`,
+    label: `Training · ${row.label}`,
+    raw: row.raw * perGpu,
+    value: `${money(row.raw * perGpu)}/day`,
+    ratio: gpuOpex > 0 ? (row.raw * perGpu) / gpuOpex : 0,
+    note: `${num(row.raw)} GPUs`,
+  }));
+
+  const allocated =
+    serving.reduce((sum, row) => sum + row.raw, 0) +
+    training.reduce((sum, row) => sum + row.raw, 0);
+
+  return {
+    title: 'WHERE THE COMPUTE BILL WENT',
+    caption: 'a split of the GPU-opex line above, not an addition to it',
+    rows: [
+      ...serving,
+      ...training,
+      {
+        key: 'alloc:idle',
+        label: 'Idle',
+        raw: Math.max(0, gpuOpex - allocated),
+        value: `${money(Math.max(0, gpuOpex - allocated))}/day`,
+        ratio: gpuOpex > 0 ? Math.max(0, gpuOpex - allocated) / gpuOpex : 0,
+        note: 'paid for, doing nothing',
+        tone: 'warn',
+      },
+    ],
   };
 }
 

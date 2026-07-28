@@ -168,9 +168,11 @@ describe('stacked share series', () => {
 
 describe('one ordered array for bands and legend', () => {
   // The legend drifted out of step with the bands because each was derived
-  // separately. There is now exactly one ordered list, and both read it.
-  it('hands out the same ordered, coloured list for both', () => {
-    const series = buildShareSeries([
+  // separately. There is still exactly one ordered list — but the legend reads
+  // it top-down, the way the eye reads the stack, which is the REVERSE of the
+  // order the bands are drawn in (bands stack bottom-up from `labs[0]`).
+  const stack = () =>
+    buildShareSeries([
       day(1, [
         { actorId: 'r2', lab: 'Second', share: 0.3 },
         { actorId: 'player', lab: 'You', share: 0.4 },
@@ -178,9 +180,105 @@ describe('one ordered array for bands and legend', () => {
       ]),
     ]);
 
-    expect(series.legend).toBe(series.labs);
-    expect(series.legend.map((lab) => [lab.actorId, lab.color])).toEqual(
-      series.labs.map((lab) => [lab.actorId, lab.color]),
+  it('lists the legend in the stack’s visual top-to-bottom order', () => {
+    const series = stack();
+
+    expect(series.legendOrder.map((lab) => lab.actorId)).toEqual(
+      series.labs.map((lab) => lab.actorId).reverse(),
+    );
+    // The player draws on the baseline, so the player reads LAST in the legend.
+    expect(series.labs[0].isPlayer).toBe(true);
+    expect(series.legendOrder.at(-1)?.isPlayer).toBe(true);
+  });
+
+  it('still agrees with the bands about every lab’s colour', () => {
+    const series = stack();
+    const bandColor = new Map(series.labs.map((lab) => [lab.actorId, lab.color]));
+
+    for (const lab of series.legendOrder) {
+      expect(lab.color).toBe(bandColor.get(lab.actorId));
+    }
+  });
+
+  it('keeps the draw order stable regardless of who is winning today', () => {
+    const early = buildShareSeries([
+      day(1, [
+        { actorId: 'player', lab: 'You', share: 0.7 },
+        { actorId: 'r1', lab: 'First', share: 0.3 },
+      ]),
+    ]);
+    const late = buildShareSeries([
+      day(1, [
+        { actorId: 'player', lab: 'You', share: 0.7 },
+        { actorId: 'r1', lab: 'First', share: 0.3 },
+      ]),
+      day(2, [
+        { actorId: 'player', lab: 'You', share: 0.1 },
+        { actorId: 'r1', lab: 'First', share: 0.9 },
+      ]),
+    ]);
+
+    expect(late.labs.map((lab) => lab.actorId)).toEqual(
+      early.labs.map((lab) => lab.actorId),
+    );
+  });
+});
+
+describe('hiding a lab’s series', () => {
+  const window = [
+    day(1, [
+      { actorId: 'player', lab: 'You', share: 0.25, servedTokens: 100 },
+      { actorId: 'r1', lab: 'CheapMind', share: 0.75, servedTokens: 300 },
+    ]),
+  ];
+
+  it('keeps a hidden lab in the legend but off the stack', () => {
+    const series = buildShareSeries(window, undefined, 'percent', ['r1']);
+
+    expect(series.legendOrder.map((lab) => lab.actorId)).toContain('r1');
+    expect(series.legendOrder.find((lab) => lab.actorId === 'r1')?.visible).toBe(
+      false,
+    );
+    expect(series.bands.map((lab) => lab.actorId)).toEqual(['player']);
+  });
+
+  it('does not restate a visible lab’s share once a neighbour is hidden', () => {
+    const full = buildShareSeries(window);
+    const partial = buildShareSeries(window, undefined, 'percent', ['r1']);
+
+    // The player still holds a quarter of the WHOLE market; hiding a rival is
+    // a viewing choice, not a redefinition of the denominator.
+    expect(partial.points[0].player).toBe(full.points[0].player);
+    expect(partial.axisMax).toBe(100);
+  });
+});
+
+describe('one axis across the three segment views', () => {
+  // The fixture splits each lab's tokens 1/2 developers, 1/4 enterprise,
+  // 1/4 massMarket — so developers is twice either of the others.
+  const window = [
+    day(1, [
+      { actorId: 'player', lab: 'You', share: 0.25, servedTokens: 400 },
+      { actorId: 'r1', lab: 'CheapMind', share: 0.75, servedTokens: 400 },
+    ]),
+  ];
+
+  it('scales every segment to the tallest one, so a small segment looks small', () => {
+    const developers = buildShareSeries(window, 'developers', 'tokens');
+    const enterprise = buildShareSeries(window, 'enterprise', 'tokens');
+    const massMarket = buildShareSeries(window, 'massMarket', 'tokens');
+
+    // Tallest segment stack is developers: 200 + 200.
+    const shared = 400 / SHARE_AXIS_HEADROOM;
+    expect(developers.axisMax).toBeCloseTo(shared, 6);
+    expect(enterprise.axisMax).toBeCloseTo(shared, 6);
+    expect(massMarket.axisMax).toBeCloseTo(shared, 6);
+  });
+
+  it('leaves the all-labs total on its own axis, because it is a different scale', () => {
+    expect(buildShareSeries(window, undefined, 'tokens').axisMax).toBeCloseTo(
+      800 / SHARE_AXIS_HEADROOM,
+      6,
     );
   });
 });

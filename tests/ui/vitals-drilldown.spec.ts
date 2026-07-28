@@ -628,3 +628,44 @@ describe('drill-downs against a real rival field', () => {
     ).toBe(true);
   });
 });
+
+describe('drill-down rows that are labs', () => {
+  it('carries the actor id on every row that names a lab, so the name is a door', () => {
+    const day = makeDayStats({
+      shares: [
+        makeShare({ actorId: 'player', lab: 'Aurora Labs', share: 0.4 }),
+        makeShare({
+          actorId: 'cheapmind',
+          lab: 'CheapMind',
+          share: 0.6,
+          isPlayer: false,
+        }),
+      ],
+      actorStats: [
+        makeActorDay({ actorId: 'player', labName: 'Aurora Labs' }),
+        makeActorDay({
+          actorId: 'cheapmind',
+          actorKind: 'rival',
+          labName: 'CheapMind',
+        }),
+      ],
+    });
+
+    const standings = buildVitalDrilldown('share', { state: makeState(), lastDay: day })
+      .sections[0].rows;
+    expect(standings.map((row) => row.actorId)).toEqual(['cheapmind', 'player']);
+
+    const field = buildVitalDrilldown('demand', { state: makeState(), lastDay: day })
+      .sections.find((section) => section.title === 'THE FIELD')!.rows;
+    expect(field.every((row) => row.actorId !== undefined)).toBe(true);
+  });
+
+  it('leaves rows that are models, not labs, without one', () => {
+    const rows = buildVitalDrilldown('revenue', {
+      state: makeState(),
+      lastDay: makeDayStats(),
+    }).sections[0].rows;
+
+    expect(rows.every((row) => row.actorId === undefined)).toBe(true);
+  });
+});

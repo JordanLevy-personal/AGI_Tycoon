@@ -10,6 +10,7 @@ import { DAYS_PER_QUARTER, GPU_MARKET_SUPPLY_BASE } from '../engine/constants';
 import { applyActions } from '../engine/simulation';
 import {
   createInitialState,
+  currentDay,
   normalizeRival,
   type InitialGameOptions,
 } from '../engine/state';
@@ -33,6 +34,7 @@ import {
 import { buildTelemetryRequest } from '../telemetry/transport';
 import type {
   ActorActionOutcome,
+  DayResult,
   DayStats,
   EndingEvaluation,
   GameEvent,
@@ -46,6 +48,11 @@ import {
   emptyDailyMarketSeries,
   type DailyMarketSeries,
 } from './dailyMarketSeries';
+import {
+  collectLabEvents,
+  type LabEvent,
+  type LabEventStep,
+} from './labEvents';
 import { playerQuarterFinancials } from './quarterFinance';
 import { advanceTickBatch } from './tickBatch';
 import { randomRunId } from './uuid';
@@ -102,6 +109,10 @@ export interface GameStore {
   /** Derived daily histories the engine does not keep: the live price/perf
    * board and the shared GPU shelf. Capped like `dailySeries`. */
   marketSeries: DailyMarketSeries;
+  /** Market timeline collected as it happens. Releases and exits are also
+   * recoverable from state, but a price move exists only in the moment it is
+   * made — state keeps the new price and forgets the old one. */
+  labEvents: LabEvent[];
   speed: 0 | 1 | 2 | 4;
   checkinOpen: boolean;
   ending?: EndingEvaluation;
@@ -136,6 +147,7 @@ const TELEMETRY_KEY = 'agi-tycoon-telemetry-v1';
 const PREV_TELEMETRY_KEY = 'agi-tycoon-telemetry-v1-prev';
 const TELEMETRY_CURSOR_KEY = 'agi-tycoon-telemetry-cursor-v1';
 const DAILY_SERIES_CAP = 180;
+const LAB_EVENT_CAP = 400;
 const NOTICE_CAP = 20;
 const FEED_CAP = 30;
 const SLOT_CAP = 8;
@@ -450,6 +462,7 @@ function _freshGame(
   | 'lastDay'
   | 'dailySeries'
   | 'marketSeries'
+  | 'labEvents'
   | 'speed'
   | 'checkinOpen'
   | 'ending'
@@ -477,6 +490,7 @@ function _freshGame(
     lastDay: undefined,
     dailySeries: [],
     marketSeries: emptyDailyMarketSeries(),
+    labEvents: [],
     speed: 0,
     checkinOpen: false,
     ending: undefined,
@@ -506,6 +520,7 @@ function _load(): ReturnType<typeof _freshGame> {
       ending: saved.ending,
       dailySeries: saved.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
       marketSeries: _restoreMarketSeries(saved.marketSeries),
+      labEvents: saved.labEvents?.slice(-LAB_EVENT_CAP) ?? [],
       notices: saved.notices?.slice(-NOTICE_CAP) ?? [],
       feed: saved.feed?.slice(-FEED_CAP) ?? [],
       attention: saved.attention,
@@ -517,7 +532,18 @@ function _load(): ReturnType<typeof _freshGame> {
 
 type PersistedGame = Pick<
   GameStore,
-  'state' | 'guidanceFocus' | 'reports' | 'history' | 'lastDay' | 'dailySeries' | 'marketSeries' | 'ending' | 'notices' | 'feed' | 'attention'
+  | 'state'
+  | 'guidanceFocus'
+  | 'reports'
+  | 'history'
+  | 'lastDay'
+  | 'dailySeries'
+  | 'marketSeries'
+  | 'labEvents'
+  | 'ending'
+  | 'notices'
+  | 'feed'
+  | 'attention'
 >;
 
 /** A save written before the drill-down pass carries no derived series; start
@@ -538,6 +564,7 @@ function _snapshotPayload(store: PersistedGame): PersistedGame {
     lastDay: store.lastDay,
     dailySeries: store.dailySeries.slice(-DAILY_SERIES_CAP),
     marketSeries: store.marketSeries,
+    labEvents: store.labEvents.slice(-LAB_EVENT_CAP),
     ending: store.ending,
     notices: store.notices.slice(-NOTICE_CAP),
     feed: store.feed.slice(-FEED_CAP),
@@ -722,6 +749,29 @@ function _rescheduleTickLoop(get: () => GameStore): void {
   tickInterval = setInterval(() => _tick(get), TICK_INTERVAL_MS);
 }
 
+/**
+ * A tick can advance several days; an event has to know which one it happened
+ * on and what the world looked like the moment before. `before` walks forward
+ * with the batch so a price move is read against yesterday's price rather than
+ * against the price it was just changed to.
+ */
+function _labEventSteps(
+  initial: GameState,
+  results: readonly DayResult[],
+): LabEventStep[] {
+  let before = initial;
+  return results.map((result) => {
+    const step: LabEventStep = {
+      day: result.dayStats.day,
+      before,
+      after: result.state,
+      actorActions: result.actorActions,
+    };
+    before = result.state;
+    return step;
+  });
+}
+
 function _tick(get: () => GameStore): void {
   const store = get();
   if (store.speed === 0 || store.ending) {
@@ -760,6 +810,10 @@ function _tick(get: () => GameStore): void {
     batch.results,
     DAILY_SERIES_CAP,
   );
+  const labEvents = [
+    ...store.labEvents,
+    ...collectLabEvents(_labEventSteps(store.state, batch.results)),
+  ].slice(-LAB_EVENT_CAP);
   const feed = [...store.feed, ...feedItems].slice(-FEED_CAP);
   const nextReports = result.quarterReport ? [...store.reports, result.quarterReport] : store.reports;
   const nextHistory = result.quarterReport
@@ -784,6 +838,7 @@ function _tick(get: () => GameStore): void {
     lastDay: result.dayStats,
     dailySeries,
     marketSeries,
+    labEvents,
     checkinOpen: ending ? false : result.quarterReport ? true : store.checkinOpen,
     ending,
     speed: nextSpeed,
@@ -815,8 +870,9 @@ export const useGame = create<GameStore>((set, get) => ({
   slots: _loadSlots(),
 
   act: (action) => {
-    const actionDay = (get().state.quarter - 1) * 90 + get().state.dayOfQuarter;
-    const result = applyActions(get().state, [action]);
+    const before = get().state;
+    const actionDay = currentDay(before);
+    const result = applyActions(before, [action]);
     const receipt = result.actorActions[0]
       ? buildActionReceipt({
           before: get().state,
@@ -828,12 +884,26 @@ export const useGame = create<GameStore>((set, get) => ({
     telemetrySession.actions.push(
       ...result.actorActions.map((outcome) => _actionTelemetry(actionDay, outcome)),
     );
+    // Player commands land outside the tick loop, so the timeline has to be
+    // written here too or the player's own releases never reach it.
+    const labEvents = [
+      ...get().labEvents,
+      ...collectLabEvents([
+        {
+          day: actionDay,
+          before,
+          after: result.state,
+          actorActions: result.actorActions,
+        },
+      ]),
+    ].slice(-LAB_EVENT_CAP);
     set({
       state: result.state,
       notices,
+      labEvents,
       lastReceipt: receipt ?? get().lastReceipt,
     });
-    _persist({ ...get(), state: result.state, notices });
+    _persist({ ...get(), state: result.state, notices, labEvents });
     _persistTelemetry(get().reports);
     return result.warnings;
   },
@@ -999,6 +1069,7 @@ export const useGame = create<GameStore>((set, get) => ({
       lastDay: saved.lastDay,
       dailySeries: saved.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
       marketSeries: _restoreMarketSeries(saved.marketSeries),
+      labEvents: saved.labEvents?.slice(-LAB_EVENT_CAP) ?? [],
       ending: saved.ending,
       notices: saved.notices?.slice(-NOTICE_CAP) ?? [],
       feed: [],

@@ -25,6 +25,19 @@ export function signed(n: number, digits = 1): string {
   return n >= 0 ? `+${s}` : `${s}`;
 }
 
+/**
+ * An API list price in $ per 1M tokens.
+ *
+ * `money` rounds to whole dollars below $1K, which is right for a balance sheet
+ * and wrong for a price tag: it renders a cut from $4.00 to $2.50 as "$4 → $3",
+ * erasing exactly the move a price war is made of.
+ */
+export function price(dollars: number): string {
+  const abs = Math.abs(dollars);
+  if (abs >= 100) return money(dollars);
+  return `${dollars < 0 ? '-' : ''}$${abs.toFixed(abs >= 10 ? 1 : 2)}`;
+}
+
 export function pct(n: number): string {
   return `${(n * 100).toFixed(0)}%`;
 }

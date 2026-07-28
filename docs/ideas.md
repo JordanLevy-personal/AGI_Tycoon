@@ -162,6 +162,15 @@ differently. The next depth comes from:
    findings before the next balance pass.
 
 ## Queued
+- **UI batch 4 seeds (from the rival-compute cycle, 2026-07-28)** — (a)
+  rival auto-rent visibility: lab profiles/cards show a rival is
+  auto-renting, its caps, and racks held by the switch (today
+  telemetry-only); (b) rival capex rationale: RivalDecisionTelemetry now
+  carries computeRuleId/computeOrderedUnits/computeRationale ("cheap orders
+  25 GPUs: renting costs $16,400/qtr against $14,571 to own over 7q") —
+  surface as a Wire line or order-queue tooltip; (c) honest fleet reading:
+  ActorDayStats.gpusRequested replaces the gpusServing/(1-degradation)
+  derivation that lies on zero-serving days.
 - **Users, not just tokens: per-segment user counts + WAU/MAU valuation**
   (Jordan 2026-07-28) — each segment carries a COUNT of individual users,
   with tokens/day per user drawn from a right-tailed distribution (a small

@@ -1,10 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { SHARE_SEGMENT_VIEWS, buildShareSeries } from '../../src/ui/shareSeries';
-import { makeDayStats, makeShare } from './fixtures';
+import {
+  SHARE_AXIS_HEADROOM,
+  SHARE_SEGMENT_VIEWS,
+  buildShareSeries,
+} from '../../src/ui/shareSeries';
+import { makeActorDay, makeDayStats, makeShare } from './fixtures';
 
 function day(
   dayIndex: number,
-  entries: Array<{ actorId: string; lab: string; share: number; segment?: number }>,
+  entries: Array<{
+    actorId: string;
+    lab: string;
+    share: number;
+    segment?: number;
+    servedTokens?: number;
+  }>,
 ) {
   return makeDayStats({
     day: dayIndex,
@@ -13,12 +23,25 @@ function day(
         actorId: entry.actorId,
         lab: entry.lab,
         share: entry.share,
-        servedTokens: entry.share * 1_000,
+        servedTokens: entry.servedTokens ?? entry.share * 1_000,
         isPlayer: entry.actorId === 'player',
         segmentShares: {
           developers: entry.segment ?? entry.share,
           enterprise: entry.segment ?? entry.share,
           massMarket: entry.segment ?? entry.share,
+        },
+      }),
+    ),
+    actorStats: entries.map((entry) =>
+      makeActorDay({
+        actorId: entry.actorId,
+        actorKind: entry.actorId === 'player' ? 'player' : 'rival',
+        labName: entry.lab,
+        servedTokens: entry.servedTokens ?? entry.share * 1_000,
+        segmentServed: {
+          developers: (entry.servedTokens ?? entry.share * 1_000) / 2,
+          enterprise: (entry.servedTokens ?? entry.share * 1_000) / 4,
+          massMarket: (entry.servedTokens ?? entry.share * 1_000) / 4,
         },
       }),
     ),
@@ -140,5 +163,97 @@ describe('stacked share series', () => {
       'enterprise',
       'massMarket',
     ]);
+  });
+});
+
+describe('one ordered array for bands and legend', () => {
+  // The legend drifted out of step with the bands because each was derived
+  // separately. There is now exactly one ordered list, and both read it.
+  it('hands out the same ordered, coloured list for both', () => {
+    const series = buildShareSeries([
+      day(1, [
+        { actorId: 'r2', lab: 'Second', share: 0.3 },
+        { actorId: 'player', lab: 'You', share: 0.4 },
+        { actorId: 'r1', lab: 'First', share: 0.3 },
+      ]),
+    ]);
+
+    expect(series.legend).toBe(series.labs);
+    expect(series.legend.map((lab) => [lab.actorId, lab.color])).toEqual(
+      series.labs.map((lab) => [lab.actorId, lab.color]),
+    );
+  });
+});
+
+describe('absolute tokens mode', () => {
+  const window = [
+    day(1, [
+      { actorId: 'player', lab: 'You', share: 0.25, servedTokens: 100 },
+      { actorId: 'r1', lab: 'CheapMind', share: 0.75, servedTokens: 300 },
+    ]),
+    day(2, [
+      { actorId: 'player', lab: 'You', share: 0.2, servedTokens: 160 },
+      { actorId: 'r1', lab: 'CheapMind', share: 0.8, servedTokens: 640 },
+    ]),
+  ];
+
+  it('stacks served tokens instead of percentages', () => {
+    const series = buildShareSeries(window, undefined, 'tokens');
+
+    expect(series.mode).toBe('tokens');
+    expect(series.points).toEqual([
+      { day: 1, player: 100, r1: 300 },
+      { day: 2, player: 160, r1: 640 },
+    ]);
+  });
+
+  it('makes every day’s bands sum to that day’s total delivered tokens', () => {
+    const series = buildShareSeries(window, undefined, 'tokens');
+
+    for (const [index, point] of series.points.entries()) {
+      const stacked = series.labs.reduce(
+        (sum, lab) => sum + ((point[lab.actorId] as number) ?? 0),
+        0,
+      );
+      const delivered = window[index].shares.reduce(
+        (sum, entry) => sum + entry.servedTokens,
+        0,
+      );
+      expect(stacked).toBeCloseTo(delivered, 6);
+    }
+  });
+
+  it('leaves a quarter of the axis clear above the tallest stack', () => {
+    const series = buildShareSeries(window, undefined, 'tokens');
+    // Peak stack is day 2's 800 tokens.
+    expect(series.axisMax).toBeCloseTo(800 / SHARE_AXIS_HEADROOM, 6);
+    expect(SHARE_AXIS_HEADROOM).toBe(0.75);
+  });
+
+  it('keeps the axis at a full hundred percent in percentage mode', () => {
+    expect(buildShareSeries(window).axisMax).toBe(100);
+    expect(buildShareSeries(window).mode).toBe('percent');
+  });
+
+  it('reads a segment’s delivered tokens from the operating rows', () => {
+    const series = buildShareSeries(window, 'developers', 'tokens');
+    // The fixture delivers half of each lab's tokens to developers.
+    expect(series.points[1]).toEqual({ day: 2, player: 80, r1: 320 });
+  });
+
+  it('keeps lab order and colour identical across the toggle', () => {
+    const percent = buildShareSeries(window);
+    const absolute = buildShareSeries(window, undefined, 'tokens');
+
+    expect(absolute.labs).toEqual(percent.labs);
+  });
+
+  it('holds an axis above zero on a day nobody delivered anything', () => {
+    const series = buildShareSeries(
+      [day(1, [{ actorId: 'player', lab: 'You', share: 0, servedTokens: 0 }])],
+      undefined,
+      'tokens',
+    );
+    expect(series.axisMax).toBeGreaterThan(0);
   });
 });

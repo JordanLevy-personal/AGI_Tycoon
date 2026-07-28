@@ -39,6 +39,38 @@ describe('vital drill-downs: shape', () => {
   });
 });
 
+describe('vital drill-downs: days from an older build', () => {
+  // A run saved before the drill-down pass carries a DayStats with no
+  // `costBreakdown`, `valuation` or `revenueQuarterToDate`. Fabricating them
+  // would put invented numbers in the one panel whose whole job is honesty, so
+  // the affected vitals say what is missing and heal on the next tick.
+  it('declines the vitals whose evidence the day predates', () => {
+    const legacy = makeDayStats();
+    delete (legacy as { costBreakdown?: unknown }).costBreakdown;
+    delete (legacy as { valuation?: unknown }).valuation;
+    delete (legacy as { revenueQuarterToDate?: unknown }).revenueQuarterToDate;
+    const input = { state: makeState(), lastDay: legacy };
+
+    for (const id of ['cost', 'valuation'] as const) {
+      const drilldown = buildVitalDrilldown(id, input);
+      expect(drilldown.sections).toEqual([]);
+      expect(drilldown.empty).toMatch(/older build/i);
+    }
+  });
+
+  it('still serves the vitals that only need fields the day already has', () => {
+    const legacy = makeDayStats();
+    delete (legacy as { costBreakdown?: unknown }).costBreakdown;
+    delete (legacy as { valuation?: unknown }).valuation;
+
+    for (const id of ['demand', 'gpus', 'revenue', 'share'] as const) {
+      const drilldown = buildVitalDrilldown(id, { state: makeState(), lastDay: legacy });
+      expect(drilldown.empty).toBeUndefined();
+      expect(drilldown.sections.length).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe('demand drill-down', () => {
   it('lists requested against served for every serving model', () => {
     const state = makeState({

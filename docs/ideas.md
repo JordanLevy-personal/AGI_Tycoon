@@ -126,6 +126,18 @@ differently. The next depth comes from:
    tighter supply, pricier), scaling law steepened so frontier costs real
    compute, rival rubber-banding / reactive releases and price wars,
    archetype-specific pressures. Evidence: "I just always go frontier."
+   *Compute supply is done (2026-07-28):* the pools build continuously and
+   were already in the producer's queue before the player's lab existed, the
+   fabs opened smaller (200 -> 110/quarter), and a lab may hold only one queue
+   position at a time — a hundred units is quoted 86-171 days in the opening
+   year against 55 flat before. Still open here: fewer starting GPUs, the
+   scaling law, and the archetype pressures.
+   *Also open, found while doing it:* the queue can only be permanently
+   occupied if pool fleets grow without bound, because the pools stop building
+   once they reach their target utilization and nobody else buys. Rivals never
+   buy GPUs — they only rent — which is both unrealistic and the missing
+   demand that would keep the market contested past Q2. See the compute-v2
+   notes; it is the next lever if the queue still feels quiet."
 5. **Claude playtest** — Fable plays a full run and files mechanical/UI
    findings before the next balance pass.
 
@@ -145,10 +157,15 @@ differently. The next depth comes from:
   strictly dominated. Log-x on price probably (CheapMind $2 to premium $27
   spans an order of magnitude). Hover = model card; click = lab profile.
   Natural home: Market tab near the capability-per-dollar chart.
-- **UI batch 3 scope note (2026-07-28)**: hyperscaler cards, producer order
-  queue (rival + hyperscaler orders ahead of you), auto-rent toggle + caps
-  (engine shipped in compute v2 with NO surface yet), Events tab, per-model
-  demand popup, Pareto frontier chart.
+- **UI batch 3 scope note (2026-07-28, revised)**: Events tab, per-model
+  demand popup, Pareto frontier chart. The other three — hyperscaler cards,
+  the producer order queue, and the auto-rent toggle + caps — were pulled
+  forward and SHIPPED on fable/deeper-replayable the same day, because Jordan
+  could not see the compute market he was being asked to play against. The
+  Compute tab now carries the producer's whole FIFO (positions, units, locked
+  price, live ETA, your row emphasised), a compact card per pool, and the
+  auto-rent switch. Notes: docs/design/compute-market-v2.md ("Pre-batch-3 fix
+  cycle").
 - **Events tab** (Jordan 2026-07-27, UI batch 3 headline) — a main-nav tab
   with the full chronological event log across all labs (releases,
   post-train enhancements, exits/wind-downs, funding, price changes),

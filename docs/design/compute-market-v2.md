@@ -31,9 +31,16 @@ core to this cycle).
   when ALL its units are covered by accumulated production — never
   partially. Production accrues daily against the queue head; when it
   covers the whole head order, it ships as a lump and the queue advances.
-  Order sizing becomes a decision: one 300-GPU order is one long wait;
-  3×100 stages capacity earlier but holds three queue positions at three
-  order-time prices. Spot price from a supply/demand curve on backlog depth (replaces
+  **One open order per lab** (Jordan 2026-07-28, amending the sizing
+  example below): a lab may hold exactly one queue position at a time, so
+  3×100 is a *sequence*, not a burst — you order a hundred, wait for it to
+  ship, and only then order the next hundred, into whatever the market has
+  done to the price and the backlog while you waited. Sequential staging
+  still puts the first third of your capacity on the floor about ninety days
+  earlier than one 300-unit lump would, which is the trade; what you pay for
+  it is three trips through a price you cannot see in advance, and a market
+  that has been ordering into the queue in front of you the whole time.
+  Spot price from a supply/demand curve on backlog depth (replaces
   the Cycle 3 scarcity band as the *purchase* price driver). Cash is
   committed at order time (that is what "committed to purchase" means);
   cancellation, deposits, and secondary-market resale are explicitly
@@ -246,3 +253,160 @@ any run.
   against a 200 start). That is the lagged chase working as designed, but it
   means a late-game buying spree meets a smaller fab than the one that opened
   the game — worth a playtest look before deciding it is a feature.
+
+---
+
+## Pre-batch-3 fix cycle (2026-07-28)
+
+Jordan's morning playtest of the shipped v2, and the four things it found.
+
+### 1. One open order per lab
+
+> "you shouldn't be able to have 2 queued orders at a time, it defeats the
+> purpose of having to think of how many to order. you do one order, then
+> others can order while yours is fulfilled, meaning the price can rise in the
+> meantime."
+
+He is right, and it is the hole in the atomic-fulfilment rule. v2 let a lab
+hold as many positions as it could pay for, so the sizing decision was
+optional: order little and often, never wait, never eat a price move.
+
+`openOrderFor(producer, buyerId)` is the whole rule, and the gate sits on the
+canonical `buyGpus` action so the player and every rival hit it identically.
+The rejection names the order in the way, its live ETA and its queue position —
+"rejected" without a date is not something anybody can act on — and the Compute
+tab says the same sentence *before* the click, with the control disabled.
+
+Shipped counts as fulfilled. What is scarce is the position, not the lorry, so
+racks already in transit never block the next commitment.
+
+The pools stand in the same single-file line: `hyperscalerExpansionOrder` now
+refuses on any open standing order rather than on a fraction of the fleet,
+which retired `HYPERSCALER_MAX_ORDER_BOOK_FRACTION`. That constraint turned out
+to matter for balance as well as symmetry — see below.
+
+### 2. The pools were missing from a loaded save
+
+> "i don't see the hyperscalers in my new save?"
+
+Half UI (no surface — item 4) and half a real bug. `normalizeComputeMarket`
+existed, was tested, and was called by nobody outside the engine's own spec:
+the store's `_migrateSave` never ran it. A save written before v2 therefore
+loaded with `state.hyperscalers` undefined and crashed on the first tick.
+
+It now runs last in `_migrateSave`, after the rivals are normalized, because it
+re-books every lab's rentals onto real pools. `tests/ui/compute-market-save.spec.ts`
+walks all three doors: fresh game, autosave and named-slot round-trips, and a
+Cycle-3-shaped save migrated on load without granting or destroying a GPU or a
+dollar.
+
+### 3. Scarcity was not biting
+
+> "compute seems very abundant... there never got to be a waitlist based on the
+> amount available."
+
+**Diagnosis first.** The harness gained a per-quarter read of the producer's
+queue — days with anybody in it, backlog depth, the ETA a fresh 100-unit order
+would be quoted, and how many orders were in line — plus a `compute-hungry`
+probe that keeps one maximal order standing for a whole run. The answer was
+blunt: *there was a queue and nobody was in it.* Median queue length on the
+frontier identity was 1.0 in Q1 and 0.0 in Q2-Q4 — the player's own order and
+nothing else — so the 55-day quote for a hundred units was entirely the
+player's own build time. Rivals rent rather than buy, and the pools only built
+after trailing utilization passed 0.72, which took most of a year.
+
+**Three levers, in the order the evidence picked them.**
+
+1. *The pools are capacity planners, not panic buyers.* They build toward
+   `HYPERSCALER_TARGET_UTILIZATION` (0.62) continuously, counting racks already
+   on a lorry so they do not order the same datacentre twice, and commit at most
+   `HYPERSCALER_BUILD_MAX_FRACTION` (0.10) of themselves per order. That cap is
+   load-bearing: one place in the line means a big order is a long silence, and
+   at a third of fleet per order the measured result was 2.5x pool growth with
+   an empty queue through Q2-Q4.
+2. *The game does not open on an idle line.* Pools open holding
+   `HYPERSCALER_OPENING_UTILIZATION` (0.8) of trailing demand, and their opening
+   build-out is seeded into the queue at `createInitialState`, through the same
+   rule that governs every later one. The opening price and the opening wait are
+   then read off that book like any other day's, which is why a fresh run now
+   opens at $56.4k rather than a decorative $60.0k.
+3. *The fabs are smaller against that appetite.*
+   `GPU_PRODUCTION_BASE_PER_QUARTER` 200 -> 110, `GPU_PRODUCTION_MIN_PER_QUARTER`
+   120 -> 80. Pool fleets shrank with them: 300/250/170 -> 130/110/80.
+
+**Measured** (seeds 1-3, events off, `prebatch3-before` -> `prebatch3-after`):
+
+| frontier identity, by quarter | Q1 | Q2 | Q3 | Q4 |
+| --- | ---: | ---: | ---: | ---: |
+| quote for 100 units, before | 68 | 55 | 52 | 60 |
+| quote for 100 units, after | **171** | **106** | **95** | **86** |
+| days with anybody in the queue, before | 100% | 42% | 0% | 0% |
+| days with anybody in the queue, after | **100%** | **100%** | **100%** | **29%** |
+| orders standing in the queue, before | 1.0 | 0.0 | 0.0 | 0.0 |
+| orders standing in the queue, after | **3.0** | **2.0** | **2.0** | **0.0** |
+
+Every other identity's quote for a hundred units moved from ~55 days flat to
+91-104 days flat, because the fabs alone are now most of the wait.
+
+| gate | before | after |
+| --- | --- | --- |
+| seven endings x three seeds | all hold | all hold |
+| anomaly detectors | silent (21 runs) | silent (24 runs) |
+| rentals clamped | never | never |
+| worst player wait (frontier) | 54d | **121d** |
+| worst player wait (open / enterprise) | 35d / 39d | **50d / 65d** |
+| pool fleet over the run | 720 -> 992-1148 | 320 -> **696-903** |
+| median final cash, frontier / cheap / open / enterprise | $11.65M / $12.95M / $8.10M / $16.60M | $11.01M / $12.73M / $7.45M / $15.70M |
+
+Compute costs more now, so every identity is 2-8% poorer. That is the point,
+and it is nowhere near a crown.
+
+**A physics note, for whoever picks this up next.** A *permanently* occupied
+queue is incompatible with bounded pool growth: in steady state the pools can
+only stay in the line by absorbing the fab's entire output, which means growing
+at 25-35% a quarter forever. They stop because they reach their target
+utilization, and rental demand plateaus around 330 racks. The missing demand is
+the labs: **no rival ever buys a GPU** — they only rent — which is both
+unrealistic for frontier labs and the reason the queue thins after Q2 on the
+identities that rent lightly. Making rivals own compute is the next lever, and
+it was deliberately not taken in this batch because it is a rival-policy change
+with its own solvency risk.
+
+### 4. The Compute tab now shows the market
+
+Three panels, pulled forward from UI batch 3.
+
+- **ORDER QUEUE** replaces the old COMPUTE IN TRANSIT strip, which read
+  `pendingGpuDeliveries` — the shipped tail — and called it the market. This is
+  the producer's whole FIFO: position, buyer, units, the day it was signed, the
+  spot price it locked, and today's derived ETA, with the player's row
+  emphasised and a summary that says what is worth knowing ("yours is #4,
+  behind 32 GPUs of other people's orders"). Shipped racks keep their own list
+  underneath. Lab names are doors; pool names are not, because there is no
+  hyperscaler profile to open.
+- **HYPERSCALERS** is one compact row per pool: fleet, a utilization bar,
+  today's quote, its standing order in the same queue you are in, and a chip on
+  the racks that are yours. `isCheapestAvailable` marks the pool the next rack
+  you rent actually comes from.
+- **AUTO-RENT** finally has a switch, with the engine's own defaults, the count
+  it is holding, and an honest read on the rate cap — a cap under every live
+  quote is a switch that will never fire.
+
+View models are `src/ui/orderQueue.ts`, `src/ui/hyperscalerCards.ts` and
+`src/ui/autoRentPanel.ts`; `src/ui/fleetOrders.ts` is gone.
+
+Browser-verified on a fresh run: opening queue Stratus 13 / Meridian 11 /
+Nimbus 8 units at 21/30/37 days, $60k locked; a 150-GPU order joined at #4
+quoted 159 days, took $8.5M the same day, closed the control, shipped on D156;
+pool fleets grew 130/110/80 -> 143/121/105 behind it, and Nimbus's quote rose
+from $11k to $19k as it filled, moving the CHEAPEST chip to Stratus. With a
+248-GPU training hold on a 250-GPU fleet, auto-rent took 16 racks from Stratus
+inside a day and the pool card said so.
+
+### Still open after this cycle
+
+- Rivals do not buy GPUs (above). The single highest-value compute change left.
+- Compute contracts, still the headline of the next compute cycle.
+- The Compute tab's rental count input goes stale when auto-rent moves
+  `rentedGpus` underneath it — pressing APPLY then releases everything
+  auto-rent took. Flagged separately.

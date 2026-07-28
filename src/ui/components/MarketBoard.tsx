@@ -1,6 +1,6 @@
 import { buildMarketBoard } from '../marketBoard';
 import { money, num, pct, price, tokens } from '../format';
-import { useGame } from '../store';
+import { useGame, useToday } from '../store';
 import { LabLink } from './LabProfile';
 
 const STATUS_LABEL: Record<string, string> = {
@@ -19,7 +19,7 @@ function _uptimeTone(uptime: number): string {
  * against these people" the rival cards could never give. */
 export function MarketBoard() {
   const state = useGame((store) => store.state);
-  const lastDay = useGame((store) => store.lastDay);
+  const { day: lastDay } = useToday();
   const dailySeries = useGame((store) => store.dailySeries);
   const rows = buildMarketBoard(state, lastDay, dailySeries);
 

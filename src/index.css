@@ -1897,3 +1897,15 @@ button:disabled {
   border-left: 2px solid var(--line-bright);
   font-size: 12px;
 }
+
+/* A projected figure must never be mistakable for a measured one. */
+.vital-projected {
+  display: block;
+  margin-top: 2px;
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  opacity: 0.8;
+  text-transform: uppercase;
+}

@@ -1,6 +1,6 @@
 import type { DrilldownRow, DrilldownSection, VitalId } from '../vitalsDrilldown';
 import { buildVitalDrilldown } from '../vitalsDrilldown';
-import { useGame } from '../store';
+import { useGame, useToday } from '../store';
 import { LabLink } from './LabProfile';
 import { MarketShareStack } from './MarketShareChart';
 
@@ -19,14 +19,17 @@ export function VitalDrilldown({
   onClose: () => void;
 }) {
   const state = useGame((store) => store.state);
-  const lastDay = useGame((store) => store.lastDay);
+  const { day: lastDay, projected } = useToday();
   const dailySeries = useGame((store) => store.dailySeries);
   const drilldown = buildVitalDrilldown(vital, { state, lastDay });
 
   return (
     <section className="panel drilldown" aria-label={drilldown.title}>
       <div className="drilldown-header">
-        <h3 className="panel-title">{drilldown.title}</h3>
+        <h3 className="panel-title">
+          {drilldown.title}
+          {projected ? <span className="chip warn">PROJECTED</span> : null}
+        </h3>
         <button
           className="notice-dismiss"
           type="button"

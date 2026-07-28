@@ -43,6 +43,21 @@ export const VITAL_IDS: readonly VitalId[] = [
   'valuation',
 ];
 
+/**
+ * Dashboard figures that are not vitals of their own but are doors into one
+ * that already answers them.
+ *
+ * "Served" and "degraded" are both questions about delivery against demand,
+ * which the demand drill-down answers per model; giving them their own panels
+ * would be a second implementation of the same breakdown, free to disagree
+ * with the first.
+ */
+export const VITAL_FOR_FIGURE = {
+  served: 'demand',
+  degradation: 'demand',
+  servingGpus: 'gpus',
+} as const satisfies Record<string, VitalId>;
+
 export type RowTone = 'pos' | 'neg' | 'warn' | 'dim';
 
 export interface DrilldownRow {

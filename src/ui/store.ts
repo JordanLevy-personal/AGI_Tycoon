@@ -7,7 +7,7 @@ import {
   playerPricePerfRank,
 } from '../engine/_market';
 import { DAYS_PER_QUARTER, GPU_MARKET_SUPPLY_BASE } from '../engine/constants';
-import { applyActions } from '../engine/simulation';
+import { applyActions, previewDay } from '../engine/simulation';
 import {
   createInitialState,
   currentDay,
@@ -55,6 +55,7 @@ import {
 } from './labEvents';
 import { playerQuarterFinancials } from './quarterFinance';
 import { advanceTickBatch } from './tickBatch';
+import { todayVitals, type TodayVitals } from './todayVitals';
 import { randomRunId } from './uuid';
 
 export interface HistoryPoint {
@@ -105,6 +106,10 @@ export interface GameStore {
   reports: QuarterReport[];
   history: HistoryPoint[];
   lastDay?: DayStats;
+  /** The day the sim WOULD run next, projected without running it. Present
+   * only while `lastDay` is absent — a fresh run and a save loaded at day one
+   * open on a populated dashboard instead of a grid of dashes. */
+  preview?: DayStats;
   dailySeries: DayStats[];
   /** Derived daily histories the engine does not keep: the live price/perf
    * board and the shared GPU shelf. Capped like `dailySeries`. */
@@ -455,6 +460,19 @@ function _historyPoint(state: GameState, report: QuarterReport): HistoryPoint {
   };
 }
 
+/**
+ * Projecting the opening day is a whole simulated day's arithmetic, so it runs
+ * once per game start rather than per render — and never at all once a real day
+ * exists. A save too broken to project is a save that still has to load.
+ */
+function _preview(state: GameState): DayStats | undefined {
+  try {
+    return previewDay(state);
+  } catch {
+    return undefined;
+  }
+}
+
 function _freshGame(
   options: InitialGameOptions = {},
 ): Pick<
@@ -465,6 +483,7 @@ function _freshGame(
   | 'reports'
   | 'history'
   | 'lastDay'
+  | 'preview'
   | 'dailySeries'
   | 'marketSeries'
   | 'labEvents'
@@ -493,6 +512,7 @@ function _freshGame(
     reports: [],
     history: [],
     lastDay: undefined,
+    preview: _preview(state),
     dailySeries: [],
     marketSeries: emptyDailyMarketSeries(),
     labEvents: [],
@@ -519,6 +539,7 @@ function _load(): ReturnType<typeof _freshGame> {
     return {
       ...fresh,
       ...saved,
+      preview: saved.lastDay ? undefined : _preview(saved.state),
       guidanceFocus: saved.guidanceFocus ?? saved.runIntent,
       speed: 0,
       checkinOpen: false,
@@ -841,6 +862,7 @@ function _tick(get: () => GameStore): void {
     reports: nextReports,
     history: nextHistory,
     lastDay: result.dayStats,
+    preview: undefined,
     dailySeries,
     marketSeries,
     labEvents,
@@ -868,6 +890,18 @@ function _tick(get: () => GameStore): void {
   if (nextSpeed !== store.speed || ending) {
     _rescheduleTickLoop(get);
   }
+}
+
+/**
+ * The day the dashboard should read, and whether it happened.
+ *
+ * One hook so every surface agrees: before the first unpause they all show the
+ * projection of the day about to run, and they all say that is what it is.
+ */
+export function useToday(): TodayVitals {
+  const lastDay = useGame((store) => store.lastDay);
+  const preview = useGame((store) => store.preview);
+  return todayVitals(lastDay, preview);
 }
 
 export const useGame = create<GameStore>((set, get) => ({
@@ -1070,12 +1104,13 @@ export const useGame = create<GameStore>((set, get) => ({
     _migrateSave(saved.state);
     const guidanceFocus = saved.guidanceFocus ?? saved.runIntent;
     const loaded: PersistedGame &
-      Pick<GameStore, 'speed' | 'checkinOpen' | 'lastReceipt'> = {
+      Pick<GameStore, 'speed' | 'checkinOpen' | 'lastReceipt' | 'preview'> = {
       state: saved.state,
       guidanceFocus,
       reports: saved.reports ?? [],
       history: saved.history ?? [],
       lastDay: saved.lastDay,
+      preview: saved.lastDay ? undefined : _preview(saved.state),
       dailySeries: saved.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
       marketSeries: _restoreMarketSeries(saved.marketSeries),
       labEvents: saved.labEvents?.slice(-LAB_EVENT_CAP) ?? [],

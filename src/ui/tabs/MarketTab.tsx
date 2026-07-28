@@ -15,7 +15,7 @@ import { LabLink } from '../components/LabProfile';
 import { MarketShareStack } from '../components/MarketShareChart';
 import { MarketBoard } from '../components/MarketBoard';
 import { PricePerfChart } from '../components/PricePerfChart';
-import { useGame } from '../store';
+import { useGame, useToday } from '../store';
 import { buildUptime } from '../uptime';
 
 const PERSONALITY: Record<RivalStrategy, string> = {
@@ -43,7 +43,7 @@ export function MarketTab() {
   const state = useGame((store) => store.state);
   const history = useGame((store) => store.history);
   const dailySeries = useGame((store) => store.dailySeries);
-  const lastDay = useGame((store) => store.lastDay);
+  const { day: lastDay, projected } = useToday();
   const uptime = buildUptime(dailySeries);
   const benchmark = benchmarkLeaderboard(state);
   const knowledge = knowledgeLeaderboard(state);
@@ -70,7 +70,7 @@ export function MarketTab() {
             <div className="num" style={{ fontSize: 36, color: '#3ddc84' }}>
               {marketShare === undefined ? '--' : `${(marketShare * 100).toFixed(1)}%`}
             </div>
-            <div className="dim">YOUR SHARE</div>
+            <div className="dim">{projected ? 'YOUR SHARE · PROJECTED' : 'YOUR SHARE'}</div>
           </div>
         </div>
         <div style={{ marginTop: 12 }}>

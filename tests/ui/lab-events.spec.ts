@@ -445,3 +445,106 @@ describe('post-training on the timeline', () => {
     expect(labEventCategory('posttrain')).toBe('training');
   });
 });
+
+/**
+ * The compute market was the one thing every lab did daily and no timeline
+ * recorded. It is derivable without a single byte of new engine state: an order
+ * that appears in the producer's queue between two days was placed that day,
+ * and an order that leaves it shipped that day — the queue is FIFO and orders
+ * only ever leave it by being fulfilled.
+ */
+describe('compute events', () => {
+  function withOrder(
+    state: GameState,
+    order: Partial<GameState['gpuMarket']['producer']['queue'][number]> = {},
+  ): GameState {
+    const next = structuredClone(state);
+    next.gpuMarket.producer.queue.push({
+      id: 'gpu-order-9',
+      buyerId: 'player',
+      buyerKind: 'lab',
+      units: 120,
+      orderedOnDay: 12,
+      pricePerUnit: 41_000,
+      etaDays: 55,
+      estimatedArrivalDay: 67,
+      ...order,
+    });
+    return next;
+  }
+
+  it('reads an order joining the queue as that lab placing it', () => {
+    const before = makeState({ company: { ...makeState().company, name: 'Aurora Labs' } });
+
+    const [event] = collectLabEvents([
+      step({ day: 12, before, after: withOrder(before) }),
+    ]);
+
+    expect(event.type).toBe('gpuOrder');
+    expect(event.category).toBe('compute');
+    expect(event.day).toBe(12);
+    expect(event.actorId).toBe('player');
+    expect(event.isPlayer).toBe(true);
+    expect(event.title).toContain('120');
+    expect(event.detail).toContain('55');
+  });
+
+  it('reads an order leaving the queue as that lab’s racks landing', () => {
+    const before = withOrder(
+      makeState({
+        rivals: [makeRival({ id: 'cheapmind', strategy: 'cheap' })],
+      }),
+      { buyerId: 'cheapmind', units: 80 },
+    );
+    const after = structuredClone(before);
+    after.gpuMarket.producer.queue = [];
+
+    const [event] = collectLabEvents([step({ day: 67, before, after })]);
+
+    expect(event.type).toBe('gpuDelivered');
+    expect(event.category).toBe('compute');
+    expect(event.actorId).toBe('cheapmind');
+    expect(event.lab).toBe('CheapMind');
+    expect(event.title).toContain('80');
+  });
+
+  it('puts a hyperscaler’s build-out on the timeline without pretending it is a lab', () => {
+    const before = makeState();
+    const pool = before.hyperscalers[0];
+
+    const [event] = collectLabEvents([
+      step({
+        day: 30,
+        before,
+        after: withOrder(before, { buyerId: pool.id, buyerKind: 'hyperscaler', units: 54 }),
+      }),
+    ]);
+
+    expect(event.actorId).toBe(pool.id);
+    expect(event.lab).toBe(pool.name);
+    expect(event.noProfile).toBe(true);
+    expect(event.isPlayer).toBe(false);
+  });
+
+  it('recovers the orders still standing in the queue from a save loaded cold', () => {
+    const state = withOrder(makeState(), { orderedOnDay: 40 });
+
+    const derived = deriveLabEvents(state).filter((event) => event.type === 'gpuOrder');
+
+    expect(derived.map((event) => event.day)).toEqual([40]);
+    // Same happening, same id: the collected log and the cold read agree.
+    expect(
+      mergeLabEvents(
+        collectLabEvents([
+          step({ day: 40, before: makeState(), after: state }),
+        ]),
+        derived,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('files compute under its own filter', () => {
+    expect(labEventCategory('gpuOrder')).toBe('compute');
+    expect(labEventCategory('gpuDelivered')).toBe('compute');
+  });
+});

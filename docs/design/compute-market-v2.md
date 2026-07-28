@@ -24,7 +24,13 @@ core to this cycle).
   in, a hyperscaler placing a giant order behind you doesn't touch you, but
   a backlog that grew before you ordered means you waited longer from the
   start. The displayed ETA per order is exactly this estimate, recomputed
-  daily. Spot price from a supply/demand curve on backlog depth (replaces
+  daily. **Atomic fulfillment** (Jordan 2026-07-27): an order ships only
+  when ALL its units are covered by accumulated production — never
+  partially. Production accrues daily against the queue head; when it
+  covers the whole head order, it ships as a lump and the queue advances.
+  Order sizing becomes a decision: one 300-GPU order is one long wait;
+  3×100 stages capacity earlier but holds three queue positions at three
+  order-time prices. Spot price from a supply/demand curve on backlog depth (replaces
   the Cycle 3 scarcity band as the *purchase* price driver). Cash is
   committed at order time (that is what "committed to purchase" means);
   cancellation, deposits, and secondary-market resale are explicitly

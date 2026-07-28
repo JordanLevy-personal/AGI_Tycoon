@@ -6,6 +6,7 @@ import { type HistoryPoint, useGame } from './ui/store';
 import { QuarterCheckin } from './ui/components/QuarterCheckin';
 import { CommandBrief, CurrentNextMove } from './ui/components/CommandBrief';
 import { WhyPopover } from './ui/components/WhyPopover';
+import { spacebarIntent } from './ui/keyboardShortcuts';
 import type { GuidanceTab, NavigationTarget } from './engine/guidance/types';
 import { DashboardTab } from './ui/tabs/DashboardTab';
 import { ModelsTab } from './ui/tabs/ModelsTab';
@@ -96,7 +97,27 @@ function ActionDock({
   const exportTelemetry = useGame((store) => store.exportTelemetry);
   const setSpeed = useGame((store) => store.setSpeed);
   const pause = useGame((store) => store.pause);
+  const resume = useGame((store) => store.resume);
   const quickSave = useGame((store) => store.quickSave);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const intent = spacebarIntent({
+        key: event.key,
+        targetTag: target?.tagName ?? null,
+        isContentEditable: target?.isContentEditable ?? false,
+        hasEnded: ending !== undefined,
+        speed,
+      });
+      if (!intent) return;
+      event.preventDefault();
+      if (intent === 'resume') resume();
+      else pause();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [speed, ending, pause, resume]);
   const degradation = lastDay?.degradation ?? 0;
   const visibleDegradation = degradation >= 0.001 ? degradation : 0;
   const healthClass = visibleDegradation > 0.3 ? 'neg' : visibleDegradation > 0 ? 'warn' : 'pos';

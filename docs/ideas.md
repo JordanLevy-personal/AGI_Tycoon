@@ -95,6 +95,13 @@ differently. The next depth comes from:
      helps, bad price-to-performance at release hurts, open releases help.
      Sentiment feeds demand growth and momentum.
 3. **Training-run depth + teach the scaling laws**
+   - **Training allocation sliders** (Jordan 2026-07-27): a training sub-tab
+     showing every active run with a per-run percentage slider over idle
+     GPUs, constrained to sum to 100% (raising one lowers the others
+     proportionally). Fixes the workflow around the concurrent-training
+     stall bug (first run finishes → second must auto-absorb freed GPUs;
+     bug under investigation separately) and makes multi-run compute
+     strategy a first-class decision.
    - Chinchilla in the UI: show the actual math (compute-optimal
      params/tokens ratios) as an in-game explainer; the projection becomes a
      **capability RANGE, not an exact number** (predictable from data,

@@ -58,10 +58,10 @@ export const GPU_SHIPPING_FLOOR_DAYS = 10;
 /** Units the fabs make per quarter on day one, before the order book has told
  * them anything. Sized against the market's opening appetite: the four rivals'
  * ramping rentals plus a frontier player's own build-out. */
-export const GPU_PRODUCTION_BASE_PER_QUARTER = 200;
+export const GPU_PRODUCTION_BASE_PER_QUARTER = 110;
 
 /** The fabs never tool down below this, whatever the order book says. */
-export const GPU_PRODUCTION_MIN_PER_QUARTER = 120;
+export const GPU_PRODUCTION_MIN_PER_QUARTER = 80;
 
 /** Fraction of the gap to observed demand that capacity closes each quarter.
  * Capacity is a factory, not a dial: it moves, but it moves slowly. */
@@ -175,11 +175,38 @@ export const HYPERSCALER_RATE_CURVE = 2;
  * roughly a month of memory, so one busy Tuesday does not order a datacentre. */
 export const HYPERSCALER_UTILIZATION_SMOOTHING = 1 / 30;
 
-/** Trailing utilization above which a pool places a producer order. */
-export const HYPERSCALER_EXPANSION_UTILIZATION = 0.72;
+/**
+ * The utilization a pool builds toward.
+ *
+ * Superseded HYPERSCALER_EXPANSION_UTILIZATION (0.72) on 2026-07-28. A pool
+ * that only builds once it is nearly sold out is a pool that is out of the
+ * producer's queue for most of a year, which is what made compute feel
+ * abundant: nobody was ever ahead of the player in line. A hyperscaler is a
+ * capacity planner — it builds toward a booking rate it is comfortable with,
+ * continuously and ahead of demand, and stops when the racks stop renting.
+ */
+export const HYPERSCALER_TARGET_UTILIZATION = 0.62;
 
-/** Order size as a fraction of current fleet when a pool expands. */
-export const HYPERSCALER_EXPANSION_FRACTION = 0.18;
+/**
+ * The most of its own fleet a pool commits to in one order.
+ *
+ * Deliberately small. One place in the producer's line per buyer means a big
+ * order is a long silence: a pool that ordered a third of itself at once would
+ * be out of the queue for a quarter and the queue would empty behind it. Small
+ * orders, placed again the day they clear, are what keep somebody standing in
+ * front of the player on most days. Measured at a third: 2.5x pool growth and
+ * an empty queue through Q2-Q4.
+ */
+export const HYPERSCALER_BUILD_MAX_FRACTION = 0.1;
+
+/**
+ * Trailing utilization every pool opens the game holding.
+ *
+ * The market did not start on day one. Booking the pools in at zero meant the
+ * fabs opened with an empty book and the first player order was quoted its own
+ * build time and nothing else. This is what makes the opening queue real.
+ */
+export const HYPERSCALER_OPENING_UTILIZATION = 0.8;
 
 // A pool with anything on order does not order again, however hot it runs: one
 // place in the producer's line per buyer, pools included. That rule superseded

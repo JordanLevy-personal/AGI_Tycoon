@@ -75,7 +75,7 @@ afterEach(() => {
 });
 
 describe('the pools and the producer are there when the game opens', () => {
-  it('gives a fresh run three pools and an idle producer', async () => {
+  it('gives a fresh run three pools and the book they were already building', async () => {
     const { useGame } = await import('../../src/ui/store');
     const { state } = useGame.getState();
 
@@ -89,7 +89,7 @@ describe('the pools and the producer are there when the game opens', () => {
       expect(host.fleet).toBeGreaterThan(0);
       expect(host.quotePerQuarter).toBeGreaterThan(0);
     }
-    expect(state.gpuMarket.producer.queue).toEqual([]);
+    expect(state.gpuMarket.producer.queue).toHaveLength(3);
     expect(state.gpuMarket.producer.productionPerQuarter).toBeGreaterThan(0);
   });
 

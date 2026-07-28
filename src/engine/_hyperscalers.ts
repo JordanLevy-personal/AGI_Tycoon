@@ -1,11 +1,12 @@
 import {
   GPU_RENT_PER_QUARTER,
-  HYPERSCALER_EXPANSION_FRACTION,
-  HYPERSCALER_EXPANSION_UTILIZATION,
+  HYPERSCALER_BUILD_MAX_FRACTION,
+  HYPERSCALER_OPENING_UTILIZATION,
   HYPERSCALER_RATE_CEILING,
   HYPERSCALER_RATE_CURVE,
   HYPERSCALER_RATE_FLOOR,
   HYPERSCALER_RATE_KNEE,
+  HYPERSCALER_TARGET_UTILIZATION,
   HYPERSCALER_UTILIZATION_KNEE,
   HYPERSCALER_UTILIZATION_SMOOTHING,
 } from './constants';
@@ -44,21 +45,21 @@ const HYPERSCALER_SETUPS: readonly HyperscalerSetup[] = [
   {
     id: 'stratus',
     name: 'Stratus Cloud',
-    fleet: 300,
+    fleet: 130,
     baseRateMultiple: 1.05,
     flavor: 'The incumbent: deepest pool, lists above the market and expects you to pay it.',
   },
   {
     id: 'meridian',
     name: 'Meridian Compute',
-    fleet: 250,
+    fleet: 110,
     baseRateMultiple: 1,
     flavor: 'The middle of the market, and the one everyone benchmarks against.',
   },
   {
     id: 'nimbus',
     name: 'Nimbus Spot',
-    fleet: 170,
+    fleet: 80,
     baseRateMultiple: 0.85,
     flavor: 'Cheapest rack in the market, and the first one to sell out.',
   },
@@ -74,7 +75,11 @@ export function initialHyperscalers(): Hyperscaler[] {
       fleet: setup.fleet,
       rentedOut: 0,
       baseRatePerQuarter,
-      trailingUtilization: 0,
+      // The market did not start this morning. A pool that opens at zero
+      // trailing utilization has no reason to be building, which leaves the
+      // fabs with an empty book and the player's first order quoted nothing
+      // but its own build time.
+      trailingUtilization: HYPERSCALER_OPENING_UTILIZATION,
       standingOrders: 0,
       pendingDeliveries: [],
       quotePerQuarter: hyperscalerQuote(baseRatePerQuarter, 0),
@@ -231,18 +236,33 @@ export function advanceHyperscalerUtilization(hyperscalers: Hyperscaler[]): void
 /**
  * Units this pool wants to order today, or 0.
  *
- * Hot trailing utilization and an *empty* order book are both required. A pool
- * stands in the producer's queue on the same terms as a lab — one place in the
- * line — so a pool that has already committed to a build-out waits for it
- * rather than doubling down on a queue it can see. `standingOrders` is exactly
- * "units of mine still unfulfilled", so a nonzero value is an open position.
+ * A hyperscaler is a capacity planner, not a panic buyer. It knows the booking
+ * rate it has been running at, it knows the utilization it wants to run at,
+ * and it builds the difference — continuously, ahead of demand, and only while
+ * the racks are actually renting. That is the shape real life has, and it is
+ * what puts somebody in the producer's queue ahead of the player on most days
+ * rather than for a few weeks in year two.
+ *
+ * Two things keep it honest. It counts the racks it has already paid for and
+ * not yet received, so it does not order the same datacentre twice while the
+ * first one is on a lorry. And it commits at most
+ * `HYPERSCALER_BUILD_MAX_FRACTION` of itself per order, because it stands in
+ * the producer's line on the same terms as a lab — one place at a time — and a
+ * pool that ordered everything at once would be out of the queue for a quarter.
  */
 export function hyperscalerExpansionOrder(host: Hyperscaler): number {
-  if (host.trailingUtilization < HYPERSCALER_EXPANSION_UTILIZATION) {
-    return 0;
-  }
   if (host.standingOrders > 0) {
     return 0;
   }
-  return Math.max(1, Math.round(host.fleet * HYPERSCALER_EXPANSION_FRACTION));
+  const inTransit = (host.pendingDeliveries ?? []).reduce(
+    (sum, delivery) => sum + delivery.count,
+    0,
+  );
+  const wantedFleet =
+    (host.trailingUtilization * host.fleet) / HYPERSCALER_TARGET_UTILIZATION;
+  const gap = wantedFleet - host.fleet - inTransit;
+  if (gap < 1) {
+    return 0;
+  }
+  return Math.round(Math.min(gap, host.fleet * HYPERSCALER_BUILD_MAX_FRACTION));
 }

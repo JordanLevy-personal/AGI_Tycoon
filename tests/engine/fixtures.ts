@@ -67,7 +67,15 @@ export function makeCompany(overrides: Partial<Company> = {}): Company {
 }
 
 export function makeState(overrides: Partial<GameState> = {}): GameState {
-  const hyperscalers = initialHyperscalers();
+  // Cold pools, for the same reason tamGrowthPerQuarter is 0 below: a fixture
+  // exists so a boundary number can be exact. A real game opens with the pools
+  // mid-build-out and an order book they were already standing in (see
+  // `createInitialState` and compute-scarcity.spec.ts); a unit test about one
+  // player order does not want three hyperscaler orders in front of it.
+  const hyperscalers = initialHyperscalers().map((host) => ({
+    ...host,
+    trailingUtilization: 0,
+  }));
   return {
     quarter: 1,
     dayOfQuarter: 1,

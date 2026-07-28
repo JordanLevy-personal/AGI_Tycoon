@@ -506,7 +506,7 @@ export function createComputeHungryPolicy(): Policy {
       (order) => order.buyerId === 'player',
     );
     const affordable = Math.floor(
-      (state.company.cash * 0.5) / Math.max(1, state.gpuMarket.pricePerGpu),
+      (state.company.cash * 0.25) / Math.max(1, state.gpuMarket.pricePerGpu),
     );
     const units = Math.min(COMPUTE_HUNGRY_ORDER_UNITS, affordable);
     if (!open && units >= 25) {

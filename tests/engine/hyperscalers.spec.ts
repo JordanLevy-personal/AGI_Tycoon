@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DAYS_PER_QUARTER,
-  HYPERSCALER_EXPANSION_UTILIZATION,
+  HYPERSCALER_TARGET_UTILIZATION,
   HYPERSCALER_RATE_CEILING,
   HYPERSCALER_RATE_FLOOR,
   HYPERSCALER_RATE_KNEE,
@@ -154,18 +154,24 @@ describe('rent draws down a specific pool', () => {
 
   it('hands racks back to the pool they came from, priciest first', () => {
     const state = createInitialState(1);
-    const rented = applyActions(state, [{ type: 'setRentedGpus', count: 600 }]).state;
+    // Deep enough to reach every pool, but sized off the market rather than
+    // hardcoded: the pools were resized on 2026-07-28 and a magic 600 quietly
+    // became "more racks than exist", which is a different test.
+    const most = Math.floor(
+      state.hyperscalers.reduce((sum, host) => sum + host.fleet, 0) * 0.9,
+    );
+    const rented = applyActions(state, [{ type: 'setRentedGpus', count: most }]).state;
     const priciest = [...rented.hyperscalers]
       .filter((host) => (rented.company.rentals?.[host.id] ?? 0) > 0)
       .sort((left, right) => right.quotePerQuarter - left.quotePerQuarter)[0]!;
     const heldOnPriciest = rented.company.rentals![priciest.id]!;
 
-    const released = applyActions(rented, [{ type: 'setRentedGpus', count: 600 - 20 }])
+    const released = applyActions(rented, [{ type: 'setRentedGpus', count: most - 20 }])
       .state;
 
     expect(released.company.rentals?.[priciest.id]).toBe(heldOnPriciest - 20);
-    expect(totalRentedOut(released)).toBe(580);
-    expect(totalLabRentals(released)).toBe(580);
+    expect(totalRentedOut(released)).toBe(most - 20);
+    expect(totalLabRentals(released)).toBe(most - 20);
   });
 
   it('clamps a rental to the racks that exist rather than conjuring capacity', () => {
@@ -225,12 +231,14 @@ describe('rent draws down a specific pool', () => {
 });
 
 describe('pools expand, and compete with labs for the same queue', () => {
-  it('orders only when trailing utilization is hot and the book is thin', () => {
+  // Restated 2026-07-28: a pool builds toward a target utilization rather than
+  // waiting to be nearly sold out. See compute-scarcity.spec.ts for why.
+  it('orders only when it is booked past its target and the book is thin', () => {
     const [host] = initialHyperscalers();
-    host!.trailingUtilization = HYPERSCALER_EXPANSION_UTILIZATION - 0.05;
+    host!.trailingUtilization = HYPERSCALER_TARGET_UTILIZATION - 0.05;
     expect(hyperscalerExpansionOrder(host!)).toBe(0);
 
-    host!.trailingUtilization = HYPERSCALER_EXPANSION_UTILIZATION + 0.05;
+    host!.trailingUtilization = HYPERSCALER_TARGET_UTILIZATION + 0.05;
     expect(hyperscalerExpansionOrder(host!)).toBeGreaterThan(0);
 
     host!.standingOrders = host!.fleet;
@@ -241,7 +249,7 @@ describe('pools expand, and compete with labs for the same queue', () => {
     // A market where everybody rents hard: the pools run hot, and the only
     // orders in the producer's queue are theirs.
     let state = createInitialState(1);
-    state = applyActions(state, [{ type: 'setRentedGpus', count: 600 }]).state;
+    state = applyActions(state, [{ type: 'setRentedGpus', count: 400 }]).state;
     state = runDays(state, 120);
 
     const hyperscalerOrders = state.gpuMarket.producer.queue.filter(
@@ -258,7 +266,7 @@ describe('pools expand, and compete with labs for the same queue', () => {
 
   it('grows a pool only when its own order actually ships', () => {
     let state = createInitialState(1);
-    state = applyActions(state, [{ type: 'setRentedGpus', count: 600 }]).state;
+    state = applyActions(state, [{ type: 'setRentedGpus', count: 400 }]).state;
     const fleetsBefore = state.hyperscalers.map((host) => host.fleet);
 
     state = runDays(state, 400);

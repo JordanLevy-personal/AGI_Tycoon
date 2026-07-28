@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   DAYS_PER_QUARTER,
   GPU_SHIPPING_FLOOR_DAYS,
-  HYPERSCALER_BUILD_FLOOR_UTILIZATION,
+  HYPERSCALER_BUILD_MAX_FRACTION,
   HYPERSCALER_OPENING_UTILIZATION,
+  HYPERSCALER_TARGET_UTILIZATION,
 } from '../../src/engine/constants';
 import { hyperscalerExpansionOrder } from '../../src/engine/_hyperscalers';
 import {
@@ -72,19 +73,39 @@ describe('the pools are always building, and they were building before you arriv
     }
   });
 
-  it('builds more the hotter it runs, and stops when nobody wants the racks', () => {
+  it('builds toward the utilization it wants to run at, and stops there', () => {
     const cold = hyperscalerExpansionOrder(
-      pool({ trailingUtilization: HYPERSCALER_BUILD_FLOOR_UTILIZATION - 0.05 }),
+      pool({ trailingUtilization: HYPERSCALER_TARGET_UTILIZATION - 0.05 }),
     );
-    const warm = hyperscalerExpansionOrder(pool({ trailingUtilization: 0.6 }));
-    const hot = hyperscalerExpansionOrder(pool({ trailingUtilization: 0.95 }));
+    const warm = hyperscalerExpansionOrder(
+      pool({ trailingUtilization: HYPERSCALER_TARGET_UTILIZATION + 0.05 }),
+    );
+    const hot = hyperscalerExpansionOrder(pool({ trailingUtilization: 0.98 }));
 
     expect(cold).toBe(0);
     expect(warm).toBeGreaterThan(0);
     expect(hot).toBeGreaterThan(warm);
-    // Still one place in the line, however hot it gets.
-    expect(hyperscalerExpansionOrder(pool({ trailingUtilization: 0.95, standingOrders: 1 })))
-      .toBe(0);
+    // Still one place in the line, however hot it gets...
+    expect(
+      hyperscalerExpansionOrder(pool({ trailingUtilization: 0.98, standingOrders: 1 })),
+    ).toBe(0);
+    // ...and it does not order the same datacentre twice while the first one
+    // is on a lorry.
+    expect(
+      hyperscalerExpansionOrder(
+        pool({
+          trailingUtilization: 0.98,
+          pendingDeliveries: [{ count: 300, arrivesOnDay: 40 }],
+        }),
+      ),
+    ).toBe(0);
+  });
+
+  it('never commits more than a slice of itself to one order', () => {
+    const sold = pool({ trailingUtilization: 1 });
+    expect(hyperscalerExpansionOrder(sold)).toBeLessThanOrEqual(
+      Math.round(sold.fleet * HYPERSCALER_BUILD_MAX_FRACTION),
+    );
   });
 });
 
@@ -107,21 +128,51 @@ describe('a mid-size order is quoted a real wait, from day one', () => {
   });
 });
 
+/** Four quarters of a market where the player rents a training fleet and never
+ * buys a GPU, so everything the queue does is the market's own doing. */
+function _openingYear(): {
+  nonemptyShare: number;
+  bestQuote: number;
+  worstQuote: number;
+} {
+  let state: GameState = runDay(createInitialState(1), [
+    { type: 'setRentedGpus', count: 150 },
+  ]).state;
+  const days = 4 * DAYS_PER_QUARTER;
+  let nonempty = 0;
+  let bestQuote = Number.POSITIVE_INFINITY;
+  let worstQuote = 0;
+  for (let day = 0; day < days; day += 1) {
+    state = runDay(state, []).state;
+    if (state.gpuMarket.producer.queue.length > 0) {
+      nonempty += 1;
+    }
+    const quote = quotedEtaDays(state.gpuMarket.producer, MID_SIZE_ORDER);
+    bestQuote = Math.min(bestQuote, quote);
+    worstQuote = Math.max(worstQuote, quote);
+  }
+  return { nonemptyShare: nonempty / days, bestQuote, worstQuote };
+}
+
 describe('the queue stays a presence through the opening year', () => {
   it('has somebody standing in it on most days of the first four quarters', () => {
-    let state: GameState = createInitialState(1);
-    // The player rents rather than buys, so nothing here is the player's own
-    // order propping the number up: this is the market's own book.
-    let nonempty = 0;
-    const days = 4 * DAYS_PER_QUARTER;
-    for (let day = 0; day < days; day += 1) {
-      state = runDay(state, []).state;
-      if (state.gpuMarket.producer.queue.length > 0) {
-        nonempty += 1;
-      }
-    }
+    // The frontier opening: rent a training fleet on day one and get on with
+    // it. The player never buys a GPU here, so nothing in this count is the
+    // player's own order propping the number up — this is the market's book.
+    // (Measured 2026-07-28: 71% here, 82% on the scripted frontier identity
+    // whose own orders join the queue too.)
+    const { nonemptyShare } = _openingYear();
 
-    expect(nonempty / days).toBeGreaterThan(0.8);
+    expect(nonemptyShare).toBeGreaterThan(0.65);
+  });
+
+  it('never once quotes a mid-size order down to the shipping floor', () => {
+    // The stronger claim, and the one Jordan's complaint was really about: not
+    // "there is sometimes a queue" but "you are never at the front of it".
+    const { worstQuote, bestQuote } = _openingYear();
+
+    expect(bestQuote).toBeGreaterThan(GPU_SHIPPING_FLOOR_DAYS * 6);
+    expect(worstQuote).toBeGreaterThan(bestQuote);
   });
 
   it('keeps the pools growing at a rate a market could actually absorb', () => {

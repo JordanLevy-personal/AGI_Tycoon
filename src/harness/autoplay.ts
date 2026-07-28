@@ -788,8 +788,10 @@ const EARLY_QUARTERS = 4;
  */
 function _earlyScarcitySection(runs: AutoplayRun[], policies: string[]): string[] {
   const quarters = Array.from({ length: EARLY_QUARTERS }, (_, index) => index + 1);
+  // Tolerant of a run written by an older harness: a telemetry JSON from
+  // before this section existed still has to render a report.
   const sampleAt = (run: AutoplayRun, quarter: number) =>
-    run.compute.scarcityByQuarter.find((sample) => sample.quarter === quarter);
+    (run.compute.scarcityByQuarter ?? []).find((sample) => sample.quarter === quarter);
 
   const section = (
     title: string,

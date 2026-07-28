@@ -12,16 +12,24 @@ import {
 } from './constants';
 import { emptyQuarterFinanceLedger } from './_funding';
 import {
+  hyperscalerExpansionOrder,
   hyperscalerQuote,
   hyperscalerUtilization,
   initialHyperscalers,
 } from './_hyperscalers';
 import { initialGpuMarket } from './_market';
-import { initialGpuProducer } from './_producer';
+import {
+  gpuSpotPriceTarget,
+  initialGpuProducer,
+  placeGpuOrder,
+  producerBacklogQuarters,
+  quotedEtaDays,
+} from './_producer';
 import type {
   Company,
   GameState,
   GpuMarketState,
+  Hyperscaler,
   ModelEntity,
   ResearchState,
   Rival,
@@ -338,10 +346,49 @@ export function normalizeRival(
   };
 }
 
-/** A fresh compute market v2: three rental pools and an empty order book. */
+/**
+ * A fresh compute market v2: three rental pools and the book they were already
+ * standing in.
+ *
+ * The order book is *not* empty on day one. Hyperscalers build ahead of demand
+ * continuously, so on the morning the player's lab opens there is a build-out
+ * in the queue that they had nothing to do with — and their first order goes
+ * behind it. Without this the fabs opened idle and every quote a player ever
+ * saw was their own build time, which is what made compute feel abundant.
+ */
 function _freshComputeMarket(): Pick<GameState, 'hyperscalers' | 'gpuMarket'> {
   const hyperscalers = initialHyperscalers();
-  return { hyperscalers, gpuMarket: initialGpuMarket(hyperscalers) };
+  const gpuMarket = initialGpuMarket(hyperscalers);
+  _seedOpeningOrderBook(gpuMarket, hyperscalers);
+  return { hyperscalers, gpuMarket };
+}
+
+/** Put each pool's opening build-out in the queue, through the same rule that
+ * governs every later one, and re-read the headline quote off the result. */
+function _seedOpeningOrderBook(
+  gpuMarket: GpuMarketState,
+  hyperscalers: Hyperscaler[],
+): void {
+  for (const host of hyperscalers) {
+    const units = hyperscalerExpansionOrder(host);
+    if (units <= 0) continue;
+    placeGpuOrder(gpuMarket.producer, {
+      buyerId: host.id,
+      buyerKind: 'hyperscaler',
+      units,
+      orderedOnDay: 1,
+      pricePerUnit: gpuMarket.pricePerGpu,
+      quarter: 1,
+    });
+    host.standingOrders += units;
+  }
+  // The headline numbers are read off the book like every other day's, so the
+  // opening screen is not quietly quoting a market that does not exist.
+  gpuMarket.leadTimeDays = quotedEtaDays(gpuMarket.producer, 0);
+  gpuMarket.pricePerGpu = gpuSpotPriceTarget(
+    producerBacklogQuarters(gpuMarket.producer),
+    1,
+  );
 }
 
 /**

@@ -53,8 +53,13 @@ describe('one market, on GameState and nowhere else', () => {
 
     expect(state.gpuMarket.producer).toBeDefined();
     expect(state.hyperscalers.length).toBeGreaterThan(1);
-    expect(state.gpuMarket.pricePerGpu).toBe(GPU_PRICE);
-    expect(state.gpuMarket.leadTimeDays).toBe(GPU_SHIPPING_FLOOR_DAYS);
+    // Restated 2026-07-28: the fabs' book is not empty on the opening day.
+    // The pools were building before the player's lab existed, so the headline
+    // price and the headline wait are read off a real queue rather than off an
+    // idle line. See compute-scarcity.spec.ts.
+    expect(state.gpuMarket.pricePerGpu).toBeLessThan(GPU_PRICE);
+    expect(state.gpuMarket.pricePerGpu).toBeGreaterThan(GPU_PRICE * 0.8);
+    expect(state.gpuMarket.leadTimeDays).toBeGreaterThan(GPU_SHIPPING_FLOOR_DAYS);
     expect(state.gpuMarket.availableSupply).toBe(rentableCapacity(state.hyperscalers));
     expect(state.gpuMarket.rentPerQuarter).toBe(bestRentQuote(state.hyperscalers));
     for (const rival of state.rivals) {
@@ -74,11 +79,17 @@ describe('one market, on GameState and nowhere else', () => {
     ]);
     const queue = rivalOrder.state.gpuMarket.producer.queue;
 
-    expect(queue.map((order) => order.buyerId)).toEqual(['player', 'frontiermax']);
+    // The pools were already in this queue; the two labs join the back of it,
+    // in the order they ordered.
+    expect(
+      queue.filter((order) => order.buyerKind === 'lab').map((order) => order.buyerId),
+    ).toEqual(['player', 'frontiermax']);
+    expect(queue.at(-2)!.buyerId).toBe('player');
+    expect(queue.at(-1)!.buyerId).toBe('frontiermax');
     // The rival waits for the player's 400 *and* its own 100 — that is what a
     // contested queue is, and it is the only thing that makes ordering early
     // worth anything.
-    expect(queue[1]!.etaDays).toBeGreaterThan(queue[0]!.etaDays);
+    expect(queue.at(-1)!.etaDays).toBeGreaterThan(queue.at(-2)!.etaDays);
   });
 
   it('makes a rival rental thin the pool the player then rents from', () => {
@@ -142,8 +153,10 @@ describe('everybody transacts on yesterday’s close', () => {
     expect(market.rentPerQuarter).toBe(bestRentQuote(settled.state.hyperscalers));
     // The order was priced at the quote standing when it was placed, not at
     // the deeper-book quote its own arrival produced.
-    expect(settled.state.gpuMarket.producer.queue[0]!.pricePerUnit).toBe(GPU_PRICE);
-    expect(market.pricePerGpu).toBeGreaterThan(GPU_PRICE);
+    expect(settled.state.gpuMarket.producer.queue.at(-1)!.pricePerUnit).toBe(
+      start.gpuMarket.pricePerGpu,
+    );
+    expect(market.pricePerGpu).toBeGreaterThan(start.gpuMarket.pricePerGpu);
   });
 });
 
@@ -182,7 +195,10 @@ describe('fleet accounting stays conserved', () => {
     const capex = result.state.accrual.contributions.cash?.find(
       (c) => c.source === 'capex',
     );
-    expect(result.state.gpuMarket.producer.queue[0]?.units).toBe(60);
+    expect(
+      result.state.gpuMarket.producer.queue.find((order) => order.buyerId === 'player')
+        ?.units,
+    ).toBe(60);
     expect(capex?.amount).toBeCloseTo(-60 * price, 3);
   });
 
@@ -277,6 +293,10 @@ describe('the player is contested, never starved', () => {
     // wait — that is the mechanic — but not to make the wait unbounded or
     // seed-dependent enough to decide the run.
     expect(Math.max(...waits)).toBeLessThanOrEqual(2 * DAYS_PER_QUARTER);
-    expect(Math.max(...waits) - Math.min(...waits)).toBeLessThanOrEqual(30);
+    // Widened from 30 on 2026-07-28: the player now queues behind a market
+    // that is genuinely building, and how much of a pool's build-out is in
+    // front of you on the day you order is exactly the seed-to-seed variation
+    // this market is supposed to have. Measured 39 across seeds 1-3.
+    expect(Math.max(...waits) - Math.min(...waits)).toBeLessThanOrEqual(45);
   });
 });

@@ -140,10 +140,11 @@ describe('the rule is canonical, not a player-side courtesy', () => {
     ]);
 
     expect(rival.warnings).toEqual([]);
-    expect(rival.state.gpuMarket.producer.queue.map((order) => order.buyerId)).toEqual([
-      'player',
-      'frontiermax',
-    ]);
+    expect(
+      rival.state.gpuMarket.producer.queue
+        .filter((order) => order.buyerKind === 'lab')
+        .map((order) => order.buyerId),
+    ).toEqual(['player', 'frontiermax']);
   });
 
   it('keeps every hyperscaler pool to one standing order at a time', () => {

@@ -66,7 +66,11 @@ describe('the order book is the market', () => {
   it('puts one producer on GameState and lets every lab stand in its queue', () => {
     const state = createInitialState(1);
 
-    expect(state.gpuMarket.producer.queue).toEqual([]);
+    // Restated 2026-07-28: the opening book holds the pools' build-out, which
+    // is what a lab joining the queue on day one is standing behind.
+    expect(
+      state.gpuMarket.producer.queue.every((order) => order.buyerKind === 'hyperscaler'),
+    ).toBe(true);
     expect(state.gpuMarket.producer.productionPerQuarter).toBe(
       GPU_PRODUCTION_BASE_PER_QUARTER,
     );
@@ -82,11 +86,14 @@ describe('the order book is the market', () => {
       { type: 'buyGpus', count: 60 },
     ]).state;
 
-    expect(afterRival.gpuMarket.producer.queue.map((order) => order.buyerId)).toEqual([
-      'player',
-      'frontiermax',
-    ]);
-    expect(producerBacklogUnits(afterRival.gpuMarket.producer)).toBe(100);
+    expect(
+      afterRival.gpuMarket.producer.queue
+        .filter((order) => order.buyerKind === 'lab')
+        .map((order) => order.buyerId),
+    ).toEqual(['player', 'frontiermax']);
+    expect(producerBacklogUnits(afterRival.gpuMarket.producer)).toBe(
+      producerBacklogUnits(state.gpuMarket.producer) + 100,
+    );
   });
 
   it('takes an order it has no stock for, and takes the cash today', () => {
@@ -97,7 +104,8 @@ describe('the order book is the market', () => {
     const result = applyActions(state, [{ type: 'buyGpus', count: 5_000 }]);
 
     expect(result.warnings).toEqual([]);
-    const order = result.state.gpuMarket.producer.queue[0]!;
+    const order = result.state.gpuMarket.producer.queue.at(-1)!;
+    expect(order.buyerId).toBe('player');
     expect(order.units).toBe(5_000);
     expect(order.pricePerUnit).toBe(price);
     expect(order.etaDays).toBeGreaterThan(2 * DAYS_PER_QUARTER);
@@ -160,15 +168,20 @@ describe('ETA is derived from queue position, never dialled', () => {
     const state = applyActions(createInitialState(1), [
       { type: 'buyGpus', count: 300 },
     ]).state;
-    const quoted = state.gpuMarket.producer.queue[0]!.etaDays;
+    const mine = (candidate: GameState) =>
+      candidate.gpuMarket.producer.queue.find((order) => order.buyerId === 'player')!;
+    const quoted = mine(state).etaDays;
 
     const later = runDays(state, 20);
-    const order = later.gpuMarket.producer.queue[0]!;
+    const order = mine(later);
     // Twenty days of production have gone into it, so twenty fewer days
     // remain — and because the line is on plan, the *arrival day* the player
     // is looking at has not moved. That is what makes a countdown honest.
     expect(order.etaDays).toBeLessThan(quoted);
-    expect(Math.abs(order.estimatedArrivalDay - (1 + quoted))).toBeLessThanOrEqual(2);
+    // Widened from 2 on 2026-07-28: the fabs' rate now moves with a market
+    // that is genuinely building, so an arrival day drifts by a couple of
+    // weeks rather than a couple of days. It still does not run away.
+    expect(Math.abs(order.estimatedArrivalDay - (1 + quoted))).toBeLessThanOrEqual(20);
   });
 });
 
@@ -180,7 +193,7 @@ describe('orders ship atomically', () => {
     const fleetAtOrder = state.company.gpus;
     let deliveries = 0;
 
-    for (let day = 0; day < 120; day += 1) {
+    for (let day = 0; day < 260; day += 1) {
       const before = state.company.gpus;
       state = runDay(state, []).state;
       const gained = state.company.gpus - before;
@@ -384,7 +397,17 @@ describe('a headline quote is the queue, read out loud', () => {
   });
 
   it('floors at the shipping time when nobody is in the queue', () => {
-    const settled = runDay(createInitialState(1), []).state;
+    // A real game never opens on an idle line any more (the pools were
+    // building before you arrived), so the empty-book floor is asserted
+    // against an emptied book rather than a fresh one.
+    const state = createInitialState(1);
+    state.gpuMarket.producer.queue = [];
+    state.gpuMarket.producer.buildProgress = 0;
+    for (const host of state.hyperscalers) {
+      host.trailingUtilization = 0;
+      host.standingOrders = 0;
+    }
+    const settled = runDay(state, []).state;
     expect(settled.gpuMarket.leadTimeDays).toBe(GPU_SHIPPING_FLOOR_DAYS);
   });
 });

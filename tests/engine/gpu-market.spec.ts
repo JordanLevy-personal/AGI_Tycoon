@@ -31,11 +31,17 @@ function runDays(state: GameState, days: number): GameState {
 }
 
 describe('initial GPU market', () => {
-  it('starts at the base price with an empty book and nothing in transit', () => {
+  // Restated 2026-07-28: there is no empty book. The pools were building
+  // before the player's lab existed, so the opening price and the opening wait
+  // are read off the queue they are standing in.
+  it('starts on the market’s own book, with nothing in transit', () => {
     const state = createInitialState(7);
-    expect(state.gpuMarket.pricePerGpu).toBe(GPU_PRICE);
-    expect(state.gpuMarket.producer.queue).toEqual([]);
-    expect(state.gpuMarket.leadTimeDays).toBe(GPU_SHIPPING_FLOOR_DAYS);
+    expect(state.gpuMarket.pricePerGpu).toBeLessThan(GPU_PRICE);
+    expect(state.gpuMarket.producer.queue.length).toBeGreaterThan(0);
+    expect(
+      state.gpuMarket.producer.queue.every((order) => order.buyerKind === 'hyperscaler'),
+    ).toBe(true);
+    expect(state.gpuMarket.leadTimeDays).toBeGreaterThan(GPU_SHIPPING_FLOOR_DAYS);
     // What the market could rent you today: the pools' free racks.
     expect(state.gpuMarket.availableSupply).toBe(
       state.hyperscalers.reduce((sum, host) => sum + host.fleet, 0),

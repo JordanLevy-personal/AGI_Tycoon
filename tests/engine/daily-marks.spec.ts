@@ -90,7 +90,12 @@ describe('DayStats live valuation', () => {
     state.company.valuation = 25_000_000;
 
     const first = runDay(state, []);
-    expect(first.dayStats.revenueQuarterToDate).toBeCloseTo(DAILY_REVENUE, 4);
+    // Day one of a quarter: the book to date IS today's book.
+    expect(first.dayStats.revenueQuarterToDate).toBeCloseTo(
+      first.dayStats.revenueToday,
+      6,
+    );
+    expect(first.dayStats.revenueToday).toBeGreaterThan(DAILY_REVENUE);
     expect(first.dayStats.valuation).toBeCloseTo(
       markValuationDaily({
         revenueToDate: first.dayStats.revenueQuarterToDate,

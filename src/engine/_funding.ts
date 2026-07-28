@@ -1,4 +1,5 @@
 import {
+  DAYS_PER_QUARTER,
   HYPE_VALUATION_WEIGHT,
   INVESTOR_PATIENCE_RAISES,
   INVESTOR_PATIENCE_VALUATION_DECAY,
@@ -90,6 +91,37 @@ export function computeValuation(quarterRevenue: number, hype: number): number {
   return Math.max(
     MIN_VALUATION,
     4 * quarterRevenue * REVENUE_MULTIPLE * (1 + (hype / 100) * HYPE_VALUATION_WEIGHT),
+  );
+}
+
+/** What a day's mark needs to know: the quarter book so far, how much of the
+ * quarter produced it, and today's hype. */
+export interface DailyValuationInput {
+  /** Serving revenue booked since the quarter opened. */
+  revenueToDate: number;
+  /** Days of the quarter elapsed, 1-based (`dayOfQuarter`). */
+  daysElapsed: number;
+  hype: number;
+}
+
+/**
+ * Today's read-only mark to market.
+ *
+ * A valuation that only moves four times a game teaches nothing about the
+ * decision that moved it, so the same formula the quarter close uses runs
+ * every day against the quarter's *run rate*: the book so far, annualized
+ * over the remaining days. On day 90 the annualization is the identity, so
+ * the live number lands exactly on the close's number rather than jumping to
+ * meet it — the drill-down and the settlement never disagree.
+ *
+ * This function marks nothing: `company.valuation` remains the last realized
+ * round/close, and callers surface the two side by side.
+ */
+export function markValuationDaily(input: DailyValuationInput): number {
+  const days = Math.max(1, Math.floor(input.daysElapsed));
+  return computeValuation(
+    (input.revenueToDate / days) * DAYS_PER_QUARTER,
+    input.hype,
   );
 }
 

@@ -158,6 +158,22 @@ export interface ActorDayStats {
   momentum: number;
 }
 
+/**
+ * Today's operating expense, itemized. Every stream is named — including the
+ * ones a lab is not using, which report 0 rather than going missing — and the
+ * four sum exactly to `DayStats.costToday`.
+ */
+export interface DayCostBreakdown {
+  /** Base opex plus GPU opex on the OWNED fleet (rented GPUs carry rent, not opex). */
+  opex: number;
+  /** Hyperscaler rent on the rented fleet, at today's quoted rate. */
+  rent: number;
+  /** R&D budget actually spent today (an idle budget spends nothing). */
+  research: number;
+  /** Ongoing licence fees on acquired data sources. */
+  dataLicenses: number;
+}
+
 /** Live per-day serving snapshot for the real-time UI. */
 export interface DayStats {
   /** Absolute day index since game start (1-based). */
@@ -176,6 +192,14 @@ export interface DayStats {
   costToday: number;
   /** revenueToday - costToday (capex and funding excluded). */
   netToday: number;
+  /** What `costToday` was spent on; the parts sum to the whole exactly. */
+  costBreakdown: DayCostBreakdown;
+  /** Serving revenue booked since the quarter opened — the valuation basis. */
+  revenueQuarterToDate: number;
+  /** Live mark to market: `markValuationDaily` over the quarter's revenue run
+   * rate and today's hype. `company.valuation` stays the last realized close;
+   * this is what the company would be marked at right now. */
+  valuation: number;
   /** GPUs actually busy serving demand today (sum of per-model gpusUsed). */
   gpusServing: number;
   /** GPUs rented from hyperscalers at end of day. */

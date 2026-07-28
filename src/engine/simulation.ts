@@ -54,6 +54,7 @@ import {
   accrueQuarterFinance,
   emptyQuarterFinanceLedger,
   investorsAreDone,
+  markValuationDaily,
   settleQuarterFinance,
 } from './_funding';
 import {
@@ -107,6 +108,7 @@ import type {
   ActorQuarterFinanceStats,
   Contribution,
   DayResult,
+  DayCostBreakdown,
   DayStats,
   GameEvent,
   GameState,
@@ -238,7 +240,14 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   const opex = _bookOpex(next);
   const rent = _bookRent(next);
   const dataLicenses = _bookDataLicenses(next);
+  const costBreakdown: DayCostBreakdown = {
+    opex,
+    rent,
+    research: researchSpend,
+    dataLicenses,
+  };
   const costToday = opex + rent + researchSpend + dataLicenses;
+  const revenueQuarterToDate = _quarterRevenueToDate(next);
   const playerActorStats: ActorDayStats = {
     day,
     actorId: 'player',
@@ -282,6 +291,13 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     revenueToday: serving.revenueToday,
     costToday,
     netToday: serving.revenueToday - costToday,
+    costBreakdown,
+    revenueQuarterToDate,
+    valuation: markValuationDaily({
+      revenueToDate: revenueQuarterToDate,
+      daysElapsed: state.dayOfQuarter,
+      hype: next.company.hype,
+    }),
     gpusServing: serving.gpusServing,
     rentedGpus: next.company.rentedGpus,
     hype: next.company.hype,
@@ -2220,11 +2236,7 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
   // `runDay`, before this close.
   restockGpuMarketQuarterly(state.gpuMarket, quarter + 1, state.seed);
 
-  const quarterRevenue = _sumContributions(
-    state.accrual.contributions.cash?.filter((contribution) =>
-      contribution.source.startsWith('serving:'),
-    ) ?? [],
-  );
+  const quarterRevenue = _quarterRevenueToDate(state);
   const recurringCosts = {
     opex: Math.max(0, -_sourceTotal(state, 'cash', 'opex')),
     research: Math.max(0, -_sourceTotal(state, 'cash', 'research')),
@@ -2639,6 +2651,17 @@ function _isBadValueRelease(state: GameState, model: ModelEntity): boolean {
   }
   const value = model.stats.capability / model.price;
   return rivals.every((rival) => rival.capability / Math.max(rival.price, 0.01) > value);
+}
+
+/** The player's serving revenue booked since the quarter opened. The daily
+ * mark and the quarter settlement read this one function, so the live
+ * valuation cannot drift from the number the close settles on. */
+function _quarterRevenueToDate(state: GameState): number {
+  return _sumContributions(
+    state.accrual.contributions.cash?.filter((contribution) =>
+      contribution.source.startsWith('serving:'),
+    ) ?? [],
+  );
 }
 
 function _sourceTotal(state: GameState, metric: string, source: string): number {

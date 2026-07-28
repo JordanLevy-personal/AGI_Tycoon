@@ -287,7 +287,10 @@ function ModelControls({ model }: { model?: ModelEntity }) {
           <ServingFootprint model={model} lastDay={lastDay} inferenceThroughput={state.research.multipliers.inferenceThroughput} />
         ) : null}
 
-        {model?.status === 'serving' ? (
+        {/* Open weights are still a paid API: publishing the weights gives up
+            exclusivity, not the listing. The engine's setPrice has always
+            accepted both statuses; only this control disagreed. */}
+        {model && (model.status === 'serving' || model.status === 'openWeights') ? (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
             <label>
               <div className="dim">Price</div>

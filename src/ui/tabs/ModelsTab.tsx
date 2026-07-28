@@ -17,6 +17,7 @@ import { DATA_SOURCES } from '../../engine/data/dataSources';
 import type { DayStats, ModelEntity, ModelStatus, Segment } from '../../engine/types';
 import { money, num, tokens } from '../format';
 import { useGame } from '../store';
+import { trainingEta } from '../trainingEta';
 
 const STATUS_CLASS: Record<ModelStatus, string> = {
   training: 'warn',
@@ -166,9 +167,18 @@ export function ModelsTab() {
                     <td className="num">{model.status === 'training' ? '--' : num(model.stats.efficiency)}</td>
                     <td className="num">{model.status === 'training' ? '--' : money(model.price)}</td>
                     <td className="num">
-                      {model.status === 'training' && trainingRun
-                        ? `${Math.round(trainingRun.investedGpuDays).toLocaleString()} / ${trainingRun.targetGpuDays.toLocaleString()} GPU-days`
-                        : `${tokens(daily?.demandTokens ?? model.demandBase / DAYS_PER_QUARTER)}/day`}
+                      {model.status === 'training' && trainingRun ? (
+                        <>
+                          {`${Math.round(trainingRun.investedGpuDays).toLocaleString()} / ${trainingRun.targetGpuDays.toLocaleString()} GPU-days`}
+                          <span
+                            className={`dim training-eta ${trainingEta(trainingRun).stalled ? 'warn' : ''}`}
+                          >
+                            {trainingEta(trainingRun).label}
+                          </span>
+                        </>
+                      ) : (
+                        `${tokens(daily?.demandTokens ?? model.demandBase / DAYS_PER_QUARTER)}/day`
+                      )}
                     </td>
                     <td className="num">{model.status === 'training' ? '--' : daily ? money(daily.revenue) : '--'}</td>
                     <td className="num">{model.status === 'training' ? '--' : daily ? money(daily.cost) : '--'}</td>
@@ -356,13 +366,8 @@ function ModelControls({ model }: { model?: ModelEntity }) {
             </div>
             <div className="num dim">
               {Math.round(postTrainRun.investedGpuDays).toLocaleString()} / {postTrainRun.targetGpuDays.toLocaleString()} GPU-days ·{' '}
-              {postTrainRun.autoReserve
-                ? 'AUTO — soaking idle GPUs'
-                : `≈${
-                    postTrainRun.reservedGpus > 0
-                      ? Math.ceil((postTrainRun.targetGpuDays - postTrainRun.investedGpuDays) / postTrainRun.reservedGpus)
-                      : '∞'
-                  }d left at ${num(postTrainRun.reservedGpus)} GPUs`}
+              {postTrainRun.autoReserve ? 'AUTO · ' : ''}
+              {trainingEta(postTrainRun).label}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
               <button
@@ -481,7 +486,10 @@ function ModelControls({ model }: { model?: ModelEntity }) {
               <div className="bar-fill" style={{ width: `${Math.min(100, Math.max(0, trainingProgress) * 100)}%` }} />
             </div>
             <div className="num dim">
-              {num(trainingRun.investedGpuDays)} / {num(trainingRun.targetGpuDays)} GPU-days
+              {num(trainingRun.investedGpuDays)} / {num(trainingRun.targetGpuDays)} GPU-days ·{' '}
+              <span className={trainingEta(trainingRun).stalled ? 'warn' : ''}>
+                {trainingEta(trainingRun).label}
+              </span>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
               <button

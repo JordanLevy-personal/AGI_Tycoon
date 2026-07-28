@@ -5,6 +5,8 @@ import { TECH_TREE } from '../../engine/data/techTree';
 import type { PlayerAction } from '../../engine/types';
 import { money, num, pct, tokens } from '../format';
 import { GpuMarketChart } from '../components/GpuMarketChart';
+import { LabLink } from '../components/LabProfile';
+import { buildPendingOrders } from '../fleetOrders';
 import { useGame } from '../store';
 
 const COLORS = {
@@ -141,6 +143,15 @@ export function ComputeTab() {
           buys and rents off this shelf
         </div>
         <div className="panel-title" style={{ marginTop: 16 }}>
+          COMPUTE IN TRANSIT
+        </div>
+        <div className="dim" style={{ marginBottom: 8 }}>
+          every lab&apos;s open orders and when they land — who is expanding,
+          and when their capacity arrives
+        </div>
+        <PendingOrders today={currentAbsoluteDay} />
+
+        <div className="panel-title" style={{ marginTop: 16 }}>
           SUPPLY VS DEMAND
         </div>
         <div className="dim" style={{ marginBottom: 8 }}>
@@ -148,20 +159,6 @@ export function ComputeTab() {
           it — the pressure behind the price
         </div>
         <GpuMarketChart height={260} />
-        <div className="panel-title" style={{ marginTop: 12 }}>
-          IN TRANSIT
-        </div>
-        {state.pendingGpuDeliveries.length === 0 ? (
-          <div className="dim">No orders in transit</div>
-        ) : (
-          <div style={{ display: 'grid', gap: 6 }}>
-            {state.pendingGpuDeliveries.map((delivery, index) => (
-              <div className="num" key={`${delivery.arrivesOnDay}-${index}`}>
-                {num(delivery.count)} GPUs · T-{Math.max(0, delivery.arrivesOnDay - currentAbsoluteDay)}d
-              </div>
-            ))}
-          </div>
-        )}
       </section>
 
       <section className="panel">
@@ -298,5 +295,35 @@ function TrainingRunRow({
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * Compute on its way to the whole market, soonest first.
+ *
+ * The empty state is a line rather than a hidden section on purpose: a player
+ * who has never ordered GPUs has to be able to learn that this is where they
+ * would watch them arrive.
+ */
+function PendingOrders({ today }: { today: number }) {
+  const state = useGame((store) => store.state);
+  const rows = buildPendingOrders(state, today);
+
+  if (rows.length === 0) {
+    return <div className="dim num">no orders in transit</div>;
+  }
+
+  return (
+    <ul className="order-strip">
+      {rows.map((row) => (
+        <li className={`order-row ${row.isPlayer ? 'order-row-you' : ''}`} key={row.key}>
+          <span className="lab-swatch" style={{ background: row.color }} aria-hidden="true" />
+          <LabLink actorId={row.actorId} label={row.lab} />
+          <span className="num">{num(row.count)} GPUs</span>
+          <span className="num dim">ordered {row.orderedLabel}</span>
+          <span className={`num ${row.daysRemaining <= 2 ? 'pos' : ''}`}>{row.etaLabel}</span>
+        </li>
+      ))}
+    </ul>
   );
 }

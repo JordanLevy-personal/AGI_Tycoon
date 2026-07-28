@@ -1909,3 +1909,32 @@ button:disabled {
   opacity: 0.8;
   text-transform: uppercase;
 }
+
+.order-strip {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.order-row {
+  display: grid;
+  grid-template-columns: 10px minmax(90px, 1.2fr) minmax(70px, 0.8fr) minmax(80px, 0.8fr) minmax(90px, 0.9fr);
+  gap: 10px;
+  align-items: center;
+  padding: 4px 6px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.order-row-you {
+  background: rgba(61, 220, 132, 0.07);
+  border-color: var(--green-dim);
+}
+
+.training-eta {
+  display: block;
+  font-size: 10px;
+}

@@ -354,6 +354,8 @@ harness comparison (once cycle 0 lands) → browser spot-check → commit.
   a v2.6 contract, so this batch made it *audible* (the new warning) rather
   than silently changing it. If pre-allocated post-training should default to
   auto-reserve instead, that is a design change with its own contract test.
+  DECIDED (Jordan 2026-07-27): keep inheriting the manual hold. The warning
+  is the fix; the reservation is the player's own choice.
 
 Ordering rationale: instrument before balance (evidence over vibes); market
 truth before difficulty tuning (no point tuning a fake market); rival

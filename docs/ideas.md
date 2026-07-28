@@ -138,6 +138,17 @@ differently. The next depth comes from:
   "explanations", which is the instrument conceding a design wart. Ease the
   halos in over days (or make them smooth functions of the gap) with a
   contract test; re-baseline the harness after.
+- **Pareto frontier chart** (Jordan 2026-07-28, UI batch 3) — price vs
+  performance scatter of every purchasable model on the market (doctrine
+  colors, player models highlighted), with the Pareto frontier traced
+  through the undominated points. Anything below-right of the line is
+  strictly dominated. Log-x on price probably (CheapMind $2 to premium $27
+  spans an order of magnitude). Hover = model card; click = lab profile.
+  Natural home: Market tab near the capability-per-dollar chart.
+- **UI batch 3 scope note (2026-07-28)**: hyperscaler cards, producer order
+  queue (rival + hyperscaler orders ahead of you), auto-rent toggle + caps
+  (engine shipped in compute v2 with NO surface yet), Events tab, per-model
+  demand popup, Pareto frontier chart.
 - **Events tab** (Jordan 2026-07-27, UI batch 3 headline) — a main-nav tab
   with the full chronological event log across all labs (releases,
   post-train enhancements, exits/wind-downs, funding, price changes),

@@ -41,6 +41,11 @@ import type {
   PlayerAction,
   QuarterReport,
 } from '../engine/types';
+import {
+  appendDailyMarketSeries,
+  emptyDailyMarketSeries,
+  type DailyMarketSeries,
+} from './dailyMarketSeries';
 import { playerQuarterFinancials } from './quarterFinance';
 import { advanceTickBatch } from './tickBatch';
 import { randomRunId } from './uuid';
@@ -94,6 +99,9 @@ export interface GameStore {
   history: HistoryPoint[];
   lastDay?: DayStats;
   dailySeries: DayStats[];
+  /** Derived daily histories the engine does not keep: the live price/perf
+   * board and the shared GPU shelf. Capped like `dailySeries`. */
+  marketSeries: DailyMarketSeries;
   speed: 0 | 1 | 2 | 4;
   checkinOpen: boolean;
   ending?: EndingEvaluation;
@@ -441,6 +449,7 @@ function _freshGame(
   | 'history'
   | 'lastDay'
   | 'dailySeries'
+  | 'marketSeries'
   | 'speed'
   | 'checkinOpen'
   | 'ending'
@@ -467,6 +476,7 @@ function _freshGame(
     history: [],
     lastDay: undefined,
     dailySeries: [],
+    marketSeries: emptyDailyMarketSeries(),
     speed: 0,
     checkinOpen: false,
     ending: undefined,
@@ -495,6 +505,7 @@ function _load(): ReturnType<typeof _freshGame> {
       checkinOpen: false,
       ending: saved.ending,
       dailySeries: saved.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
+      marketSeries: _restoreMarketSeries(saved.marketSeries),
       notices: saved.notices?.slice(-NOTICE_CAP) ?? [],
       feed: saved.feed?.slice(-FEED_CAP) ?? [],
       attention: saved.attention,
@@ -506,8 +517,17 @@ function _load(): ReturnType<typeof _freshGame> {
 
 type PersistedGame = Pick<
   GameStore,
-  'state' | 'guidanceFocus' | 'reports' | 'history' | 'lastDay' | 'dailySeries' | 'ending' | 'notices' | 'feed' | 'attention'
+  'state' | 'guidanceFocus' | 'reports' | 'history' | 'lastDay' | 'dailySeries' | 'marketSeries' | 'ending' | 'notices' | 'feed' | 'attention'
 >;
+
+/** A save written before the drill-down pass carries no derived series; start
+ * one rather than refusing to load the run. */
+function _restoreMarketSeries(saved?: Partial<DailyMarketSeries>): DailyMarketSeries {
+  return {
+    pricePerf: saved?.pricePerf?.slice(-DAILY_SERIES_CAP) ?? [],
+    gpuMarket: saved?.gpuMarket?.slice(-DAILY_SERIES_CAP) ?? [],
+  };
+}
 
 function _snapshotPayload(store: PersistedGame): PersistedGame {
   return {
@@ -517,6 +537,7 @@ function _snapshotPayload(store: PersistedGame): PersistedGame {
     history: store.history,
     lastDay: store.lastDay,
     dailySeries: store.dailySeries.slice(-DAILY_SERIES_CAP),
+    marketSeries: store.marketSeries,
     ending: store.ending,
     notices: store.notices.slice(-NOTICE_CAP),
     feed: store.feed.slice(-FEED_CAP),
@@ -524,10 +545,7 @@ function _snapshotPayload(store: PersistedGame): PersistedGame {
   };
 }
 
-function _persist(store: Pick<
-    GameStore,
-    'state' | 'guidanceFocus' | 'reports' | 'history' | 'lastDay' | 'dailySeries' | 'ending' | 'notices' | 'feed' | 'attention'
-  >) {
+function _persist(store: PersistedGame) {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(_snapshotPayload(store)));
   } catch {
@@ -737,6 +755,11 @@ function _tick(get: () => GameStore): void {
     ...store.dailySeries,
     ...batch.results.map((day) => day.dayStats),
   ].slice(-DAILY_SERIES_CAP);
+  const marketSeries = appendDailyMarketSeries(
+    store.marketSeries,
+    batch.results,
+    DAILY_SERIES_CAP,
+  );
   const feed = [...store.feed, ...feedItems].slice(-FEED_CAP);
   const nextReports = result.quarterReport ? [...store.reports, result.quarterReport] : store.reports;
   const nextHistory = result.quarterReport
@@ -760,6 +783,7 @@ function _tick(get: () => GameStore): void {
     history: nextHistory,
     lastDay: result.dayStats,
     dailySeries,
+    marketSeries,
     checkinOpen: ending ? false : result.quarterReport ? true : store.checkinOpen,
     ending,
     speed: nextSpeed,
@@ -974,6 +998,7 @@ export const useGame = create<GameStore>((set, get) => ({
       history: saved.history ?? [],
       lastDay: saved.lastDay,
       dailySeries: saved.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
+      marketSeries: _restoreMarketSeries(saved.marketSeries),
       ending: saved.ending,
       notices: saved.notices?.slice(-NOTICE_CAP) ?? [],
       feed: [],

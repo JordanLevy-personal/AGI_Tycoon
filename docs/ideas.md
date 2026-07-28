@@ -162,6 +162,17 @@ differently. The next depth comes from:
    findings before the next balance pass.
 
 ## Queued
+- **Priority pricing / queue auctions for compute** (Jordan 2026-07-28,
+  playtest first-thoughts on v2: "day 1 it feels too easy to secure cheaper
+  compute") — paying more buys queue position: either (a) a priority
+  premium at order time that jumps you ahead of standard orders (with the
+  jumped parties' ETAs honestly restated — and maybe told on the Wire who
+  jumped them), or (b) a periodic auction for the production run where
+  bids clear top-down. Rivals and hyperscalers bid per doctrine and cash.
+  Interacts with day-1 pricing (opening spot may simply be too cheap
+  relative to demand) and probably lands best alongside multi-year compute
+  contracts (committed volume vs spot priority = the real-world split).
+  No changes yet per Jordan — gather full-playthrough evidence first.
 - **UI batch 4 seeds (from the rival-compute cycle, 2026-07-28)** — (a)
   rival auto-rent visibility: lab profiles/cards show a rival is
   auto-renting, its caps, and racks held by the switch (today

@@ -208,7 +208,13 @@ describe('orders ship atomically', () => {
     expect(shipped).toEqual(['buyer-0', 'buyer-1']);
   });
 
-  it('stages capacity earlier when one order is split into three', () => {
+  // Three hundred units bought as one order and three hundred bought as three
+  // are different shapes in the queue. Since 2026-07-28 a single lab cannot
+  // hold all three positions at once (see one-open-order.spec.ts) — the three
+  // orders here belong to three different buyers, and what the producer
+  // guarantees is that the small head order is not held hostage by the size of
+  // the book behind it.
+  it('lands a hundred at the head far sooner than a three hundred would', () => {
     const single = bookOf([300]);
     const split = bookOf([100, 100, 100]);
 
@@ -224,12 +230,13 @@ describe('orders ship atomically', () => {
     expect(splitEtas[2]!).toBeGreaterThanOrEqual(singleEta);
   });
 
-  it('charges the backlog price three times for three queue positions', () => {
+  it('charges a deeper price to each lab that joins a deeper book', () => {
     let state = createInitialState(1);
     const prices: number[] = [];
-    for (let order = 0; order < 3; order += 1) {
+    const buyers = ['frontiermax', 'cheapmind', 'openhaven'];
+    for (const buyer of buyers) {
       prices.push(state.gpuMarket.pricePerGpu);
-      state = runDay(state, [{ type: 'buyGpus', count: 400 }]).state;
+      state = applyRivalActions(state, buyer, [{ type: 'buyGpus', count: 400 }]).state;
       state = runDays(state, 20);
     }
 
@@ -296,7 +303,10 @@ describe('the spot price reads backlog depth', () => {
   });
 
   it('charges the live spot price, not the starting price', () => {
-    let state = applyActions(createInitialState(1), [
+    // The lab that drove the price up is a *rival*, so the player is still
+    // free to order — one open order per lab means you cannot both cause the
+    // spike and buy into it on the same day.
+    let state = applyRivalActions(createInitialState(1), 'frontiermax', [
       { type: 'buyGpus', count: 2_000 },
     ]).state;
     state = runDays(state, 30);

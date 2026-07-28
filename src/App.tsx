@@ -4,9 +4,9 @@ import { money, num, pct, signed, signedMoney } from './ui/format';
 import { buildEndingPresentation } from './ui/endingPresentation';
 import { type HistoryPoint, useGame } from './ui/store';
 import { QuarterCheckin } from './ui/components/QuarterCheckin';
-import { CommandBrief } from './ui/components/CommandBrief';
+import { CommandBrief, CurrentNextMove } from './ui/components/CommandBrief';
 import { WhyPopover } from './ui/components/WhyPopover';
-import type { NavigationTarget } from './engine/guidance/types';
+import type { GuidanceTab, NavigationTarget } from './engine/guidance/types';
 import { DashboardTab } from './ui/tabs/DashboardTab';
 import { ModelsTab } from './ui/tabs/ModelsTab';
 import { ResearchTab } from './ui/tabs/ResearchTab';
@@ -14,7 +14,7 @@ import { ComputeTab } from './ui/tabs/ComputeTab';
 import { MarketTab } from './ui/tabs/MarketTab';
 import { FinanceTab } from './ui/tabs/FinanceTab';
 
-type TabId = 'dashboard' | 'models' | 'research' | 'compute' | 'market' | 'finance';
+type TabId = GuidanceTab | 'brief';
 type KpiMetric = 'cash' | 'hype' | 'trust' | 'ecosystem' | 'valuation';
 
 interface KpiConfig {
@@ -30,6 +30,7 @@ interface KpiConfig {
 
 const TABS: { id: TabId; label: string; Component: () => ReactElement }[] = [
   { id: 'dashboard', label: 'Dashboard', Component: DashboardTab },
+  { id: 'brief', label: 'Command Brief', Component: CommandBrief },
   { id: 'models', label: 'Models & API', Component: ModelsTab },
   { id: 'research', label: 'Research', Component: ResearchTab },
   { id: 'compute', label: 'Compute', Component: ComputeTab },
@@ -120,79 +121,87 @@ function ActionDock({
 
   return (
     <>
-      <div className="time-dock">
+      <header className="time-dock" aria-label="Simulation playhead">
         <div className="panel time-dock-main">
-        <span className="quarter-label">
-          Q{calendarQuarter} {year} &middot; D{state.dayOfQuarter}
-        </span>
-        <span className={`chip service-chip ${healthClass}`}>{healthLabel}</span>
-        <span
-          className={`chip ${state.eventsEnabled ? 'warn' : 'dim'}`}
-          title={
-            state.eventsEnabled
-              ? 'Quarterly event cards are enabled for this experimental run.'
-              : 'Quarterly event cards are deprecated in the core simulation.'
-          }
-        >
-          {state.eventsEnabled ? 'EXPERIMENTAL EVENTS' : 'CORE SIM · EVENTS OFF'}
-        </span>
-        <button
-          className={`btn icon-button ${speed === 0 ? 'btn-primary' : ''}`}
-          type="button"
-          data-timecontrol="1"
-          disabled={ending !== undefined}
-          onClick={pause}
-          aria-label="Pause"
-        >
-          ⏸
-        </button>
-        <button
-          className={`btn icon-button ${speed === 1 ? 'btn-primary' : ''}`}
-          type="button"
-          data-timecontrol="1"
-          disabled={ending !== undefined}
-          onClick={() => setSpeed(1)}
-          aria-label="Play at 1x"
-        >
-          ▶
-        </button>
-        <button
-          className={`btn ${speed === 2 ? 'btn-primary' : ''}`}
-          type="button"
-          data-timecontrol="1"
-          disabled={ending !== undefined}
-          onClick={() => setSpeed(2)}
-        >
-          2×
-        </button>
-        <button
-          className={`btn ${speed === 4 ? 'btn-primary' : ''}`}
-          type="button"
-          data-timecontrol="1"
-          disabled={ending !== undefined}
-          onClick={() => setSpeed(4)}
-        >
-          4×
-        </button>
-        <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={onExport}>
-          EXPORT RUN
-        </button>
-        <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={quickSave}>
-          SAVE
-        </button>
-        <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={onOpenSaves}>
-          SAVES
-        </button>
-        <button
-          className="btn btn-danger"
-          type="button"
-          data-timecontrol="1"
-          onClick={onRequestNewGame}
-        >
-          NEW GAME
-        </button>
+          <div className="playhead-status">
+            <span className="quarter-label">
+              Q{calendarQuarter} {year} &middot; D{state.dayOfQuarter}
+            </span>
+            <span className={`chip service-chip ${healthClass}`}>{healthLabel}</span>
+            {state.eventsEnabled ? (
+              <span
+                className="chip warn"
+                title="Quarterly event cards are enabled for this experimental run."
+              >
+                EXPERIMENTAL EVENTS
+              </span>
+            ) : null}
+          </div>
+          <div className="playhead-speed" role="group" aria-label="Simulation speed">
+            <button
+              className={`btn icon-button ${speed === 0 ? 'btn-primary' : ''}`}
+              type="button"
+              data-timecontrol="1"
+              disabled={ending !== undefined}
+              onClick={pause}
+              aria-label="Pause"
+              aria-pressed={speed === 0}
+            >
+              ⏸
+            </button>
+            <button
+              className={`btn icon-button ${speed === 1 ? 'btn-primary' : ''}`}
+              type="button"
+              data-timecontrol="1"
+              disabled={ending !== undefined}
+              onClick={() => setSpeed(1)}
+              aria-label="Play at 1x"
+              aria-pressed={speed === 1}
+            >
+              ▶
+            </button>
+            <button
+              className={`btn ${speed === 2 ? 'btn-primary' : ''}`}
+              type="button"
+              data-timecontrol="1"
+              disabled={ending !== undefined}
+              onClick={() => setSpeed(2)}
+              aria-pressed={speed === 2}
+            >
+              2×
+            </button>
+            <button
+              className={`btn ${speed === 4 ? 'btn-primary' : ''}`}
+              type="button"
+              data-timecontrol="1"
+              disabled={ending !== undefined}
+              onClick={() => setSpeed(4)}
+              aria-pressed={speed === 4}
+            >
+              4×
+            </button>
+          </div>
+          <div className="playhead-run-actions" role="group" aria-label="Run controls">
+            <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={onExport}>
+              EXPORT RUN
+            </button>
+            <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={quickSave}>
+              SAVE
+            </button>
+            <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={onOpenSaves}>
+              SAVES
+            </button>
+            <button
+              className="btn btn-danger"
+              type="button"
+              data-timecontrol="1"
+              onClick={onRequestNewGame}
+            >
+              NEW GAME
+            </button>
+          </div>
         </div>
-      </div>
+      </header>
       {savesOpen && <SaveSlotsModal onClose={() => setSavesOpen(false)} />}
     </>
   );
@@ -737,8 +746,9 @@ function App() {
 
   return (
     <main className="app-shell" ref={appRootRef}>
+      <ActionDock onRequestNewGame={() => setNewGameOpen(true)} />
+
       <section className="top-kpis" aria-label="Company KPIs">
-        <ActionDock onRequestNewGame={() => setNewGameOpen(true)} />
         {kpis.map((kpi) => (
           <KpiCard
             key={kpi.label}
@@ -751,7 +761,7 @@ function App() {
         ))}
       </section>
 
-      <CommandBrief onNavigate={navigateTo} />
+      <CurrentNextMove onNavigate={navigateTo} />
 
       <AttentionBanner
         onOpenModels={() => {
@@ -768,6 +778,7 @@ function App() {
             className={`tab-button ${tab.id === activeTab ? 'tab-button-active' : ''}`}
             type="button"
             key={tab.id}
+            aria-current={tab.id === activeTab ? 'page' : undefined}
             onClick={() => setActiveTab(tab.id)}
           >
             {tab.label}

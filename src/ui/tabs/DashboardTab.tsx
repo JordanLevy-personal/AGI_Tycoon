@@ -52,7 +52,7 @@ function _valueClass(amount: number): string {
 }
 
 function EmptyChart() {
-  return <div className="empty-state num">No quarter history yet — use the command brief above.</div>;
+  return <div className="empty-state num">No quarter history yet — close Q1 to establish a trend.</div>;
 }
 
 export function DashboardTab() {
@@ -312,11 +312,11 @@ export function DashboardTab() {
         <section className="panel">
           <h2 className="panel-title">The Terminal Wire</h2>
           {!latestReport ? (
-            <div className="empty-state num">No quarter report yet — use the command brief above.</div>
+            <div className="empty-state num">No quarter report yet — close Q1 to populate the wire.</div>
           ) : (
             <ul className="wire-list">
-              {latestReport.headlines.map((headline) => (
-                <li className="wire-row" key={headline}>
+              {latestReport.headlines.map((headline, index) => (
+                <li className="wire-row" key={`${latestReport.quarter}-${index}-${headline}`}>
                   <span className="wire-stamp">{quarterLabel(latestReport.quarter)}</span>
                   <span className="wire-copy">{headline}</span>
                 </li>
@@ -329,8 +329,8 @@ export function DashboardTab() {
           <section className="panel">
             <h2 className="panel-title">Warnings</h2>
             <ul className="warning-list">
-              {latestReport.warnings.map((warning) => (
-                <li className="warning-row warn" key={warning}>
+              {latestReport.warnings.map((warning, index) => (
+                <li className="warning-row warn" key={`${latestReport.quarter}-${index}-${warning}`}>
                   <span>{warning}</span>
                 </li>
               ))}
@@ -384,7 +384,7 @@ export function DashboardTab() {
             )}
           </div>
           {topCashContributions.length === 0 ? (
-            <div className="empty-state num">No quarter report yet — use the command brief above.</div>
+            <div className="empty-state num">No quarter report yet — close Q1 to reconcile the books.</div>
           ) : (
             <ul className="attribution-list">
               {topCashContributions.map((contribution) => (

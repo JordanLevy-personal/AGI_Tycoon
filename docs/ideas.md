@@ -142,7 +142,11 @@ differently. The next depth comes from:
 - **Mid-game decision pressure** — event cards are temporarily deprecated while
   the core simulation is deepened; prefer endogenous demand shocks, rival
   pressure, and GPU price movement when this work resumes.
-- **Navigation overhaul** — rethink tab layout / information architecture.
+- **Navigation overhaul** — Cycle 12 shipped the focused command-center pass:
+  the full advisory guide now has its own tab, only the live next move stays in
+  the main flow, and simulation controls remain sticky while scrolling.
+  Revisit the broader tab layout / information architecture after another
+  full-run review.
 - **Subscription plans + rate limits** — post-MVP monetization layer.
 - **TAM eras via events** — paused with event cards; revisit after the core
   simulation can produce legible booms and winters through player and rival

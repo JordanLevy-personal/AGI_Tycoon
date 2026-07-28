@@ -685,6 +685,74 @@ commitments, success requirements, or selected-guide grades.
   lint, catalog parsing, and diff checks. The only warnings remain the existing
   784.64 KiB bundle-size notice and unused `makeModel` test-helper warning.
 
+## Cycle 12 — compact command center and sticky simulation playhead
+
+- Split the former global Command Brief into two focused surfaces backed by one
+  pure guidance model and `useGuidanceBrief` store adapter. A compact global
+  `SUGGESTED NEXT MOVE · OPTIONAL` card remains in the main flow with its exact
+  CTA and live cash/runway/rank/training signals. The
+  optional focus chooser, switchable/non-gating explanation, and observed
+  guideposts now live in a dedicated `COMMAND BRIEF` tab between Dashboard and
+  Models & API.
+- Opening guidance is now limited to a genuinely fresh Q1 D1 state. A player
+  who declines to choose a coaching lens—or loads a legacy save without
+  one—still receives context-sensitive active-training, ready-model, runway,
+  or general operating guidance instead of a stale “start Model-2” prompt.
+- Moved simulation controls out of the KPI grid and made them a direct,
+  responsive sticky playhead. Status, speed, and run actions have separate
+  accessible groups; the active pause/1x/2x/4x state exposes `aria-pressed`.
+  Sticky z-index 40 keeps the controls above ordinary content but below
+  check-ins, save slots, new-run dialogs, and endings.
+- Core runs no longer spend persistent toolbar space announcing that deprecated
+  events are off. The mode chip appears only as an amber warning when a player
+  explicitly starts an experimental-events run.
+- The KPI grid now contains exactly ten KPI cards instead of twelve grid units
+  (two toolbar columns plus ten cards). It uses one desktop row, five columns
+  at tablet widths, two compact columns below 900px, and one column below
+  520px. Dashboard empty states no longer refer to a command brief “above.”
+- Browser comparison against Cycle 11 commit `e001f12` at the same 3200×1127
+  viewport:
+  - before, the full Command Brief occupied 402px, the tab bar began at y=831,
+    and the 101px static playhead had already moved to y=-350 after only 368px
+    of scroll;
+  - after, the compact next move occupies 122px, the tab bar begins at y=465
+    (366px earlier), and the 56px playhead remains at y=0 after 780px of
+    scroll with pause and the active speed still visible.
+- The dedicated tab showed all four advisory choices and the explicit
+  “never locks actions or determines your ending” copy. Switching to Trusted
+  Enterprise updated both the full guide and the compact next move. Its CTA
+  opened Research, focused `publisherDeal`, stayed paused, and positioned the
+  target at y=719 below the playhead's y=56 bottom. Separately, switching
+  Command Brief → Dashboard while running preserved 2× speed, confirming that
+  tab navigation still does not pause the simulation.
+- Responsive browser validation covered 562×562 and a phone-width 312×562
+  inner viewport. At 562px the playhead was 129px with two KPI columns; at
+  312px it wrapped run actions into a legible two-by-two grid, measured 181px,
+  and gave all four speed controls 44×44px targets. Both sizes had no document
+  horizontal overflow and kept all eight speed/run controls fully visible.
+  After 1,126px of phone-width scrolling the playhead stayed at y=0. The Q3
+  check-in and save-slots backdrop both rendered above it at z-index 60.
+- The long browser run exposed repeated quarter headlines using their text as
+  React keys. Legitimate duplicate post-training headlines therefore emitted
+  console errors. Dashboard and check-in headline and warning rows now include
+  quarter and stable list position in their keys; a clean reload of the
+  duplicate-headline state produced zero fresh console warnings or errors.
+- Telemetry review outcome: `no change`. This cycle only relocates existing
+  guidance and time/run controls. It creates no player action, resource flow,
+  randomness, simulation rule, or outcome; existing `guidanceFocusHistory`,
+  actor actions, days, and reports already capture every balance-relevant
+  input and consequence. Catalog version 7 remains unchanged.
+- Automated validation passes 478/478 tests across 64 files, production build,
+  lint, catalog parsing, and diff checks. Existing warnings remain the 785.74
+  KiB bundle-size notice and unused `makeModel` test-helper warning. The
+  standalone web-game Playwright client could not import an uninstalled
+  `playwright` package, so the bundled in-app browser performed the complete
+  interaction, geometry, screenshot, responsive, modal, and console pass.
+- Comparison verdict: optional strategy guidance is now available on demand
+  without dominating every operating screen, the useful next move remains
+  immediately actionable, and time controls follow the player through long
+  tabs without becoming a modal-layer or responsive-layout hazard.
+
 ## TODO
 
 - Add longer-horizon rent-versus-buy planning once the daily compute market can

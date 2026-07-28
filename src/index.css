@@ -1943,3 +1943,8 @@ button:disabled {
   border-style: dashed;
   opacity: 0.9;
 }
+
+.marker-detail-empty {
+  border-style: dashed;
+  opacity: 0.55;
+}

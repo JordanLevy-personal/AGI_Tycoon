@@ -165,7 +165,8 @@ function ModelRow({ model }: { model: LabModelRow }) {
         cap {num(model.capability)} · know {num(model.knowledge)} · align {num(model.alignment)}
       </div>
       <div className="num lab-profile-model-line">
-        {model.priceLabel}/1M tok <span className="dim">· {model.launchLabel}</span>
+        {model.priceLabel}/1M tok · {model.capabilityPerDollarLabel} cap/${' '}
+        <span className="dim">· {model.launchLabel}</span>
       </div>
     </li>
   );

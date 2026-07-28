@@ -144,7 +144,17 @@ function _badge(
   const y =
     (viewBox?.y ?? 0) - 6 - (marker.row === 1 ? MARKER_ROW_HEIGHT : 0);
 
-  const onSelect = () => {
+  /**
+   * `pointerdown`, not `click`.
+   *
+   * Hovering re-renders the chart (the day's preview appears), which remounts
+   * this `<g>` between mousedown and mouseup — so the browser never pairs them
+   * into a click and the flag became unclickable the moment it gained a hover.
+   * A single-phase event cannot be broken that way.
+   */
+  const onSelect = (event: { preventDefault: () => void; stopPropagation: () => void }) => {
+    event.preventDefault();
+    event.stopPropagation();
     // One event, one lab, no ambiguity: go straight to the lab that did it.
     if (marker.events.length === 1) control.openLab(marker.events[0].actorId);
     else control.select(marker);
@@ -155,7 +165,7 @@ function _badge(
       className="marker-badge"
       key={marker.key}
       transform={`translate(${x - 6}, ${y - 6})`}
-      onClick={onSelect}
+      onPointerDown={onSelect}
       role="button"
       tabIndex={0}
       aria-label={`${marker.count} event${marker.count === 1 ? '' : 's'} on day ${marker.day}`}

@@ -89,8 +89,18 @@ export function MarkerLegend({
  */
 export function MarkerDetail({ control }: { control: ChartMarkerControl }) {
   const marker = control.selected ?? control.hovered;
-  if (!marker) return null;
   const pinned = control.selected !== undefined;
+
+  // Always occupies the same box. Appearing on hover would reflow the chart out
+  // from under the pointer that summoned it — which is also how the flag lost
+  // its click, since the remount broke the mousedown/mouseup pair.
+  if (!marker) {
+    return control.markers.length > 0 ? (
+      <div className="marker-detail marker-detail-empty">
+        <span className="dim num">hover a flag for that day&apos;s events</span>
+      </div>
+    ) : null;
+  }
 
   return (
     <div className={`marker-detail ${pinned ? '' : 'marker-detail-preview'}`}>

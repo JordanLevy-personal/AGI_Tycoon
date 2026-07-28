@@ -50,6 +50,10 @@ export interface LabModelRow {
   paramsB: number;
   price: number;
   priceLabel: string;
+  /** Capability per dollar of list price; undefined when nothing is charged,
+   * because a free model has no value FOR MONEY, not an infinite one. */
+  capabilityPerDollar?: number;
+  capabilityPerDollarLabel: string;
   launchPrice?: number;
   launchLabel: string;
   /** For sale right now, paid or open. */
@@ -329,6 +333,9 @@ function _models(models: readonly ModelEntity[]): LabModelRow[] {
       paramsB: model.paramsB,
       price: model.price,
       priceLabel: price(model.price),
+      capabilityPerDollar: _perDollar(model),
+      capabilityPerDollarLabel:
+        _perDollar(model)?.toFixed(2) ?? '—',
       launchPrice: model.launchPrice,
       launchLabel:
         model.launchPrice === undefined
@@ -336,6 +343,11 @@ function _models(models: readonly ModelEntity[]): LabModelRow[] {
           : `${price(model.launchPrice)} at launch`,
       live: LIVE.has(model.status),
     }));
+}
+
+/** The board's own column, per model. Two decimals, to match it exactly. */
+function _perDollar(model: ModelEntity): number | undefined {
+  return model.price > 0 ? model.stats.capability / model.price : undefined;
 }
 
 /** Day 0 is "already on sale when the run opened", not a day anybody played. */

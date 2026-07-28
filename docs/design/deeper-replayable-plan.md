@@ -291,6 +291,23 @@ harness comparison (once cycle 0 lands) → browser spot-check → commit.
   capability RANGE projection, dataset selection per pretrain.
 - **Cycle 5 — UX pass.** Pause-reason banner, auto-name fix, vitals fix,
   single runway selector, store selectors.
+- **UI drill-down pass — SHIPPED 2026-07-27.** Spec and delivery notes in
+  `docs/design/ui-drilldown-pass.md`. Every dashboard vital is clickable
+  (demand, compute, revenue, cost, net, share, valuation), market share is a
+  stacked area with segment tabs and a %/absolute-tokens toggle, the
+  capability-per-dollar board is a live chart again, the Market tab gained a
+  you-vs-the-field comparison table, and the Compute tab shows the shared
+  shelf's supply/demand flows against the spot price. Valuation became a
+  daily mark: `markValuationDaily` runs the same `computeValuation` the
+  quarter close runs over the quarter's revenue run rate, so the live number
+  lands exactly on the close's number on day 90 instead of jumping to meet
+  it. Engine additions were three read-only `DayStats` fields
+  (`costBreakdown`, `revenueQuarterToDate`, `valuation`); everything else is
+  a pure view-model in `src/ui/` with executed tests. Ranked problem 16
+  (no-selector re-renders) improved rather than regressed: MarketTab and
+  ComputeTab moved onto selectors and every new component uses them. Ranked
+  problem 8 shrank by one: the Cycle 7 share-chart source-grep is now an
+  executed test against the `shareSeries` view-model.
 
 Ordering rationale: instrument before balance (evidence over vibes); market
 truth before difficulty tuning (no point tuning a fake market); rival

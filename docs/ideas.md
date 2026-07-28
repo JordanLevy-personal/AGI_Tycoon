@@ -129,7 +129,8 @@ differently. The next depth comes from:
   (serving nothing). They should rebalance train/serve splits like a
   competent operator and rent extra when it pays. Check
   RivalOperations/RivalPolicy fleet math against actor_days telemetry.
-- **Event markers on market graphs** (Jordan 2026-07-27, visual polish) —
+- **Event markers on market graphs** (Jordan 2026-07-27, visual polish;
+  still QUEUED — the UI drill-down pass shipped without them by design) —
   vertical marker lines on time-series charts at significant events (model
   releases, rival exits, funding rounds); clickable, jumping to the model /
   event details. Applies to share, capability-per-dollar, and GPU market

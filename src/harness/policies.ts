@@ -342,7 +342,7 @@ export const enterprisePolicy: Policy = (state, quarter, lastDay) => {
       });
     }
     actions.push(
-      ..._ownCapacityTopUp(state, lastDay, 1.6),
+      ..._ownCapacityTopUp(state, lastDay, 1.8),
       ..._releaseIdleRentals(state),
     );
   }

@@ -166,6 +166,14 @@ export interface ActorDayStats {
   reservedGpus: number;
   freeGpus: number;
   gpusServing: number;
+  /** GPUs the day's REQUESTED book would have needed at full service.
+   *
+   * `gpusServing / (1 - degradation)` is the same number only while a lab
+   * served something; on a day it served nothing that arithmetic reads zero,
+   * which is how a rival's whole cluster ended up on a training run with a
+   * paying book going unserved. Optional so a save written before it exists
+   * still loads. */
+  gpusRequested?: number;
   trust: number;
   trustDelta: number;
   sentiment: number;

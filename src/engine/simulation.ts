@@ -253,7 +253,10 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   const rivalAdvance = _advanceRivalAgents(next, day, events);
   const contest = _resolveMarketDay(next, rivalAdvance, day);
   _settleRivalDay(next, day, rivalAdvance, contest, events);
-  const reservations = _planReservations(next, contest.playerRequests);
+  const reservations = _planReservations(
+    next,
+    _servingHeadroomGpus(next, contest.playerRequests),
+  );
   const momentumKick = _advanceTraining(next, reservations, events);
   const researchSpend = _advanceResearch(next, events);
   const servingGpus = _servingGpusAfterTraining(next, reservations);
@@ -297,6 +300,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     reservedGpus: reservations.totalEffectiveReserved,
     freeGpus: servingGpus,
     gpusServing: serving.gpusServing,
+    gpusRequested: serving.gpusRequested,
     trust: next.company.trust,
     trustDelta: next.company.trust - playerTrustBefore,
     sentiment: next.company.sentiment,
@@ -856,17 +860,17 @@ function _applyActions(
 /**
  * Split today's fleet between training reservations and serving headroom.
  *
- * `requestedBySegment` is the *contested* book — the tokens `_resolveMarketDay`
- * actually assigned this lab, which is what `_serveDaily` is about to settle
- * against. Sizing headroom from the uncontested demand curve instead is not a
- * rounding error: a lab carrying the competitive halo is asked for well over
- * its own curve, and every GPU of the gap is one an auto run takes from
- * serving. Callers that have to plan before the market is contested pass
- * nothing and get the uncontested estimate (see `_advanceRivalAgents`).
+ * `demandGpus` is the fleet the day's serving book is going to ask for, and
+ * every caller has to say what it is, because *where* that number comes from
+ * differs by actor and getting it wrong is not a rounding error — it is the
+ * difference between an auto run taking the idle tail of a cluster and taking
+ * the cluster. The player's comes from the contested allocation
+ * `_serveDaily` is about to settle against; a rival's comes from its own last
+ * settled book, because a rival plans one pass before the contest exists.
  */
 function _planReservations(
   state: GameState,
-  requestedBySegment?: ReadonlyMap<string, Record<Segment, number>>,
+  demandGpus: number,
 ): ReservationPlan {
   const fleet = _fleetGpus(state);
   const autoRuns = state.trainingRuns.filter((run) => run.autoReserve);
@@ -874,8 +878,7 @@ function _planReservations(
     (sum, run) => sum + (run.autoReserve ? 0 : _plannedManualHold(run)),
     0,
   );
-  const demandGpus = _servingHeadroomGpus(state, requestedBySegment);
-  const idle = Math.max(0, fleet - manualReserved - demandGpus);
+  const idle = Math.max(0, fleet - manualReserved - Math.max(0, demandGpus));
   const autoByRunId = _shareIdleAcrossAutoRuns(autoRuns, idle);
   const totalReserved =
     manualReserved +
@@ -1254,7 +1257,7 @@ function _advanceRivalAgents(
         shell,
         decision,
         todayActions,
-        reservations: _planReservations(shell),
+        reservations: _planReservations(shell, 0),
         momentumKick: 0,
         researchSpend: 0,
         trustBefore,
@@ -1401,19 +1404,22 @@ function _advanceRivalAgents(
 
     const rivalEvents: GameEvent[] = [];
     _receiveDeliveries(shell, day, rivalEvents);
-    // The same auto-rent pass the player gets, off the same forecast: one
-    // mechanism, honoured daily, for every lab in the market.
-    _applyAutoRentFor(shell);
-    // Allocation sanity: a manual training hold yields to a serving book that
-    // is going unserved, down to a floor. See `_rebalanceRivalTrainingHolds`.
-    _rebalanceRivalTrainingHolds(shell, rival);
-    // Pass one runs before `_resolveMarketDay`, so this is necessarily the
-    // uncontested estimate. That is sound for exactly one reason: no rival
-    // policy ever opens an auto-reserve run, and with no auto runs the estimate
-    // is unused — headroom is fleet minus manual reservations either way. If
-    // rivals ever gain auto runs, this planning has to move into
-    // `_settleRivalDay` the way the player's sits after the contest.
-    const reservations = _planReservations(shell);
+    // The fleet yesterday's book asked for. Everything below — what to rent,
+    // what training may hold, what is left to serve with — is decided against
+    // this one number, so it is computed once and passed rather than
+    // re-derived three times with three different blind spots.
+    const servingForecastGpus = _rivalServingForecastGpus(shell, rival);
+    // The same auto-rent pass the player gets, off the same kind of forecast:
+    // one mechanism, honoured daily, for every lab in the market.
+    _applyAutoRentFor(shell, servingForecastGpus);
+    // Serve-first: training yields to a paying book, down to a floor. See
+    // `_enforceRivalServeFirst`.
+    _enforceRivalServeFirst(shell, servingForecastGpus);
+    // Pass one runs before `_resolveMarketDay`, so a rival cannot plan against
+    // today's contest. Its forecast is yesterday's settled book — the same
+    // discipline every other rival response uses, and, unlike the uncontested
+    // demand curve, a number that actually exists for a rival.
+    const reservations = _planReservations(shell, servingForecastGpus);
     const momentumKick = _advanceTraining(
       shell,
       reservations,
@@ -1572,6 +1578,7 @@ function _settleRivalDay(
         (sum, model) => sum + model.gpusUsed,
         0,
       ),
+      gpusRequested: serving.gpusRequested,
       trust: rival.company.trust,
       trustDelta: rival.company.trust - trustBefore,
       sentiment: rival.company.sentiment,
@@ -2160,6 +2167,7 @@ function _serveDaily(
   degradation: number;
   revenueToday: number;
   gpusServing: number;
+  gpusRequested: number;
   models: DayStats['models'];
   segmentDemand: DayStats['segmentDemand'];
   segmentServed: DayStats['segmentDemand'];
@@ -2221,6 +2229,7 @@ function _serveDaily(
     degradation: outcome.degradation,
     revenueToday: outcome.models.reduce((sum, model) => sum + model.revenue, 0),
     gpusServing: outcome.models.reduce((sum, model) => sum + model.gpusUsed, 0),
+    gpusRequested: outcome.gpusRequested,
     segmentDemand,
     segmentServed,
     models: outcome.models.map((model) => ({
@@ -2953,8 +2962,8 @@ function _normalizedAutoRent(
  * — which is precisely what makes the player toggle and the rival rule the
  * same mechanism rather than two mechanisms with the same name.
  */
-function _autoRentTargetFleet(state: GameState): number {
-  const serving = _servingHeadroomGpus(state) * AUTO_RENT_HEADROOM;
+function _autoRentTargetFleet(state: GameState, servingGpus: number): number {
+  const serving = Math.max(0, servingGpus) * AUTO_RENT_HEADROOM;
   const training = state.trainingRuns.reduce(
     (sum, run) => sum + (run.autoReserve ? 0 : _plannedManualHold(run)),
     0,
@@ -2965,13 +2974,13 @@ function _autoRentTargetFleet(state: GameState): number {
 /** Honour the auto-rent flag for one lab. Rents only what the fleet is short,
  * never from a pool quoting above the cap, never past the unit cap; releases
  * only what auto-rent itself added, and only once the fleet has real slack. */
-function _applyAutoRentFor(state: GameState): void {
+function _applyAutoRentFor(state: GameState, servingGpus: number): void {
   const settings = state.company.autoRent;
   if (!settings?.enabled) {
     return;
   }
   const fleet = _fleetGpus(state);
-  const target = _autoRentTargetFleet(state);
+  const target = _autoRentTargetFleet(state, servingGpus);
   const autoHeld = state.company.autoRentedGpus ?? 0;
 
   if (target > fleet) {
@@ -2997,7 +3006,7 @@ function _applyAutoRentFor(state: GameState): void {
 /** The player's own auto-rent pass. Rivals run the identical function against
  * their shell inside `_advanceRivalAgents`. */
 function _applyAutoRent(state: GameState): void {
-  _applyAutoRentFor(state);
+  _applyAutoRentFor(state, _servingHeadroomGpus(state));
 }
 
 // ---------------------------------------------------------------------------
@@ -3005,49 +3014,91 @@ function _applyAutoRent(state: GameState): void {
 // ---------------------------------------------------------------------------
 
 /**
- * Stop a rival parking its cluster on a training run while customers walk.
+ * The fleet a rival's serving book asked for yesterday.
+ *
+ * A rival's models carry no `demandBase` — its book is estimated by
+ * `estimateRivalDemand` and divided by the contest, never written back onto the
+ * model — so `_servingHeadroomGpus` reads zero for every rival on every day,
+ * and any allocator handed that number believes the whole cluster is idle. The
+ * settled book is the only honest forecast a rival has at its point in the
+ * tick, and `gpusRequested` is the half of it that survives a day the lab
+ * served nothing.
+ */
+function _rivalServingForecastGpus(shell: GameState, rival: Rival): number {
+  // The larger of what its own curve claims and what the market actually asked
+  // it for. A lab carrying the competitive halo is asked for well over its own
+  // curve; a rival's curve is usually silent altogether. Sizing off the bigger
+  // of the two is what a competent operator does, and it keeps the player's
+  // toggle and the rival rule the same mechanism reading the same kind of
+  // number rather than two rules with the same name.
+  return Math.max(
+    _servingHeadroomGpus(shell),
+    _settledRequestedGpus(rival.lastDayStats),
+  );
+}
+
+function _settledRequestedGpus(evidence: ActorDayStats | undefined): number {
+  if (!evidence) {
+    return 0;
+  }
+  const requested = evidence.gpusRequested;
+  if (typeof requested === 'number' && Number.isFinite(requested)) {
+    return Math.max(0, requested);
+  }
+  // A save written before `gpusRequested` existed. Fall back to the old
+  // arithmetic, which is right whenever the lab served anything at all.
+  const serviceLevel = Math.max(
+    0.01,
+    1 - Math.min(1, Math.max(0, evidence.degradation)),
+  );
+  return Math.max(0, evidence.gpusServing) / serviceLevel;
+}
+
+/**
+ * Serve-first: stop a rival parking its cluster on a training run while paying
+ * customers walk.
  *
  * A rival policy sizes its reservation as a fraction of the fleet at the moment
  * it opens a run (`reserveFraction`, up to 0.78 for the frontier doctrine) and
- * never revisits it. `_planReservations` honours a *manual* hold in full and
- * gives serving whatever is left, so a lab whose book grew after the run
- * started drops paying requests with GPUs sitting on a training reservation it
- * will not finish any sooner for having them. Bug report, Jordan 2026-07-27:
- * "rivals with demand + idle fleet must serve".
+ * never revisits it, so a lab whose book grew afterwards drops requests with
+ * GPUs sitting on a reservation the run finishes no sooner for holding. Bug
+ * report, Jordan 2026-07-27, and again 2026-07-28: "cheapmind will spend all
+ * their compute on training and just not serve anyone."
  *
- * The rule a competent operator actually follows: training yields to the
- * serving book, down to a floor. The floor matters as much as the yield — a
- * lab that stops training entirely to serve today's demand has lost the game
- * on a longer clock — so `RIVAL_TRAINING_HOLD_FLOOR_FRACTION` of the fleet is
- * never taken away. Holds only ever move *down* here: this is a safety valve
- * on the policy's decision, not a second policy quietly outbidding the first.
+ * The first fix covered manual holds only, and missed the case that was
+ * actually happening: `selectRivalServiceResponse` turns runs AUTO-reserved
+ * when serving is unprofitable — meaning "take only idle capacity", which is
+ * protective — but the idle estimate was the broken one, so the protective act
+ * handed the run the entire cluster. That half is fixed where it broke, in the
+ * forecast `_planReservations` divides the fleet with; an auto run needs no
+ * valve once "idle" means idle. This valve stays on manual holds, which are the
+ * ones `_planReservations` is obliged to honour in full.
  *
- * Evidence is yesterday's settled book, which is the same discipline every
- * other rival response uses — the alternative is planning against a contest
- * that has not happened yet.
+ * The floor matters as much as the yield: a lab that stops training entirely to
+ * chase today's tokens has lost the game on a longer clock, so
+ * `RIVAL_TRAINING_HOLD_FLOOR_FRACTION` of the fleet is never taken away. Holds
+ * only ever move *down* here — a safety valve on the policy's decision, not a
+ * second policy quietly outbidding the first.
  */
-function _rebalanceRivalTrainingHolds(shell: GameState, rival: Rival): void {
-  const manualRuns = shell.trainingRuns.filter((run) => !run.autoReserve);
-  if (manualRuns.length === 0) {
+function _enforceRivalServeFirst(
+  shell: GameState,
+  servingForecastGpus: number,
+): void {
+  const runs = shell.trainingRuns.filter((run) => !run.autoReserve);
+  if (runs.length === 0 || servingForecastGpus <= 0) {
     return;
   }
-  const evidence = rival.lastDayStats;
-  if (!evidence) {
-    return;
-  }
-  const serviceLevel = Math.max(0.01, 1 - Math.min(1, Math.max(0, evidence.degradation)));
-  const neededServingGpus = Math.max(0, evidence.gpusServing) / serviceLevel;
   const fleet = _fleetGpus(shell);
   const allowed = Math.max(
     fleet * RIVAL_TRAINING_HOLD_FLOOR_FRACTION,
-    fleet - neededServingGpus,
+    fleet - servingForecastGpus,
   );
-  const held = manualRuns.reduce((sum, run) => sum + Math.max(0, run.reservedGpus), 0);
+  const held = runs.reduce((sum, run) => sum + Math.max(0, run.reservedGpus), 0);
   if (held <= allowed + 1e-9) {
     return;
   }
   const scale = allowed / held;
-  for (const run of manualRuns) {
+  for (const run of runs) {
     run.reservedGpus = Math.max(0, Math.floor(run.reservedGpus * scale));
   }
 }

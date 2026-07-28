@@ -32,6 +32,9 @@ export interface RivalServingOutcome {
   demandTokens: number;
   servedTokens: number;
   degradation: number;
+  /** GPUs the requested book would have needed at full service — the lab's own
+   * serving forecast, and the only one that survives a day it served nothing. */
+  gpusRequested: number;
   segmentDemand: Record<Segment, number>;
   segmentServed: Record<Segment, number>;
 }
@@ -94,6 +97,7 @@ export function computeRivalServing(
     demandTokens: capacity.demandTokens,
     servedTokens: capacity.servedTokens,
     degradation: capacity.degradation,
+    gpusRequested: capacity.gpusRequested,
     segmentDemand: { ...estimate.tokensBySegment },
     segmentServed,
   };

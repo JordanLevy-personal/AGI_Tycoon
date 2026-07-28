@@ -61,6 +61,13 @@ export interface ServingCapacityOutcome {
   demandTokens: number;
   servedTokens: number;
   degradation: number;
+  /** GPUs the requested book would have needed at full service.
+   *
+   * The honest name for "how big a fleet did today ask for". Deliberately kept
+   * rather than left to be re-derived as `gpusUsed / (1 - degradation)`, which
+   * collapses to zero exactly when a lab served nothing — the case that made a
+   * rival's serving forecast invisible to its own allocator for two cycles. */
+  gpusRequested: number;
 }
 
 export interface DailyModelServing {
@@ -83,6 +90,8 @@ export interface DailyServingOutcome {
   demandTokens: number;
   servedTokens: number;
   degradation: number;
+  /** GPUs the requested book would have needed at full service. */
+  gpusRequested: number;
 }
 
 export function demandSwitchingDeltas(models: ModelEntity[]): Map<string, Record<Segment, number>> {
@@ -184,6 +193,7 @@ export function allocateServingCapacity(
     servedTokens,
     degradation:
       totalDemand > 0 ? (totalDemand - servedTokens) / totalDemand : 0,
+    gpusRequested: totalGpusNeeded,
   };
 }
 
@@ -256,6 +266,7 @@ export function computeDailyServing(input: DailyServingInput): DailyServingOutco
     demandTokens: capacity.demandTokens,
     servedTokens: capacity.servedTokens,
     degradation: capacity.degradation,
+    gpusRequested: capacity.gpusRequested,
   };
 }
 

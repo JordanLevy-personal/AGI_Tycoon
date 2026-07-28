@@ -2,8 +2,11 @@ import { benchmarkLeaderboard } from '../engine/_market';
 import {
   LAUNCH_RAMP_DAYS,
   OPEN_WEIGHTS_RAMP_DAYS,
+  RIVAL_SERVE_FLOOR_SHARE,
   TRUST_WIN_THRESHOLD,
 } from '../engine/constants';
+import { runwayQuartersFromDailyNet } from '../engine/_funding';
+import { DISTRESSED_RUNWAY_QUARTERS } from '../engine/ai/RivalFundingResponse';
 import type { ActorDayStats, DayResult, PlayerAction } from '../engine/types';
 
 /**
@@ -79,6 +82,10 @@ export const IDLE_FLEET_SLACK = 0.02;
  * capacity. */
 export const IDLE_FLEET_MIN_SPARE_GPUS = 1;
 
+/** GPUs a lab must have had on a training reservation before "it served
+ * nothing" is a choice rather than a shortage. One whole rack. */
+export const STARVED_SERVING_MIN_RESERVED_GPUS = 1;
+
 /** How far back a detector may look. One launch ramp, plus today. */
 export const ANOMALY_HISTORY_DAYS = LAUNCH_RAMP_DAYS + 1;
 
@@ -105,6 +112,7 @@ const _ANNOUNCEMENTS = new Set(['modelReady', 'posttrainComplete', 'researchComp
 export const ANOMALY_DETECTORS: Record<string, AnomalyDetector> = {
   'demand-jump': _detectDemandJump,
   'idle-fleet-degradation': _detectIdleFleetDegradation,
+  'starved-serving': _detectStarvedServing,
 };
 
 export const ANOMALY_DETECTOR_IDS = Object.keys(ANOMALY_DETECTORS);
@@ -310,6 +318,66 @@ function _detectIdleFleetDegradation(window: AnomalyWindow): Anomaly[] {
 
 function _gpusNeeded(row: ActorDayStats): number {
   return row.gpusServing / Math.max(0.05, 1 - row.degradation);
+}
+
+// ---------------------------------------------------------------------------
+// Detector 3: a solvent lab that trained through its own order book
+// ---------------------------------------------------------------------------
+
+/**
+ * The serve-first contract, as an instrument.
+ *
+ * Jordan reported this class twice — "cheapmind will spend all their compute on
+ * training and just not serve anyone" — and neither existing detector could
+ * see it. `idle-fleet-degradation` asks whether the allocator left capacity on
+ * the floor, and correctly answers "no" when a training reservation is holding
+ * the fleet: from its point of view the GPUs are spoken for. That is exactly
+ * the state being complained about.
+ *
+ * So this one asks the operator's question instead. A lab was asked for a real
+ * book, delivered almost none of it, had GPUs on a training reservation while
+ * that happened, and was not short of money. No market explains that; a lab
+ * that has stopped serving because it cannot afford capacity is a different
+ * story and is exempt, which is why the runway test is here rather than a bare
+ * cash threshold — a lab can be sitting on cash and still be dying.
+ *
+ * Rivals only. A player who parks the cluster on a training run is playing
+ * badly on purpose, and `starve-inference` is a scripted policy that does
+ * precisely that.
+ */
+function _detectStarvedServing(window: AnomalyWindow): Anomaly[] {
+  const anomalies: Anomaly[] = [];
+  for (const row of window.today.dayStats.actorStats) {
+    if (row.actorKind !== 'rival') continue;
+    if (row.demandTokens <= DEMAND_JUMP_FLOOR) continue;
+    const servedShare = row.servedTokens / row.demandTokens;
+    if (servedShare >= RIVAL_SERVE_FLOOR_SHARE) continue;
+    // A lab with nothing held back was simply too small for its book. That is
+    // a capacity story — the market working — not an allocation defect.
+    if (row.reservedGpus < STARVED_SERVING_MIN_RESERVED_GPUS) continue;
+    const runway = runwayQuartersFromDailyNet(row.cash, row.netToday);
+    if (runway !== null && runway < DISTRESSED_RUNWAY_QUARTERS) continue;
+    anomalies.push({
+      detector: 'starved-serving',
+      day: window.day,
+      actorId: row.actorId,
+      lab: row.labName,
+      summary:
+        `${row.labName} delivered ${(servedShare * 100).toFixed(0)}% of its book ` +
+        `with ${row.reservedGpus.toFixed(0)} GPUs on training and ` +
+        `$${(row.cash / 1e6).toFixed(1)}M in the bank`,
+      metrics: {
+        servedShare,
+        demandTokens: row.demandTokens,
+        reservedGpus: row.reservedGpus,
+        freeGpus: row.freeGpus,
+        cash: row.cash,
+        runwayQuarters: runway ?? Number.POSITIVE_INFINITY,
+      },
+      candidateCauses: [],
+    });
+  }
+  return anomalies;
 }
 
 // ---------------------------------------------------------------------------

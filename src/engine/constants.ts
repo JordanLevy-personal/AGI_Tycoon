@@ -250,10 +250,14 @@ export const RIVAL_TRAINING_HOLD_FLOOR_FRACTION = 0.2;
  * Losing all of it while GPUs sit on a training reservation is not.
  *
  * Measured rather than guessed — see docs/design/compute-market-v2.md, "Rivals
- * buy compute": with the serving forecast fixed, the worst day any solvent
- * rival posted across the 21-run balance sweep was 62% of its book delivered.
+ * buy compute". With the serving forecast fixed, the worst single day any
+ * solvent rival posted across the 21-run balance sweep (90,720 lab-days) was
+ * 50.1% of its book delivered, and the 0.1st percentile was 56%. 0.40 sits
+ * clear of that by a fifth — loose enough that ordinary seed churn does not
+ * trip it, tight enough that a slide back toward zero-serving does, immediately.
+ * Before the fix the same sweep produced days at 0%.
  */
-export const RIVAL_SERVE_FLOOR_SHARE = 0.35;
+export const RIVAL_SERVE_FLOOR_SHARE = 0.4;
 
 /** $ of R&D budget that buys one research point. $300K/qtr ≈ 25 pts/qtr. */
 export const RESEARCH_DOLLARS_PER_POINT = 12_000;

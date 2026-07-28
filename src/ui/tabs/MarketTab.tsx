@@ -15,6 +15,7 @@ import { LabLink } from '../components/LabProfile';
 import { MarketShareStack } from '../components/MarketShareChart';
 import { MarketBoard } from '../components/MarketBoard';
 import { PlayerOperatingCard } from '../components/PlayerOperatingCard';
+import { ParetoChart } from '../components/ParetoChart';
 import { PricePerfChart } from '../components/PricePerfChart';
 import {
   CARD_BOOKS_HEADING_STYLE,
@@ -105,6 +106,16 @@ export function MarketTab() {
           better value
         </div>
         <PricePerfChart height={280} />
+      </section>
+
+      <section className="panel">
+        <div className="panel-title">THE FRONTIER — WHAT YOU CAN BUY TODAY</div>
+        <div className="dim">
+          every model on sale, price against capability — the line is the
+          undominated set, and anything below and right of it is beaten on both
+          axes by something already on the market
+        </div>
+        <ParetoChart height={340} />
       </section>
 
       <section className="panel">

@@ -201,5 +201,30 @@ describe('what the chart needs to draw it', () => {
 
     expect(low).toBe(0);
     expect(high).toBeGreaterThan(50);
+    // A readable tick, not the arithmetic that produced it: an axis reading
+    // 69.94342182212269 is the view model leaking into the chrome.
+    expect(high % 10).toBe(0);
+  });
+
+  it('ticks the price axis at prices, not at whatever the data happened to be', () => {
+    const state = market(
+      [priced('m1', 'Nova-1', 16.6, 50)],
+      [priced('cm-2', 'CM-2', 1.63, 32), priced('cm-3', 'CM-3', 8.04, 35)],
+    );
+
+    const board = buildParetoMarket(state);
+
+    expect(board.priceTicks).toEqual([2, 5, 10, 20]);
+    // Inside the padded domain, or recharts silently drops them.
+    for (const tick of board.priceTicks) {
+      expect(tick).toBeGreaterThanOrEqual(board.priceDomain[0]);
+      expect(tick).toBeLessThanOrEqual(board.priceDomain[1]);
+    }
+  });
+
+  it('always offers at least two ticks, however narrow the market', () => {
+    const state = market([priced('m1', 'Nova-1', 9.4, 50)], [priced('cm-2', 'CM-2', 9.6, 32)]);
+
+    expect(buildParetoMarket(state).priceTicks.length).toBeGreaterThanOrEqual(2);
   });
 });

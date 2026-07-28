@@ -2080,3 +2080,14 @@ button:disabled {
   justify-content: space-between;
   font-size: 11px;
 }
+
+/* --- The Pareto frontier card --------------------------------------------- */
+
+.pareto-card {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line-bright);
+  font-size: 11px;
+}

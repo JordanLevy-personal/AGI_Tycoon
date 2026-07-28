@@ -201,8 +201,92 @@ harness comparison (once cycle 0 lands) → browser spot-check → commit.
   pressure); the frontier identity still locks benchmark rank #1 from Q4 to
   Q12 unopposed; and ranked problem 10 (price elasticity outweighing
   capability) still explains why the cheap identity takes ~57% of tokens.
-- **Cycle 3 — compute market alive, daily.** (ideas.md #0b) Shared GPU
-  supply pool: rival purchases move prices/lead times day-over-day.
+- **Cycle 3 — the world moves daily. SHIPPED 2026-07-27.** (ideas.md #0b)
+  Two halves of one theme: the world state moves every day, and it differs run
+  to run.
+  **One shelf.** `GpuMarketState` left `Rival` and lives once on `GameState`.
+  Before this, the player and each rival carried a private market with its own
+  150-unit quarterly allowance, so no order any lab placed was ever visible to
+  any other lab — compute was never contested. Now purchases take units off the
+  one shelf permanently and rentals hold units off it until they are handed
+  back (released manually, on a training run finishing, or when a dead lab's
+  fleet is fire-sold). `_rivalShell` shares the object *by reference*, so a
+  rival acting through the canonical executor draws exactly the shelf the
+  player draws; orders and rentals clamp to what is left, with a warning.
+  What is left is the one signal. `gpuMarketScarcity` (0 = full shelf, 1 = sold
+  out, measured against a reference that grows 8%/quarter) feeds three curves
+  in `src/engine/_market.ts`, all re-derived once a day as the last thing in
+  the tick — so every lab transacts on the terms quoted at yesterday's close
+  and nobody gets a better price for acting earlier in the day:
+  the spot price eases `GPU_PRICE_ADJUST_PER_DAY` 0.06 of the gap per day (an
+  ~11-day half-life) toward a band of 0.85x–1.9x the drifted base; the delivery
+  lead time stretches `GPU_LEAD_TIME_DAYS` 15 → `GPU_LEAD_TIME_MAX_DAYS` 45;
+  and the rental rate is re-quoted inside 0.9x–1.35x `GPU_RENT_PER_QUARTER`.
+  All three read scarcity through `GPU_SCARCITY_CURVE` 1.5, so a half-empty
+  shelf is a mild inconvenience and a nearly sold-out one is the story of the
+  quarter.
+  Supply became a flow rather than a reset. `GPU_MARKET_SUPPLY_BASE` 150
+  *per lab* → 480 *shared*; `GPU_SUPPLY_GROWTH` 1.2 → 1.08 (equal to TAM
+  growth: fabs scale with the market they feed, so compute stays a live
+  constraint instead of going free by Q4); production is
+  `GPU_SUPPLY_PRODUCTION_SHARE` 0.12 of the reference shelf per quarter (58
+  units in Q1, 134 by Q12), half as a daily trickle and half as a quarterly
+  batch carrying a seeded ±15%. That flow is deliberately the same order as the
+  labs' net new appetite, which is *why* a big order stays visible for a
+  quarter instead of refilling by Tuesday — the first shape tried (production
+  sized to the whole shelf) refilled to the cap within days and the market
+  never moved at all. `GPU_PRICE_SCARCITY` and the quarterly
+  `_advanceGpuMarket` reset are gone. Rivals also decide against the live
+  rate now: `RivalServiceResponse` measures "does one more rented GPU pay for
+  itself" against today's quote, not a constant.
+  **Seeded variance.** Cycle 0's finding was that `state.seed` reached exactly
+  one consumer (the opt-in event deck), so a sweep with the deck out replayed
+  one identical game. `src/engine/rng.ts` gains `streamDraw`/`streamJitter`:
+  seeded *value noise* for one (seed, stream, coordinates) point. It is
+  order-independent on purpose — a stateful generator would make every draw
+  depend on how many draws every other subsystem happened to take first, so
+  adding one call site anywhere would silently reshuffle the whole game — and
+  domain-separated by a stream tag, while still routing through the one
+  `createRng`. Every stochastic input the engine has is now named in that one
+  file: rival cadence jitter (`RIVAL_CADENCE_JITTER_DAYS` 2), rival training
+  (`RIVAL_TRAINING_NOISE` 0.05 on *effective compute*, which the log scaling
+  law turns into ±0.4 capability points — the same ±5% applied to capability
+  directly is ±3 points at the frontier, a quarter and a half of growth decided
+  by a dice roll, and it duly flipped the frontier identity's crown), segment
+  demand (`SEGMENT_DEMAND_WOBBLE` 0.03, mean-preserving, scaling the
+  addressable side only so the pool is still bounded by requested demand and
+  Cycle 1's conservation contract stays exact), and GPU restock
+  (`GPU_RESTOCK_VARIANCE` 0.15).
+  Harness (seeds 1-3, events off, cycle3-before → cycle3-after): all seven
+  endings hold on every seed. Median net/day and final cash:
+  frontier +$21.7k/$11.11M → +$20.4k/$9.40M; cheap +$4.5k/$12.91M →
+  +$4.3k/$12.48M; open +$14.6k/$5.25M → +$13.4k/$7.18M; enterprise
+  +$40.8k/$16.44M → +$36.8k/$16.89M. Compute costs everyone more, so margins
+  compress slightly across the board.
+  Seed spread of final cash, which was *identically zero* before this cycle:
+  frontier 3.4%, cheap 13.2%, open 8.3%, enterprise 6.9%, mediocre 1.0%,
+  starve-inference 18.5%, do-nothing 1.8%.
+  Market shape, frontier identity (its 100-bought + 150-rented opening is what
+  moves the market): spot price $60.0k start → $87.7k peak (Q3) → $68.4k end;
+  max lead time 34 days; thinnest shelf 129 of 480; peak rental quote $17.7k.
+  A passive player sees a gentler version of the same arc ($60.0k → $63.4k,
+  lead 18 days) driven only by rival rentals ramping 104 → ~450. No order or
+  rental was ever clamped short in any of the 21 runs, which is the
+  player-not-starved gate.
+  Two conscious policy/spec retunes, both with in-file reasoning: the
+  enterprise identity's owned-capacity headroom 1.4x → 1.6x (a top-up ordered
+  at quarter start now lands 22 days in, not 15, which put its trust at 69.985
+  against a crown gate of 70 — a coin flip on the seed; at 1.6x it clears at
+  71.2-71.6), and the cheap identity's Q12 share ceiling 60% → 70% (that
+  reading is a 53.5-65.6% band across seeds now, so a single-seed ceiling has
+  stopped measuring balance).
+  Left open: a rental re-prices to the live quote every day, so a lab that
+  rents 150 GPUs for a three-quarter run is fully exposed to the scarcity it
+  created by renting them — this nearly bankrupted the scripted frontier
+  identity at a wider rent band, and contracted rates are queued in ideas.md.
+  Rival exits are still unreachable inside the 12-quarter horizon; compute
+  scarcity did not change that, because rival rentals are bounded by doctrine
+  caps rather than by what they can afford.
 - **Cycle 4 — training-run depth.** (ideas.md #3) Chinchilla explainer,
   capability RANGE projection, dataset selection per pretrain.
 - **Cycle 5 — UX pass.** Pause-reason banner, auto-name fix, vitals fix,
@@ -210,4 +294,6 @@ harness comparison (once cycle 0 lands) → browser spot-check → commit.
 
 Ordering rationale: instrument before balance (evidence over vibes); market
 truth before difficulty tuning (no point tuning a fake market); rival
-failure states before compute contention (stakes first, then scarcity).
+failure states before compute contention (stakes first, then scarcity);
+scarcity before training depth (a deeper training decision is only
+interesting once the compute it spends is genuinely scarce).

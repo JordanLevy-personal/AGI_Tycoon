@@ -61,15 +61,17 @@ differently. The next depth comes from:
   finally move the price tag, and a crown now requires the last closed
   quarter to have been net non-negative. All four scripted identities crown
   *and* pay for themselves (net/day +$4.5k to +$40.8k on seeds 1-3).
-  Next: Cycle 3, the shared compute market.
+  Cycle 3 is shipped: there is now ONE compute market on `GameState` — the
+  player and all four rivals buy and rent off the same shelf, the spot price,
+  the delivery lead time and the rental quote are all re-derived from what is
+  left of it every single day, and `state.seed` finally reaches four bounded
+  stochastic inputs so two runs of the same strategy are different games.
+  Next: Cycle 4, training-run depth.
   Builds on codex/agi-autonomous-rivals (rival agency via action parity —
   ideas item "Rival agency" is now substantially shipped there, with gaps
   documented in the plan).
 
 ## Next up (in order)
-0b. **Compute market alive, daily** — prices drift day-over-day, lead time
-   stretches as supply thins, rent supply/demand curves with rival buyers
-   (Jordan noticed none of this moves intra-quarter yet).
 1. **Deeper market segments** — the per-segment demand/share foundation, the
    Market UI, and (Cycle 1) the contested per-segment pool with quality-driven
    adoption are shipped. Add segment-specific retention, latency sensitivity,
@@ -109,9 +111,15 @@ differently. The next depth comes from:
 
 ## Queued
 - **Dynamic rent autoscale** — toggle: automatically rent hyperscaler GPUs
-  beyond the owned fleet whenever serving demand needs them.
-- **Compute market alive** — rivals visibly buy/rent compute, prices climb
-  day over day with demand, lead times stretch as supply thins.
+  beyond the owned fleet whenever serving demand needs them. Worth more since
+  Cycle 3: the rental rate is a live quote now, so an autoscaler is a real
+  bet on where the shelf is going rather than a convenience.
+- **Contracted rental rates** — a rental currently re-prices to the live quote
+  every day, so a lab that rents 150 GPUs for a three-quarter training run is
+  fully exposed to the scarcity it created by renting them. A signed rate for
+  the life of a run (with a premium for the certainty) would make the
+  rent-versus-own decision a forecast instead of a gamble. Surfaced by
+  Cycle 3, where this nearly bankrupted the scripted frontier identity.
 - **Marketing budget** — advertising a model can matter more than its
   capability; buys segment awareness and momentum.
 - **GPU generations + VRAM + latency bench** — hardware generations with

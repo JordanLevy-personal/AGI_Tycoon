@@ -357,6 +357,93 @@ harness comparison (once cycle 0 lands) → browser spot-check → commit.
   DECIDED (Jordan 2026-07-27): keep inheriting the manual hold. The warning
   is the fix; the reservation is the player's own choice.
 
+- **Bench-at-ready fix + harness anomaly scan — SHIPPED 2026-07-27.** One
+  defect and the instrument that should have caught it.
+
+  *The defect (playtest report, Jordan: "all the added demand goes to my
+  old-gen model that i didn't change lol").* `_BENCHMARK_STATUSES` in
+  `src/engine/_market.ts` counted `ready`, so a trained-but-undeployed model
+  went straight onto the capability board. That seized `playerBenchmarkRank`
+  #1, which switched on `benchmarkLeaderHalo` (`MARKET_LEADER_SHARE_MULTIPLIER`
+  1.75) for the whole lab — a real multiplier on real contested demand,
+  landing on whatever the lab happened to be *serving* that day, paid for a
+  model no customer could reach. Measured in a fixture: the old serving
+  model's book went 237 → 501 M tok/day the day after completion, with
+  nothing deployed.
+
+  *The rule now.* `isBoardEligible` — `serving` and `openWeights`, matching
+  what price/perf already used — is the single predicate for every public
+  board. `benchmarkLeaderboard`, `playerBenchmarkRank`, the knowledge and
+  alignment boards, benchmark saturation (`_maxBenchmarkCapability`) and
+  rival catch-up (`_bestPlayerCapability`) all read it, so the downstream
+  consumers — endings, the quarter rank-hype bonus, the `Reach benchmark
+  rank #1` guidepost, telemetry's `benchmarkRank` — cannot disagree, because
+  they all key on the one rank. This also makes the two sides symmetric: a
+  rival's published `capability` has always moved only on deploy
+  (`_projectRivalActions`), and the player is now held to the same rule.
+  Announcement buzz is deliberately kept — a completed pretrain still pays
+  `HYPE_ON_MODEL_COMPLETE` and the momentum kick. What moved to deploy day is
+  the *ranking* and the demand that rides on it.
+
+  Harness (`benchfix-before` vs `benchfix-after`, seeds 1-3, 1080 days): the
+  endings table is **unchanged** — all seven policies keep their ending on
+  all three seeds. The bench-rank trajectory shifts by about a quarter (every
+  policy now opens Q1 at rank 5, and the frontier lab reaches #1 in Q5 rather
+  than Q4) because a model earns its ranking on deploy day. Frontier median
+  net/day $20.8k → $12.2k — that gap *was* the unearned halo. Enterprise
+  served share 23.1% → 27.7%; final cash moves under 6% for every identity.
+  Retuned: `tests/engine/rivals.spec.ts` "grants the rank bonus only when the
+  player rank improves" left its successor sitting `ready` at the quarter
+  close and expected rank #1; it now deploys the model the day it lands,
+  which is what a player chasing the rank does anyway. The contract it pins
+  is unchanged.
+
+  *The instrument (Jordan: "stuff like this should be getting caught in our
+  telemetry/tools for playtesting").* `src/harness/anomalies.ts` is a small
+  registry of detectors run over every settled day inside `runAutoplay`.
+  Findings ride on `AutoplayRun.anomalies` into the per-run JSON and open
+  `report.md` as an Anomalies section.
+  1. *demand-jump.* A lab's requested demand moving >25% day over day with no
+     market act behind it.
+  2. *idle-fleet-degradation.* A lab dropping requests while
+     `gpusServing / (1 - degradation)` fitted inside `freeGpus`.
+
+  The load-bearing design is what does **not** count as an explanation.
+  Deploys, reprices, open-weights releases, deprecations, rival exits and
+  trust-bar crossings all re-divide a contested pool, so they excuse a move —
+  market-wide for one tick, or a full `LAUNCH_RAMP_DAYS` for the lab that
+  shipped. A model finishing training does not: that is buzz, it is bounded,
+  and it cannot buy a quarter of a lab's book. An announcement next to a jump
+  is filed as a *candidate cause* — a lead — never as a reason to stay quiet.
+  Reading `modelReady` as an explanation would have made the detector
+  complicit in the exact bug it exists for.
+
+  Thresholds are measured, not guessed: across 7 policies x 3 seeds x 1080
+  days the unexplained tail topped out at 42% (a trust-bar crossing, which is
+  now an accepted explanation), and the idle-fleet check needed an absolute
+  one-GPU floor so a lab with no fleet at all is not read as one with spare
+  capacity. Post-fix both detectors are silent on all 21 balance-gate runs,
+  which is the regression guard `tests/harness/anomaly.spec.ts` asserts.
+  Replayed against the pre-fix engine, the scan reproduces the playtest
+  report verbatim: `d277 You demand moved +113.2% (217 -> 464 M tok/day) with
+  no market act behind it | leads: own modelReady (day -1); benchmark leader
+  FrontierMax -> You (day -2)`.
+
+  `slow-deployer` in `src/harness/policies.ts` is the probe that shapes that
+  day on purpose — train a frontier model, hold it READY for ten days, then
+  ship. It is a probe, not an identity: no ending is claimed for it and it
+  stays out of `POLICY_IDS`, so the balance gate is untouched. Probes are
+  registered as factories (they may keep per-run memory) and get a daily
+  decision clock, since a ten-day hold cannot be timed on the identities'
+  90-day cadence; the identity runs are bit-identical either way.
+
+  Left open: `benchmarkLeaderHalo` and `trustedLabHalo` are step functions on
+  continuous variables, so a lab creeping across a threshold moves every
+  lab's book on one tick with nobody having acted. The detector now treats
+  the trust crossing as an explanation, which is honest but is also the
+  detector conceding a design wart. If those halos should ease in rather than
+  snap, that is a market-truth change with its own contract test.
+
 Ordering rationale: instrument before balance (evidence over vibes); market
 truth before difficulty tuning (no point tuning a fake market); rival
 failure states before compute contention (stakes first, then scarcity);

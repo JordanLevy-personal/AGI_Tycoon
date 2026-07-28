@@ -357,23 +357,42 @@ function _sorted(events: LabEvent[]): LabEvent[] {
 /**
  * Which lab a Wire row is about.
  *
- * The feed is prose plus, for a release, the model id. Both point at a lab, and
- * neither was ever used for that — so a headline about a rival was a dead end
- * exactly where the player was most curious. Model id first (exact), lab name
- * in the copy second (the announcements all open with it).
+ * Attribution first, and it is not a preference — it is the only reliable
+ * answer. `_nextModelId` numbers models per LAB, so a rival's second model and
+ * the player's second model are both `model-2`; the first version of this
+ * resolved rows by model id, matched the player's portfolio first, and sent
+ * every rival headline to the player's own profile.
+ *
+ * After the id: the lab named in the copy, for rows saved before the engine
+ * attributed its events. Then a model id, but only if exactly one lab owns it.
+ * A row nobody can be sure about resolves to nobody and renders as plain text —
+ * a wrong door is worse than no door.
  */
 export function resolveFeedLab(
   state: GameState,
-  item: { message: string; modelId?: string },
+  item: { message: string; modelId?: string; actorId?: string },
 ): string | undefined {
-  if (item.modelId) {
-    if (state.models.some((model) => model.id === item.modelId)) return 'player';
-    const owner = state.rivals.find((rival) =>
-      (rival.models ?? []).some((model) => model.id === item.modelId),
-    );
-    if (owner) return owner.id;
+  if (item.actorId) {
+    if (item.actorId === 'player') return 'player';
+    return state.rivals.some((rival) => rival.id === item.actorId)
+      ? item.actorId
+      : undefined;
   }
-  return state.rivals.find((rival) => item.message.includes(rival.name))?.id;
+
+  const named = state.rivals.find((rival) => item.message.includes(rival.name));
+  if (named) return named.id;
+
+  if (item.modelId) {
+    const owners = [
+      ...(state.models.some((model) => model.id === item.modelId) ? ['player'] : []),
+      ...state.rivals
+        .filter((rival) => (rival.models ?? []).some((model) => model.id === item.modelId))
+        .map((rival) => rival.id),
+    ];
+    if (owners.length === 1) return owners[0];
+  }
+
+  return undefined;
 }
 
 export function labEventsForActor(

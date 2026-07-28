@@ -42,7 +42,7 @@ describe('buyGpus: pay now, receive after the lead time', () => {
     const { state: next } = runDay(makeState(), [{ type: 'buyGpus', count: 10 }]);
     expect(next.company.gpus).toBe(100);
     expect(next.pendingGpuDeliveries).toEqual([
-      { count: 10, arrivesOnDay: 1 + GPU_LEAD_TIME_DAYS },
+      { count: 10, orderedOnDay: 1, arrivesOnDay: 1 + GPU_LEAD_TIME_DAYS },
     ]);
     expect(next.gpuMarket.availableSupply).toBeLessThan(GPU_MARKET_SUPPLY_BASE);
     const capex = next.accrual.contributions.cash?.find((c) => c.source === 'capex');

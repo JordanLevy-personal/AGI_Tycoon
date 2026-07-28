@@ -313,6 +313,13 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     models: serving.models,
     actorStats,
   };
+  // Everything a rival did was attributed as it was pushed; everything left in
+  // the player's feed came off the player's own state. Naming that here rather
+  // than at each push site keeps the shared training/research/delivery code
+  // free of an identity it does not have (it also runs inside rival shells).
+  for (const event of events) {
+    event.actorId = event.actorId ?? 'player';
+  }
   _recordRivalMarketEvidence(next, dayStats);
   // Last thing in the tick: everyone transacted today on the terms quoted at
   // yesterday's close, so no lab gets a better price for acting earlier.
@@ -423,6 +430,7 @@ function _applyActions(
         _mutateCash(state, 'capex', 'GPU purchase', -filled * state.gpuMarket.pricePerGpu);
         state.pendingGpuDeliveries.push({
           count: filled,
+          orderedOnDay: currentAbsoluteDay,
           arrivesOnDay: currentAbsoluteDay + state.gpuMarket.leadTimeDays,
         });
         break;
@@ -1092,6 +1100,7 @@ function _advanceRivalLifecycle(
       events,
       'rivalWindDown',
       `${rival.name} is insolvent and has begun winding down — its investors declined another round.`,
+      rival.id,
     );
     return solvency;
   }
@@ -1111,6 +1120,7 @@ function _advanceRivalLifecycle(
     solvency.legacy === 'openWeights'
       ? `${rival.name} has shut down and released ${rival.modelName}'s weights on the way out.`
       : `${rival.name} has shut down; ${rival.modelName} was shelved with the company.`,
+    rival.id,
   );
   return solvency;
 }
@@ -1149,9 +1159,10 @@ function _announceRival(
   events: GameEvent[],
   kind: GameEvent['kind'],
   message: string,
+  actorId: string,
 ): void {
   state.accrual.headlines.push(message);
-  events.push({ kind, message });
+  events.push({ kind, message, actorId });
 }
 
 /** Autonomous rivals decide through canonical PlayerAction commands and then
@@ -1526,6 +1537,7 @@ function _settleRivalDay(
         kind: 'rivalRelease',
         message,
         modelId: model.id,
+        actorId: rival.id,
       });
     }
 
@@ -1774,12 +1786,15 @@ function _advanceTraining(
   for (const run of state.trainingRuns) {
     const investedToday = reservations.effectiveByRunId.get(run.id) ?? 0;
     // The final day invests only what the run still needs — no overshoot.
+    const absorbed = run.autoReserve
+      ? investedToday
+      : Math.min(run.reservedGpus, investedToday);
     const advanced = {
       ...run,
+      lastInvestedGpus: absorbed,
       investedGpuDays: Math.min(
         run.targetGpuDays,
-        run.investedGpuDays +
-          (run.autoReserve ? investedToday : Math.min(run.reservedGpus, investedToday)),
+        run.investedGpuDays + absorbed,
       ),
     };
 

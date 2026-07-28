@@ -76,6 +76,8 @@ export interface FeedItem {
   kind: GameEvent['kind'];
   message: string;
   modelId?: string;
+  /** The lab the row is about, straight off the engine event. */
+  actorId?: string;
 }
 
 export interface SaveSlotMeta {

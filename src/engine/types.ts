@@ -87,6 +87,10 @@ export interface TrainingRun {
   /** Runs complete when investedGpuDays >= targetGpuDays. */
   targetGpuDays: number;
   investedGpuDays: number;
+  /** GPUs the run actually absorbed on the most recently settled day.
+   * `reservedGpus` is a request — and for an auto run not even that — so this
+   * is the only honest basis for an estimated finish date. */
+  lastInvestedGpus?: number;
   /** Distill runs: capability the student inherits, fixed at distill time. */
   distillCapability?: number;
   /** Distill runs: the split benches the student inherits, fixed alongside
@@ -267,6 +271,17 @@ export interface GameEvent {
   kind: GameEventKind;
   message: string;
   modelId?: string;
+  /**
+   * The lab the event is ABOUT: `player` or a rival id.
+   *
+   * Load-bearing rather than decorative. Model ids are numbered per lab, so a
+   * rival's `model-2` and the player's `model-2` are different models with the
+   * same name, and anything that resolves an event to a lab through its model
+   * id will get it wrong. The engine knows whose event it is at the moment it
+   * pushes one; this is that knowledge, written down. Optional only because a
+   * save from before it exists must still load.
+   */
+  actorId?: string;
 }
 
 export interface EconomyMultipliers {
@@ -592,6 +607,9 @@ export interface GpuDelivery {
   count: number;
   /** Absolute day index (same numbering as DayStats.day). */
   arrivesOnDay: number;
+  /** Absolute day the order was placed. Undefined on orders placed before the
+   * record existed, which is why an ETA renders from `arrivesOnDay` alone. */
+  orderedOnDay?: number;
 }
 
 export interface GameState {

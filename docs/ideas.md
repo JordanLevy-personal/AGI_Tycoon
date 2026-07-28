@@ -144,8 +144,15 @@ differently. The next depth comes from:
   the life of a run (with a premium for the certainty) would make the
   rent-versus-own decision a forecast instead of a gamble. Surfaced by
   Cycle 3, where this nearly bankrupted the scripted frontier identity.
-- **Marketing budget** — advertising a model can matter more than its
-  capability; buys segment awareness and momentum.
+- **Marketing tab + budget** (expanded, Jordan 2026-07-27) — a whole tab, not
+  just a spend slider: budget grows hype and, over time, overall TAM (ads
+  literally expand the addressable market). Multiple campaign styles —
+  positive marketing vs attack ads vs developer evangelism etc. — with
+  different targets (own hype/awareness, rival sentiment, segment TAM) and
+  different risk profiles (attacks can backfire on trust/sentiment).
+  Advertising a model can matter more than its capability; buys segment
+  awareness and momentum. Future-future per Jordan; keep behind the demand
+  dynamics + difficulty work.
 - **GPU generations + VRAM + latency bench** — hardware generations with
   different VRAM/tokens-per-second; VRAM gates hosting large models;
   latency becomes a tracked bench that segments price differently.

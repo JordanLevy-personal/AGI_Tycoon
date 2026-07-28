@@ -122,6 +122,14 @@ differently. The next depth comes from:
    findings before the next balance pass.
 
 ## Queued
+- **Ease the halo step functions** (Fable 2026-07-27, market truth follow-up)
+  — benchmarkLeaderHalo (1.75x) and trustedLabHalo (1.35x) are step functions
+  on continuously drifting variables: a lab creeping across trust 70 or the
+  bench lead flipping re-divides every lab's book in one tick with nobody
+  acting. The anomaly detector has to accept these crossings as
+  "explanations", which is the instrument conceding a design wart. Ease the
+  halos in over days (or make them smooth functions of the gap) with a
+  contract test; re-baseline the harness after.
 - **Events tab** (Jordan 2026-07-27, UI batch 3 headline) — a main-nav tab
   with the full chronological event log across all labs (releases,
   post-train enhancements, exits/wind-downs, funding, price changes),

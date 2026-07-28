@@ -518,3 +518,71 @@ truth before difficulty tuning (no point tuning a fake market); rival
 failure states before compute contention (stakes first, then scarcity);
 scarcity before training depth (a deeper training decision is only
 interesting once the compute it spends is genuinely scarce).
+
+---
+
+## Rivals buy compute + serve-first (2026-07-28) — shipped
+
+The compute market's missing demand side and the third report of the same
+allocation defect, closed together. Full notes, numbers and gate tables:
+docs/design/compute-market-v2.md, "Rivals buy compute, and serve their book
+first". In one line each: a rival's serving forecast was structurally zero, so
+an auto-reserved run took its whole cluster and CheapMind served nothing on 127
+of 1080 days while holding $30M; `gpusRequested` gives every actor a forecast
+that survives a day it served nothing; `RivalComputePlan` gives every doctrine a
+rent-versus-own decision gated on cash *flow*; and a third anomaly detector,
+`starved-serving`, guards the class permanently.
+
+### Difficulty: the baseline, and what was deliberately not done
+
+Items 3 and 4 of this cycle's brief — reactive rival releases, price wars keyed
+to share erosion, a steepened scaling law — were **dropped on Jordan's
+instruction** partway through: he wants a playthrough with the new rent and
+compute mechanisms in his hands before choosing a difficulty direction. Nothing
+in this cycle touches release cadence, price anchors or `SCALING_K`. What
+follows is the measurement, so the conversation starts from numbers.
+
+**The frontier crown is decided once and never contested.** Across seeds 1-3,
+quarter closes only:
+
+| identity | median quarters at #1 | median first quarter at #1 | quarter closes by leader |
+| --- | ---: | ---: | --- |
+| frontier | **8** | **Q5** | You 24, FrontierMax 12 |
+| cheap | 0 | never | FrontierMax 36 |
+| open | 0 | never | FrontierMax 36 |
+| enterprise | 0 | never | FrontierMax 36 |
+| mediocre | 0 | never | FrontierMax 36 |
+
+Unchanged by this cycle (8 quarters at #1, first at Q5, both before and after).
+**Three lead changes across all 21 runs** — one per frontier run, at the Q4/Q5
+boundary, and never back. No rival has ever re-taken the benchmark lead in any
+scripted run. That is the shape behind "I just always go frontier": the
+identity does not merely win, it stops being contested in Q5 and the remaining
+eight quarters are administration.
+
+The harness now measures this directly — `AutoplayQuarterSample.benchLeaderLab`,
+`AutoplayFinalSummary.quartersAtRank1`, and a "Who held the bench lead" report
+section — so any future difficulty pass has a before to point at.
+
+What a difficulty pass would most plausibly reach for, in the order the evidence
+picks them, recorded here and *not* implemented:
+
+1. **Rivals chase the player and only the player.** `TrainingProfile.playerLead`
+   is negative for all four doctrines (frontier: -2), so FrontierMax explicitly
+   targets two capability points *below* the player's best and stops. The
+   benchmark leader is unopposed by construction, not by economics. Making the
+   target `max(player, current bench leader) + lead` with a positive frontier
+   lead is the smallest change with real teeth — and the one most likely to
+   need a re-tune of everything else.
+2. **Release cadence is a calendar, not a response.** `releaseIntervalQuarters`
+   is 2 for every doctrine regardless of standing. A lab that has lost the lead
+   should be shipping sooner; the Cycle 2 pivot machinery already detects share
+   erosion and would carry the signal.
+3. **The scaling law reprices every run for the player too.** `SCALING_K`
+   changes are the one lever here that cannot be made rival-only, so it wants
+   before/after projections on identical scripted runs before it is touched.
+
+Also worth having on the table before that pass: rivals now serve essentially
+100% of their books (see the compute note's "Left open"). A market where every
+competitor is flawless has no failure to exploit, and `autoRentFleetMultiple` is
+the dial.

@@ -136,12 +136,28 @@ differently. The next depth comes from:
    position at a time — a hundred units is quoted 86-171 days in the opening
    year against 55 flat before. Still open here: fewer starting GPUs, the
    scaling law, and the archetype pressures.
-   *Also open, found while doing it:* the queue can only be permanently
-   occupied if pool fleets grow without bound, because the pools stop building
-   once they reach their target utilization and nobody else buys. Rivals never
-   buy GPUs — they only rent — which is both unrealistic and the missing
-   demand that would keep the market contested past Q2. See the compute-v2
-   notes; it is the next lever if the queue still feels quiet."
+   *Rivals buying is done (2026-07-28):* every doctrine now makes a
+   rent-versus-own decision gated on cash flow, and 138 rival orders across the
+   21-run sweep (median 24 units, first on D92) keep somebody standing in the
+   producer's queue 60-99% of the days in Q7-Q12, against 0-50% before. The
+   queue no longer empties after Q2.
+   *Deliberately NOT done, on Jordan's instruction 2026-07-28:* reactive rival
+   releases, price wars keyed to share erosion, and the scaling-law steepening.
+   He wants a playthrough with the new rent/compute mechanics before choosing a
+   difficulty direction. The baseline is now measured rather than felt — the
+   frontier identity spends a median **8 quarters at benchmark rank 1, first
+   reached in Q5**, and there have been **three lead changes across all 21
+   runs**, every one of them the player taking it and none of them a rival
+   taking it back. The three levers evidence would pick, with the reasoning,
+   are written up in docs/design/deeper-replayable-plan.md ("Difficulty: the
+   baseline, and what was deliberately not done"). The most damning of them:
+   `TrainingProfile.playerLead` is negative for all four doctrines, so
+   FrontierMax explicitly targets two capability points *below* the player and
+   stops. The leader is unopposed by construction, not by economics.
+   *Also new (2026-07-28):* rivals now serve ~100% of their books, so rival
+   outages have effectively stopped. A market where every competitor is
+   flawless has no failure to exploit; `autoRentFleetMultiple` is the dial, and
+   it belongs to the difficulty pass rather than to the compute one.
 5. **Claude playtest** — Fable plays a full run and files mechanical/UI
    findings before the next balance pass.
 
@@ -236,8 +252,24 @@ differently. The next depth comes from:
   quoted 55/100/145. Production chases the order book from two quarters ago,
   closing 45% of the gap, capped at 1.25x a quarter; spot price reads backlog
   depth in quarters of production.
+- ~~**Rivals buy GPUs / rival auto-rent / serve-first**~~ **SHIPPED
+  2026-07-28** (fable/deeper-replayable). `src/engine/ai/RivalComputePlan.ts`
+  is a fifth rival responder: auto-rent on unconditionally with doctrine caps
+  that tighten while a lab's last closed quarter burns cash, and at most one
+  committed purchase a day, gated on the one-position rule, cash *flow* rather
+  than cash on hand, `spot / ownershipHorizon + opex` against today's cheapest
+  quote, and affordability. A lab never targets owning more than it already
+  operates, which is what keeps a purchase a financing decision rather than an
+  expansion one. The serve-first half is the same cycle: a rival's serving
+  forecast was structurally zero (`demandBase` is never written back onto a
+  rival's models), so an auto-reserved training run took the whole cluster —
+  measured at CheapMind serving under 5% of its book on 127 of 1080 days while
+  holding $30M. `gpusRequested` fixes it at the source and a third anomaly
+  detector, `starved-serving`, guards the class forever. Notes:
+  docs/design/compute-market-v2.md ("Rivals buy compute, and serve their book
+  first").
 - ~~**Rival GPU allocation sanity**~~ **SHIPPED 2026-07-28** with compute
-  market v2. The remaining defect was the policy side, as flagged: a rival
+  market v2 (and properly closed by the cycle above). The remaining defect was the policy side, as flagged: a rival
   sizes its training reservation once when it opens a run and never revisits
   it, and `_planReservations` honours a manual hold in full — so a lab whose
   book grew afterwards drops paying requests with GPUs sat on a reservation the

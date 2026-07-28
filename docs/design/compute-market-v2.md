@@ -405,8 +405,210 @@ inside a day and the pool card said so.
 
 ### Still open after this cycle
 
-- Rivals do not buy GPUs (above). The single highest-value compute change left.
+- ~~Rivals do not buy GPUs (above). The single highest-value compute change
+  left.~~ Closed by the next section.
 - Compute contracts, still the headline of the next compute cycle.
 - The Compute tab's rental count input goes stale when auto-rent moves
   `rentedGpus` underneath it — pressing APPLY then releases everything
   auto-rent took. Flagged separately.
+
+---
+
+## Rivals buy compute, and serve their book first (2026-07-28)
+
+The cycle the last two notes both pointed at: "no rival ever buys a GPU" was
+flagged as the single highest-value compute change left, and Jordan reported the
+same allocation defect for a third time. Both are closed here. Runstamps
+`rivalcompute-before` -> `rivalcompute-after`, seeds 1-3, events off.
+
+### 1. Why CheapMind was still serving nobody
+
+The pre-batch-3 cycle shipped `_rebalanceRivalTrainingHolds` and the report kept
+coming back, so this time the measurement came first. On the shipped HEAD,
+frontier identity, seed 1: **CheapMind delivered under 5% of its book on 127 of
+1080 days** while holding $27-30M in cash, and its quarterly mean served share
+sat at 42-58% from Q5 onward. It was not fixed.
+
+The half the last fix could not see: **a rival's serving forecast is
+structurally zero.** Rival models carry no `demandBase` — a rival's book is
+estimated by `estimateRivalDemand` and divided by `_contest`, and never written
+back onto the model — so `_servingHeadroomGpus` returns 0 for every rival on
+every day. `_planReservations` therefore concludes the whole cluster is idle.
+
+That was harmless while rival runs were all manual. It stopped being harmless in
+Cycle 10: `selectRivalServiceResponse` sets `setTrainingAutoReserve` on every
+run when serving is unprofitable, and unprofitable serving is the cheap
+doctrine's ordinary weather. Auto-reserve means "take only the idle capacity",
+which is the *protective* reading — and with a zero forecast it handed the run
+the entire cluster. The lab then served nothing, which made its
+revenue-per-serving-GPU exactly zero, which is unprofitable by construction,
+which kept the rule firing. A closed loop.
+
+`_rebalanceRivalTrainingHolds` could not catch it twice over: it filters auto
+runs out by construction, and its `gpusServing / (1 - degradation)` estimate of
+the book collapses to zero on precisely the days serving collapsed to zero.
+
+The tripwire in `gpu-allocation.spec.ts` that asserted rivals never open auto
+runs had been false since Cycle 10; it only ran thirty days, and the first
+auto-reserve lands around D480.
+
+**The fix is a number that exists.** `gpusRequested` — the fleet the day's
+*requested* book needed at full service — is computed where the waterfill
+already had it (`allocateServingCapacity`) and carried onto every actor's
+settled day, player and rival alike. It is the one reading that survives a day a
+lab served nothing. `_planReservations` and the auto-rent pass now take the
+serving forecast as an argument, because where it comes from differs by actor:
+the player's is the contested allocation `_serveDaily` is about to settle
+against, a rival's is the larger of its own curve and what the market actually
+asked it for yesterday. `_rebalanceRivalTrainingHolds` becomes
+`_enforceRivalServeFirst`, unchanged in shape and reading the honest forecast;
+auto runs need no valve once "idle" means idle.
+
+**The serve-first contract**, now instrument-guarded forever: a third anomaly
+detector, `starved-serving`, asks the question the other two cannot — a solvent
+lab, a real book, almost none of it delivered, and GPUs on a training
+reservation while that happened. Runway decides solvency rather than cash,
+because a lab can be sitting on millions and still be dying; a lab holding
+nothing back was simply too small for its book, which is the market working, not
+a defect. `RIVAL_SERVE_FLOOR_SHARE` is 0.40, set off measurement: across the
+21-run sweep (90,720 lab-days) the worst single day any solvent rival posts is
+**50.1%** of its book and the 0.1st percentile is 56%. Before the fix the same
+sweep produced days at 0%.
+
+| lab | mean served | zero-served days | starved days | days auto-renting | peak auto-rented | owned start -> end |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CheapMind | 77.9% -> **99.6%** | 44 -> **0** | 59 -> **0** | 0 -> **972** | 0 -> **146** | 110 -> **195** |
+| OpenForge | 100% -> 100% | 0 | 0 | 0 -> 21 | 0 -> 12 | 140 -> **191** |
+| EnterpriseAI | 100% -> 100% | 0 | 0 | 0 | 0 | 160 -> **184** |
+| FrontierMax | 100% -> 100% | 0 | 0 | 0 | 0 | 220 -> **240** |
+
+### 2. Rent, or own — `src/engine/ai/RivalComputePlan.ts`
+
+A fifth rival responder beside funding, service, response and program,
+answering one question a day.
+
+**Renting is unconditional.** No state of a balance sheet makes serving
+customers the wrong thing to do, so every doctrine turns `setAutoRent` on with
+caps of its own — a rate cap as a multiple of the reference rent, a unit cap
+sized off its serving book — and cuts both by `RIVAL_DISTRESS_RENT_CAP_FACTOR`
+(0.7) while its last closed quarter says it is running out of road. A 15%
+tolerance keeps a standing instruction from re-announcing itself every time the
+book moves by a rack: 173 emitted actions in a passive run became 7.
+
+**Owning is gated four times**, in this order:
+
+1. *One lab, one place in the line.* The same rule the player plays under.
+2. *Cash flow, not cash on hand.* A lab whose runway is already thinner than the
+   runway it insists on keeping after a purchase has answered before the
+   arithmetic starts, whatever the balance says. The bar is the doctrine's own
+   rather than financing's three-quarter survival line, because committing
+   capital is a more conservative act than accepting money.
+3. *The arithmetic.* `spot / ownershipHorizonQuarters + GPU_OPEX_PER_QUARTER`
+   against today's cheapest live quote. The horizon is doctrine and it is where
+   the flavour lives: FrontierMax expects to keep a rack for the rest of the
+   game (12 quarters) and owns at almost any quote; CheapMind wants its capital
+   back inside 7 and only buys once renting has become genuinely dear — the
+   volume math winning rather than a conviction; EnterpriseAI (10) buys steadily
+   in the smallest lumps, because a queue position is a long silence; OpenForge
+   (9) sits between.
+4. *Affordability*, which shrinks an order rather than refusing it.
+
+**The rule that keeps this a compute change and not a difficulty change:** a lab
+never targets owning more than it already operates. Buying converts racks it is
+already paying rent on into racks it owns and cannot ratchet the fleet upward on
+its own. Sized off doctrine ambition alone it compounds — every rack bought
+raises the fleet, which raises the ambition — and the first measured build of
+this cycle did exactly that: rival fleets 2.4x inside twelve quarters and the
+player's cheap identity losing its crown to it.
+
+### 3. What the queue looks like now
+
+138 rival orders across the 21 runs, median 24 units, range 15-60, first at
+**D92** and last at D915.
+
+| lab | orders (21 runs) | median units | largest | median day | first |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CheapMind | 53 | 25 | 60 | 192 | 93 |
+| OpenForge | 52 | 21 | 43 | 538 | 92 |
+| EnterpriseAI | 21 | 24 | 24 | 98 | 95 |
+| FrontierMax | 12 | 21 | 22 | 128 | 114 |
+
+Days with anybody standing in the producer's queue, by quarter (median of
+seeds 1-3) — the number the pre-batch-3 note said could not be held up without
+unbounded pool growth, because the labs were missing:
+
+| identity | Q1 | Q2 | Q3 | Q4 | Q5 | Q6 | Q7 | Q8 | Q9 | Q10 | Q11 | Q12 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| frontier before | 100% | 100% | 100% | 29% | 0% | 0% | 0% | 22% | 51% | 0% | 48% | 40% |
+| frontier **after** | 100% | 100% | 100% | **100%** | **84%** | **91%** | **40%** | **52%** | **98%** | **92%** | **80%** | 37% |
+| open before | 76% | 0% | 0% | 39% | 98% | 96% | 0% | 23% | 0% | 12% | 77% | 73% |
+| open **after** | 81% | **91%** | **64%** | 16% | 94% | 90% | **63%** | **89%** | **87%** | **81%** | 57% | **89%** |
+| enterprise before | 62% | 0% | 18% | 33% | 96% | 81% | 0% | 16% | 32% | 54% | 93% | 89% |
+| enterprise **after** | 80% | **92%** | 33% | 37% | 99% | 80% | **61%** | **92%** | **94%** | **89%** | 90% | 77% |
+| cheap before | 100% | 12% | 0% | 0% | 49% | 3% | 93% | 46% | 7% | 46% | 58% | 31% |
+| cheap **after** | 100% | **94%** | **69%** | **97%** | **79%** | **96%** | 89% | 14% | 0% | 0% | 0% | 0% |
+
+The cheap identity's queue empties late for an honest reason: it is the one
+identity that never buys, so once the rivals near their ownership targets and
+the pools near theirs, nobody is ordering.
+
+### 4. Gates
+
+| gate | before | after |
+| --- | --- | --- |
+| seven endings x three seeds | all hold | **all hold** |
+| anomaly detectors (now three) | silent, 21 runs | **silent, 21 runs** |
+| rentals clamped | never | **never** |
+| worst player wait, frontier | 121d | **121d** |
+| worst player wait, open / enterprise | 50d / 65d | **66d / 62d** |
+| Q5 probe, worst wait across seeds 1-8 | — | **151d** (bound 180) |
+| rival exits | none | **none** |
+
+| identity | net/day | share (served) | final cash |
+| --- | --- | --- | --- |
+| frontier | $15.1k -> $15.1k | 17.8% -> 14.5% | $11.01M -> $7.80M |
+| cheap | $3.4k -> $0.7k | 56.1% -> 45.2% | $12.73M -> $11.47M |
+| open | $12.4k -> $4.6k | 34.1% -> 17.8% | $7.45M -> $7.27M |
+| enterprise | $34.0k -> $19.4k | 31.9% -> 15.0% | $15.70M -> $12.18M |
+
+**Read this table as a difficulty reading, not a compute one.** Every crown
+still lands and every identity still finishes solvent, but the market got
+harder, and the cause is not that rivals bought compute — it is that they stopped
+giving their books away. A contested pool is zero-sum: the ~10 points of share
+CheapMind was dropping every training week were being collected by whoever else
+was trading, and the player was often that lab. This is the same bug fix seen
+from the player's side of the table, and it is the number to look at before any
+deliberate difficulty pass. The open and enterprise identities lost the most
+because they were the biggest beneficiaries.
+
+Two harness retunes were forced by rivals that now operate competently, both of
+the sanctioned kind — the scripted identity has to be competent enough to clear
+the bar it always cleared:
+
+- **The cheap identity ships a second generation** (`Base-2` -> `Mini-2`, Q6) on
+  the same clock the other three already use. One Q1 model and eleven quarters
+  of coasting was survivable while CheapMind was giving half its book away.
+- **The enterprise identity's capacity headroom goes 1.6 -> 1.8.** It used to
+  crown on 69.98 trust against a bar of 70.
+- **`starve-inference` reserves the whole fleet**, not 95 of 100 racks. That
+  remainder used to be a rounding detail; against rivals who serve their books
+  the starving lab's demand shrank until five GPUs covered all of it,
+  degradation went to zero and trust settled at 42 against a collapse bar of 40.
+  A policy called "starve inference" that quietly runs a small profitable
+  service is not the control this gradient needs.
+
+### Left open
+
+- **No rival exits yet.** The brief allowed for capex mistakes producing the
+  first live exits inside the horizon; none occurred, and none were forced. The
+  cash-flow gate is doing its job — no lab ever writes a cheque that breaks its
+  own runway — so exits remain what they were: reachable past D1898, not inside
+  twelve quarters.
+- **Rivals now serve ~100% of their books.** That is the fix working, but it
+  also means rival outages have effectively stopped, and with them the Cycle 10
+  `unprofitable-service-repair` path in live runs (its rule is unchanged and
+  still covered by constructed states). A market where every competitor is
+  perfect is not obviously the market we want; the lever is
+  `autoRentFleetMultiple`, and it should be pulled deliberately as part of a
+  difficulty pass rather than by accident here.
+- **Compute contracts**, still the headline of the next compute cycle.

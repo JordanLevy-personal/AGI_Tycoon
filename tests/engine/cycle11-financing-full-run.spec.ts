@@ -162,10 +162,22 @@ describe('Cycle 11: full-run financing comparison', () => {
     // because a slack shelf rents at 0.9x the reference and volume is what
     // cheap tokens buy; FrontierMax edges up (15.0% -> 15.4%) and the passive
     // player is unchanged to three figures at 0.65%.
-    expect(shares.player).toBeCloseTo(0.00653, 4);
-    expect(shares.frontiermax).toBeCloseTo(0.1542, 3);
-    expect(shares.cheapmind).toBeCloseTo(0.3701, 3);
-    expect(shares.openforge).toBeCloseTo(0.4174, 3);
-    expect(shares.enterpriseai).toBeCloseTo(0.0518, 3);
+    //
+    // Re-pinned a fourth time for compute market v2, and the movement is
+    // small and in one direction. Rent is no longer a market-wide band: the
+    // pools open cheap (0.85x their own list, against Cycle 3's 0.9x of the
+    // reference) and only get dear as they fill, and a lab whose training hold
+    // was starving its own serving book now yields that hold daily. Both
+    // favour the labs that were renting hardest. OpenForge's open weights take
+    // the biggest step forward (41.7% -> 44.1%) at CheapMind's expense
+    // (37.0% -> 35.6%), FrontierMax gives back most of its Cycle 3 gain
+    // (15.4% -> 14.8%), EnterpriseAI slips (5.2% -> 5.0%), and the passive
+    // player fades a shade further (0.653% -> 0.628%) for the usual reason:
+    // it is the only lab in the market not answering any of this.
+    expect(shares.player).toBeCloseTo(0.00628, 4);
+    expect(shares.frontiermax).toBeCloseTo(0.1480, 3);
+    expect(shares.cheapmind).toBeCloseTo(0.3557, 3);
+    expect(shares.openforge).toBeCloseTo(0.4405, 3);
+    expect(shares.enterpriseai).toBeCloseTo(0.0496, 3);
   });
 });

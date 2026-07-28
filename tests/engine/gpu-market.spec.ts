@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GPU_LEAD_TIME_DAYS,
-  GPU_MARKET_SUPPLY_BASE,
   GPU_PRICE,
+  GPU_SHIPPING_FLOOR_DAYS,
 } from '../../src/engine/constants';
 import { runDay, runQuarter } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
@@ -15,9 +14,13 @@ import type { GameState } from '../../src/engine/types';
 //
 // Cycle 3 retune: the "quarterly market evolution" section this file used to
 // carry described a market that reset once every ninety days, per lab. That
-// market no longer exists — there is one shared shelf, re-quoted daily, and
-// its contracts live in `compute-market.spec.ts`. What survives here is the
-// part Cycle 3 did not touch: pay now, wait, receive.
+// market no longer exists.
+//
+// Compute market v2 retune: nor does the shelf that replaced it. There is no
+// stock to be short of — you place a committed backorder in the producer's
+// FIFO queue and wait your turn, and the queue's contracts live in
+// `gpu-backorders.spec.ts`. What survives here is the part neither cycle
+// touched, and the reason this file exists: pay now, wait, receive.
 
 function runDays(state: GameState, days: number): GameState {
   let current = state;
@@ -28,11 +31,15 @@ function runDays(state: GameState, days: number): GameState {
 }
 
 describe('initial GPU market', () => {
-  it('starts at the base price with a full shelf and no deliveries in transit', () => {
+  it('starts at the base price with an empty book and nothing in transit', () => {
     const state = createInitialState(7);
     expect(state.gpuMarket.pricePerGpu).toBe(GPU_PRICE);
-    expect(state.gpuMarket.availableSupply).toBe(GPU_MARKET_SUPPLY_BASE);
-    expect(state.gpuMarket.leadTimeDays).toBe(GPU_LEAD_TIME_DAYS);
+    expect(state.gpuMarket.producer.queue).toEqual([]);
+    expect(state.gpuMarket.leadTimeDays).toBe(GPU_SHIPPING_FLOOR_DAYS);
+    // What the market could rent you today: the pools' free racks.
+    expect(state.gpuMarket.availableSupply).toBe(
+      state.hyperscalers.reduce((sum, host) => sum + host.fleet, 0),
+    );
     expect(state.pendingGpuDeliveries).toEqual([]);
   });
 });
@@ -41,21 +48,24 @@ describe('buyGpus: pay now, receive after the lead time', () => {
   it('charges cash at the market price immediately but keeps GPUs offline until delivery', () => {
     const { state: next } = runDay(makeState(), [{ type: 'buyGpus', count: 10 }]);
     expect(next.company.gpus).toBe(100);
-    expect(next.pendingGpuDeliveries).toEqual([
-      { count: 10, orderedOnDay: 1, arrivesOnDay: 1 + GPU_LEAD_TIME_DAYS },
+    expect(next.pendingGpuDeliveries).toEqual([]);
+    expect(next.gpuMarket.producer.queue).toMatchObject([
+      { units: 10, orderedOnDay: 1, buyerId: 'player' },
     ]);
-    expect(next.gpuMarket.availableSupply).toBeLessThan(GPU_MARKET_SUPPLY_BASE);
     const capex = next.accrual.contributions.cash?.find((c) => c.source === 'capex');
     expect(capex?.amount).toBeCloseTo(-10 * GPU_PRICE, 3);
   });
 
   it('brings the GPUs online at the start of the arrival day', () => {
     const ordered = runDay(makeState(), [{ type: 'buyGpus', count: 10 }]).state;
-    const dayBefore = runDays(ordered, GPU_LEAD_TIME_DAYS - 1);
+    const due = ordered.gpuMarket.producer.queue[0]!.estimatedArrivalDay;
+
+    const dayBefore = runDays(ordered, due - 2);
     expect(dayBefore.company.gpus).toBe(100);
     const arrival = runDay(dayBefore, []).state;
     expect(arrival.company.gpus).toBe(110);
     expect(arrival.pendingGpuDeliveries).toEqual([]);
+    expect(arrival.gpuMarket.producer.queue).toEqual([]);
   });
 
   it('keeps the gpus trace invariant across order and delivery', () => {
@@ -68,15 +78,20 @@ describe('buyGpus: pay now, receive after the lead time', () => {
     expect(gpus!.before + sum).toBeCloseTo(gpus!.after, 6);
   });
 
-  it('clamps orders to what is left on the shared shelf, with a warning', () => {
+  // The Cycle 3 contract this replaces was "clamps orders to what is left on
+  // the shared shelf, with a warning". Compute market v2 deletes that idea on
+  // purpose: there is no shelf, an order against production that does not
+  // exist yet is exactly what a backorder is, and the cost of ordering big is
+  // the wait, not a refusal.
+  it('never clamps: an order the market cannot fill is an order, and it waits', () => {
     const state = makeState();
-    const shelf = Math.floor(state.gpuMarket.availableSupply);
-    const { state: next } = runDay(state, [{ type: 'buyGpus', count: shelf + 500 }]);
-    expect(next.pendingGpuDeliveries[0]?.count).toBe(shelf);
-    // Empty but for the day's trickle restock.
-    expect(next.gpuMarket.availableSupply).toBeLessThan(GPU_MARKET_SUPPLY_BASE * 0.01);
+    const enormous = 10_000;
+    const { state: next } = runDay(state, [{ type: 'buyGpus', count: enormous }]);
+
+    expect(next.gpuMarket.producer.queue[0]?.units).toBe(enormous);
     const capex = next.accrual.contributions.cash?.find((c) => c.source === 'capex');
-    expect(capex?.amount).toBeCloseTo(-shelf * GPU_PRICE, 3);
-    expect(next.accrual.warnings.some((w) => w.toLowerCase().includes('shelf'))).toBe(true);
+    expect(capex?.amount).toBeCloseTo(-enormous * GPU_PRICE, 3);
+    expect(next.accrual.warnings).toEqual([]);
+    expect(next.gpuMarket.producer.queue[0]!.etaDays).toBeGreaterThan(365);
   });
 });

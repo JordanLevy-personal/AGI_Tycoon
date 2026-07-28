@@ -6,6 +6,7 @@ import {
   SCALING_K,
   TAM_START,
 } from '../../src/engine/constants';
+import { initialHyperscalers } from '../../src/engine/_hyperscalers';
 import { initialGpuMarket } from '../../src/engine/_market';
 import type {
   Company,
@@ -52,6 +53,8 @@ export function makeCompany(overrides: Partial<Company> = {}): Company {
     cash: 25_000_000,
     gpus: 100,
     rentedGpus: 0,
+    rentals: {},
+    autoRentedGpus: 0,
     hype: 0,
     trust: 50,
     ownershipFraction: 1,
@@ -64,6 +67,7 @@ export function makeCompany(overrides: Partial<Company> = {}): Company {
 }
 
 export function makeState(overrides: Partial<GameState> = {}): GameState {
+  const hyperscalers = initialHyperscalers();
   return {
     quarter: 1,
     dayOfQuarter: 1,
@@ -93,7 +97,8 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
       tamTokens: TAM_START,
       tamGrowthPerQuarter: 0,
     },
-    gpuMarket: initialGpuMarket(),
+    hyperscalers,
+    gpuMarket: initialGpuMarket(hyperscalers),
     pendingGpuDeliveries: [],
     dataSources: [],
     eventsEnabled: false,

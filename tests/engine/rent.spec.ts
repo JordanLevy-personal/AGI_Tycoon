@@ -3,9 +3,8 @@ import {
   BASE_OPEX,
   DAYS_PER_QUARTER,
   GPU_OPEX_PER_QUARTER,
-  GPU_RENT_BAND_MAX,
-  GPU_RENT_BAND_MIN,
-  GPU_RENT_PER_QUARTER,
+  HYPERSCALER_RATE_CEILING,
+  HYPERSCALER_RATE_FLOOR,
 } from '../../src/engine/constants';
 import { applyActions, runDay, runQuarter } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
@@ -18,11 +17,12 @@ import type { PlayerAction } from '../../src/engine/types';
 // renting wins for bursts, especially a single training run that self-releases.
 //
 // Cycle 3 retune: the rental rate is no longer the constant
-// `GPU_RENT_PER_QUARTER` — it is a live quote inside
-// [GPU_RENT_BAND_MIN, GPU_RENT_BAND_MAX] x that reference, moving with the
-// shared shelf. These tests read the live rate off the state under test
-// instead of pinning the constant; the band itself is pinned in
-// `compute-market.spec.ts`.
+// `GPU_RENT_PER_QUARTER` — it is a live quote, so these tests read the rate
+// off the state under test instead of pinning a constant.
+//
+// Compute market v2 retune: nor is there one rate. Each hyperscaler pool
+// quotes off its own utilization and a lab's rent is the sum over the pools it
+// actually rented from; the curve is pinned in `hyperscalers.spec.ts`.
 
 // Quiet fixture: demand needs exactly 20 GPUs of the 100 owned.
 const DAILY_OWNED_OPEX = (BASE_OPEX + 100 * GPU_OPEX_PER_QUARTER) / DAYS_PER_QUARTER;
@@ -163,10 +163,18 @@ describe('rentals and the legibility contract', () => {
     const sum = cash!.contributions.reduce((acc, c) => acc + c.amount, 0);
     expect(cash!.before + sum).toBeCloseTo(cash!.after, 4);
     const rent = cash!.contributions.find((c) => c.source === 'rent');
-    // A quarter of rent for 50 GPUs, billed at whatever the shelf quoted each
-    // day — somewhere inside the band, never outside it.
-    expect(-rent!.amount).toBeGreaterThanOrEqual(50 * GPU_RENT_PER_QUARTER * GPU_RENT_BAND_MIN);
-    expect(-rent!.amount).toBeLessThanOrEqual(50 * GPU_RENT_PER_QUARTER * GPU_RENT_BAND_MAX);
+    // A quarter of rent for 50 GPUs, billed at whatever the pool it rented
+    // from quoted each day. Compute market v2 retune: the bound is the
+    // *pool's* utilization curve, not the old market-wide band — a lightly
+    // booked pool discounts below what the Cycle 3 band could reach, which is
+    // the point of having pools that compete.
+    const rates = next.hyperscalers.map((host) => host.baseRatePerQuarter);
+    expect(-rent!.amount).toBeGreaterThanOrEqual(
+      50 * Math.min(...rates) * HYPERSCALER_RATE_FLOOR - 1e-6,
+    );
+    expect(-rent!.amount).toBeLessThanOrEqual(
+      50 * Math.max(...rates) * HYPERSCALER_RATE_CEILING + 1e-6,
+    );
   });
 
   it('does not mutate the input state', () => {

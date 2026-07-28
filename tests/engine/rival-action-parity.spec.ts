@@ -291,8 +291,27 @@ describe('Cycle 2: autonomous rival action parity', () => {
     expect(rivalResult.warnings).toEqual(playerResult.warnings);
     expect(rivalLab(updatedRival!)).toEqual(playerLab(playerResult.state));
     // The shared compute market ends in the same place whoever placed the
-    // order — that is what "one executor, one market" has to mean.
-    expect(rivalResult.state.gpuMarket).toEqual(playerResult.state.gpuMarket);
+    // order — that is what "one executor, one market" has to mean. Compute
+    // market v2 retune: the producer's queue now *names* its buyer, so the one
+    // thing that legitimately differs is the buyer's id. Everything else about
+    // the market — the queue's shape, its prices, its ETAs — must match.
+    const anonymised = (state: GameState) => ({
+      ...state.gpuMarket,
+      producer: {
+        ...state.gpuMarket.producer,
+        queue: state.gpuMarket.producer.queue.map(({ buyerId, ...rest }) => {
+          void buyerId;
+          return rest;
+        }),
+      },
+    });
+    expect(anonymised(rivalResult.state)).toEqual(anonymised(playerResult.state));
+    expect(
+      rivalResult.state.gpuMarket.producer.queue.map((order) => order.buyerId),
+    ).toEqual([rival.id]);
+    expect(
+      playerResult.state.gpuMarket.producer.queue.map((order) => order.buyerId),
+    ).toEqual(['player']);
 
     // Compatibility projections must be synchronized from the accepted
     // canonical deploy; rivals cannot gain leaderboard stats out-of-band.

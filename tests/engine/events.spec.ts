@@ -2,19 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { RESEARCH_DOLLARS_PER_POINT } from '../../src/engine/constants';
 import { runDay } from '../../src/engine/simulation';
 import { makeState } from './fixtures';
-import type { GameState } from '../../src/engine/types';
 
 // V2.2: runDay returns typed events for the real-time notification feed.
 // Events are moments the player should react to — a model finishing, GPUs
 // landing, research completing, an investor knocking.
-
-function runDays(state: GameState, days: number) {
-  let result = runDay(state, []);
-  for (let i = 1; i < days; i++) {
-    result = runDay(result.state, []);
-  }
-  return result;
-}
 
 describe('DayResult.events', () => {
   it('is empty on a quiet day', () => {
@@ -39,11 +30,20 @@ describe('DayResult.events', () => {
     const ordered = runDay(makeState(), [{ type: 'buyGpus', count: 10 }]);
     expect(ordered.events.filter((e) => e.kind === 'gpusOnline')).toEqual([]);
 
-    const arrival = runDays(ordered.state, 15);
-    const online = arrival.events.find((e) => e.kind === 'gpusOnline');
+    // Compute market v2 retune: the wait is no longer a fixed lead-time
+    // constant, it is queue position plus a shipping floor, so the day the
+    // racks land is whatever the producer's book says. Run until it lands and
+    // assert the event fired on the day the fleet actually grew.
+    let state = ordered.state;
+    let online;
+    for (let day = 0; day < 60 && !online; day += 1) {
+      const result = runDay(state, []);
+      state = result.state;
+      online = result.events.find((e) => e.kind === 'gpusOnline');
+    }
     expect(online).toBeDefined();
     expect(online?.message).toContain('10');
-    expect(arrival.state.company.gpus).toBe(110);
+    expect(state.company.gpus).toBe(110);
   });
 
   it('emits researchComplete when the focused node finishes', () => {

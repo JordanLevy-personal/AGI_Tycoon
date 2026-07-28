@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyActions, applyRivalActions, runDay } from '../../src/engine/simulation';
 import { currentDay } from '../../src/engine/state';
 import { makeModel, makeRival, makeState } from './fixtures';
+import type { GameState } from '../../src/engine/types';
 
 /**
  * Two small records the UI cannot honestly do without.
@@ -13,17 +14,33 @@ import { makeModel, makeRival, makeState } from './fixtures';
  * confidently wrong exactly when the fleet is contested.
  */
 describe('GPU order provenance', () => {
-  it('stamps the day an order was placed alongside the day it lands', () => {
+  // Compute market v2 retune: an order does not go straight into transit any
+  // more — it stands in the producer's queue until it ships, whole. So the
+  // provenance the UI needs is on the *order*, and `orderedOnDay` is carried
+  // onto the delivery when the order finally ships. Same contract, one more
+  // stop on the way.
+  it('stamps the day an order was placed alongside the day it is due', () => {
     const state = makeState({ quarter: 2, dayOfQuarter: 20 });
 
     const result = applyActions(state, [{ type: 'buyGpus', count: 12 }]);
 
-    const [delivery] = result.state.pendingGpuDeliveries;
-    expect(delivery.count).toBe(12);
-    expect(delivery.orderedOnDay).toBe(currentDay(state));
-    expect(delivery.arrivesOnDay).toBe(
-      currentDay(state) + state.gpuMarket.leadTimeDays,
-    );
+    const [order] = result.state.gpuMarket.producer.queue;
+    expect(order.units).toBe(12);
+    expect(order.buyerId).toBe('player');
+    expect(order.orderedOnDay).toBe(currentDay(state));
+    expect(order.estimatedArrivalDay).toBe(currentDay(state) + order.etaDays);
+  });
+
+  it('carries the order date onto the delivery when the order ships', () => {
+    let state: GameState = makeState({ quarter: 1, dayOfQuarter: 1 });
+    state = applyActions(state, [{ type: 'buyGpus', count: 12 }]).state;
+
+    for (let day = 0; day < 40 && state.pendingGpuDeliveries.length === 0; day += 1) {
+      state = runDay(state, []).state;
+    }
+
+    expect(state.pendingGpuDeliveries[0]?.count).toBe(12);
+    expect(state.pendingGpuDeliveries[0]?.orderedOnDay).toBe(1);
   });
 
   it('stamps a rival order through the same canonical action', () => {
@@ -35,7 +52,9 @@ describe('GPU order provenance', () => {
 
     const result = applyRivalActions(state, 'r1', [{ type: 'buyGpus', count: 30 }]);
 
-    expect(result.state.rivals[0].pendingGpuDeliveries[0].orderedOnDay).toBe(7);
+    const [order] = result.state.gpuMarket.producer.queue;
+    expect(order.buyerId).toBe('r1');
+    expect(order.orderedOnDay).toBe(7);
   });
 
   it('leaves an order placed before the record undated rather than inventing one', () => {

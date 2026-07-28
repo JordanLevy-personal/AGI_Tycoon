@@ -1,39 +1,42 @@
 import { describe, expect, it } from 'vitest';
 import {
   DAYS_PER_QUARTER,
-  GPU_LEAD_TIME_DAYS,
-  GPU_LEAD_TIME_MAX_DAYS,
-  GPU_MARKET_SUPPLY_BASE,
   GPU_PRICE,
-  GPU_PRICE_BAND_MAX,
-  GPU_PRICE_BAND_MIN,
-  GPU_RENT_BAND_MAX,
-  GPU_RENT_BAND_MIN,
-  GPU_RENT_PER_QUARTER,
-  GPU_SUPPLY_GROWTH,
+  GPU_SHIPPING_FLOOR_DAYS,
 } from '../../src/engine/constants';
 import {
-  gpuLeadTimeDays,
-  gpuMarketScarcity,
-  gpuRentPerQuarter,
-  gpuSpotPriceTarget,
-  gpuStockReference,
-} from '../../src/engine/_market';
+  bestRentQuote,
+  rentableCapacity,
+} from '../../src/engine/_hyperscalers';
 import { frontierPolicy } from '../../src/harness/policies';
 import { applyActions, applyRivalActions, runDay, runQuarter } from '../../src/engine/simulation';
-import { createInitialState } from '../../src/engine/state';
+import { createInitialState, normalizeComputeMarket } from '../../src/engine/state';
 import type { DayStats, GameState, PlayerAction } from '../../src/engine/types';
 import { makeState } from './fixtures';
 
 /**
- * Cycle 3 — one shared compute market.
+ * The one compute market, as compute market v2 leaves it.
  *
- * Before this cycle the player and every rival each carried a private
- * `gpuMarket` with its own 150-unit shelf, so compute was never contested: no
- * order any lab placed was ever visible to any other lab. Now there is exactly
- * one shelf on `GameState`. Every purchase draws it down permanently, every
- * rental holds units off it until released, and the spot price, the delivery
- * lead time, and the rental rate all read the same scarcity signal daily.
+ * Cycle 3's contribution — one market on `GameState`, contested by every lab,
+ * with terms re-quoted once a day so nobody profits from acting earlier in the
+ * tick — is intact and is what this file still pins.
+ *
+ * What v2 supersedes, deliberately and with Jordan's sign-off (2026-07-27):
+ *
+ * 1. **The shelf.** Cycle 3 sold GPUs out of finite stock and clamped an order
+ *    to what was left. There is no stock now. You place a committed backorder
+ *    against production that has not happened yet — nothing is ever clamped,
+ *    and the cost of ordering big is the wait. The queue's own contracts are
+ *    in `gpu-backorders.spec.ts`.
+ * 2. **The lead-time curve.** `gpuLeadTimeDays(scarcity)` was a dial. A lead
+ *    time is now DERIVED from queue position, so it keeps moving after you
+ *    order.
+ * 3. **The market-wide rental band.** Rent comes from named hyperscaler pools
+ *    that each quote off their own utilization (`hyperscalers.spec.ts`).
+ *
+ * `availableSupply` survives with an honest new meaning — free racks across the
+ * pools, i.e. what the market could rent you today — and so does the
+ * conservation discipline that made Cycle 3 trustworthy.
  */
 
 function runDays(state: GameState, days: number, actions: PlayerAction[] = []): GameState {
@@ -44,27 +47,16 @@ function runDays(state: GameState, days: number, actions: PlayerAction[] = []): 
   return current;
 }
 
-/** A market fixture pinned at a chosen shelf level, everything else quiet. */
-function marketAt(available: number, quarter = 1): GameState {
-  const state = makeState({ quarter });
-  state.gpuMarket = {
-    ...state.gpuMarket,
-    availableSupply: available,
-  };
-  return state;
-}
-
-describe('one shared shelf', () => {
-  it('puts the compute market on GameState and nowhere else', () => {
+describe('one market, on GameState and nowhere else', () => {
+  it('gives the producer and the pools one home, shared by every lab', () => {
     const state = createInitialState(1);
 
-    expect(state.gpuMarket.availableSupply).toBe(GPU_MARKET_SUPPLY_BASE);
+    expect(state.gpuMarket.producer).toBeDefined();
+    expect(state.hyperscalers.length).toBeGreaterThan(1);
     expect(state.gpuMarket.pricePerGpu).toBe(GPU_PRICE);
-    expect(state.gpuMarket.leadTimeDays).toBe(GPU_LEAD_TIME_DAYS);
-    expect(state.gpuMarket.rentPerQuarter).toBeCloseTo(
-      GPU_RENT_PER_QUARTER * GPU_RENT_BAND_MIN,
-      6,
-    );
+    expect(state.gpuMarket.leadTimeDays).toBe(GPU_SHIPPING_FLOOR_DAYS);
+    expect(state.gpuMarket.availableSupply).toBe(rentableCapacity(state.hyperscalers));
+    expect(state.gpuMarket.rentPerQuarter).toBe(bestRentQuote(state.hyperscalers));
     for (const rival of state.rivals) {
       expect(
         (rival as { gpuMarket?: unknown }).gpuMarket,
@@ -73,70 +65,55 @@ describe('one shared shelf', () => {
     }
   });
 
-  it('lets a player purchase reduce what a rival finds on the shelf', () => {
+  it('makes a player order lengthen the queue a rival then stands in', () => {
     const before = createInitialState(1);
-    const shelf = before.gpuMarket.availableSupply;
 
-    const afterPlayer = applyActions(before, [
-      { type: 'buyGpus', count: Math.floor(shelf) - 40 },
-    ]).state;
-    expect(afterPlayer.gpuMarket.availableSupply).toBeCloseTo(40, 6);
-
+    const afterPlayer = applyActions(before, [{ type: 'buyGpus', count: 400 }]).state;
     const rivalOrder = applyRivalActions(afterPlayer, 'frontiermax', [
       { type: 'buyGpus', count: 100 },
     ]);
-    const afterRival = rivalOrder.state;
-    expect(afterRival.gpuMarket.availableSupply).toBeCloseTo(0, 6);
-    // The rival got what the player left behind, and nothing more.
-    const delivery = afterRival.rivals.find((r) => r.id === 'frontiermax')
-      ?.pendingGpuDeliveries[0];
-    expect(delivery?.count).toBe(40);
-    expect(
-      rivalOrder.warnings.some((warning) => warning.toLowerCase().includes('shelf')),
-    ).toBe(true);
+    const queue = rivalOrder.state.gpuMarket.producer.queue;
+
+    expect(queue.map((order) => order.buyerId)).toEqual(['player', 'frontiermax']);
+    // The rival waits for the player's 400 *and* its own 100 — that is what a
+    // contested queue is, and it is the only thing that makes ordering early
+    // worth anything.
+    expect(queue[1]!.etaDays).toBeGreaterThan(queue[0]!.etaDays);
   });
 
-  it('lets a rival purchase reduce what the player finds on the shelf', () => {
+  it('makes a rival rental thin the pool the player then rents from', () => {
     const before = createInitialState(1);
-    const shelf = Math.floor(before.gpuMarket.availableSupply);
+    const cheapest = [...before.hyperscalers].sort(
+      (left, right) => left.quotePerQuarter - right.quotePerQuarter,
+    )[0]!;
 
     const afterRival = applyRivalActions(before, 'cheapmind', [
-      { type: 'buyGpus', count: shelf - 25 },
+      { type: 'setRentedGpus', count: cheapest.fleet },
     ]).state;
-    expect(afterRival.gpuMarket.availableSupply).toBeCloseTo(25, 6);
+    const afterPlayer = applyActions(afterRival, [
+      { type: 'setRentedGpus', count: 50 },
+    ]).state;
 
-    const result = applyActions(afterRival, [{ type: 'buyGpus', count: 200 }]);
-    expect(result.state.pendingGpuDeliveries[0]?.count).toBe(25);
-    expect(result.state.gpuMarket.availableSupply).toBeCloseTo(0, 6);
-    expect(
-      result.warnings.some((warning) => warning.toLowerCase().includes('shelf')),
-    ).toBe(true);
+    expect(afterPlayer.company.rentals?.[cheapest.id] ?? 0).toBe(0);
+    expect(afterPlayer.company.rentedGpus).toBe(50);
   });
 
-  it('holds rented units off the shelf and hands them back on release', () => {
-    const start = marketAt(300);
+  it('holds rented racks off the pools and hands them back on release', () => {
+    const start = createInitialState(1);
+    const free = rentableCapacity(start.hyperscalers);
+
     const rented = applyActions(start, [{ type: 'setRentedGpus', count: 120 }]).state;
     expect(rented.company.rentedGpus).toBe(120);
-    expect(rented.gpuMarket.availableSupply).toBeCloseTo(180, 6);
+    expect(rentableCapacity(rented.hyperscalers)).toBe(free - 120);
 
     const released = applyActions(rented, [{ type: 'setRentedGpus', count: 20 }]).state;
     expect(released.company.rentedGpus).toBe(20);
-    expect(released.gpuMarket.availableSupply).toBeCloseTo(280, 6);
+    expect(rentableCapacity(released.hyperscalers)).toBe(free - 20);
   });
 
-  it('clamps a rental to the shelf rather than conjuring capacity', () => {
-    const start = marketAt(30);
-    const result = applyActions(start, [{ type: 'setRentedGpus', count: 100 }]);
-
-    expect(result.state.company.rentedGpus).toBe(30);
-    expect(result.state.gpuMarket.availableSupply).toBeCloseTo(0, 6);
-    expect(
-      result.warnings.some((warning) => warning.toLowerCase().includes('shelf')),
-    ).toBe(true);
-  });
-
-  it('draws a training run rental off the same shelf and returns it on completion', () => {
-    const start = marketAt(300);
+  it('draws a training run rental off the same pools and returns it on completion', () => {
+    const start = createInitialState(1);
+    const free = rentableCapacity(start.hyperscalers);
     const started = applyActions(start, [
       {
         type: 'startPretrain',
@@ -146,166 +123,42 @@ describe('one shared shelf', () => {
         rentGpusForRun: 100,
       },
     ]).state;
-    expect(started.gpuMarket.availableSupply).toBeCloseTo(200, 6);
+    expect(rentableCapacity(started.hyperscalers)).toBe(free - 100);
 
-    // 200 GPU-days at 100 reserved GPUs: the run finishes on the second day.
-    const finished = runDays(started, 3);
+    const finished = runDays(started, 4);
     expect(finished.trainingRuns).toEqual([]);
     expect(finished.company.rentedGpus).toBe(0);
-    // The shelf is back above where the burst left it (trickle restock aside,
-    // the 100 rented units returned).
-    expect(finished.gpuMarket.availableSupply).toBeGreaterThanOrEqual(300);
+    expect(finished.company.rentals?.stratus ?? 0).toBe(0);
   });
 });
 
-describe('scarcity is the one signal', () => {
-  it('reads 0 on a full shelf and 1 when it is sold out', () => {
-    expect(gpuMarketScarcity(gpuStockReference(1), 1)).toBe(0);
-    expect(gpuMarketScarcity(0, 1)).toBe(1);
-    expect(gpuMarketScarcity(gpuStockReference(1) * 2, 1)).toBe(0);
-  });
+describe('everybody transacts on yesterday’s close', () => {
+  it('re-quotes price, queue wait, rentable racks and rent once a day', () => {
+    const start = createInitialState(1);
+    const settled = runDay(start, [{ type: 'buyGpus', count: 500 }]);
 
-  it('grows the shelf capacity quarter over quarter', () => {
-    expect(gpuStockReference(1)).toBe(GPU_MARKET_SUPPLY_BASE);
-    expect(gpuStockReference(2)).toBeCloseTo(
-      GPU_MARKET_SUPPLY_BASE * GPU_SUPPLY_GROWTH,
-      6,
+    const market = settled.state.gpuMarket;
+    expect(market.availableSupply).toBe(rentableCapacity(settled.state.hyperscalers));
+    expect(market.rentPerQuarter).toBe(bestRentQuote(settled.state.hyperscalers));
+    // The order was priced at the quote standing when it was placed, not at
+    // the deeper-book quote its own arrival produced.
+    expect(settled.state.gpuMarket.producer.queue[0]!.pricePerUnit).toBe(GPU_PRICE);
+    expect(market.pricePerGpu).toBeGreaterThan(GPU_PRICE);
+  });
+});
+
+describe('rent bills at the live quote', () => {
+  it('charges what the pools quoted, not a constant', () => {
+    const state = createInitialState(1);
+    const rented = applyActions(state, [{ type: 'setRentedGpus', count: 50 }]).state;
+    const expected = rented.hyperscalers.reduce(
+      (sum, host) => sum + (rented.company.rentals?.[host.id] ?? 0) * host.quotePerQuarter,
+      0,
     );
-    expect(gpuStockReference(5)).toBeGreaterThan(gpuStockReference(4));
-  });
-});
 
-describe('spot price responds to scarcity', () => {
-  it('is monotone in scarcity and stays inside the band', () => {
-    const samples = Array.from({ length: 21 }, (_, i) => i / 20);
-    let previous = -Infinity;
-    for (const scarcity of samples) {
-      const target = gpuSpotPriceTarget(scarcity, 1);
-      expect(target).toBeGreaterThan(previous);
-      previous = target;
-      expect(target).toBeGreaterThanOrEqual(GPU_PRICE * GPU_PRICE_BAND_MIN - 1e-6);
-      expect(target).toBeLessThanOrEqual(GPU_PRICE * GPU_PRICE_BAND_MAX + 1e-6);
-    }
-  });
-
-  it('rises day over day while the shelf is thin', () => {
-    let state = marketAt(gpuStockReference(1) * 0.05);
-    const prices: number[] = [state.gpuMarket.pricePerGpu];
-    for (let day = 0; day < 20; day += 1) {
-      state = runDay(state, []).state;
-      prices.push(state.gpuMarket.pricePerGpu);
-    }
-    for (let index = 1; index < prices.length; index += 1) {
-      expect(prices[index]!).toBeGreaterThan(prices[index - 1]!);
-    }
-    expect(prices.at(-1)!).toBeGreaterThan(GPU_PRICE * 1.2);
-  });
-
-  it('recovers day over day once the shelf is slack again', () => {
-    let state = marketAt(gpuStockReference(1) * 0.05);
-    state = runDays(state, 30);
-    const peak = state.gpuMarket.pricePerGpu;
-    expect(peak).toBeGreaterThan(GPU_PRICE);
-
-    state.gpuMarket.availableSupply = gpuStockReference(state.quarter);
-    const prices: number[] = [state.gpuMarket.pricePerGpu];
-    for (let day = 0; day < 20; day += 1) {
-      state = runDay(state, []).state;
-      prices.push(state.gpuMarket.pricePerGpu);
-    }
-    for (let index = 1; index < prices.length; index += 1) {
-      expect(prices[index]!).toBeLessThan(prices[index - 1]!);
-    }
-    expect(prices.at(-1)!).toBeLessThan(peak);
-  });
-
-  it('charges the live spot price, not the starting price', () => {
-    const thin = runDays(marketAt(gpuStockReference(1) * 0.05), 20);
-    const price = thin.gpuMarket.pricePerGpu;
-    expect(price).toBeGreaterThan(GPU_PRICE);
-
-    thin.gpuMarket.availableSupply = 50;
-    const bought = applyActions(thin, [{ type: 'buyGpus', count: 10 }]).state;
-    const capex = bought.accrual.contributions.cash?.find((c) => c.source === 'capex');
-    expect(capex?.amount).toBeCloseTo(-10 * price, 3);
-  });
-});
-
-describe('lead time stretches as the shelf thins', () => {
-  it('runs from the base lead time to the stretched ceiling, monotonically', () => {
-    expect(gpuLeadTimeDays(0)).toBe(GPU_LEAD_TIME_DAYS);
-    expect(gpuLeadTimeDays(1)).toBe(GPU_LEAD_TIME_MAX_DAYS);
-    expect(GPU_LEAD_TIME_MAX_DAYS).toBeGreaterThanOrEqual(30);
-
-    let previous = -Infinity;
-    for (let i = 0; i <= 20; i += 1) {
-      const days = gpuLeadTimeDays(i / 20);
-      expect(days).toBeGreaterThanOrEqual(previous);
-      previous = days;
-    }
-  });
-
-  it('delivers a thin-shelf order later than a full-shelf order', () => {
-    const full = applyActions(marketAt(gpuStockReference(1)), [
-      { type: 'buyGpus', count: 10 },
-    ]).state;
-    const thin = applyActions(runDays(marketAt(gpuStockReference(1) * 0.02), 20), [
-      { type: 'buyGpus', count: 10 },
-    ]).state;
-
-    const fullEta = full.pendingGpuDeliveries[0]!.arrivesOnDay;
-    const thinEta = thin.pendingGpuDeliveries[0]!.arrivesOnDay - 20;
-    expect(fullEta).toBe(1 + GPU_LEAD_TIME_DAYS);
-    expect(thinEta).toBeGreaterThan(fullEta);
-    expect(thinEta).toBeLessThanOrEqual(1 + GPU_LEAD_TIME_MAX_DAYS);
-  });
-});
-
-describe('rental rate follows the same signal, inside a band', () => {
-  it('never leaves the band, and is monotone in scarcity', () => {
-    let previous = -Infinity;
-    for (let i = 0; i <= 20; i += 1) {
-      const rate = gpuRentPerQuarter(i / 20);
-      expect(rate).toBeGreaterThanOrEqual(GPU_RENT_PER_QUARTER * GPU_RENT_BAND_MIN - 1e-6);
-      expect(rate).toBeLessThanOrEqual(GPU_RENT_PER_QUARTER * GPU_RENT_BAND_MAX + 1e-6);
-      expect(rate).toBeGreaterThan(previous);
-      previous = rate;
-    }
-    expect(gpuRentPerQuarter(0)).toBeCloseTo(GPU_RENT_PER_QUARTER * GPU_RENT_BAND_MIN, 6);
-    expect(gpuRentPerQuarter(1)).toBeCloseTo(GPU_RENT_PER_QUARTER * GPU_RENT_BAND_MAX, 6);
-  });
-
-  it('bills rent at the live rate', () => {
-    const state = marketAt(gpuStockReference(1));
-    state.company.rentedGpus = 50;
-    const rate = state.gpuMarket.rentPerQuarter;
-    const next = runDay(state, []).state;
+    const next = runDay(rented, []).state;
     const rent = next.accrual.contributions.cash?.find((c) => c.source === 'rent');
-    expect(rent?.amount).toBeCloseTo(-(50 * rate) / DAYS_PER_QUARTER, 3);
-  });
-});
-
-describe('the shelf replenishes', () => {
-  it('trickles a little back every day and a batch every quarter', () => {
-    const start = marketAt(0);
-    const afterOneDay = runDay(start, []).state;
-    expect(afterOneDay.gpuMarket.availableSupply).toBeGreaterThan(0);
-
-    const beforeClose = runDays(start, DAYS_PER_QUARTER - 1);
-    const daily = beforeClose.gpuMarket.availableSupply;
-    const afterClose = runDay(beforeClose, []).state;
-    expect(afterClose.quarter).toBe(2);
-    expect(afterClose.gpuMarket.availableSupply).toBeGreaterThan(daily * 1.5);
-  });
-
-  it('never stockpiles more than one quarter of capacity', () => {
-    let state = marketAt(gpuStockReference(1));
-    for (let day = 0; day < DAYS_PER_QUARTER * 4; day += 1) {
-      state = runDay(state, []).state;
-      expect(state.gpuMarket.availableSupply).toBeLessThanOrEqual(
-        gpuStockReference(state.quarter) + 1e-6,
-      );
-    }
+    expect(rent?.amount).toBeCloseTo(-expected / DAYS_PER_QUARTER, 3);
   });
 });
 
@@ -322,35 +175,73 @@ describe('fleet accounting stays conserved', () => {
     expect(gpus!.before + sum).toBeCloseTo(gpus!.after, 6);
   });
 
-  it('books exactly what the shelf filled, at exactly the live price', () => {
-    const start = marketAt(25);
+  it('books exactly what was ordered, at exactly the live price', () => {
+    const start = createInitialState(1);
     const price = start.gpuMarket.pricePerGpu;
     const result = applyActions(start, [{ type: 'buyGpus', count: 60 }]);
     const capex = result.state.accrual.contributions.cash?.find(
       (c) => c.source === 'capex',
     );
-    expect(result.state.pendingGpuDeliveries[0]?.count).toBe(25);
-    expect(capex?.amount).toBeCloseTo(-25 * price, 3);
-    expect(result.state.gpuMarket.availableSupply).toBeCloseTo(0, 6);
+    expect(result.state.gpuMarket.producer.queue[0]?.units).toBe(60);
+    expect(capex?.amount).toBeCloseTo(-60 * price, 3);
   });
 
-  it('conserves the shelf across a full contested run', () => {
-    // Every unit that leaves the shelf is either in someone's fleet, in
-    // transit, or rented; every unit that comes back was released or restocked.
+  it('never lets a pool lend a rack it does not have', () => {
     let state = createInitialState(3);
     for (let day = 0; day < DAYS_PER_QUARTER * 4; day += 1) {
-      const before = state.gpuMarket.availableSupply;
       state = runDay(state, []).state;
-      expect(Number.isFinite(state.gpuMarket.availableSupply)).toBe(true);
       expect(state.gpuMarket.availableSupply).toBeGreaterThanOrEqual(-1e-9);
-      expect(Number.isFinite(before)).toBe(true);
+      for (const host of state.hyperscalers) {
+        expect(host.rentedOut).toBeGreaterThanOrEqual(-1e-9);
+        expect(host.rentedOut).toBeLessThanOrEqual(host.fleet + 1e-9);
+      }
     }
   });
 });
 
+describe('a Cycle 3 save still loads', () => {
+  it('rebuilds the producer and the pools without granting or destroying anything', () => {
+    // Exactly the shape Cycle 3 wrote: a shelf, a lead-time quote, rented GPUs
+    // with no idea which pool they came from, and no hyperscalers at all.
+    const legacy = createInitialState(5) as GameState & {
+      hyperscalers?: unknown;
+    };
+    legacy.company.rentedGpus = 90;
+    legacy.company.rentals = undefined;
+    legacy.company.gpus = 240;
+    legacy.pendingGpuDeliveries = [{ count: 40, arrivesOnDay: 33 }];
+    legacy.rivals[0]!.company.rentedGpus = 60;
+    legacy.rivals[0]!.company.rentals = undefined;
+    delete (legacy.gpuMarket as { producer?: unknown }).producer;
+    legacy.hyperscalers = undefined;
+
+    normalizeComputeMarket(legacy as GameState);
+
+    const state = legacy as GameState;
+    expect(state.gpuMarket.producer.queue).toEqual([]);
+    expect(state.hyperscalers.length).toBeGreaterThan(1);
+    // Fleet and in-flight orders survive untouched: a migration never grants
+    // progress and never takes it away.
+    expect(state.company.gpus).toBe(240);
+    expect(state.pendingGpuDeliveries).toEqual([{ count: 40, arrivesOnDay: 33 }]);
+    // The rentals it was holding are re-attributed to real pools, and both
+    // sides of every loan now agree.
+    expect(state.company.rentedGpus).toBe(90);
+    const rentedOut = state.hyperscalers.reduce((sum, host) => sum + host.rentedOut, 0);
+    expect(rentedOut).toBe(150);
+    expect(
+      Object.values(state.company.rentals ?? {}).reduce((sum, units) => sum + units, 0),
+    ).toBe(90);
+
+    // And it ticks.
+    const next = runDay(state, []);
+    expect(next.dayStats.day).toBeGreaterThan(0);
+  });
+});
+
 describe('the player is contested, never starved', () => {
-  it('fills and delivers a Q5 second-generation order on every seed', () => {
-    const maxLeadTimes: number[] = [];
+  it('delivers the frontier identity’s Q5 second generation within a bounded wait', () => {
+    const waits: number[] = [];
     for (const seed of [1, 2, 3]) {
       let state = createInitialState(seed);
       let last: DayStats | undefined;
@@ -364,22 +255,28 @@ describe('the player is contested, never starved', () => {
       }
       expect(state.quarter).toBe(5);
 
-      const ordered = runDay(state, [{ type: 'buyGpus', count: 120 }]).state;
-      const order = ordered.pendingGpuDeliveries.at(-1);
-      expect(order, `seed ${seed} got no Q5 order at all`).toBeDefined();
-      expect(order!.count, `seed ${seed} Q5 order size`).toBeGreaterThan(0);
-
       const orderedOnDay = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
-      const lead = order!.arrivesOnDay - orderedOnDay;
-      maxLeadTimes.push(lead);
-      expect(lead, `seed ${seed} lead time`).toBeLessThanOrEqual(GPU_LEAD_TIME_MAX_DAYS);
+      let after = runDay(state, [{ type: 'buyGpus', count: 120 }]).state;
+      const order = after.gpuMarket.producer.queue.at(-1);
+      expect(order, `seed ${seed} got no Q5 order at all`).toBeDefined();
+      expect(order!.units).toBe(120);
 
-      const fleetBefore = ordered.company.gpus;
-      const delivered = runDays(ordered, lead + 1);
-      expect(delivered.company.gpus, `seed ${seed} delivery`).toBeGreaterThan(
-        fleetBefore,
-      );
+      const fleetBefore = after.company.gpus;
+      let landed = 0;
+      for (let day = 1; day <= 400 && landed === 0; day += 1) {
+        after = runDay(after, []).state;
+        if (after.company.gpus >= fleetBefore + 120) {
+          landed = (after.quarter - 1) * DAYS_PER_QUARTER + after.dayOfQuarter;
+        }
+      }
+      expect(landed, `seed ${seed} never took delivery`).toBeGreaterThan(0);
+      waits.push(landed - orderedOnDay);
     }
-    expect(Math.max(...maxLeadTimes)).toBeLessThanOrEqual(GPU_LEAD_TIME_MAX_DAYS);
+
+    // The reported bound. A backordered market is allowed to make the player
+    // wait — that is the mechanic — but not to make the wait unbounded or
+    // seed-dependent enough to decide the run.
+    expect(Math.max(...waits)).toBeLessThanOrEqual(2 * DAYS_PER_QUARTER);
+    expect(Math.max(...waits) - Math.min(...waits)).toBeLessThanOrEqual(30);
   });
 });

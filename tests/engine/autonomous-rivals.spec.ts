@@ -71,7 +71,13 @@ function autonomous(rival: Rival): AutonomousRival {
   expect(candidate.models, `${rival.id} must own a real model portfolio`).toBeInstanceOf(Array);
   expect(candidate.trainingRuns, `${rival.id} must own a real training queue`).toBeInstanceOf(Array);
   expect(candidate.research, `${rival.id} must own research state`).toBeDefined();
-  expect(candidate.gpuMarket, `${rival.id} must own compute-market state`).toBeDefined();
+  // Cycle 3 retune: a rival used to be asserted to *own* compute-market state.
+  // It no longer may — there is one shared market on GameState, and a lab that
+  // carried a private shelf could never be starved by anyone else's order.
+  expect(
+    (candidate as { gpuMarket?: unknown }).gpuMarket,
+    `${rival.id} must not carry a private compute market`,
+  ).toBeUndefined();
   expect(candidate.pendingGpuDeliveries, `${rival.id} must track compute deliveries`).toBeInstanceOf(Array);
   expect(candidate.dataSources, `${rival.id} must own data resources`).toBeInstanceOf(Array);
   expect(candidate.decision, `${rival.id} must carry deterministic policy scheduling state`).toBeDefined();

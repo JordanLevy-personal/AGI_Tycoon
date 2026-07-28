@@ -3,6 +3,8 @@ import {
   BASE_OPEX,
   DAYS_PER_QUARTER,
   GPU_OPEX_PER_QUARTER,
+  GPU_RENT_BAND_MAX,
+  GPU_RENT_BAND_MIN,
   GPU_RENT_PER_QUARTER,
 } from '../../src/engine/constants';
 import { applyActions, runDay, runQuarter } from '../../src/engine/simulation';
@@ -12,12 +14,18 @@ import type { PlayerAction } from '../../src/engine/types';
 
 // Rent vs own: hyperscaler rentals cost nothing up front and come online the
 // moment you click — the counterweight to owned GPUs' $60K capex + $6K/qtr
-// opex + 15-day lead. At $15K/GPU/qtr, owning wins past ~7 quarters; renting
-// wins for bursts, especially a single training run that self-releases.
+// opex + 15-day lead. Around $15K/GPU/qtr, owning wins past ~7 quarters;
+// renting wins for bursts, especially a single training run that self-releases.
+//
+// Cycle 3 retune: the rental rate is no longer the constant
+// `GPU_RENT_PER_QUARTER` — it is a live quote inside
+// [GPU_RENT_BAND_MIN, GPU_RENT_BAND_MAX] x that reference, moving with the
+// shared shelf. These tests read the live rate off the state under test
+// instead of pinning the constant; the band itself is pinned in
+// `compute-market.spec.ts`.
 
 // Quiet fixture: demand needs exactly 20 GPUs of the 100 owned.
 const DAILY_OWNED_OPEX = (BASE_OPEX + 100 * GPU_OPEX_PER_QUARTER) / DAYS_PER_QUARTER;
-const DAILY_RENT_PER_GPU = GPU_RENT_PER_QUARTER / DAYS_PER_QUARTER;
 
 describe('setRentedGpus: instant capacity, billed like opex', () => {
   it('starts every company with zero rented GPUs', () => {
@@ -26,7 +34,9 @@ describe('setRentedGpus: instant capacity, billed like opex', () => {
   });
 
   it('brings rented GPUs online the same day and bills daily rent into costToday', () => {
-    const { state: next, dayStats } = runDay(makeState(), [{ type: 'setRentedGpus', count: 50 }]);
+    const start = makeState();
+    const dailyRentPerGpu = start.gpuMarket.rentPerQuarter / DAYS_PER_QUARTER;
+    const { state: next, dayStats } = runDay(start, [{ type: 'setRentedGpus', count: 50 }]);
 
     expect(next.company.rentedGpus).toBe(50);
     expect(dayStats.rentedGpus).toBe(50);
@@ -34,9 +44,9 @@ describe('setRentedGpus: instant capacity, billed like opex', () => {
     expect(dayStats.freeGpus).toBeCloseTo(150, 6);
 
     const rent = next.accrual.contributions.cash?.find((c) => c.source === 'rent');
-    expect(rent?.amount).toBeCloseTo(-50 * DAILY_RENT_PER_GPU, 2);
+    expect(rent?.amount).toBeCloseTo(-50 * dailyRentPerGpu, 2);
     // Owned-GPU opex stays owned-only (100 GPUs), rent is billed on top.
-    expect(dayStats.costToday).toBeCloseTo(DAILY_OWNED_OPEX + 50 * DAILY_RENT_PER_GPU, 2);
+    expect(dayStats.costToday).toBeCloseTo(DAILY_OWNED_OPEX + 50 * dailyRentPerGpu, 2);
     expect(dayStats.netToday).toBeCloseTo(dayStats.revenueToday - dayStats.costToday, 6);
   });
 
@@ -153,7 +163,10 @@ describe('rentals and the legibility contract', () => {
     const sum = cash!.contributions.reduce((acc, c) => acc + c.amount, 0);
     expect(cash!.before + sum).toBeCloseTo(cash!.after, 4);
     const rent = cash!.contributions.find((c) => c.source === 'rent');
-    expect(rent?.amount).toBeCloseTo(-50 * GPU_RENT_PER_QUARTER, 0);
+    // A quarter of rent for 50 GPUs, billed at whatever the shelf quoted each
+    // day — somewhere inside the band, never outside it.
+    expect(-rent!.amount).toBeGreaterThanOrEqual(50 * GPU_RENT_PER_QUARTER * GPU_RENT_BAND_MIN);
+    expect(-rent!.amount).toBeLessThanOrEqual(50 * GPU_RENT_PER_QUARTER * GPU_RENT_BAND_MAX);
   });
 
   it('does not mutate the input state', () => {

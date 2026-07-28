@@ -119,7 +119,7 @@ describe('event deck', () => {
     ).toBe(true);
   });
 
-  it('is the only thing the seed changes today', () => {
+  it('is no longer the only thing the seed changes', () => {
     const withDeck = (seed: number) =>
       runAutoplay({
         seed,
@@ -131,10 +131,14 @@ describe('event deck', () => {
       runAutoplay({ seed, policyId: 'do-nothing', days: SHORT }).quarters;
 
     expect(withDeck(9)).not.toEqual(withDeck(1));
-    // No other seeded randomness exists in the simulation, so a seed sweep
-    // with the deck out measures nothing. Delete this expectation the day the
-    // engine gains stochastic rivals or markets.
-    expect(withoutDeck(9)).toEqual(withoutDeck(1));
+    // Cycle 0 found that the deck was the seed's only consumer, and this
+    // expectation used to assert exactly that, with the note "delete this the
+    // day the engine gains stochastic rivals or markets". Cycle 3 is that day:
+    // rival cadence and training, segment demand, and GPU restock all draw
+    // seeded now, so a sweep with the deck out measures a real spread. The
+    // determinism contract itself is pinned above and in
+    // `tests/engine/seeded-variance.spec.ts`.
+    expect(withoutDeck(9)).not.toEqual(withoutDeck(1));
   });
 });
 
@@ -206,6 +210,16 @@ function fixtureRun(
           cash: 30_000_000,
         },
       ],
+    },
+    // Cycle 3: every run carries what the shared compute market did.
+    compute: {
+      spotPriceStart: 60_000,
+      spotPricePeak: 84_000,
+      spotPriceEnd: 68_000,
+      maxLeadTimeDays: 31,
+      minAvailableSupply: 120,
+      shelfShortDays: 0,
+      peakRentPerQuarter: 18_000,
     },
     ...overrides,
   };

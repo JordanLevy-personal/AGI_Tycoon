@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  DAYS_PER_QUARTER,
-  GPU_RENT_PER_QUARTER,
-} from '../../src/engine/constants';
+import { DAYS_PER_QUARTER } from '../../src/engine/constants';
 import { quarterlyOpex } from '../../src/engine/_economy';
 import { runDay } from '../../src/engine/simulation';
 import { normalizeRival } from '../../src/engine/state';
@@ -76,6 +73,9 @@ describe('Cycle 11: quarter-backed autonomous rival financing', () => {
       dayOfQuarter: 89,
       rivals: [rival],
     });
+    // Cycle 3: rent is billed at the shared market's live quote, not at the
+    // reference constant. Both days here bill the opening slack-shelf rate.
+    const rentRate = start.gpuMarket.rentPerQuarter;
 
     const d89 = runDay(start, []);
     expect(d89.quarterReport).toBeUndefined();
@@ -95,10 +95,7 @@ describe('Cycle 11: quarter-backed autonomous rival financing', () => {
       closedDay: 90,
       opex: (quarterlyOpex(ownedGpus) / DAYS_PER_QUARTER) * 2,
       research: (researchBudget / DAYS_PER_QUARTER) * 2,
-      rent:
-        ((rentedGpus * GPU_RENT_PER_QUARTER) /
-          DAYS_PER_QUARTER) *
-        2,
+      rent: ((rentedGpus * rentRate) / DAYS_PER_QUARTER) * 2,
       dataLicenses: (100_000 / DAYS_PER_QUARTER) * 2,
     });
     expect(closed?.revenue).toBeCloseTo(
@@ -144,6 +141,8 @@ describe('Cycle 11: quarter-backed autonomous rival financing', () => {
       research: research(researchBudget),
       dataSources: ['codeArchive'],
     });
+    // Cycle 3: rent is billed at the shared market's live quote.
+    const rentRate = state.gpuMarket.rentPerQuarter;
     const result = runDay(state, [{ type: 'buyGpus', count: 1 }]);
     const finance = result.quarterReport?.actorFinance.find(
       (entry) => entry.actorId === 'player',
@@ -167,7 +166,7 @@ describe('Cycle 11: quarter-backed autonomous rival financing', () => {
       8,
     );
     expect(finance?.rent).toBeCloseTo(
-      (10 * GPU_RENT_PER_QUARTER) / DAYS_PER_QUARTER,
+      (10 * rentRate) / DAYS_PER_QUARTER,
       8,
     );
     expect(finance?.dataLicenses).toBeCloseTo(

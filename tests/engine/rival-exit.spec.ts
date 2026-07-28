@@ -265,10 +265,11 @@ describe('rival wind-down and exit', () => {
     const start = insolventState();
     const beforeExit = runDays(start, RIVAL_WIND_DOWN_DAYS);
     const before = beforeExit.state.rivals[0]!;
+    // Cycle 3 retune: the fleet is marked to the ONE shared compute market,
+    // not to a private copy the rival used to carry.
+    const marketPrice = beforeExit.state.gpuMarket.pricePerGpu;
     const expectedProceeds =
-      before.company.gpus *
-      before.gpuMarket.pricePerGpu *
-      RIVAL_FIRE_SALE_FRACTION;
+      before.company.gpus * marketPrice * RIVAL_FIRE_SALE_FRACTION;
     expect(expectedProceeds).toBeGreaterThan(0);
 
     const exit = runDay(beforeExit.state, []);
@@ -283,7 +284,9 @@ describe('rival wind-down and exit', () => {
       before.company.cash + expectedProceeds,
       6,
     );
-    expect(before.gpuMarket.pricePerGpu).toBe(GPU_PRICE);
+    // Nobody bought anything in this fixture, so the shelf never thinned and
+    // the spot price never left its slack-market floor.
+    expect(marketPrice).toBeLessThanOrEqual(GPU_PRICE);
   });
 
   it('keeps the player attribution trace exact across a quarter with an exit', () => {

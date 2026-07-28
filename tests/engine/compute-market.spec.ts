@@ -82,14 +82,18 @@ describe('one shared shelf', () => {
     ]).state;
     expect(afterPlayer.gpuMarket.availableSupply).toBeCloseTo(40, 6);
 
-    const afterRival = applyRivalActions(afterPlayer, 'frontiermax', [
+    const rivalOrder = applyRivalActions(afterPlayer, 'frontiermax', [
       { type: 'buyGpus', count: 100 },
-    ]).state;
+    ]);
+    const afterRival = rivalOrder.state;
     expect(afterRival.gpuMarket.availableSupply).toBeCloseTo(0, 6);
-    expect(afterRival.pendingGpuDeliveries).toEqual([]);
+    // The rival got what the player left behind, and nothing more.
     const delivery = afterRival.rivals.find((r) => r.id === 'frontiermax')
       ?.pendingGpuDeliveries[0];
     expect(delivery?.count).toBe(40);
+    expect(
+      rivalOrder.warnings.some((warning) => warning.toLowerCase().includes('shelf')),
+    ).toBe(true);
   });
 
   it('lets a rival purchase reduce what the player finds on the shelf', () => {
@@ -105,7 +109,7 @@ describe('one shared shelf', () => {
     expect(result.state.pendingGpuDeliveries[0]?.count).toBe(25);
     expect(result.state.gpuMarket.availableSupply).toBeCloseTo(0, 6);
     expect(
-      result.warnings.some((warning) => warning.toLowerCase().includes('supply')),
+      result.warnings.some((warning) => warning.toLowerCase().includes('shelf')),
     ).toBe(true);
   });
 
@@ -127,7 +131,7 @@ describe('one shared shelf', () => {
     expect(result.state.company.rentedGpus).toBe(30);
     expect(result.state.gpuMarket.availableSupply).toBeCloseTo(0, 6);
     expect(
-      result.warnings.some((warning) => warning.toLowerCase().includes('supply')),
+      result.warnings.some((warning) => warning.toLowerCase().includes('shelf')),
     ).toBe(true);
   });
 

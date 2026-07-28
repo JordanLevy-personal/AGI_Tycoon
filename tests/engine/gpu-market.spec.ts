@@ -3,9 +3,6 @@ import {
   GPU_LEAD_TIME_DAYS,
   GPU_MARKET_SUPPLY_BASE,
   GPU_PRICE,
-  GPU_PRICE_DRIFT,
-  GPU_PRICE_SCARCITY,
-  GPU_SUPPLY_GROWTH,
 } from '../../src/engine/constants';
 import { runDay, runQuarter } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
@@ -13,8 +10,14 @@ import { makeState } from './fixtures';
 import type { GameState } from '../../src/engine/types';
 
 // V2.1: compute has its own economy. GPUs are bought at a moving market
-// price, supply is finite each quarter, and paid orders take real days to
-// come online — capacity is planned, not conjured.
+// price, supply is finite, and paid orders take real days to come online —
+// capacity is planned, not conjured.
+//
+// Cycle 3 retune: the "quarterly market evolution" section this file used to
+// carry described a market that reset once every ninety days, per lab. That
+// market no longer exists — there is one shared shelf, re-quoted daily, and
+// its contracts live in `compute-market.spec.ts`. What survives here is the
+// part Cycle 3 did not touch: pay now, wait, receive.
 
 function runDays(state: GameState, days: number): GameState {
   let current = state;
@@ -25,10 +28,11 @@ function runDays(state: GameState, days: number): GameState {
 }
 
 describe('initial GPU market', () => {
-  it('starts at the base price with the base supply and no deliveries in transit', () => {
+  it('starts at the base price with a full shelf and no deliveries in transit', () => {
     const state = createInitialState(7);
     expect(state.gpuMarket.pricePerGpu).toBe(GPU_PRICE);
-    expect(state.gpuMarket.availableThisQuarter).toBe(GPU_MARKET_SUPPLY_BASE);
+    expect(state.gpuMarket.availableSupply).toBe(GPU_MARKET_SUPPLY_BASE);
+    expect(state.gpuMarket.leadTimeDays).toBe(GPU_LEAD_TIME_DAYS);
     expect(state.pendingGpuDeliveries).toEqual([]);
   });
 });
@@ -40,7 +44,7 @@ describe('buyGpus: pay now, receive after the lead time', () => {
     expect(next.pendingGpuDeliveries).toEqual([
       { count: 10, arrivesOnDay: 1 + GPU_LEAD_TIME_DAYS },
     ]);
-    expect(next.gpuMarket.availableThisQuarter).toBe(GPU_MARKET_SUPPLY_BASE - 10);
+    expect(next.gpuMarket.availableSupply).toBeLessThan(GPU_MARKET_SUPPLY_BASE);
     const capex = next.accrual.contributions.cash?.find((c) => c.source === 'capex');
     expect(capex?.amount).toBeCloseTo(-10 * GPU_PRICE, 3);
   });
@@ -64,29 +68,15 @@ describe('buyGpus: pay now, receive after the lead time', () => {
     expect(gpus!.before + sum).toBeCloseTo(gpus!.after, 6);
   });
 
-  it('clamps orders to the remaining quarterly supply, with a warning', () => {
-    const { state: next } = runDay(makeState(), [{ type: 'buyGpus', count: 500 }]);
-    expect(next.pendingGpuDeliveries[0]?.count).toBe(GPU_MARKET_SUPPLY_BASE);
-    expect(next.gpuMarket.availableThisQuarter).toBe(0);
+  it('clamps orders to what is left on the shared shelf, with a warning', () => {
+    const state = makeState();
+    const shelf = Math.floor(state.gpuMarket.availableSupply);
+    const { state: next } = runDay(state, [{ type: 'buyGpus', count: shelf + 500 }]);
+    expect(next.pendingGpuDeliveries[0]?.count).toBe(shelf);
+    // Empty but for the day's trickle restock.
+    expect(next.gpuMarket.availableSupply).toBeLessThan(GPU_MARKET_SUPPLY_BASE * 0.01);
     const capex = next.accrual.contributions.cash?.find((c) => c.source === 'capex');
-    expect(capex?.amount).toBeCloseTo(-GPU_MARKET_SUPPLY_BASE * GPU_PRICE, 3);
-    expect(next.accrual.warnings.some((w) => w.toLowerCase().includes('supply'))).toBe(true);
-  });
-});
-
-describe('quarterly market evolution', () => {
-  it('drifts the price up and raises it further under scarcity', () => {
-    const bought = GPU_MARKET_SUPPLY_BASE / 2;
-    const { state: next } = runQuarter(makeState(), [{ type: 'buyGpus', count: bought }]);
-    const expected = GPU_PRICE * GPU_PRICE_DRIFT * (1 + GPU_PRICE_SCARCITY * 0.5);
-    expect(next.gpuMarket.pricePerGpu).toBeCloseTo(expected, 2);
-  });
-
-  it('only drifts when nobody bought, and grows the supply', () => {
-    const { state: next } = runQuarter(makeState(), []);
-    expect(next.gpuMarket.pricePerGpu).toBeCloseTo(GPU_PRICE * GPU_PRICE_DRIFT, 2);
-    expect(next.gpuMarket.availableThisQuarter).toBe(
-      Math.round(GPU_MARKET_SUPPLY_BASE * GPU_SUPPLY_GROWTH),
-    );
+    expect(capex?.amount).toBeCloseTo(-shelf * GPU_PRICE, 3);
+    expect(next.accrual.warnings.some((w) => w.toLowerCase().includes('shelf'))).toBe(true);
   });
 });

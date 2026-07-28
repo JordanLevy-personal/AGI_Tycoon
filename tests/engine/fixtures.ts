@@ -1,18 +1,16 @@
 import {
   BASE_POST_TRAIN_HEADROOM,
   BENCHMARK_CEILING_START,
-  GPU_MARKET_SUPPLY_BASE,
-  GPU_PRICE,
   REFERENCE_PARAMS_B,
   REFERENCE_PRICE,
   SCALING_K,
   TAM_START,
 } from '../../src/engine/constants';
+import { initialGpuMarket } from '../../src/engine/_market';
 import type {
   Company,
   GameState,
   GpuDelivery,
-  GpuMarketState,
   ModelEntity,
   ResearchState,
   Rival,
@@ -95,7 +93,7 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
       tamTokens: TAM_START,
       tamGrowthPerQuarter: 0,
     },
-    gpuMarket: { pricePerGpu: GPU_PRICE, availableThisQuarter: GPU_MARKET_SUPPLY_BASE },
+    gpuMarket: initialGpuMarket(),
     pendingGpuDeliveries: [],
     dataSources: [],
     eventsEnabled: false,
@@ -122,7 +120,6 @@ export type AutonomousRivalFixture = Rival & {
   models: ModelEntity[];
   trainingRuns: TrainingRun[];
   research: ResearchState;
-  gpuMarket: GpuMarketState;
   pendingGpuDeliveries: GpuDelivery[];
   dataSources: string[];
   decision: RivalDecisionFixture;
@@ -224,11 +221,6 @@ export function makeRival(
           dataQuality: 1,
           postTrainHeadroom: BASE_POST_TRAIN_HEADROOM,
         },
-      },
-    gpuMarket:
-      overrides.gpuMarket ?? {
-        pricePerGpu: GPU_PRICE,
-        availableThisQuarter: GPU_MARKET_SUPPLY_BASE,
       },
     pendingGpuDeliveries: overrides.pendingGpuDeliveries ?? [],
     dataSources: overrides.dataSources ?? [],

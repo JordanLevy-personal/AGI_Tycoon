@@ -76,7 +76,9 @@ function playerShellFor(state: GameState, rival: Rival): GameState {
     research: copyResearch(rival.research),
     rivals: [],
     market: { ...state.market },
-    gpuMarket: { ...rival.gpuMarket },
+    // Cycle 3: one shared shelf. The player shell starts from the same market
+    // the rival's shell will draw, so parity is measured against one market.
+    gpuMarket: { ...state.gpuMarket },
     pendingGpuDeliveries: rival.pendingGpuDeliveries.map((delivery) => ({
       ...delivery,
     })),
@@ -95,7 +97,6 @@ function playerLab(state: GameState) {
     models: state.models,
     trainingRuns: state.trainingRuns,
     research: state.research,
-    gpuMarket: state.gpuMarket,
     pendingGpuDeliveries: state.pendingGpuDeliveries,
     dataSources: state.dataSources,
     pendingOffer: state.pendingOffer,
@@ -109,7 +110,6 @@ function rivalLab(rival: Rival) {
     models: rival.models,
     trainingRuns: rival.trainingRuns,
     research: rival.research,
-    gpuMarket: rival.gpuMarket,
     pendingGpuDeliveries: rival.pendingGpuDeliveries,
     dataSources: rival.dataSources,
     pendingOffer: rival.pendingOffer,
@@ -290,6 +290,9 @@ describe('Cycle 2: autonomous rival action parity', () => {
     }
     expect(rivalResult.warnings).toEqual(playerResult.warnings);
     expect(rivalLab(updatedRival!)).toEqual(playerLab(playerResult.state));
+    // The shared compute market ends in the same place whoever placed the
+    // order — that is what "one executor, one market" has to mean.
+    expect(rivalResult.state.gpuMarket).toEqual(playerResult.state.gpuMarket);
 
     // Compatibility projections must be synchronized from the accepted
     // canonical deploy; rivals cannot gain leaderboard stats out-of-band.

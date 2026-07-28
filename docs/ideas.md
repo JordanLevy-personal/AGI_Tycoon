@@ -110,10 +110,34 @@ differently. The next depth comes from:
    findings before the next balance pass.
 
 ## Queued
-- **Dynamic rent autoscale** — toggle: automatically rent hyperscaler GPUs
-  beyond the owned fleet whenever serving demand needs them. Worth more since
-  Cycle 3: the rental rate is a live quote now, so an autoscaler is a real
-  bet on where the shelf is going rather than a convenience.
+- **GPU order backlog + production ramp** (Jordan 2026-07-27) — orders queue
+  against a backlog; price follows a supply/demand curve and production
+  catches up with a ≥2-quarter lag, so a long backlog means a long wait.
+  Show delivery ETA estimates for pending orders. Extends Cycle 3's shared
+  market (which already has scarcity pricing + stretched lead times) with an
+  explicit order queue and lagged production response. Rivals size their
+  purchases from cash on hand + training/inference needs.
+- **Rival GPU allocation sanity** (Jordan 2026-07-27, bug-flavored) — rivals
+  are seen with fleets idle while training, or 100% of GPUs on training
+  (serving nothing). They should rebalance train/serve splits like a
+  competent operator and rent extra when it pays. Check
+  RivalOperations/RivalPolicy fleet math against actor_days telemetry.
+- **Event markers on market graphs** (Jordan 2026-07-27, visual polish) —
+  vertical marker lines on time-series charts at significant events (model
+  releases, rival exits, funding rounds); clickable, jumping to the model /
+  event details. Applies to share, capability-per-dollar, and GPU market
+  charts once the UI drill-down pass lands.
+- **Rivals run multi-model price ladders** (Jordan 2026-07-27) — rivals
+  should keep several models deployed at once at different price points
+  (flagship premium + cheap workhorse), with capability and lab priorities
+  determining each price. Today rival portfolios effectively lead with one
+  strongest offer per segment; a ladder makes their market presence—and the
+  price/perf frontier—much richer. Engine: RivalPolicy deploy/pricing logic.
+- **Dynamic rent autoscale** (priority bumped, Jordan 2026-07-27) — toggle:
+  automatically rent hyperscaler GPUs beyond the owned fleet whenever serving
+  demand needs them. Worth more since Cycle 3: the rental rate is a live
+  quote now, so an autoscaler is a real bet on where the shelf is going
+  rather than a convenience.
 - **Contracted rental rates** — a rental currently re-prices to the live quote
   every day, so a lab that rents 150 GPUs for a three-quarter training run is
   fully exposed to the scarcity it created by renting them. A signed rate for

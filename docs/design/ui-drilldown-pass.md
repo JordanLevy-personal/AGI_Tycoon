@@ -32,6 +32,17 @@ cover the playhead). Breakdown per metric:
   produces actor operating rows daily; extend HistoryPoint or a parallel
   series, capped like DAILY_SERIES_CAP).
 
+## GPU market: supply vs demand over time (Jordan, mid-pass addition)
+
+In the Compute tab (and/or the GPUs vital drill-down): a chart showing how
+price responds to the market — trailing ~30-day moving demand (units bought
++ net new rentals per day) vs supply coming online (production trickle +
+restocks), with the spot price series overlaid. Needs a small daily history
+of gpuMarket state + transaction volumes in the store (cap like other
+series). Cycle 3 already computes all inputs daily; this is surfacing, not
+simulation. Pick the clearest form — dual-line demand/supply with price on a
+second axis, or shelf-level area with price line; prototype both if cheap.
+
 ## Capability per dollar
 
 Jordan: "i don't know what happened before but it looks like we got rid of

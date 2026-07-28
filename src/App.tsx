@@ -15,10 +15,13 @@ import { DashboardTab } from './ui/tabs/DashboardTab';
 import { ModelsTab } from './ui/tabs/ModelsTab';
 import { ResearchTab } from './ui/tabs/ResearchTab';
 import { ComputeTab } from './ui/tabs/ComputeTab';
+import { EventsTab } from './ui/tabs/EventsTab';
 import { MarketTab } from './ui/tabs/MarketTab';
 import { FinanceTab } from './ui/tabs/FinanceTab';
 
-type TabId = GuidanceTab | 'brief';
+/** `events` is a UI-only destination: the guidance engine never navigates to
+ * the record, so it stays out of the engine's `GuidanceTab` union. */
+type TabId = GuidanceTab | 'brief' | 'events';
 type KpiMetric = 'cash' | 'hype' | 'trust' | 'ecosystem' | 'valuation';
 
 interface KpiConfig {
@@ -39,6 +42,7 @@ const TABS: { id: TabId; label: string; Component: () => ReactElement }[] = [
   { id: 'research', label: 'Research', Component: ResearchTab },
   { id: 'compute', label: 'Compute', Component: ComputeTab },
   { id: 'market', label: 'Market', Component: MarketTab },
+  { id: 'events', label: 'Events', Component: EventsTab },
   { id: 'finance', label: 'Finance', Component: FinanceTab },
 ];
 

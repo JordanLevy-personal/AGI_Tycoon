@@ -4,6 +4,7 @@ import type {
   FundingOffer,
   GameEvent,
   GameState,
+  GpuOrder,
   ModelEntity,
   PlayerAction,
   Rival,
@@ -33,7 +34,9 @@ export type LabEventType =
   | 'windDown'
   | 'exit'
   | 'funding'
-  | 'price';
+  | 'price'
+  | 'gpuOrder'
+  | 'gpuDelivered';
 
 /**
  * The filter buckets the charts offer.
@@ -47,7 +50,8 @@ export type LabEventCategory =
   | 'training'
   | 'exits'
   | 'funding'
-  | 'pricing';
+  | 'pricing'
+  | 'compute';
 
 export interface LabEvent {
   /** Stable identity of the happening, not of the report of it. */
@@ -62,6 +66,13 @@ export interface LabEvent {
   title: string;
   detail: string;
   modelId?: string;
+  /**
+   * The actor is not a lab and has no profile to open — a hyperscaler pool
+   * standing in the same production queue the labs stand in. Absent on every
+   * lab event, including every one saved before compute reached the timeline,
+   * so "missing" and "false" mean the same thing and always will.
+   */
+  noProfile?: true;
 }
 
 const CATEGORY_OF: Record<LabEventType, LabEventCategory> = {
@@ -72,6 +83,22 @@ const CATEGORY_OF: Record<LabEventType, LabEventCategory> = {
   exit: 'exits',
   funding: 'funding',
   price: 'pricing',
+  gpuOrder: 'compute',
+  gpuDelivered: 'compute',
+};
+
+/** What each happening is called on the record. Uppercase, because the log
+ * chips them beside the day. */
+export const LAB_EVENT_TYPE_LABELS: Record<LabEventType, string> = {
+  release: 'RELEASE',
+  openWeights: 'OPEN WEIGHTS',
+  posttrain: 'POST-TRAIN',
+  windDown: 'WIND-DOWN',
+  exit: 'EXIT',
+  funding: 'FUNDING',
+  price: 'PRICE',
+  gpuOrder: 'GPU ORDER',
+  gpuDelivered: 'GPUS LANDED',
 };
 
 export function labEventCategory(type: LabEventType): LabEventCategory {
@@ -89,6 +116,7 @@ export const LAB_EVENT_CATEGORIES: readonly LabEventCategoryView[] = [
   { id: 'exits', label: 'EXITS' },
   { id: 'funding', label: 'FUNDING' },
   { id: 'pricing', label: 'PRICING' },
+  { id: 'compute', label: 'COMPUTE' },
 ];
 
 /** One simulated step: the state before it, the commands it accepted, and what
@@ -109,7 +137,73 @@ export function collectLabEvents(steps: readonly LabEventStep[]): LabEvent[] {
       outcome.outcome === 'accepted' ? _fromAction(step, outcome) : [],
     ),
     ...(step.events ?? []).flatMap((event) => _fromAnnouncement(step, event)),
+    ..._fromOrderBook(step),
   ]);
+}
+
+/**
+ * The compute market, read off the queue rather than off anybody's commands.
+ *
+ * A `buyGpus` action would only ever see the labs, and the pools ordering 18%
+ * of their fleet is precisely the thing that moves a lab's place in the line.
+ * The queue is FIFO and an order leaves it only by shipping (`_producer.ts`
+ * shifts the head when the build covers it), so a diff of yesterday's book
+ * against today's is exactly: what was signed, and what landed.
+ */
+function _fromOrderBook(step: LabEventStep): LabEvent[] {
+  const before = new Map(
+    step.before.gpuMarket.producer.queue.map((order) => [order.id, order]),
+  );
+  const after = new Map(
+    step.after.gpuMarket.producer.queue.map((order) => [order.id, order]),
+  );
+  const events: LabEvent[] = [];
+
+  for (const [id, order] of after) {
+    if (!before.has(id)) {
+      const buyer = _buyer(step.after, order.buyerId);
+      if (buyer) events.push(_orderPlaced(step.day, buyer, order));
+    }
+  }
+  for (const [id, order] of before) {
+    if (after.has(id)) continue;
+    const buyer = _buyer(step.after, order.buyerId) ?? _buyer(step.before, order.buyerId);
+    if (!buyer) continue;
+    events.push(
+      _event(step.day, buyer, 'gpuDelivered', {
+        idSuffix: order.id,
+        title: `${buyer.name} took delivery of ${num(order.units)} GPUs`,
+        detail: `ordered D${order.orderedOnDay} · ${money(
+          order.units * order.pricePerUnit,
+        )} paid at order time`,
+      }),
+    );
+  }
+  return events;
+}
+
+function _orderPlaced(day: number, buyer: LabIdentity, order: GpuOrder): LabEvent {
+  return _event(day, buyer, 'gpuOrder', {
+    idSuffix: order.id,
+    title: `${buyer.name} ordered ${num(order.units)} GPUs`,
+    detail: `${money(order.units * order.pricePerUnit)} committed · quoted ${Math.round(
+      order.etaDays,
+    )} days (D${order.estimatedArrivalDay})`,
+  });
+}
+
+/**
+ * Who placed an order. A hyperscaler is a buyer in the same book but not a lab:
+ * it has no profile, and saying so here means no surface downstream has to
+ * decide whether that name is a door.
+ */
+function _buyer(state: GameState, buyerId: string): LabIdentity | undefined {
+  const lab = _lab(state, buyerId);
+  if (lab) return lab;
+  const pool = state.hyperscalers?.find((host) => host.id === buyerId);
+  return pool
+    ? { actorId: pool.id, name: pool.name, isPlayer: false, models: [], noProfile: true }
+    : undefined;
 }
 
 /**
@@ -161,6 +255,8 @@ interface LabIdentity {
   isPlayer: boolean;
   models: readonly ModelEntity[];
   pendingOffer?: FundingOffer;
+  /** A buyer in the compute market that is not a lab. */
+  noProfile?: true;
 }
 
 function _lab(state: GameState, actorId: string): LabIdentity | undefined {
@@ -284,6 +380,13 @@ export function deriveLabEvents(state: GameState): LabEvent[] {
   for (const rival of state.rivals) {
     events.push(..._lifecycleEvents(rival));
   }
+  // Orders still standing in the queue. An order that has already shipped is
+  // gone from the book, so a cold read recovers the open ones and nothing else
+  // — which is why the collected log is the one that remembers deliveries.
+  for (const order of state.gpuMarket?.producer?.queue ?? []) {
+    const buyer = _buyer(state, order.buyerId);
+    if (buyer) events.push(_orderPlaced(order.orderedOnDay, buyer, order));
+  }
   return _sorted(events);
 }
 
@@ -354,17 +457,28 @@ function _event(
   day: number,
   lab: LabIdentity,
   type: LabEventType,
-  parts: { title: string; detail: string; modelId?: string },
+  parts: {
+    title: string;
+    detail: string;
+    modelId?: string;
+    /** Discriminates two happenings of the same kind, by the same lab, on the
+     * same day — two GPU orders signed the same morning are two events. */
+    idSuffix?: string;
+  },
 ): LabEvent {
+  const { idSuffix, ...rest } = parts;
+  const discriminator = parts.modelId ?? idSuffix;
+
   return {
-    id: `${day}:${lab.actorId}:${type}${parts.modelId ? `:${parts.modelId}` : ''}`,
+    id: `${day}:${lab.actorId}:${type}${discriminator ? `:${discriminator}` : ''}`,
     day,
     actorId: lab.actorId,
     lab: lab.name,
     isPlayer: lab.isPlayer,
     type,
     category: CATEGORY_OF[type],
-    ...parts,
+    ...(lab.noProfile ? { noProfile: true as const } : {}),
+    ...rest,
   };
 }
 

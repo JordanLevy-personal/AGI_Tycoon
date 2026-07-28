@@ -132,7 +132,10 @@ export interface GameStore {
   /** The lab whose profile is open, if any. Pure UI state: never persisted,
    * because which lab you were reading is not part of the run. */
   labProfileActorId?: string;
-  openLabProfile: (actorId: string) => void;
+  /** A model to highlight in the open profile's catalogue — set when the door
+   * the player came through was a model name rather than a lab name. */
+  labProfileModelId?: string;
+  openLabProfile: (actorId: string, modelId?: string) => void;
   closeLabProfile: () => void;
   /** Apply an action INSTANTLY via engine applyActions; returns its warnings. */
   act: (action: PlayerAction) => string[];
@@ -957,9 +960,11 @@ export const useGame = create<GameStore>((set, get) => ({
     return result.warnings;
   },
 
-  openLabProfile: (actorId) => set({ labProfileActorId: actorId }),
+  openLabProfile: (actorId, modelId) =>
+    set({ labProfileActorId: actorId, labProfileModelId: modelId }),
 
-  closeLabProfile: () => set({ labProfileActorId: undefined }),
+  closeLabProfile: () =>
+    set({ labProfileActorId: undefined, labProfileModelId: undefined }),
 
   dismissNotice: (index) => {
     const notices = get().notices.filter((_, itemIndex) => itemIndex !== index);

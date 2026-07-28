@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { num } from '../format';
 import { buildLabProfile, type LabModelRow, type LabProfileStat } from '../labProfile';
 import { deriveLabEvents, mergeLabEvents } from '../labEvents';
@@ -20,6 +20,7 @@ export function LabProfileDrawer() {
   const lastDay = useGame((store) => store.lastDay);
   const dailySeries = useGame((store) => store.dailySeries);
   const labEvents = useGame((store) => store.labEvents);
+  const highlightModelId = useGame((store) => store.labProfileModelId);
 
   useEffect(() => {
     if (!actorId) return;
@@ -104,7 +105,11 @@ export function LabProfileDrawer() {
         ) : (
           <ul className="lab-profile-models">
             {profile.models.map((model) => (
-              <ModelRow key={model.key} model={model} />
+              <ModelRow
+                key={model.key}
+                model={model}
+                highlighted={model.key === highlightModelId}
+              />
             ))}
           </ul>
         )}
@@ -151,9 +156,28 @@ function StatGrid({ title, stats }: { title: string; stats: LabProfileStat[] }) 
   );
 }
 
-function ModelRow({ model }: { model: LabModelRow }) {
+function ModelRow({
+  model,
+  highlighted,
+}: {
+  model: LabModelRow;
+  highlighted?: boolean;
+}) {
+  // A player who clicked a model name asked about ONE catalogue entry; the
+  // drawer opens on the whole catalogue, so the entry says which one it was.
+  const row = useRef<HTMLLIElement | null>(null);
+
+  useEffect(() => {
+    if (highlighted) row.current?.scrollIntoView({ block: 'nearest' });
+  }, [highlighted]);
+
   return (
-    <li className={`lab-profile-model ${model.live ? '' : 'lab-profile-model-dim'}`}>
+    <li
+      ref={row}
+      className={`lab-profile-model ${model.live ? '' : 'lab-profile-model-dim'} ${
+        highlighted ? 'lab-profile-model-current' : ''
+      }`}
+    >
       <div className="lab-profile-model-head">
         <span>{model.name}</span>
         <span className={`chip ${model.live ? 'pos' : 'dim'}`}>{model.statusLabel}</span>
@@ -197,6 +221,37 @@ export function LabLink({
       style={color ? { color } : undefined}
       title={`Open ${label}'s profile`}
       onClick={() => open(actorId)}
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
+ * A model name that goes somewhere: the catalogue entry on its own lab's
+ * profile. The lab is required rather than looked up, because model ids are
+ * numbered per lab and a market-wide search would find the wrong one.
+ */
+export function ModelLink({
+  actorId,
+  modelId,
+  label,
+  className,
+}: {
+  actorId: string;
+  modelId: string;
+  label: string;
+  className?: string;
+}) {
+  const open = useGame((store) => store.openLabProfile);
+
+  return (
+    <button
+      className={`lab-link ${className ?? ''}`}
+      type="button"
+      data-timecontrol="1"
+      title={`Open ${label} in the catalogue`}
+      onClick={() => open(actorId, modelId)}
     >
       {label}
     </button>

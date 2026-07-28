@@ -55,6 +55,7 @@ const CHART_DEFAULTS: Record<MarkerChart, Record<LabEventCategory, boolean>> = {
     exits: true,
     funding: true,
     pricing: false,
+    compute: false,
   },
   // Value for money is a function of price and capability; both belong here,
   // and a post-train is where capability comes from between launches.
@@ -64,15 +65,18 @@ const CHART_DEFAULTS: Record<MarkerChart, Record<LabEventCategory, boolean>> = {
     exits: true,
     funding: false,
     pricing: true,
+    compute: false,
   },
-  // Nothing about a model release moves the GPU shelf. A lab raising money or
-  // liquidating a fleet does.
+  // Nothing about a model release moves the GPU shelf. A lab raising money,
+  // liquidating a fleet, or committing a hundred racks to the queue does — and
+  // the orders are the demand side of the very chart they are marking.
   gpuMarket: {
     releases: false,
     training: false,
     exits: true,
     funding: true,
     pricing: false,
+    compute: true,
   },
 };
 
@@ -216,6 +220,8 @@ const TYPE_WORDS: Record<LabEventType, string> = {
   exit: 'exit',
   funding: 'funding',
   price: 'price move',
+  gpuOrder: 'GPU order',
+  gpuDelivered: 'GPUs landed',
 };
 
 /**

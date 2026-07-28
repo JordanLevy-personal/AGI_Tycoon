@@ -7,7 +7,7 @@ import {
   type EventLogFilter,
 } from '../../src/ui/eventLog';
 import type { LabEvent } from '../../src/ui/labEvents';
-import { makeRival, makeState } from '../engine/fixtures';
+import { makeModel, makeRival, makeState } from '../engine/fixtures';
 
 /**
  * The Wire is a ticker: thirty rows, newest last, gone by the next quarter.
@@ -134,6 +134,38 @@ describe('every row is a door', () => {
     expect(row.typeLabel).toBe('PRICE');
     expect(row.modelId).toBe('m2');
     expect(row.dayLabel).toBe('D20');
+  });
+
+  it('resolves the model’s name off the lab that owns it, not off the whole market', () => {
+    // Model ids are numbered PER LAB: `model-2` is a different model at every
+    // lab in the game. Resolving one against the wrong catalogue is the bug
+    // batch 2 fixed for The Wire's links.
+    const state = makeState({
+      models: [makeModel({ id: 'model-2', name: 'Nova-2' })],
+      rivals: [
+        makeRival({
+          id: 'cheapmind',
+          strategy: 'cheap',
+          models: [makeModel({ id: 'model-2', name: 'CM-2' })],
+        }),
+      ],
+    });
+    const events = [
+      event({ day: 20, modelId: 'model-2' }),
+      event({ day: 21, actorId: 'cheapmind', lab: 'CheapMind', modelId: 'model-2' }),
+      event({ day: 22, modelId: 'gone' }),
+    ];
+
+    const rows = buildEventLog({
+      events,
+      state,
+      filter: eventLogFilter(events, state),
+    }).quarters[0].days.flatMap((day) => day.rows);
+
+    expect(rows.find((row) => row.day === 20)!.modelName).toBe('Nova-2');
+    expect(rows.find((row) => row.day === 21)!.modelName).toBe('CM-2');
+    // A model that is no longer on anybody's books is named by the copy alone.
+    expect(rows.find((row) => row.day === 22)!.modelName).toBeUndefined();
   });
 });
 

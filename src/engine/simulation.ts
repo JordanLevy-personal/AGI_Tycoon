@@ -101,7 +101,7 @@ import {
   segmentDemandWobble,
 } from './rng';
 import { findDataSource } from './data/dataSources';
-import { normalizeRival } from './state';
+import { normalizeRival, playerLabName } from './state';
 import type {
   ActorActionOutcome,
   ActorDayStats,
@@ -252,7 +252,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     day,
     actorId: 'player',
     actorKind: 'player',
-    labName: 'You',
+    labName: playerLabName(next),
     cash: next.company.cash,
     demandTokens: serving.demandTokens,
     servedTokens: serving.servedTokens,
@@ -2273,7 +2273,7 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
   const playerFinance: ActorQuarterFinanceStats = {
     actorId: 'player',
     actorKind: 'player',
-    labName: 'You',
+    labName: playerLabName(state),
     quarter,
     closedDay: quarter * DAYS_PER_QUARTER,
     revenue: quarterRevenue,

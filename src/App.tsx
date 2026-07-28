@@ -549,10 +549,14 @@ function NewGameDialog({
   onClose: () => void;
 }) {
   const [experimentalEvents, setExperimentalEvents] = useState(false);
+  const [labName, setLabName] = useState('');
   const newGame = useGame((store) => store.newGame);
 
   useEffect(() => {
-    if (open) setExperimentalEvents(false);
+    if (open) {
+      setExperimentalEvents(false);
+      setLabName('');
+    }
   }, [open]);
 
   if (!open) return null;
@@ -571,6 +575,16 @@ function NewGameDialog({
           The core simulation emphasizes decisions, competitors, and operating
           consequences. Advisory focuses can be switched at any time.
         </p>
+        <label>
+          <div className="dim">Lab name</div>
+          <input
+            type="text"
+            value={labName}
+            maxLength={24}
+            placeholder="You"
+            onChange={(event) => setLabName(event.target.value)}
+          />
+        </label>
         <label className="new-game-mode-option">
           <input
             type="checkbox"
@@ -596,7 +610,7 @@ function NewGameDialog({
             className="btn btn-primary"
             type="button"
             onClick={() => {
-              newGame({ experimentalEvents });
+              newGame({ experimentalEvents, labName });
               onClose();
             }}
           >

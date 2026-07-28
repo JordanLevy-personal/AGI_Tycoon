@@ -331,6 +331,8 @@ export interface FundingOffer {
 }
 
 export interface Company {
+  /** Player-chosen lab name; absent on legacy saves (read via playerLabName). */
+  name?: string;
   cash: number;
   /** GPUs owned (H100-equivalents). Training reserves them; the rest auto-serve. */
   gpus: number;

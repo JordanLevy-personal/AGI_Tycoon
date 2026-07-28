@@ -8,6 +8,7 @@ import type {
 } from '../engine/types';
 import { labColor } from './shareSeries';
 import { buildUptime, type UptimeByActor } from './uptime';
+import { playerLabName } from '../engine/state';
 
 /**
  * You and the field, lined up on the same columns.
@@ -75,7 +76,7 @@ function _playerRow(
 
   return {
     actorId: 'player',
-    lab: 'You',
+    lab: playerLabName(state),
     isPlayer: true,
     status: 'active',
     color: labColor('player', true),

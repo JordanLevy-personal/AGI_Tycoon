@@ -1,6 +1,7 @@
 import { pricePerfEligibleRivals } from '../engine/_market';
 import type { GameState, ModelEntity, RivalStrategy } from '../engine/types';
 import { labColor, type ShareSeriesLab } from './shareSeries';
+import { playerLabName } from '../engine/state';
 
 /**
  * Capability per dollar, live.
@@ -47,7 +48,7 @@ export function samplePricePerf(state: GameState, day: number): PricePerfSample 
   if (best) {
     labs.push({
       actorId: 'player',
-      lab: 'You',
+      lab: playerLabName(state),
       isPlayer: true,
       model: best.name,
       capability: best.stats.capability,

@@ -325,6 +325,20 @@ export function normalizeRival(
 export interface InitialGameOptions {
   /** Quarterly event cards are experimental and opt-in for the whole run. */
   experimentalEvents?: boolean;
+  /** Player-chosen lab name; trimmed, falls back to "You" when empty. */
+  labName?: string;
+}
+
+export const DEFAULT_LAB_NAME = 'You';
+
+/** The player's lab name, tolerating legacy saves that predate the field. */
+export function playerLabName(state: Pick<GameState, 'company'>): string {
+  return _normalizeLabName(state.company.name);
+}
+
+function _normalizeLabName(raw: string | undefined): string {
+  const trimmed = raw?.trim();
+  return trimmed ? trimmed : DEFAULT_LAB_NAME;
 }
 
 export function createInitialState(
@@ -336,6 +350,7 @@ export function createInitialState(
     dayOfQuarter: 1,
     seed,
     company: {
+      name: _normalizeLabName(options.labName),
       cash: 25_000_000,
       gpus: 100,
       rentedGpus: 0,

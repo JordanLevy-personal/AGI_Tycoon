@@ -26,6 +26,7 @@ import {
   MOMENTUM_ON_RELEASE,
 } from './constants';
 import { gpuRestockVariance } from './rng';
+import { playerLabName } from './state';
 import type {
   GameState,
   GpuMarketState,
@@ -64,14 +65,14 @@ export function benchmarkLeaderboard(state: GameState): LeaderboardEntry[] {
   const rivalEntries = benchmarkEligibleRivals(state.rivals).map((rival) =>
     _rivalBenchmarkEntry(rival),
   );
-  return _sortLeaderboard([...rivalEntries, ..._playerBenchmarkEntries(state.models)]);
+  return _sortLeaderboard([...rivalEntries, ..._playerBenchmarkEntries(state.models, playerLabName(state))]);
 }
 
 export function pricePerfLeaderboard(state: GameState): LeaderboardEntry[] {
   const rivalEntries = pricePerfEligibleRivals(state.rivals).map((rival) =>
     _rivalPricePerfEntry(rival),
   );
-  return _sortLeaderboard([...rivalEntries, ..._playerPricePerfEntries(state.models)]);
+  return _sortLeaderboard([...rivalEntries, ..._playerPricePerfEntries(state.models, playerLabName(state))]);
 }
 
 export function knowledgeLeaderboard(state: GameState): LeaderboardEntry[] {
@@ -315,7 +316,7 @@ function _benchLeaderboard(
   const playerEntries = state.models
     .filter((model) => _BENCHMARK_STATUSES.has(model.status))
     .map((model) => ({
-      lab: 'You',
+      lab: playerLabName(state),
       model: model.name,
       score: playerScore(model),
       isPlayer: true,
@@ -337,22 +338,22 @@ function _bestPlayerPricePerfEntry(models: ModelEntity[]): LeaderboardEntry | un
   );
 }
 
-function _playerBenchmarkEntries(models: ModelEntity[]): LeaderboardEntry[] {
+function _playerBenchmarkEntries(models: ModelEntity[], lab = 'You'): LeaderboardEntry[] {
   return models
     .filter((model) => _BENCHMARK_STATUSES.has(model.status))
     .map((model) => ({
-      lab: 'You',
+      lab,
       model: model.name,
       score: model.stats.capability,
       isPlayer: true,
     }));
 }
 
-function _playerPricePerfEntries(models: ModelEntity[]): LeaderboardEntry[] {
+function _playerPricePerfEntries(models: ModelEntity[], lab = 'You'): LeaderboardEntry[] {
   return models
     .filter((model) => _PRICE_PERF_STATUSES.has(model.status) && model.price > 0)
     .map((model) => ({
-      lab: 'You',
+      lab,
       model: model.name,
       score: _pricePerfScore(model.stats.capability, model.price),
       isPlayer: true,

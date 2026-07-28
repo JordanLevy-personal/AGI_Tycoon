@@ -134,13 +134,20 @@ differently. The next depth comes from:
   independently — i.e. each lab gets two toggles, series and events,
   settable separately or as one. Plus event-TYPE filters (releases, exits,
   funding, pricing) that compose with the per-lab toggles.
-- **Rival model inspector + espionage gating** (Jordan 2026-07-27) — a per-
-  rival view of every deployed model and its details (params, capability mix,
-  price, serving footprint, demand). Near-term: show everything, as a debug
-  tool. Full game: obscure most details, unlocked progressively via an
-  espionage/competitive-intel research track (estimates with error bars
-  before then). Pairs with the Market tab comparison table from the UI
-  drill-down pass.
+- **Lab profile page + rival model inspector, espionage-gated later**
+  (Jordan 2026-07-27) — every lab name, anywhere it appears (Wire, standings,
+  charts, comparison table), is clickable and opens that lab's profile:
+  overview + Market-tab metrics (share, price, capability, trust, momentum),
+  its event history (Wire filtered to this lab), the live action/program
+  card (strategy, active program, recent decisions with evidence), and its
+  released models — release date, capabilities, price at launch, current
+  status. Player's own lab gets the same page for symmetry. Near-term: show
+  everything as a debug tool. Full game: obscure most details, unlocked
+  progressively via an espionage/competitive-intel research track (estimates
+  with error bars before then). Data note: verify rival models carry a
+  deploy/release day on state (the Wire knows it; the model record should
+  too). Pairs with the Market tab comparison table from the UI drill-down
+  pass.
 - **Rivals run multi-model price ladders** (Jordan 2026-07-27) — rivals
   should keep several models deployed at once at different price points
   (flagship premium + cheap workhorse), with capability and lab priorities

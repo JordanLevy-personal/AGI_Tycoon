@@ -172,16 +172,16 @@ export function QuarterCheckin({
         <section className="report-section">
           <h3>The Wire</h3>
           <ul className="drawer-list">
-            {report.headlines.map((headline) => (
-              <li className="wire-row" key={headline}>
+            {report.headlines.map((headline, index) => (
+              <li className="wire-row" key={`${report.quarter}-${index}-${headline}`}>
                 <span className="wire-copy pos">▸ {headline}</span>
               </li>
             ))}
           </ul>
           {report.warnings.length > 0 && (
             <ul className="drawer-list">
-              {report.warnings.map((warning) => (
-                <li className="wire-row warn" key={warning}>
+              {report.warnings.map((warning, index) => (
+                <li className="wire-row warn" key={`${report.quarter}-${index}-${warning}`}>
                   <span className="wire-copy warn">⚠ {warning}</span>
                 </li>
               ))}

@@ -1,48 +1,55 @@
-import { buildOpeningDecision, buildQuarterDecision } from '../../engine/guidance/decisionAdvisor';
-import {
-  buildFocusGuide,
-  GUIDANCE_FOCUS_OPTIONS,
-} from '../../engine/guidance/focusGuide';
-import type {
-  GuidanceContext,
-  NavigationTarget,
-} from '../../engine/guidance/types';
+import { GUIDANCE_FOCUS_OPTIONS } from '../../engine/guidance/focusGuide';
+import type { NavigationTarget } from '../../engine/guidance/types';
 import { money } from '../format';
-import { useGame } from '../store';
+import { useGuidanceBrief } from '../guidanceBrief';
 
-export function CommandBrief({
+export function CurrentNextMove({
   onNavigate,
 }: {
   onNavigate: (target: NavigationTarget) => void;
 }) {
-  const state = useGame((store) => store.state);
-  const guidanceFocus = useGame((store) => store.guidanceFocus);
-  const setGuidanceFocus = useGame((store) => store.setGuidanceFocus);
-  const reports = useGame((store) => store.reports);
-  const history = useGame((store) => store.history);
-  const lastDay = useGame((store) => store.lastDay);
-  const latestHistory = history.at(-1);
-  const netBurn = latestHistory
-    ? latestHistory.burn - latestHistory.revenue
-    : 0;
-  const runwayQuarters =
-    netBurn > 0
-      ? Math.max(0, Math.floor(state.company.cash / netBurn))
-      : undefined;
-  const context: GuidanceContext = {
-    focus: guidanceFocus,
-    state,
-    latestReport: reports.at(-1),
-    runwayQuarters,
-    marketShare: lastDay?.marketShare,
-  };
-  const decision = guidanceFocus
-    ? buildQuarterDecision(context)
-    : buildOpeningDecision(state);
-  const guide = guidanceFocus ? buildFocusGuide(context) : undefined;
+  const { decision } = useGuidanceBrief();
 
   return (
-    <section className="panel command-brief" aria-label="Command brief">
+    <section
+      className={`decision-card current-next-move decision-${decision.urgency}`}
+      aria-label="Current next move"
+    >
+      <div>
+        <span className="panel-title">
+          SUGGESTED NEXT MOVE &middot; OPTIONAL
+        </span>
+        <strong>{decision.title}</strong>
+        <p>{decision.instruction}</p>
+        <div className="decision-signals">
+          <span className="chip">cash {money(decision.signals.cash)}</span>
+          {decision.signals.runwayQuarters !== undefined ? (
+            <span className={`chip ${decision.signals.runwayQuarters <= 2 ? 'neg' : ''}`}>
+              runway {decision.signals.runwayQuarters}q
+            </span>
+          ) : null}
+          {decision.signals.benchmarkRank !== undefined ? (
+            <span className="chip">benchmark #{decision.signals.benchmarkRank}</span>
+          ) : null}
+          <span className="chip">training {decision.signals.training}</span>
+        </div>
+      </div>
+      <button
+        className="btn btn-primary decision-cta"
+        type="button"
+        onClick={() => onNavigate(decision.target)}
+      >
+        {decision.target.label} ▸
+      </button>
+    </section>
+  );
+}
+
+export function CommandBrief() {
+  const { focus, guide, setFocus } = useGuidanceBrief();
+
+  return (
+    <section className="panel command-brief command-brief-tab" aria-label="Command brief">
       <div className="command-brief-header">
         <div>
           <span className="panel-title">COMMAND BRIEF</span>
@@ -70,12 +77,12 @@ export function CommandBrief({
       >
         {GUIDANCE_FOCUS_OPTIONS.map((option) => (
           <button
-            className={`strategy-choice ${guidanceFocus === option.id ? 'strategy-choice-active' : ''}`}
+            className={`strategy-choice ${focus === option.id ? 'strategy-choice-active' : ''}`}
             type="button"
             key={option.id}
             aria-label={`Switch guidance focus to ${option.label}`}
-            aria-pressed={guidanceFocus === option.id}
-            onClick={() => setGuidanceFocus(option.id)}
+            aria-pressed={focus === option.id}
+            onClick={() => setFocus(option.id)}
           >
             <span>{option.label}</span>
             <small>{option.summary}</small>
@@ -105,35 +112,6 @@ export function CommandBrief({
           ))}
         </ol>
       ) : null}
-
-      <div className={`decision-card decision-${decision.urgency}`}>
-        <div>
-          <span className="panel-title">
-            {guidanceFocus ? 'SUGGESTED NEXT MOVE' : 'ACCURATE FIRST MOVE'}
-          </span>
-          <strong>{decision.title}</strong>
-          <p>{decision.instruction}</p>
-          <div className="decision-signals">
-            <span className="chip">cash {money(decision.signals.cash)}</span>
-            {decision.signals.runwayQuarters !== undefined ? (
-              <span className={`chip ${decision.signals.runwayQuarters <= 2 ? 'neg' : ''}`}>
-                runway {decision.signals.runwayQuarters}q
-              </span>
-            ) : null}
-            {decision.signals.benchmarkRank !== undefined ? (
-              <span className="chip">benchmark #{decision.signals.benchmarkRank}</span>
-            ) : null}
-            <span className="chip">training {decision.signals.training}</span>
-          </div>
-        </div>
-        <button
-          className="btn btn-primary decision-cta"
-          type="button"
-          onClick={() => onNavigate(decision.target)}
-        >
-          {decision.target.label} ▸
-        </button>
-      </div>
     </section>
   );
 }

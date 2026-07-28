@@ -11,6 +11,7 @@ import {
   HYPE_DECAY,
   HYPE_ON_MODEL_COMPLETE,
   HYPE_RANK_BONUS,
+  REFERENCE_PRICE,
 } from '../../src/engine/constants';
 import { runDay, runQuarter } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
@@ -147,6 +148,12 @@ describe('rank-driven hype', () => {
   it('grants the rank bonus only when the player rank improves', () => {
     // Start: player best 30 vs cheap rival 32 => rank 2. The pretrain completes
     // this quarter at ~35.6 while the rival only reaches 33.5 => rank 1.
+    //
+    // The successor is DEPLOYED the day it lands: since the capability board
+    // ranks only what customers can buy (see bench-eligibility.spec.ts), a
+    // model left sitting `ready` never moves rank and so never earns the rank
+    // bonus. Deploying is what a player chasing the rank would do anyway; the
+    // contract under test is still "bonus only on an improvement".
     const state = makeState({
       models: [
         makeModel({
@@ -156,9 +163,20 @@ describe('rank-driven hype', () => {
       ],
       rivals: [makeRival({ strategy: 'cheap', capability: 32 })],
     });
-    const { state: next, report } = runQuarter(state, [
+    let result = runDay(state, [
       { type: 'startPretrain', name: 'Nova-2', targetGpuDays: 60, reservedGpus: 60 },
     ]);
+    while (!result.quarterReport) {
+      const landed = result.state.models.find(
+        (model) => model.name === 'Nova-2' && model.status === 'ready',
+      );
+      result = runDay(
+        result.state,
+        landed ? [{ type: 'deploy', modelId: landed.id, price: REFERENCE_PRICE }] : [],
+      );
+    }
+    const next = result.state;
+    const report = result.quarterReport;
     expect(report.benchmarkRank).toBe(1);
     expect(next.company.hype).toBeGreaterThan(
       (HYPE_ON_MODEL_COMPLETE + HYPE_RANK_BONUS[0]) * 0.75,

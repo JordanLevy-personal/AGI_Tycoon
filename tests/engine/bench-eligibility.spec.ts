@@ -5,7 +5,10 @@ import {
   knowledgeLeaderboard,
   playerBenchmarkRank,
 } from '../../src/engine/_market';
-import { HYPE_ON_MODEL_COMPLETE } from '../../src/engine/constants';
+import {
+  HYPE_ON_MODEL_COMPLETE,
+  MARKET_LEADER_SHARE_MULTIPLIER,
+} from '../../src/engine/constants';
 import { evaluateEnding } from '../../src/engine/endings';
 import { runDay, runQuarter } from '../../src/engine/simulation';
 import type { DayResult, GameState } from '../../src/engine/types';
@@ -116,17 +119,23 @@ describe('benchmark eligibility: the player path', () => {
     }
   });
 
-  it('leaves the old serving model’s book where it was through the READY window', () => {
+  it('moves the old serving model’s book by the announcement, not the halo', () => {
     const log = _playFrontierRun(DEPLOY_DAY - 1);
     const before = _atDay(log, COMPLETION_DAY - 1).novaOneDemand;
+    // Completion buzz is real and stays: HYPE_ON_MODEL_COMPLETE lifts the whole
+    // lab's appeal by at most (1 + hype/100). That ceiling is the point of this
+    // assertion — the leader halo is x1.75, so anything at or above the hype
+    // ceiling means the *ranking* moved on a model nobody can buy.
+    const announcementCeiling = before * (1 + HYPE_ON_MODEL_COMPLETE / 100);
 
     expect(before).toBeGreaterThan(0);
+    expect(announcementCeiling).toBeLessThan(before * MARKET_LEADER_SHARE_MULTIPLIER);
     for (let day = COMPLETION_DAY; day <= DEPLOY_DAY - 1; day += 1) {
       const demand = _atDay(log, day).novaOneDemand;
       expect(
-        Math.abs(demand - before) / before,
-        `Nova-1 demand drift on day ${day} (${demand.toFixed(0)} vs ${before.toFixed(0)})`,
-      ).toBeLessThan(0.05);
+        demand,
+        `Nova-1 demand on day ${day} (was ${before.toFixed(0)} before completion)`,
+      ).toBeLessThanOrEqual(announcementCeiling);
     }
   });
 

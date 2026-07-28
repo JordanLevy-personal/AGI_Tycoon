@@ -363,9 +363,22 @@ export interface Company {
   /** GPUs owned (H100-equivalents). Training reserves them; the rest auto-serve. */
   gpus: number;
   /** GPUs rented from hyperscalers: zero capex, online instantly, billed at
-   * GPU_RENT_PER_QUARTER. They join owned GPUs in one fleet for training and
-   * serving; only capex/opex/deliveries stay owned-only. */
+   * each lending pool's live quote. They join owned GPUs in one fleet for
+   * training and serving; only capex/opex/deliveries stay owned-only.
+   * Always equal to the sum of `rentals`. */
   rentedGpus: number;
+  /** Which hyperscaler each rented unit came from, `hyperscalerId -> units`.
+   * Compute market v2: rent draws down a *specific* pool at that pool's quote,
+   * so releasing has to know where to put the racks back. Absent on saves
+   * written before v2; the normalize path rebuilds it from `rentedGpus`. */
+  rentals?: Record<string, number>;
+  /** Of `rentedGpus`, how many the auto-renter added and may release again.
+   * Rentals a player or policy took deliberately are never auto-released. */
+  autoRentedGpus?: number;
+  /** Compute market v2: rent automatically to meet the serving book, bounded
+   * by a rate cap the controller sets. Player toggle and rival service-recovery
+   * rule are the same mechanism. */
+  autoRent?: AutoRentSettings;
   /** Public interest, 0-100, decays each quarter without wins. */
   hype: number;
   /** 0-100. Outages and incidents burn it; safety work rebuilds it. */
@@ -586,21 +599,106 @@ export interface MarketState {
 }
 
 /**
- * The compute market. Since Cycle 3 there is exactly ONE of these, on
- * `GameState`, contested by the player and every rival: purchases take units
- * off the shelf permanently, rentals hold units off it until released, and all
- * four numbers below are re-quoted every day from what is left.
+ * The compute market. Exactly ONE of these, on `GameState`, contested by the
+ * player, every rival and every hyperscaler.
+ *
+ * Compute market v2 moved the substance into `producer` (the order queue that
+ * decides purchase price and every ETA) and `GameState.hyperscalers` (the
+ * pools that decide rent). The three scalar fields survive as the *headline*
+ * quotes — the numbers a Compute tab puts at the top — re-derived once a day.
  */
 export interface GpuMarketState {
-  /** Live spot $ per GPU. Eases toward a scarcity target day over day. */
+  /** Live spot $ per GPU. Eases toward a backlog-depth target day over day. */
   pricePerGpu: number;
-  /** Units on the shelf right now: unsold, unrented, available to anyone. */
+  /** Units the market could rent you today: free capacity across every
+   * hyperscaler pool. (Before v2 this was a shelf of *purchasable* stock; there
+   * is no such thing now — you order against future production instead.) */
   availableSupply: number;
-  /** Days between paying for an order and it coming online. Stretches as the
-   * shelf thins — a sold-out market queues you, it does not refuse you. */
+  /** Queue wait a new order would be quoted right now, in whole days:
+   * backlog ÷ production rate + the shipping floor. Derived, never dialled;
+   * a *specific* order's live ETA is on the order itself. */
   leadTimeDays: number;
-  /** Live $ per rented GPU per quarter, inside a band around the reference. */
+  /** Cheapest live hyperscaler quote, $ per rented GPU per quarter. */
   rentPerQuarter: number;
+  /** The order book. Optional so a Cycle 3 save normalizes rather than throws. */
+  producer: GpuProducerState;
+}
+
+/**
+ * One committed purchase standing in the producer's FIFO queue.
+ *
+ * The cash left the buyer the day this was created — that is what "committed
+ * to purchase" means, and cancellation/deposits/resale are explicitly out of
+ * scope for v2. `etaDays` is re-derived every day from the order's position,
+ * so it moves after you sign: production ramping pulls it in, an order placed
+ * behind you never touches it.
+ */
+export interface GpuOrder {
+  id: string;
+  /** `player`, a rival id, or a hyperscaler id. */
+  buyerId: string;
+  buyerKind: 'lab' | 'hyperscaler';
+  units: number;
+  orderedOnDay: number;
+  /** Spot price paid per unit, at order time. */
+  pricePerUnit: number;
+  /** Today's derived estimate: (units ahead + own units) ÷ rate + floor. */
+  etaDays: number;
+  estimatedArrivalDay: number;
+}
+
+/** The producer: one manufacturer, one shared FIFO order book, no stock. */
+export interface GpuProducerState {
+  /** Units the fabs make per quarter. Chases trailing ordered demand with a
+   * two-quarter lag; never a dial the player can see, let alone touch. */
+  productionPerQuarter: number;
+  /** Units built toward the *head* order. Orders ship atomically, so this
+   * accumulates until it covers the whole head order and then resets. */
+  buildProgress: number;
+  /** FIFO. Position in here is the only thing that decides a lead time. */
+  queue: GpuOrder[];
+  /** Units ordered in each quarter, keyed by quarter — the demand signal the
+   * lagged production chase reads. */
+  orderedByQuarter: Record<number, number>;
+  nextOrderId: number;
+}
+
+/**
+ * A hyperscaler: a compute pool that owns racks and rents them out.
+ *
+ * Deliberately a state machine, not an agent. It quotes off its own
+ * utilization, and when it runs hot it places producer orders — in the same
+ * queue as the labs, which is how a datacentre build-out lengthens your ETA.
+ * Unkillable in v2: a pool with no customers just gets cheap.
+ */
+export interface Hyperscaler {
+  id: string;
+  name: string;
+  /** One line of posture, for a card that has room for it. */
+  flavor: string;
+  /** Racks owned, rented-out ones included. */
+  fleet: number;
+  /** Racks currently out on rent to labs. */
+  rentedOut: number;
+  /** List rate before the utilization curve, $/GPU/quarter. */
+  baseRatePerQuarter: number;
+  /** Smoothed utilization the expansion rule reads (~a month of memory). */
+  trailingUtilization: number;
+  /** Units this pool has in the producer's queue right now. */
+  standingOrders: number;
+  /** Shipped producer orders still in transit to this pool. */
+  pendingDeliveries: GpuDelivery[];
+  /** Today's quote, re-derived daily from utilization. */
+  quotePerQuarter: number;
+}
+
+/** Compute market v2: rent to meet the book, never above a rate you named. */
+export interface AutoRentSettings {
+  enabled: boolean;
+  /** Never rent from a pool quoting above this, $/GPU/quarter. */
+  maxRatePerQuarter: number;
+  /** Never hold more than this many auto-rented GPUs. */
+  maxGpus: number;
 }
 
 /** A paid GPU order in transit; lands at the start of `arrivesOnDay`. */
@@ -625,6 +723,8 @@ export interface GameState {
   rivals: Rival[];
   market: MarketState;
   gpuMarket: GpuMarketState;
+  /** Compute market v2: the rental pools, shared by every lab. */
+  hyperscalers: Hyperscaler[];
   pendingGpuDeliveries: GpuDelivery[];
   /** Ids of acquired data sources. */
   dataSources: string[];
@@ -690,6 +790,17 @@ export type PlayerAction =
   | { type: 'releaseOpenWeights'; modelId: string }
   | { type: 'buyGpus'; count: number }
   | { type: 'setRentedGpus'; count: number }
+  | {
+      /** Compute market v2: hand the daily rental decision to the engine.
+       * The same action the player's toggle emits and a rival's
+       * service-recovery rule emits — parity is the point. */
+      type: 'setAutoRent';
+      enabled: boolean;
+      /** Never rent above this quote; defaults to AUTO_RENT_DEFAULT_MAX_RATE. */
+      maxRatePerQuarter?: number;
+      /** Never hold more than this many auto-rented GPUs. */
+      maxGpus?: number;
+    }
   | { type: 'setResearchFocus'; nodeId: string }
   | { type: 'setResearchQueue'; nodeIds: string[] }
   | { type: 'acquireDataSource'; sourceId: string }

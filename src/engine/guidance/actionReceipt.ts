@@ -41,26 +41,39 @@ export function buildActionReceipt(
 
   switch (action.type) {
     case 'buyGpus': {
-      const beforePending = before.pendingGpuDeliveries.reduce(
-        (sum, delivery) => sum + delivery.count,
-        0,
+      // Compute market v2: an order joins the producer's queue rather than
+      // going straight into transit, so the receipt reads the queue and quotes
+      // the ETA the queue derived — the number that will keep moving.
+      const placed = after.gpuMarket.producer.queue.find(
+        (order) =>
+          !before.gpuMarket.producer.queue.some((earlier) => earlier.id === order.id),
       );
-      const afterPending = after.pendingGpuDeliveries.reduce(
-        (sum, delivery) => sum + delivery.count,
-        0,
-      );
-      const filled = Math.max(0, afterPending - beforePending);
+      const units = placed?.units ?? 0;
+      const eta = placed?.etaDays;
       return {
         ...base,
         title: 'GPU order placed',
-        detail: `${filled.toLocaleString()} GPUs ordered; delivery is now on the schedule.`,
+        detail:
+          eta === undefined
+            ? `${units.toLocaleString()} GPUs ordered.`
+            : `${units.toLocaleString()} GPUs ordered; ~${eta} days out at today's queue.`,
       };
     }
     case 'setRentedGpus':
       return {
         ...base,
         title: 'Rental fleet updated',
-        detail: `${action.count.toLocaleString()} rented GPUs are available immediately.`,
+        detail: `${after.company.rentedGpus.toLocaleString()} rented GPUs are available immediately.`,
+      };
+    case 'setAutoRent':
+      return {
+        ...base,
+        title: action.enabled ? 'Auto-rent on' : 'Auto-rent off',
+        detail: action.enabled
+          ? `The engine will rent to meet the book, never above ${compactMoney(
+              after.company.autoRent?.maxRatePerQuarter ?? 0,
+            )}/GPU/quarter.`
+          : 'Rentals are back under manual control.',
       };
     case 'setPrice':
       return {

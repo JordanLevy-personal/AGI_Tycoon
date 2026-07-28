@@ -1,9 +1,14 @@
 import {
+  AUTO_RENT_DEFAULT_MAX_GPUS,
+  AUTO_RENT_DEFAULT_MAX_RATE,
+  AUTO_RENT_HEADROOM,
+  AUTO_RENT_RELEASE_SLACK,
   DAYS_PER_QUARTER,
   DISTILL_CAPABILITY_FACTOR,
   DISTILL_COMPUTE_FRACTION,
   DISTILL_EFFICIENCY,
   DISTILL_PARAMS_FACTOR,
+  GPU_SHIPPING_FLOOR_DAYS,
   HYPE_DECAY,
   HYPE_ON_MODEL_COMPLETE,
   HYPE_RANK_BONUS,
@@ -18,6 +23,7 @@ import {
   REFERENCE_PARAMS_B,
   RESEARCH_DOLLARS_PER_POINT,
   RIVAL_FIRE_SALE_FRACTION,
+  RIVAL_TRAINING_HOLD_FLOOR_FRACTION,
   RIVAL_WIND_DOWN_DAYS,
   SEGMENTS,
   SENTIMENT_BAD_VALUE_RELEASE,
@@ -63,14 +69,23 @@ import {
   benchmarkEligibleRivals,
   benchmarkLeaderboard,
   checkSaturation,
-  drawGpuSupply,
   isBoardEligible,
   playerBenchmarkRank,
   playerPricePerfRank,
   pricePerfEligibleRivals,
-  restockGpuMarketQuarterly,
-  returnGpuSupply,
 } from './_market';
+import {
+  advanceHyperscalerUtilization,
+  hyperscalerExpansionOrder,
+  refreshHyperscalerQuotes,
+  releaseToPools,
+  rentFromPools,
+} from './_hyperscalers';
+import {
+  advanceProducerDaily,
+  advanceProducerQuarter,
+  placeGpuOrder,
+} from './_producer';
 import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
 import { advanceResearchBy, canFocus } from './_research';
 import {
@@ -108,12 +123,15 @@ import type {
   ActorActionOutcome,
   ActorDayStats,
   ActorQuarterFinanceStats,
+  AutoRentSettings,
   Contribution,
   DayResult,
   DayCostBreakdown,
   DayStats,
   GameEvent,
   GameState,
+  GpuDelivery,
+  Hyperscaler,
   MetricTrace,
   ModelEntity,
   PlayerAction,
@@ -218,6 +236,14 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   _snapshotQuarterStart(next);
   const actionContext = _applyActions(next, actions, 'player', 'player');
   _receiveDeliveries(next, day, events);
+  // The production line runs after the day's orders are in, so an order placed
+  // today is in the queue the line is working through today. That ordering is
+  // load-bearing rather than cosmetic: `applyActions(s, a)` then `runDay(_, [])`
+  // has to equal `runDay(s, a)` — the instant-actions contract — and a producer
+  // that ran first would give the two paths different queues to build against.
+  _advanceProducerDay(next, day);
+  _advanceHyperscalerDay(next, day);
+  _applyAutoRent(next);
   _growTamDaily(next);
   // Adoption ramps and switching settle the player's book *before* the market
   // is contested, so every actor brings the same day's portfolio to the pool.
@@ -324,7 +350,9 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   _recordRivalMarketEvidence(next, dayStats);
   // Last thing in the tick: everyone transacted today on the terms quoted at
   // yesterday's close, so no lab gets a better price for acting earlier.
-  advanceGpuMarketDaily(next.gpuMarket, next.quarter);
+  advanceHyperscalerUtilization(next.hyperscalers);
+  refreshHyperscalerQuotes(next.hyperscalers);
+  advanceGpuMarketDaily(next.gpuMarket, next.hyperscalers, next.quarter);
 
   if (state.dayOfQuarter === DAYS_PER_QUARTER) {
     const quarterReport = _closeQuarter(next, rng ?? createRng(state.seed + state.quarter), events);
@@ -418,23 +446,23 @@ function _applyActions(
           _warn(state, 'buyGpus rejected: count must be a finite positive integer');
           break;
         }
-        const currentAbsoluteDay = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
-        // The shelf is shared with every other lab, so an order is filled with
-        // whatever is left after everyone else has been here.
-        const filled = _drawGpus(state, action.count);
-        if (filled < action.count) {
-          _warn(state, `buyGpus clamped: only ${filled} GPUs left on the market's shelf`);
-        }
-        if (filled === 0) {
+        // Compute market v2: nothing is clamped and nothing is refused. You
+        // join the back of the producer's FIFO queue against production that
+        // has not happened yet — a backorder — and the cash leaves today,
+        // which is what "committed to purchase" means. What you buy with the
+        // wait is a position: an order placed behind you never touches your
+        // ETA, and one placed before you already has.
+        _placeLabGpuOrder(state, actorId, action.count);
+        break;
+
+      case 'setAutoRent': {
+        const settings = _normalizedAutoRent(state, action);
+        if (!settings) {
           break;
         }
-        _mutateCash(state, 'capex', 'GPU purchase', -filled * state.gpuMarket.pricePerGpu);
-        state.pendingGpuDeliveries.push({
-          count: filled,
-          orderedOnDay: currentAbsoluteDay,
-          arrivesOnDay: currentAbsoluteDay + state.gpuMarket.leadTimeDays,
-        });
+        state.company.autoRent = settings;
         break;
+      }
 
       case 'setRentedGpus': {
         if (Number.isInteger(action.count) && action.count < 0) {
@@ -446,18 +474,20 @@ function _applyActions(
           break;
         }
         // The whole point of renting: the fleet changes the moment you click.
-        // What you cannot do is rent a GPU that nobody has: a rented unit is a
-        // real machine held off the same shelf until you hand it back.
+        // What you cannot do is rent a rack nobody owns — a rental draws down
+        // a *specific* hyperscaler's pool, cheapest quote first, until that
+        // pool is out and the next one takes over.
         const wanted = action.count - state.company.rentedGpus;
         if (wanted > 0) {
-          const rented = _drawGpus(state, wanted);
+          const rented = _rentGpus(state, wanted);
           if (rented < wanted) {
-            _warn(state, `setRentedGpus clamped: only ${rented} more GPUs left on the market's shelf`);
+            _warn(
+              state,
+              `setRentedGpus clamped: the hyperscalers had only ${rented} more GPUs free`,
+            );
           }
-          state.company.rentedGpus += rented;
         } else if (wanted < 0) {
-          state.company.rentedGpus = action.count;
-          returnGpuSupply(state.gpuMarket, -wanted);
+          _releaseGpus(state, -wanted);
         }
         break;
       }
@@ -1126,17 +1156,26 @@ function _advanceRivalLifecycle(
   return solvency;
 }
 
-/** Everyone knows why the fleet is for sale, so it does not fetch book value. */
+/** Everyone knows why the fleet is for sale, so it does not fetch book value.
+ * The racks themselves do not evaporate: somebody bought them, and in a market
+ * with three hyperscalers in it, somebody is one of the hyperscalers. They
+ * come back as rentable capacity, which is what makes fleet conservation an
+ * invariant the whole simulation can be checked against. */
 function _fireSaleFleet(shell: GameState, labName: string): void {
   const proceeds =
     shell.company.gpus * shell.gpuMarket.pricePerGpu * RIVAL_FIRE_SALE_FRACTION;
   if (proceeds > 0) {
     _mutateCash(shell, 'fireSale', `Fire sale of ${labName}'s GPU fleet`, proceeds);
   }
+  _absorbFleetIntoPools(shell.hyperscalers, shell.company.gpus);
   shell.company.gpus = 0;
-  // The rented half of a dead lab's fleet goes straight back on the shelf.
-  returnGpuSupply(shell.gpuMarket, shell.company.rentedGpus);
+  // The rented half of a dead lab's fleet goes straight back to the pools it
+  // came from — those racks are somebody else's property and always were.
+  _releaseGpus(shell, shell.company.rentedGpus);
   shell.company.rentedGpus = 0;
+  shell.company.rentals = {};
+  shell.company.autoRentedGpus = 0;
+  shell.company.autoRent = undefined;
   shell.trainingRuns = [];
   shell.pendingGpuDeliveries = [];
 }
@@ -1353,6 +1392,12 @@ function _advanceRivalAgents(
 
     const rivalEvents: GameEvent[] = [];
     _receiveDeliveries(shell, day, rivalEvents);
+    // The same auto-rent pass the player gets, off the same forecast: one
+    // mechanism, honoured daily, for every lab in the market.
+    _applyAutoRentFor(shell);
+    // Allocation sanity: a manual training hold yields to a serving book that
+    // is going unserved, down to a floor. See `_rebalanceRivalTrainingHolds`.
+    _rebalanceRivalTrainingHolds(shell, rival);
     // Pass one runs before `_resolveMarketDay`, so this is necessarily the
     // uncontested estimate. That is sound for exactly one reason: no rival
     // policy ever opens an auto-reserve run, and with no auto runs the estimate
@@ -1683,7 +1728,7 @@ function _rivalShell(state: GameState, rival: Rival): GameState {
     quarter: state.quarter,
     dayOfQuarter: state.dayOfQuarter,
     seed: state.seed,
-    company: { ...rival.company },
+    company: _cloneCompany(rival.company),
     models: rival.models.map((model) => ({
       ...model,
       stats: { ...model.stats },
@@ -1703,8 +1748,10 @@ function _rivalShell(state: GameState, rival: Rival): GameState {
     rivals: [],
     market: { ...state.market },
     // Shared by reference on purpose: this is THE compute market, and a rival
-    // acting through `_applyActions` has to draw the same shelf the player does.
+    // acting through `_applyActions` has to stand in the same producer queue
+    // and draw down the same hyperscaler pools the player does.
     gpuMarket: state.gpuMarket,
+    hyperscalers: state.hyperscalers,
     pendingGpuDeliveries: rival.pendingGpuDeliveries.map((delivery) => ({
       ...delivery,
     })),
@@ -2376,12 +2423,35 @@ function _bookOpex(state: GameState): number {
   return dailyOpex;
 }
 
+/**
+ * Rent, billed pool by pool.
+ *
+ * Compute market v2 has no single market rate: a lab that filled up on cheap
+ * Nimbus racks and then had to top up on Stratus pays both bills, at both
+ * pools' live quotes. `gpuMarket.rentPerQuarter` is the cheapest *quote*, not
+ * what anybody is actually paying.
+ */
 function _bookRent(state: GameState): number {
   if (state.company.rentedGpus <= 0) {
     return 0;
   }
-  const dailyRent =
-    (state.company.rentedGpus * state.gpuMarket.rentPerQuarter) / DAYS_PER_QUARTER;
+  const rentals = state.company.rentals ?? {};
+  let attributed = 0;
+  let quarterly = 0;
+  for (const host of state.hyperscalers) {
+    const units = rentals[host.id] ?? 0;
+    attributed += units;
+    quarterly += units * host.quotePerQuarter;
+  }
+  // Units the lab holds but no pool claims — a fixture, or a save migrated
+  // before rentals were attributed — bill at the headline quote rather than
+  // riding free. Rent is a cost the books must always see.
+  quarterly +=
+    Math.max(0, state.company.rentedGpus - attributed) * state.gpuMarket.rentPerQuarter;
+  if (quarterly <= 0) {
+    return 0;
+  }
+  const dailyRent = quarterly / DAYS_PER_QUARTER;
   _mutateCash(state, 'rent', 'Hyperscaler rent', -dailyRent);
   return dailyRent;
 }
@@ -2418,10 +2488,10 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
   }
 
   _applyEvent(state, rng);
-  // The quarterly restock batch lands for the quarter about to begin; the
-  // daily trickle and the price/lead-time/rent re-quote already happened in
-  // `runDay`, before this close.
-  restockGpuMarketQuarterly(state.gpuMarket, quarter + 1, state.seed);
+  // The fabs re-tool for the quarter about to begin, against the order book
+  // they saw two quarters ago. Daily production and the price/ETA/rent
+  // re-quote already happened in `runDay`, before this close.
+  advanceProducerQuarter(state.gpuMarket.producer, quarter + 1, state.seed);
 
   const quarterRevenue = _quarterRevenueToDate(state);
   const recurringCosts = {
@@ -2669,34 +2739,296 @@ function _rentForRun(
     _warn(state, `${action} rentGpusForRun ignored: must be non-negative`);
     return undefined;
   }
-  const rented = _drawGpus(state, requested);
+  const rented = _rentGpus(state, requested);
   if (rented < requested) {
-    _warn(state, `${action} rented only ${rented} of ${requested} GPUs: the market's shelf is short`);
+    _warn(
+      state,
+      `${action} rented only ${rented} of ${requested} GPUs: the hyperscalers are short`,
+    );
   }
-  if (rented === 0) {
-    return undefined;
-  }
-  state.company.rentedGpus += rented;
-  return rented;
+  return rented === 0 ? undefined : rented;
 }
 
-/** Take whole units off the shared shelf. Fractional stock (the daily trickle)
- * stays on the shelf: you cannot rent or buy two thirds of a GPU. */
-function _drawGpus(state: GameState, requested: number): number {
-  return drawGpuSupply(
-    state.gpuMarket,
-    Math.max(0, Math.floor(Math.min(requested, state.gpuMarket.availableSupply))),
+// ---------------------------------------------------------------------------
+// Compute market v2 — the producer's queue and the hyperscalers' pools
+// ---------------------------------------------------------------------------
+
+/**
+ * Draw racks out of the hyperscaler pools, cheapest quote first, and book them
+ * against this lab. Returns what the pools could actually give: a market can be
+ * out of *racks* even though it is never out of *orders*.
+ */
+function _rentGpus(
+  state: GameState,
+  wanted: number,
+  maxRatePerQuarter = Number.POSITIVE_INFINITY,
+): number {
+  const moves = rentFromPools(state.hyperscalers, wanted, maxRatePerQuarter);
+  const rentals = _labRentals(state);
+  let total = 0;
+  for (const move of moves) {
+    rentals[move.hostId] = (rentals[move.hostId] ?? 0) + move.units;
+    total += move.units;
+  }
+  state.company.rentedGpus += total;
+  return total;
+}
+
+/** Hand racks back to the pools they came from, priciest first. */
+function _releaseGpus(state: GameState, wanted: number): number {
+  const rentals = _labRentals(state);
+  const moves = releaseToPools(state.hyperscalers, rentals, wanted);
+  let total = 0;
+  for (const move of moves) {
+    rentals[move.hostId] = Math.max(0, (rentals[move.hostId] ?? 0) + move.units);
+    total -= move.units;
+  }
+  state.company.rentedGpus = Math.max(0, state.company.rentedGpus - total);
+  state.company.autoRentedGpus = Math.max(
+    0,
+    Math.min(state.company.autoRentedGpus ?? 0, state.company.rentedGpus),
   );
+  return total;
+}
+
+function _labRentals(state: GameState): Record<string, number> {
+  if (!state.company.rentals) {
+    state.company.rentals = {};
+  }
+  return state.company.rentals;
+}
+
+/** Place one lab's committed backorder and take the cash for it today. */
+function _placeLabGpuOrder(state: GameState, buyerId: string, units: number): void {
+  const price = state.gpuMarket.pricePerGpu;
+  placeGpuOrder(state.gpuMarket.producer, {
+    buyerId,
+    buyerKind: 'lab',
+    units,
+    orderedOnDay: currentDay(state),
+    pricePerUnit: price,
+    quarter: state.quarter,
+  });
+  _mutateCash(state, 'capex', 'GPU purchase', -units * price);
+}
+
+/**
+ * One day on the production line, for the whole market.
+ *
+ * Output accrues against the head of the queue and orders ship *whole* — the
+ * atomicity rule lives in `advanceProducerDaily`; this is where a shipped
+ * order becomes a delivery on its buyer's books, after the shipping floor.
+ */
+function _advanceProducerDay(state: GameState, day: number): void {
+  const shipped = advanceProducerDaily(state.gpuMarket.producer, day);
+  for (const order of shipped) {
+    const delivery: GpuDelivery = {
+      count: order.units,
+      orderedOnDay: order.orderedOnDay,
+      arrivesOnDay: day + GPU_SHIPPING_FLOOR_DAYS,
+    };
+    if (order.buyerKind === 'hyperscaler') {
+      const host = state.hyperscalers.find((candidate) => candidate.id === order.buyerId);
+      if (host) {
+        host.standingOrders = Math.max(0, host.standingOrders - order.units);
+        host.pendingDeliveries.push(delivery);
+      }
+      continue;
+    }
+    if (order.buyerId === 'player') {
+      state.pendingGpuDeliveries.push(delivery);
+      continue;
+    }
+    const rival = state.rivals.find((candidate) => candidate.id === order.buyerId);
+    // A lab that exited while its order was in the queue does not come back
+    // for the racks; the units are simply never claimed.
+    rival?.pendingGpuDeliveries.push(delivery);
+  }
+}
+
+/** Split a wound-down lab's racks across the pools, in proportion to how big
+ * each already is — the buyers with the most datacentre space take the most. */
+function _absorbFleetIntoPools(hyperscalers: Hyperscaler[], units: number): void {
+  const whole = Math.max(0, Math.round(units));
+  if (whole <= 0 || hyperscalers.length === 0) {
+    return;
+  }
+  const totalFleet = hyperscalers.reduce((sum, host) => sum + host.fleet, 0);
+  let placed = 0;
+  for (const host of hyperscalers.slice(0, -1)) {
+    const share =
+      totalFleet > 0 ? Math.floor((whole * host.fleet) / totalFleet) : 0;
+    host.fleet += share;
+    placed += share;
+  }
+  hyperscalers[hyperscalers.length - 1]!.fleet += whole - placed;
+}
+
+/** The hyperscalers' own day: racks land, and a pool running hot on trailing
+ * utilization joins the same queue the labs are standing in. */
+function _advanceHyperscalerDay(state: GameState, day: number): void {
+  for (const host of state.hyperscalers) {
+    const landed = host.pendingDeliveries.filter(
+      (delivery) => delivery.arrivesOnDay <= day,
+    );
+    if (landed.length > 0) {
+      host.fleet += landed.reduce((sum, delivery) => sum + delivery.count, 0);
+      host.pendingDeliveries = host.pendingDeliveries.filter(
+        (delivery) => delivery.arrivesOnDay > day,
+      );
+    }
+
+    const units = hyperscalerExpansionOrder(host);
+    if (units <= 0) {
+      continue;
+    }
+    placeGpuOrder(state.gpuMarket.producer, {
+      buyerId: host.id,
+      buyerKind: 'hyperscaler',
+      units,
+      orderedOnDay: day,
+      pricePerUnit: state.gpuMarket.pricePerGpu,
+      quarter: state.quarter,
+    });
+    host.standingOrders += units;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Auto-rent — one mechanism, honoured daily, for the player and every rival
+// ---------------------------------------------------------------------------
+
+function _normalizedAutoRent(
+  state: GameState,
+  action: Extract<PlayerAction, { type: 'setAutoRent' }>,
+): AutoRentSettings | undefined {
+  const existing = state.company.autoRent;
+  const maxRatePerQuarter = action.maxRatePerQuarter ?? existing?.maxRatePerQuarter ?? AUTO_RENT_DEFAULT_MAX_RATE;
+  const maxGpus = action.maxGpus ?? existing?.maxGpus ?? AUTO_RENT_DEFAULT_MAX_GPUS;
+  if (!Number.isFinite(maxRatePerQuarter) || maxRatePerQuarter < 0) {
+    _warn(state, 'setAutoRent rejected: maxRatePerQuarter must be a non-negative number');
+    return undefined;
+  }
+  if (!Number.isFinite(maxGpus) || maxGpus < 0) {
+    _warn(state, 'setAutoRent rejected: maxGpus must be a non-negative number');
+    return undefined;
+  }
+  return { enabled: action.enabled === true, maxRatePerQuarter, maxGpus };
+}
+
+/**
+ * The GPUs this lab needs on the floor today: what its serving book will ask
+ * for, with a day of slack, plus whatever its manual training reservations are
+ * holding. Sized off the lab's own demand curve rather than the contested
+ * book, because that is the forecast every actor has at this point in the tick
+ * — which is precisely what makes the player toggle and the rival rule the
+ * same mechanism rather than two mechanisms with the same name.
+ */
+function _autoRentTargetFleet(state: GameState): number {
+  const serving = _servingHeadroomGpus(state) * AUTO_RENT_HEADROOM;
+  const training = state.trainingRuns.reduce(
+    (sum, run) => sum + (run.autoReserve ? 0 : _plannedManualHold(run)),
+    0,
+  );
+  return serving + training;
+}
+
+/** Honour the auto-rent flag for one lab. Rents only what the fleet is short,
+ * never from a pool quoting above the cap, never past the unit cap; releases
+ * only what auto-rent itself added, and only once the fleet has real slack. */
+function _applyAutoRentFor(state: GameState): void {
+  const settings = state.company.autoRent;
+  if (!settings?.enabled) {
+    return;
+  }
+  const fleet = _fleetGpus(state);
+  const target = _autoRentTargetFleet(state);
+  const autoHeld = state.company.autoRentedGpus ?? 0;
+
+  if (target > fleet) {
+    const room = Math.max(0, settings.maxGpus - autoHeld);
+    const wanted = Math.min(Math.ceil(target - fleet), room);
+    if (wanted <= 0) {
+      return;
+    }
+    const rented = _rentGpus(state, wanted, settings.maxRatePerQuarter);
+    state.company.autoRentedGpus = autoHeld + rented;
+    return;
+  }
+
+  if (autoHeld > 0 && fleet > target * AUTO_RENT_RELEASE_SLACK) {
+    const excess = Math.min(autoHeld, Math.floor(fleet - target));
+    if (excess > 0) {
+      const released = _releaseGpus(state, excess);
+      state.company.autoRentedGpus = Math.max(0, autoHeld - released);
+    }
+  }
+}
+
+/** The player's own auto-rent pass. Rivals run the identical function against
+ * their shell inside `_advanceRivalAgents`. */
+function _applyAutoRent(state: GameState): void {
+  _applyAutoRentFor(state);
+}
+
+// ---------------------------------------------------------------------------
+// Rival GPU allocation sanity
+// ---------------------------------------------------------------------------
+
+/**
+ * Stop a rival parking its cluster on a training run while customers walk.
+ *
+ * A rival policy sizes its reservation as a fraction of the fleet at the moment
+ * it opens a run (`reserveFraction`, up to 0.78 for the frontier doctrine) and
+ * never revisits it. `_planReservations` honours a *manual* hold in full and
+ * gives serving whatever is left, so a lab whose book grew after the run
+ * started drops paying requests with GPUs sitting on a training reservation it
+ * will not finish any sooner for having them. Bug report, Jordan 2026-07-27:
+ * "rivals with demand + idle fleet must serve".
+ *
+ * The rule a competent operator actually follows: training yields to the
+ * serving book, down to a floor. The floor matters as much as the yield — a
+ * lab that stops training entirely to serve today's demand has lost the game
+ * on a longer clock — so `RIVAL_TRAINING_HOLD_FLOOR_FRACTION` of the fleet is
+ * never taken away. Holds only ever move *down* here: this is a safety valve
+ * on the policy's decision, not a second policy quietly outbidding the first.
+ *
+ * Evidence is yesterday's settled book, which is the same discipline every
+ * other rival response uses — the alternative is planning against a contest
+ * that has not happened yet.
+ */
+function _rebalanceRivalTrainingHolds(shell: GameState, rival: Rival): void {
+  const manualRuns = shell.trainingRuns.filter((run) => !run.autoReserve);
+  if (manualRuns.length === 0) {
+    return;
+  }
+  const evidence = rival.lastDayStats;
+  if (!evidence) {
+    return;
+  }
+  const serviceLevel = Math.max(0.01, 1 - Math.min(1, Math.max(0, evidence.degradation)));
+  const neededServingGpus = Math.max(0, evidence.gpusServing) / serviceLevel;
+  const fleet = _fleetGpus(shell);
+  const allowed = Math.max(
+    fleet * RIVAL_TRAINING_HOLD_FLOOR_FRACTION,
+    fleet - neededServingGpus,
+  );
+  const held = manualRuns.reduce((sum, run) => sum + Math.max(0, run.reservedGpus), 0);
+  if (held <= allowed + 1e-9) {
+    return;
+  }
+  const scale = allowed / held;
+  for (const run of manualRuns) {
+    run.reservedGpus = Math.max(0, Math.floor(run.reservedGpus * scale));
+  }
 }
 
 function _releaseRunRentals(state: GameState, run: TrainingRun, modelName: string): void {
   if (!run.rentedForRun) {
     return;
   }
-  const released = Math.min(state.company.rentedGpus, run.rentedForRun);
-  state.company.rentedGpus = Math.max(0, state.company.rentedGpus - run.rentedForRun);
-  returnGpuSupply(state.gpuMarket, released);
-  state.accrual.headlines.push(`Released ${run.rentedForRun} rented GPUs after ${modelName}`);
+  const released = _releaseGpus(state, run.rentedForRun);
+  state.accrual.headlines.push(`Released ${released} rented GPUs after ${modelName}`);
 }
 
 function _createTrainingModel(state: GameState, name: string, paramsB: number): ModelEntity {
@@ -2873,7 +3205,7 @@ function _segmentKeys(): Segment[] {
 function _cloneState(state: GameState): GameState {
   return {
     ...state,
-    company: { ...state.company },
+    company: _cloneCompany(state.company),
     models: state.models.map((model) => ({
       ...model,
       stats: { ...model.stats },
@@ -2898,11 +3230,33 @@ function _cloneState(state: GameState): GameState {
       ),
     ),
     market: { ...state.market },
-    gpuMarket: { ...state.gpuMarket },
+    gpuMarket: {
+      ...state.gpuMarket,
+      producer: {
+        ...state.gpuMarket.producer,
+        queue: state.gpuMarket.producer.queue.map((order) => ({ ...order })),
+        orderedByQuarter: { ...state.gpuMarket.producer.orderedByQuarter },
+      },
+    },
+    hyperscalers: state.hyperscalers.map((host) => ({
+      ...host,
+      pendingDeliveries: host.pendingDeliveries.map((delivery) => ({ ...delivery })),
+    })),
     pendingGpuDeliveries: state.pendingGpuDeliveries.map((delivery) => ({ ...delivery })),
     dataSources: [...state.dataSources],
     pendingOffer: state.pendingOffer ? { ...state.pendingOffer } : undefined,
     accrual: _cloneAccrual(state.accrual),
+  };
+}
+
+/** `rentals` names which pool every rented rack came from, so it has to be
+ * copied rather than shared: a rival shell writing into the player's map would
+ * hand racks back to the wrong hyperscaler. */
+function _cloneCompany(company: GameState['company']): GameState['company'] {
+  return {
+    ...company,
+    rentals: company.rentals ? { ...company.rentals } : undefined,
+    autoRent: company.autoRent ? { ...company.autoRent } : undefined,
   };
 }
 

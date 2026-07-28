@@ -28,67 +28,94 @@ export const RIVAL_ALIGNMENT_RATIO = 0.95;
 /** Days per quarter: the engine ticks daily, reports quarterly. */
 export const DAYS_PER_QUARTER = 90;
 
-// --- The shared compute market (Cycle 3) ------------------------------------
+// --- The compute market (Cycle 3, rebuilt as v2) -----------------------------
 //
-// One shelf, contested by every lab. Before Cycle 3 the player and each rival
-// carried a private `gpuMarket` with its own 150-unit quarterly allowance, so
-// no order any lab placed was ever visible to any other lab. Now purchases
-// draw the one shelf down permanently and rentals hold units off it until
-// released; `gpuMarketScarcity` (`_market.ts`) turns what is left into the one
-// signal that the spot price, the delivery lead time, and the rental rate all
-// read, and it is recomputed every day.
+// Cycle 3 put one *shelf* on `GameState`: a finite stock every lab drew from,
+// with a scarcity number driving price, lead time and rent. Compute market v2
+// replaces the shelf with the two institutions a real GPU market has.
+//
+// **The producer** (`_producer.ts`) makes GPUs and nothing else. You do not buy
+// from stock, you place an order in a shared FIFO queue against *future*
+// production — including production that does not exist yet, which is what
+// "backordered for years" means. Lead time is therefore never a curve or a
+// dial: it is derived from your position in that queue. Orders ship
+// ATOMICALLY — production accrues against the head of the queue and that order
+// ships whole or not at all — which is what makes order *sizing* a decision:
+// one big order waits as a lump, three small ones stage capacity earlier but
+// hold three queue positions and pay three backlog-depth prices.
+//
+// **Hyperscalers** (`_hyperscalers.ts`) own fleets and rent them out. Rent is
+// not a market-wide band any more; each hyperscaler quotes its own rate off
+// its own utilization, and renting draws down that specific pool.
 
-/** Base market $ per GPU (H100-equivalent) at a full shelf in quarter 1. */
+/** Base market $ per GPU (H100-equivalent) with an empty order book, Q1. */
 export const GPU_PRICE = 60_000;
 
-/** Delivery lead time in days when the shelf is full — the best case. */
-export const GPU_LEAD_TIME_DAYS = 15;
+/** Days from "your order shipped" to "the GPUs are online" — trucks, racking,
+ * burn-in. The irreducible floor under every ETA, however clear the queue. */
+export const GPU_SHIPPING_FLOOR_DAYS = 10;
 
-/** Delivery lead time in days when the shelf is sold out. Three times the
- * best case: a sold-out market does not refuse your order, it queues it. */
-export const GPU_LEAD_TIME_MAX_DAYS = 45;
+/** Units the fabs make per quarter on day one, before the order book has told
+ * them anything. Sized against the market's opening appetite: the four rivals'
+ * ramping rentals plus a frontier player's own build-out. */
+export const GPU_PRODUCTION_BASE_PER_QUARTER = 200;
 
-/** Units on the shared shelf on day one, and the shelf level at which scarcity
- * reads zero in quarter 1. Sized so the four rivals' opening rentals (104) plus
- * a frontier player's opening move (100 bought + 150 rented) together clear
- * most of it: the first quarter is where compute decisions are supposed to
- * hurt. Was 150 *per lab*, which is why nothing was ever contested. */
-export const GPU_MARKET_SUPPLY_BASE = 480;
+/** The fabs never tool down below this, whatever the order book says. */
+export const GPU_PRODUCTION_MIN_PER_QUARTER = 120;
 
-/** Quarterly multiplicative growth of that reference shelf. Deliberately equal
- * to `TAM_GROWTH_PER_QUARTER` + 1: fabs scale with the market they feed, so
- * compute stays a live constraint for the whole run rather than going free.
- * (Was 1.2, which outgrew every lab's appetite before Q4.) */
-export const GPU_SUPPLY_GROWTH = 1.08;
+/** Fraction of the gap to observed demand that capacity closes each quarter.
+ * Capacity is a factory, not a dial: it moves, but it moves slowly. */
+export const GPU_PRODUCTION_CHASE = 0.45;
 
-/** New units the fabs make each quarter, as a fraction of the reference shelf:
- * 48 units in Q1, 112 by Q12. This is a *flow*, deliberately of the same order
- * as the labs' net new appetite (~50-90/quarter) — which is the whole reason
- * the shelf stays scarce after a big order instead of refilling by Tuesday.
- * Units already in someone's fleet are not on the shelf and are not remade. */
-export const GPU_SUPPLY_PRODUCTION_SHARE = 0.12;
+/** Quarters of lag between demand being *observed* and capacity answering it.
+ * Two: a fab commitment made this quarter serves the quarter after next, which
+ * is why a demand spike is a price spike first and a supply answer much later. */
+export const GPU_PRODUCTION_LAG_QUARTERS = 2;
 
-/** Share of a quarter's production that arrives as a daily trickle; the rest
- * lands as one batch at the quarter close. A sold-out shelf therefore recovers
- * a little every day and a lot every ninety. */
-export const GPU_SUPPLY_TRICKLE_SHARE = 0.5;
+/** Ceiling on capacity growth in one quarter. Without it a single enormous
+ * order teaches the fabs to double, and the backlog evaporates a quarter later. */
+export const GPU_PRODUCTION_MAX_GROWTH = 1.25;
 
-/** Seeded +/- variance on the quarterly production batch. Fab output is not a
- * promise, and this is the market's own contribution to seed-to-seed spread. */
+/** Seeded +/- variance on a quarter's production. Fab output is not a promise,
+ * and this is the producer's contribution to seed-to-seed spread. */
 export const GPU_RESTOCK_VARIANCE = 0.15;
+
+/** Backlog depth, in quarters of production, at which the spot price pins to
+ * the top of its band. 1.5 quarters of queue is a market in genuine shortage. */
+export const GPU_BACKLOG_PRESSURE_QUARTERS = 1.5;
 
 /** Quarterly multiplicative secular drift of the base GPU price. */
 export const GPU_PRICE_DRIFT = 1.02;
 
-/** Exponent applied to scarcity before price, lead time, and rent read it.
- * Above 1, so a half-empty shelf is a mild inconvenience and a nearly sold-out
- * one is the story of the quarter. */
+/** Exponent applied to a normalized pressure (backlog depth, hyperscaler
+ * utilization) before price reads it. Above 1, so a mild backlog is a mild
+ * inconvenience and a deep one is the story of the quarter. */
 export const GPU_SCARCITY_CURVE = 1.5;
 
-/** Spot price band as a multiple of the drifted base price: floor on a full
- * shelf, ceiling when it is sold out. */
+/** Spot price band as a multiple of the drifted base price: floor with an
+ * empty order book, ceiling at `GPU_BACKLOG_PRESSURE_QUARTERS` of backlog. */
 export const GPU_PRICE_BAND_MIN = 0.85;
 export const GPU_PRICE_BAND_MAX = 1.9;
+
+// --- Legacy Cycle 3 shelf constants -----------------------------------------
+//
+// Retained because the save-normalize path still has to read a Cycle 3 save
+// and because `GpuMarketState.availableSupply` / `.leadTimeDays` survived v2
+// with new meanings (rentable hyperscaler capacity; the queue wait a new order
+// would be quoted). Nothing in the live simulation draws a shelf any more.
+
+/** Best-case delivery quote a Cycle 3 save was written with. */
+export const GPU_LEAD_TIME_DAYS = 15;
+
+/** Worst-case Cycle 3 delivery quote. v2 has no such ceiling — a deep enough
+ * backlog really does mean years — so this survives only for old saves. */
+export const GPU_LEAD_TIME_MAX_DAYS = 45;
+
+/** The Cycle 3 shelf size, still the fallback a save without one normalizes to. */
+export const GPU_MARKET_SUPPLY_BASE = 480;
+
+/** The Cycle 3 shelf growth rate. */
+export const GPU_SUPPLY_GROWTH = 1.08;
 
 /** Fraction of the gap to today's target that the spot price closes each day.
  * 0.06 is an ~11-day half-life: fast enough to read on the Compute tab within
@@ -107,19 +134,82 @@ export const DISTILL_PARAMS_FACTOR = 0.25;
 /** $ per owned GPU per quarter (power, ops, depreciation). */
 export const GPU_OPEX_PER_QUARTER = 6_000;
 
-/** Reference $ per rented GPU per quarter (hyperscaler rate). Zero capex and
- * online instantly, versus owning at $60K capex + $6K/qtr opex + a 15-day
- * lead — breakeven ≈ 7 quarters ($60K / ($15K − $6K)), so rent for bursts, own
- * for the long haul. Since Cycle 3 the live rate moves inside the band below;
- * this is the number the band is a multiple of. */
+/** Reference $ per rented GPU per quarter. Zero capex and online instantly,
+ * versus owning at $60K capex + $6K/qtr opex + a queue you cannot see the end
+ * of — breakeven ≈ 7 quarters ($60K / ($15K − $6K)), so rent for bursts, own
+ * for the long haul. Each hyperscaler's own base rate is a multiple of this. */
 export const GPU_RENT_PER_QUARTER = 15_000;
 
-/** Rental rate band as a multiple of the reference rate. Narrower than the
- * spot band on purpose: a hyperscaler re-prices a contract, it does not
- * auction one. Renting stays the answer to a burst even in a tight market —
- * it just stops being cheap. */
+/** Rental rate band as a multiple of a hyperscaler's own base rate. Retained
+ * for the Cycle 3 save-normalize path; the live quote comes off the
+ * utilization curve below. */
 export const GPU_RENT_BAND_MIN = 0.9;
 export const GPU_RENT_BAND_MAX = 1.35;
+
+// --- Hyperscalers (compute market v2) ---------------------------------------
+//
+// Two to three pools, simple state machines rather than agents: fleet,
+// rented-out units, standing orders with the producer, and one pricing rule.
+// They compete with labs for the same production queue, so purchase prices
+// move even in a quarter when no lab buys a single GPU.
+
+/** Utilization below which a pool is visibly under-booked and discounts hard;
+ * above it the curve turns convex and the quote climbs fast. */
+export const HYPERSCALER_UTILIZATION_KNEE = 0.7;
+
+/** Quote multiple on the pool's base rate at zero utilization. */
+export const HYPERSCALER_RATE_FLOOR = 0.85;
+
+/** Quote multiple at exactly the knee — the "list price" of the pool. */
+export const HYPERSCALER_RATE_KNEE = 1;
+
+/** Quote multiple at 100% utilization. A fully booked pool is expensive, not
+ * unavailable: the last rack always has a price. */
+export const HYPERSCALER_RATE_CEILING = 2;
+
+/** Convexity above the knee. Squared, so the last 10% of a pool costs far more
+ * than the first 10% — the shape that makes shopping between pools matter. */
+export const HYPERSCALER_RATE_CURVE = 2;
+
+/** Smoothing constant for the trailing utilization a pool expands on. ~1/30:
+ * roughly a month of memory, so one busy Tuesday does not order a datacentre. */
+export const HYPERSCALER_UTILIZATION_SMOOTHING = 1 / 30;
+
+/** Trailing utilization above which a pool places a producer order. */
+export const HYPERSCALER_EXPANSION_UTILIZATION = 0.72;
+
+/** Order size as a fraction of current fleet when a pool expands. */
+export const HYPERSCALER_EXPANSION_FRACTION = 0.18;
+
+/** A pool with this much already on order does not order again, however hot it
+ * runs — the queue is long and it has already committed to it. */
+export const HYPERSCALER_MAX_ORDER_BOOK_FRACTION = 0.3;
+
+// --- Auto-rent ---------------------------------------------------------------
+
+/** Headroom multiple auto-rent sizes the fleet to. Renting to exactly today's
+ * need means renting again tomorrow; 1.05 buys a day of slack. */
+export const AUTO_RENT_HEADROOM = 1.05;
+
+/** Auto-rent only releases capacity once the fleet exceeds the need by this
+ * multiple. Hysteresis: without it a fleet oscillates every single day. */
+export const AUTO_RENT_RELEASE_SLACK = 1.25;
+
+/** Default price cap when a player switches auto-rent on without naming one:
+ * the reference rate, which is what "don't overpay" means before you have an
+ * opinion. */
+export const AUTO_RENT_DEFAULT_MAX_RATE = GPU_RENT_PER_QUARTER;
+
+/** Default ceiling on auto-rented units. A safety rail, not a target: an
+ * auto-renter that has quietly taken 400 racks is a bug report, not a feature. */
+export const AUTO_RENT_DEFAULT_MAX_GPUS = 200;
+
+// --- Rival GPU allocation sanity --------------------------------------------
+
+/** The largest share of its fleet a rival will hold on training while its
+ * serving book is going unserved. A competent operator keeps training — it
+ * does not park the whole cluster on a run and drop every paying request. */
+export const RIVAL_TRAINING_HOLD_FLOOR_FRACTION = 0.2;
 
 /** $ of R&D budget that buys one research point. $300K/qtr ≈ 25 pts/qtr. */
 export const RESEARCH_DOLLARS_PER_POINT = 12_000;

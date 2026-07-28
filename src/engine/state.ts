@@ -11,10 +11,17 @@ import {
   TAM_START,
 } from './constants';
 import { emptyQuarterFinanceLedger } from './_funding';
+import {
+  hyperscalerQuote,
+  hyperscalerUtilization,
+  initialHyperscalers,
+} from './_hyperscalers';
 import { initialGpuMarket } from './_market';
+import { initialGpuProducer } from './_producer';
 import type {
   Company,
   GameState,
+  GpuMarketState,
   ModelEntity,
   ResearchState,
   Rival,
@@ -108,6 +115,8 @@ function rivalCompany(setup: RivalSetup, overrides: Partial<Company> = {}): Comp
     cash: setup.cash,
     gpus: setup.gpus,
     rentedGpus: 0,
+    rentals: {},
+    autoRentedGpus: 0,
     hype: setup.hype,
     trust: setup.trust,
     ownershipFraction: 1,
@@ -203,6 +212,8 @@ export function normalizeRival(
     ? {
         ...rival.company,
         rentedGpus: rival.company.rentedGpus ?? 0,
+        rentals: rival.company.rentals ? { ...rival.company.rentals } : undefined,
+        autoRent: rival.company.autoRent ? { ...rival.company.autoRent } : undefined,
         hype: rival.company.hype ?? rival.hype,
         momentum: rival.company.momentum ?? rival.momentum,
         ecosystem: rival.company.ecosystem ?? 0,
@@ -327,6 +338,91 @@ export function normalizeRival(
   };
 }
 
+/** A fresh compute market v2: three rental pools and an empty order book. */
+function _freshComputeMarket(): Pick<GameState, 'hyperscalers' | 'gpuMarket'> {
+  const hyperscalers = initialHyperscalers();
+  return { hyperscalers, gpuMarket: initialGpuMarket(hyperscalers) };
+}
+
+/**
+ * Bring a save written before compute market v2 up to the v2 shape.
+ *
+ * Two things are genuinely missing from such a save: the producer's order book
+ * and the hyperscaler pools. Neither can be reconstructed, so both start
+ * empty/idle — a migration must never grant or destroy progress, and a Cycle 3
+ * save's in-transit `pendingGpuDeliveries` are honoured exactly as written
+ * (they were paid for; they still land on the day they said they would).
+ *
+ * The one thing that *is* reconstructed is where each lab's existing rentals
+ * came from: v2 rent draws down a specific pool, so a save's `rentedGpus` is
+ * booked back onto the pools cheapest-first, which is where a lab renting
+ * today would have got them.
+ */
+export function normalizeComputeMarket(state: GameState): void {
+  if (!state.hyperscalers || state.hyperscalers.length === 0) {
+    state.hyperscalers = initialHyperscalers();
+  }
+  const legacy = state.gpuMarket as Partial<GpuMarketState> | undefined;
+  if (!legacy) {
+    Object.assign(state, _freshComputeMarket());
+  } else if (!legacy.producer) {
+    legacy.producer = initialGpuProducer();
+  }
+  _rebookRentalsOntoPools(state);
+}
+
+function _rebookRentalsOntoPools(state: GameState): void {
+  for (const host of state.hyperscalers) {
+    host.rentedOut = 0;
+    host.pendingDeliveries = host.pendingDeliveries ?? [];
+  }
+  const companies = [state.company, ...state.rivals.map((rival) => rival.company)];
+  const pools = [...state.hyperscalers].sort(
+    (left, right) => left.baseRatePerQuarter - right.baseRatePerQuarter,
+  );
+  for (const company of companies) {
+    if (!company) continue;
+    const existing = company.rentals;
+    if (existing) {
+      for (const host of state.hyperscalers) {
+        host.rentedOut += existing[host.id] ?? 0;
+      }
+      continue;
+    }
+    let remaining = Math.max(0, Math.round(company.rentedGpus ?? 0));
+    const rentals: Record<string, number> = {};
+    for (const host of pools) {
+      if (remaining <= 0) break;
+      const free = Math.max(0, host.fleet - host.rentedOut);
+      const taken = Math.min(free, remaining);
+      if (taken <= 0) continue;
+      host.rentedOut += taken;
+      rentals[host.id] = taken;
+      remaining -= taken;
+    }
+    // A save whose rentals outrun today's pools keeps its fleet — the racks
+    // exist, the lab is holding them — and the excess lands on the deepest pool.
+    if (remaining > 0 && pools.length > 0) {
+      const deepest = pools.reduce((best, host) =>
+        host.fleet > best.fleet ? host : best,
+      );
+      deepest.fleet += remaining;
+      deepest.rentedOut += remaining;
+      rentals[deepest.id] = (rentals[deepest.id] ?? 0) + remaining;
+    }
+    company.rentals = rentals;
+    company.autoRentedGpus = company.autoRentedGpus ?? 0;
+  }
+  for (const host of state.hyperscalers) {
+    host.trailingUtilization = host.trailingUtilization ?? hyperscalerUtilization(host);
+    host.standingOrders = host.standingOrders ?? 0;
+    host.quotePerQuarter = hyperscalerQuote(
+      host.baseRatePerQuarter,
+      hyperscalerUtilization(host),
+    );
+  }
+}
+
 export interface InitialGameOptions {
   /** Quarterly event cards are experimental and opt-in for the whole run. */
   experimentalEvents?: boolean;
@@ -370,6 +466,8 @@ export function createInitialState(
       cash: 25_000_000,
       gpus: 100,
       rentedGpus: 0,
+      rentals: {},
+      autoRentedGpus: 0,
       hype: 20,
       trust: 50,
       ownershipFraction: 1,
@@ -425,7 +523,7 @@ export function createInitialState(
       tamTokens: TAM_START,
       tamGrowthPerQuarter: TAM_GROWTH_PER_QUARTER,
     },
-    gpuMarket: initialGpuMarket(),
+    ..._freshComputeMarket(),
     pendingGpuDeliveries: [],
     dataSources: [],
     eventsEnabled: options.experimentalEvents ?? false,

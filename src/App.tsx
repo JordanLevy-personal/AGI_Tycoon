@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { MetricTrace } from './engine/types';
 import { money, num, pct, signed, signedMoney } from './ui/format';
 import { buildEndingPresentation } from './ui/endingPresentation';
-import { type HistoryPoint, useGame } from './ui/store';
+import { type HistoryPoint, useGame, useToday } from './ui/store';
 import { buildUptime } from './ui/uptime';
 import { QuarterCheckin } from './ui/components/QuarterCheckin';
 import { CommandBrief, CurrentNextMove } from './ui/components/CommandBrief';
@@ -639,7 +639,9 @@ function App() {
   const state = useGame((store) => store.state);
   const history = useGame((store) => store.history);
   const reports = useGame((store) => store.reports);
-  const lastDay = useGame((store) => store.lastDay);
+  // The KPI strip reads the same day the dashboard does, projection included,
+  // so the header and the panel below it never describe different days.
+  const { day: lastDay, projected } = useToday();
   const dailySeries = useGame((store) => store.dailySeries);
   const pause = useGame((store) => store.pause);
   const latest = history.at(-1);
@@ -748,7 +750,7 @@ function App() {
       label: 'GPUs',
       value: `${num(idleGpus)} idle / ${num(totalGpus)} GPUs`,
       delta: undefined,
-      sub: degradation > 0 ? `${pct(degradation)} degraded · ${gpuSub}` : gpuSub,
+      sub: `${projected ? 'projected · ' : ''}${degradation > 0 ? `${pct(degradation)} degraded · ` : ''}${gpuSub}`,
       subClass: degradation > 0.3 ? 'neg' : degradation > 0 ? 'warn' : 'dim',
       valueClass: degradation > 0.3 ? 'neg' : degradation > 0 ? 'warn' : undefined,
     },
@@ -763,7 +765,7 @@ function App() {
       value: num(state.company.trust),
       delta: _historyDelta(history, 'trust'),
       sub: lastDay
-        ? `uptime ${uptime === undefined ? '--' : pct(uptime)} · sentiment ${Math.round(lastDay.sentiment)} · momentum ${lastDay.momentum >= 0 ? '+' : ''}${lastDay.momentum.toFixed(2)}`
+        ? `${projected ? 'projected · ' : ''}uptime ${uptime === undefined ? '--' : pct(uptime)} · sentiment ${Math.round(lastDay.sentiment)} · momentum ${lastDay.momentum >= 0 ? '+' : ''}${lastDay.momentum.toFixed(2)}`
         : 'n/a',
       subClass: uptime !== undefined && uptime < 0.9 ? 'neg' : uptime !== undefined && uptime < 0.99 ? 'warn' : 'dim',
       traceMetric: 'trust',
@@ -782,7 +784,9 @@ function App() {
       value: money(lastDay?.valuation ?? state.company.valuation),
       delta: _historyDelta(history, 'valuation'),
       deltaMoney: true,
-      sub: lastDay ? `close ${money(state.company.valuation)}` : 'awaiting tick',
+      sub: lastDay
+        ? `${projected ? 'projected · ' : ''}close ${money(state.company.valuation)}`
+        : 'awaiting tick',
       traceMetric: 'valuation',
     },
     {

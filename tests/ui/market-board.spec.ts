@@ -144,6 +144,38 @@ describe('market comparison board', () => {
     expect(rows.every((row) => row.share === 0)).toBe(true);
   });
 
+  it('carries each lab’s trailing uptime alongside its trust', () => {
+    const history = [
+      makeDayStats({
+        day: 1,
+        actorStats: [
+          makeActorDay({ demandTokens: 1_000, servedTokens: 400 }),
+          makeActorDay({
+            actorId: 'cheapmind',
+            actorKind: 'rival',
+            labName: 'CheapMind',
+            demandTokens: 1_000,
+            servedTokens: 1_000,
+          }),
+        ],
+      }),
+    ];
+    const rows = buildMarketBoard(field(), day(), history);
+
+    expect(rows.find((row) => row.isPlayer)?.uptime).toBeCloseTo(0.4, 9);
+    expect(
+      rows.find((row) => row.actorId === 'cheapmind')?.uptime,
+    ).toBe(1);
+  });
+
+  it('falls back to today’s book when there is no history yet', () => {
+    const today = makeDayStats({
+      actorStats: [makeActorDay({ demandTokens: 400, servedTokens: 300 })],
+    });
+    const you = buildMarketBoard(field(), today).find((row) => row.isPlayer)!;
+    expect(you.uptime).toBeCloseTo(0.75, 9);
+  });
+
   it('reports a lab with nothing for sale as zero, not NaN', () => {
     const state = makeState({ models: [], rivals: [] });
     const [you] = buildMarketBoard(state, undefined);

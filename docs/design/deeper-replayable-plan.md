@@ -672,3 +672,236 @@ for both views, so expanding never reshuffles what is already on screen) and
 the two rows that are never hidden: anything with a run in progress, and the
 selected model. The expand preference lives in `chartPrefs`' module-level
 memory alongside the share chart's.
+
+## Balance pass 2 (2026-07-29) — capability matters, rivals get ambitious — shipped
+
+Jordan's 2026-07-28 playtest, in his words: CheapMind retrains the same 10B
+model forever and caps around 62; FrontierMax sits on cash and idle GPUs and
+under-invests in training; only 10B rival models are ever trained; FrontierMax
+never prices to compete on capability per dollar; consumers overall are too
+price-sensitive — enterprise and developers should pay up for the frontier;
+margins should compress as competitors strengthen. "We all fight for spots on
+the Pareto frontier."
+
+Three fronts, one cycle. Every constant this pass touched is inside a marked
+`=== BALANCE PASS 2 ===` block in `src/engine/constants.ts` or carries its
+measurement in a comment beside it, so the queued **difficulty presets**
+(ideas.md, "Difficulty levels") can overlay the block as a unit — the preset
+shape is `Partial<Record<keyof Balance2Constants, number>>` merged over the
+defaults at `createInitialState`, plus the four `TrainingProfile` fields the
+same pass moved (`playerLead`, `capabilityStep`, `maximumBaseCapability`,
+`minimumTrainingDays`), which is the whole rival-ambition axis in four numbers.
+
+### A. Capability matters (ranked problem #10, closed)
+
+`SEGMENTS` gained a per-segment `capabilityExponent`; `CAPABILITY_DEMAND_EXPONENT`
+survives as the default and as massMarket's own value.
+
+| segment | elasticity | capability exponent |
+| --- | --- | --- |
+| developers | 1.5 -> **0.9** | 2 -> **2.6** |
+| enterprise | 0.7 -> **0.5** | 2 -> **2.8** |
+| massMarket | 1.8 (unchanged) | 2 (unchanged) |
+
+The acceptance fixtures (`tests/engine/balance2-capability-matters.spec.ts`)
+price three offers a buyer could actually be choosing between — capability 70 at
+$15, capability 50 at $8, capability 28 at $4 — and ask who wins:
+
+| segment | before (winner) | after (winner) |
+| --- | --- | --- |
+| developers | 1.07 / 1.40 / 1.24 (**mid**) | 1.67 / 1.22 / 0.51 (**frontier**, 3.3x the budget model) |
+| enterprise | 1.48 / 1.17 / 0.60 (**frontier**, 1.26x the mid one) | 2.10 / 1.12 / 0.31 (**frontier**, 1.87x the mid, 6.7x the budget) |
+| massMarket | 0.94 / 1.49 / 1.63 (**budget**) | unchanged (**budget**) |
+
+Player share by segment at the final quarter close, seeds 1-8, is the macro
+read (new harness section):
+
+| identity | developers | enterprise | massMarket |
+| --- | --- | --- | --- |
+| frontier | 19.6% -> **34.8%** | 23.6% -> **34.8%** | 7.5% -> 2.2% |
+| open | 22.1% -> 25.4% | 27.6% -> 18.4% | 8.4% -> 5.6% |
+| enterprise | 18.4% -> 17.6% | 31.4% -> 15.7% | 5.8% -> 1.9% |
+| cheap | 63.0% -> 66.8% | 47.7% -> 44.2% | 45.0% -> **63.4%** |
+
+The frontier identity is the one this front was for, and it doubles its share of
+both professional segments while shedding the massMarket — which is the shape
+the change is asking for. The `enterprise` identity's drop is a price decision,
+not the elasticity: it now lists at $16 rather than $14 (see below).
+
+**What did NOT move, and it is the honest headline.** The cheap identity's
+served share went 51.4% -> 59.4%, not down into the 30s. The diagnosis is not
+elasticity, it is the scaling law. `PARAMS_CAPABILITY_EXPONENT` is 0.5, so
+shrinking a model 4x costs only 6 capability points: the scripted cheap identity
+trains a 2.5B model to capability 83.5 and sells it at $2.10, which is not a
+cheap weak model but a **frontier-class model at a quarter of the serving cost**
+— genuinely Pareto-dominant, and therefore correctly winning every segment
+including the two that now buy on capability. Fixing that means moving
+`PARAMS_CAPABILITY_EXPONENT`, which is a player-facing law and deserves its own
+cycle and its own before/after. Queued in ideas.md. The `efficientUtility`
+crown's criteria were NOT weakened; the identity keeps it on merit at all eight
+seeds, and it had to cut its price $2.50 -> $2.10 to hold it against a CheapMind
+that now reaches 37 capability points per dollar.
+
+### B. Rival training ambition and parameter variety
+
+`TrainingProfile` gained `paramsB` / `minimumParamsB` / `maximumParamsB`, scaled
+linearly with the lab's fleet against `RIVAL_PARAMS_FLEET_REFERENCE` (200), and
+`trainingTarget` finally divides by `(paramsB/ref)^PARAMS_CAPABILITY_EXPONENT` —
+the missing term that made every rival solve the scaling law as though it were
+training a 10B model, which is exactly what it then trained.
+
+The floor is applied in *reference-size* days, before that division. Applied
+after, a doctrine's `minimumGpuDays` turned into free capability the moment it
+trained big: FrontierMax's 1,200-day minimum landed a 44B model at capability 68
+in Q1 instead of 61, and it held 83 by Q3 with the player still on its opening
+model.
+
+Model sizes actually trained, pooled across 56 runs:
+
+| lab | before | after |
+| --- | --- | --- |
+| CheapMind | 1 distinct: 10B | **16 distinct: 2.75B - 4.25B** (median 3.74B) |
+| EnterpriseAI | 1 distinct: 10B | **85 distinct: 12.8B - 28B** (median 23.2B) |
+| OpenForge | 1 distinct: 10B | **86 distinct: 16.4B - 32B** (median 26.4B) |
+| FrontierMax | 1 distinct: 10B | **21 distinct: 44B - 80B** (median 75.4B) |
+
+(The 10B in each "after" range is the inherited launch model from
+`createInitialState`, which nobody trained.)
+
+Ambition, three changes and one guard:
+
+- `FRONTIER_TRAINING.playerLead` −2 -> **+2**. The old number guaranteed that
+  however hard a player pushed, FrontierMax's next run landed two points short.
+- `maximumBaseCapability` 83 -> **85**. The second half of the politeness: a
+  hard cap that realized at 91.4 against a competent player's 92 meant the lab
+  could not take the frontier back however much compute it had. Each point of
+  ceiling is worth ~1.14 realized points once its post-train lands; 88 was
+  measured too (97.1 realized — FrontierMax then leads every quarter of every
+  run and the frontier identity loses its crown outright).
+- `capabilityStep` 6 -> **3** for frontier only. Not a softening: it moves the
+  doctrine's growth off the metronome and onto the responsive term. At 6 the lab
+  reached capability 86 by Q3 against a player still on its opening model and
+  then had nothing left to answer the player's first real release with.
+- `RIVAL_BENCH_PRESSURE_BONUS` (3): losing the bench to the player adds three
+  points to the next run's target **and** shortens the doctrine's release
+  cadence by a quarter. Every doctrine, not just frontier.
+- Idle-fleet pressure (`RIVAL_IDLE_TRAINING_GPUS` 40, `..._MIN_CASH` $2M,
+  `..._MIN_QUARTERS` 1): idle racks plus money plus headroom on the doctrine's
+  ceiling pull the next run forward to the quarter after the last release.
+  Bounded deliberately — without the clock FrontierMax finished a 1,140 GPU-day
+  run every six days and held capability 85 by the end of Q1.
+- `minimumTrainingDays` (frontier 45, open/enterprise 40, cheap 30) paces the
+  *reservation* rather than throwing every free rack at a run. This is what made
+  the difficulty numbers move: a competitor who always answers before the books
+  close is a competitor you are never actually ahead of.
+
+### C. Competitive pricing pressure
+
+`dominatingOffer` reimplements the Models tab's Pareto dominance engine-side
+(the engine may not import `src/ui`), `competitiveAnchorPrice` extends Cycle 2's
+`programAnchorPrice` rather than forking it — a dominated lab aims at the lower
+of matching the dominator's capability per dollar and simply pricing under it,
+floored at the same `RIVAL_PRICE_PIVOT_FLOOR` (0.5) a strategic pivot stops at —
+and `RivalServiceResponse` gained a `dominated-price-cut` rule that closes
+`RIVAL_PRICE_UNDERCUT_FRACTION` (0.5) of the gap on the **next** decision,
+without waiting out the 30 healthy days a reanchor needs.
+
+Field-wide, this is the margin compression Jordan asked for, and it is caused by
+the player being competitive rather than by a global dial. Flagship price at the
+close, median across seeds 1-8:
+
+| player identity | FrontierMax | EnterpriseAI |
+| --- | --- | --- |
+| frontier (Titan-2 cap 95 at $22) | $45.56 -> **$23.72** | $36.16 -> **$22.72** |
+| open (Libre-2 at $11) | $45.50 -> **$24.14** | $36.18 -> **$18.67** |
+| enterprise (Steady-2 at $16) | $45.49 -> **$24.00** | $36.20 -> **$24.46** |
+| cheap (Base-2 cap 83.5 at $2.10) | $23.42 -> $46.28 | $36.23 -> **$23.53** |
+
+The cheap column is the rule working, not failing: a capability-83.5 model does
+not dominate a capability-93 one at any price, so FrontierMax is not dominated
+and stays on doctrine. Its old $23.42 there was a *pivot* — Cycle 2's cheap
+recovery program against a player taking half the market — and that path is
+untouched. In a single instrumented frontier run the rule fires 125 times
+against 65 healthy reanchors.
+
+Rival **mean net/day over the whole run** moved the other way and it is worth
+writing down: CheapMind -$27.7k -> -$20.6k, FrontierMax -$29.4k -> -$21.6k,
+EnterpriseAI -$33.6k -> -$26.2k, OpenForge -$12.7k -> -$4.5k. The addressable
+market grew, because segment adoption is sized off the best product on offer and
+the new exponents raise what a strong model is worth. Prices compressed; the pie
+grew more.
+
+### Difficulty, measured
+
+Seeds 1-8, events off, `balance2-before` -> `balance2-after`:
+
+| metric | before | after |
+| --- | --- | --- |
+| frontier median quarters at bench rank 1 | 8.0 | **5.0** |
+| frontier median first quarter at rank 1 | 5 | **4** |
+| lead changes across all 56 runs | 8 | **53** |
+| quarters a RIVAL took the lead off the player | **0** | **8** |
+
+The frontier run now has an arc instead of a plateau: the player leads at Q4
+(90.6 against FrontierMax's 90.2), FrontierMax takes it back in Q5 with a
+post-trained 85-base model at 93.5, holds it through Q8, and Titan-2 answers at
+95 in Q9. That is one lead-take per frontier seed, against a baseline in which
+no rival ever took the lead off the player in any run.
+
+All seven endings hold at every seed from 1 to 8: frontier -> frontierLab,
+cheap -> efficientUtility, open -> openEcosystem, enterprise ->
+trustedEnterprise, mediocre -> alsoRan, starve-inference -> operatingCollapse
+(D540), do-nothing -> marketIrrelevance. Anomaly detectors silent across all 56
+runs. Median net/day: frontier +$19.8k -> **+$72.6k**, cheap +$6.6k -> +$5.7k,
+open +$3.3k -> **+$9.9k**, enterprise +$21.9k -> +$14.3k, mediocre -$6.6k ->
+-$7.0k.
+
+### Scripted identities retuned (competent play in the new market)
+
+The identities are the spec of competent play, so where the new market punished
+a habit, the habit changed. Every one of these carries its measurement in-file.
+
+| identity | change | why |
+| --- | --- | --- |
+| frontier | Titan 40,000 -> **34,000** GPU-days | ships at the start of Q4 instead of Q5, for 1.4 capability points. Holding a finished model for a quarter to make it 1.4 points better misreads what the market pays for — and it is the quarter in which the lead actually changes hands. |
+| frontier | build rentals 150 -> **110** | 40 racks of rent for three quarters against a book the lab does not have yet. Survivable while its opening model still sold to enterprises; not survivable now. |
+| frontier | Nova-1 priced **$6** through the build | capability 30 has one remaining customer and it is the massMarket. |
+| frontier | Titan/Titan-2 $15 -> **$22** | enterprise elasticity 0.5, and the model is nowhere near capacity-bound at either price. |
+| cheap | $2.50 -> **$2.10** | CheapMind reaches 37 capability points per dollar now; $2.50 was 33 and second place on the price/perf board. |
+| open | $8 -> **$11** | the API book runs 15% degraded, so price is pure margin. At $8 seed 3 closed Q12 at -$673/day and lost the crown on the sound-books gate with ecosystem 96 out of 40. |
+| enterprise | $14 -> **$16** | the reliability fix. At $14 it shed ~5% of its book daily and seed 8 closed at trust 69.98 against a bar of 70. Measured: $14 = 22% share / $38k/day / one seed short; $16 = 10.4% / $14.3k / trust pinned at its ceiling on all eight; $20 = 6.2% / $5.3k, robust and no longer a business. Buying the racks instead ($60k each) bankrupted a seed. |
+
+### Pinned tests re-pinned, with reasons in-file
+
+`cycle11-financing-full-run` (eighth re-pin; the passive-player snapshot moves
+FrontierMax 12.4% -> 15.5% and EnterpriseAI 4.3% -> 8.7% at CheapMind's and
+OpenForge's expense — the elasticity rebalance read on the one seed where nobody
+is playing); `compute-market` player-wait bound 2 -> 2.5 quarters and its spread
+70 -> 140 days (bigger market, bigger rival fleets, more of somebody else's
+datacentre in front of you; the frontier identity still takes its crown on the
+212-day seed); `rival-rent-vs-buy` fleet rail 600 -> 800 racks; `gpu-allocation`
+fixture fleet 100 -> 160 (its own precondition, not its contract);
+`cycle10-rival-service-integration` restated from "no accepted price above the
+ceiling" to "no accepted price RAISES a price above the ceiling" (CheapMind now
+walks its inherited $4 launch model DOWN through the ceiling) and its rental
+high-water from `>` to `>=` its program level (a 3B model carries ~3.5x the
+tokens per rack, so the book fits); `autonomous-rivals` re-pointed the cheap
+lab's strategy signature from "visibly reprices" — which was the inherited model
+drifting to its anchor, an artifact of never shipping — to "visibly trains a
+sub-reference-size model", which is the stronger signature and the one this
+cycle is about.
+
+### Deferred
+
+- **`PARAMS_CAPABILITY_EXPONENT` and the small-model dominance** above. The
+  single highest-value follow-up: it is why the cheap identity still takes 59%
+  of delivered tokens.
+- **The cheap doctrine does not cut margins over time.** `CHEAP_RIVAL_PRICE_CUT`
+  (0.95/quarter) still only moves the vestigial `rival.price` scalar, not the
+  model prices its customers see. CheapMind is rarely dominated (it is the
+  cheapest thing on sale), so front C never fires for it, and its only price
+  campaign is the doctrine anchor rising with capability.
+- **`advanceRivalsDaily` still adds `RIVAL_GROWTH` to `rival.capability` every
+  day**, on top of everything a rival's training actually earns. It is the last
+  piece of the pre-autonomous scalar model and it makes the doctrines' own
+  `capabilityStep` numbers read wrong.

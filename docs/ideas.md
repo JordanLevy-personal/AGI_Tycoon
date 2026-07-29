@@ -100,11 +100,12 @@ differently. The next depth comes from:
    Market UI, and (Cycle 1) the contested per-segment pool with quality-driven
    adoption are shipped. Add segment-specific retention, latency sensitivity,
    contracts, awareness, and switching costs. Design doc:
-   docs/design/segments.md. Open question surfaced by Cycle 1: price
-   elasticity dominates capability once demand is contested (a $4 model beats
-   a capability-70 model at $15 in massMarket by ~8x), which is why the cheap
-   identity now takes ~46% of delivered tokens. That is ranked problem #10 in
-   docs/design/deeper-replayable-plan.md and is worth its own pass.
+   docs/design/segments.md. Ranked problem #10 (price elasticity dominating
+   capability) is CLOSED by balance pass 2, 2026-07-29: `SEGMENTS` carries a
+   per-segment `capabilityExponent` and enterprise/developers now pay up for
+   the frontier, while massMarket stays price-hungry on purpose. What is left
+   of that thread is the scaling law, not the demand curve — see "Small models
+   are too good" below.
 2. **Demand dynamics: momentum + sentiment** (Jordan: "should be
    implemented sooner")
    - Launch demand ramps in gradually (gaussian-ish S-curve over ~2-3 weeks),
@@ -176,16 +177,28 @@ differently. The next depth comes from:
   want to play" = rivals that fully use their resources and punish idle
   play; easier modes keep today's politer rivals. Implement as a preset →
   constants-overlay so the balance harness can gate each preset.
-- **Balance pass 2 evidence (Jordan playtest 2026-07-28)** — confirmed in
-  play: CheapMind retrains the same 10B model forever, capped ~62 cap,
-  only price-adjusts; FrontierMax sits on cash + idle GPUs and
-  under-invests in training; only 10B rival models ever trained (params
-  never vary); FrontierMax never prices to compete on cap/$; consumers
-  overall too price-sensitive — enterprise/developers should pay up for
-  the frontier (elasticity rebalance = ranked problem #10, now
-  play-confirmed); margins should compress as competitors multiply.
-  Future tie-in: richer model metrics (vibes/identity) later justify
-  premium prices. → next engine cycle after distill-disable lands.
+  **Overlay shape is now prepared** (balance pass 2, 2026-07-29): everything
+  that pass moved lives inside a marked `=== BALANCE PASS 2 ===` block in
+  `src/engine/constants.ts`, and the rival-ambition axis is four fields on
+  `TrainingProfile` (`playerLead`, `capabilityStep`, `maximumBaseCapability`,
+  `minimumTrainingDays`). A preset is a partial record merged over the defaults
+  at `createInitialState`. The current numbers ARE "the mode Jordan wants" —
+  easier presets restore the politer values, which are recorded old→new in the
+  plan doc and in the constants' own comments.
+- **~~Balance pass 2 evidence (Jordan playtest 2026-07-28)~~ — ADDRESSED
+  2026-07-29.** All six observations answered in one cycle; full before/after
+  in docs/design/deeper-replayable-plan.md, "Balance pass 2". Headlines:
+  per-segment capability exponents (enterprise 2.8/elasticity 0.5, developers
+  2.6/0.9, massMarket untouched) so the professional segments pay for the
+  frontier; rival `TrainingProfile` gained a params dimension, so model sizes
+  now run 2.75B (CheapMind) to 80B (FrontierMax) instead of 10B everywhere;
+  FrontierMax aims AT the player instead of two points under; and a dominated
+  lab cuts price toward competitiveness, which halves FrontierMax's and
+  EnterpriseAI's flagship prices against a competitive player. Difficulty:
+  frontier median quarters at bench rank 1 8 → 5, and rivals take the lead off
+  the player 8 times across seeds 1-8 where the baseline recorded zero.
+  Future tie-in still open: richer model metrics (vibes/identity) later justify
+  premium prices.
 - **Distillation rework: espionage distillation** (Jordan 2026-07-28,
   after temporary disable) — **DISTILLATION IS DISABLED AS OF THIS BUILD
   (2026-07-28):** `DISTILLATION_ENABLED = false` in
@@ -202,14 +215,34 @@ differently. The next depth comes from:
   VPNs, server farms) that scales with how much you pull. Getting caught:
   trust/sentiment hit, maybe API cutoff event. Depends on models having
   distinct identity (below) — parked until then.
-- **Rival training profiles have no parameter size** (Fable 2026-07-28,
-  surfaced by the distillation disable) — `TrainingProfile` never sets
-  `paramsB`, so every rival model is 10B and `trainingTarget` solves the
-  scaling law without the params factor. CheapMind's only sub-reference
-  model was its distilled `-Lite`; with distillation parked, the player's
-  cheap route is small-parameter and the rival's is not. Give profiles a
-  size and teach `trainingTarget` to divide by `(paramsB/ref)^0.5`. Needs
-  its own before/after: it moves every pinned market snapshot.
+- **~~Rival training profiles have no parameter size~~ — SHIPPED 2026-07-29**
+  in balance pass 2. `TrainingProfile` carries `paramsB` / `minimumParamsB` /
+  `maximumParamsB`, scaled by fleet against `RIVAL_PARAMS_FLEET_REFERENCE`, and
+  `trainingTarget` divides by the params factor with the doctrine's
+  `minimumGpuDays` floor applied in reference-size days (applied after, the
+  floor became free capability). Measured distribution and the re-pinned
+  snapshots are in the plan doc.
+- **Small models are too good: `PARAMS_CAPABILITY_EXPONENT`** (Fable
+  2026-07-29, surfaced by balance pass 2 — the highest-value balance follow-up)
+  — at 0.5, shrinking a model 4x costs only ~6 capability points while
+  quadrupling serving throughput, so the scripted cheap identity trains a 2.5B
+  model to capability 83.5, sells it at $2.10, and is genuinely Pareto-dominant:
+  it holds 59% of delivered tokens and wins the two segments that now buy on
+  capability. The elasticity rebalance could not fix this because it is not an
+  elasticity problem. Raising the exponent (0.8-1.0) makes small mean *small*
+  and gives big models a reason to exist; it is a player-facing law, so it needs
+  its own cycle and its own before/after.
+- **The cheap doctrine never cuts margins** (Fable 2026-07-29) —
+  `CHEAP_RIVAL_PRICE_CUT` (0.95/quarter) still only moves the vestigial
+  `rival.price` scalar, not the model prices customers see, and CheapMind is
+  rarely *dominated* (it is the cheapest thing on sale) so balance pass 2's
+  dominance cut never fires for it. Jordan's "cut margins harder" is only half
+  answered.
+- **`advanceRivalsDaily` still hands out free capability** (Fable 2026-07-29) —
+  `RIVAL_GROWTH[strategy]/90` is added to `rival.capability` every single day on
+  top of everything the lab's real training earns. Last piece of the
+  pre-autonomous scalar model; it makes each doctrine's `capabilityStep` read
+  wrong (frontier's 3 realizes as ~7/quarter).
 - **Model identity beyond three numbers** (Jordan 2026-07-28, deserves a
   deep dive) — more benchmarks, plus qualitative "vibes": accumulated user
   perceptions like personality, steerability, reliability-under-pressure —

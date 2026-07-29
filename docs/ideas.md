@@ -162,6 +162,23 @@ differently. The next depth comes from:
    findings before the next balance pass.
 
 ## Queued
+- **Difficulty levels** (Jordan 2026-07-28) — selectable presets at new
+  game that tune the numbers driving gameplay and AI decisions: rival
+  ambition (playerLead targets), rival decision quality/cadence, market
+  contest sharpness, compute scarcity, starting cash/fleet. "The mode I
+  want to play" = rivals that fully use their resources and punish idle
+  play; easier modes keep today's politer rivals. Implement as a preset →
+  constants-overlay so the balance harness can gate each preset.
+- **Balance pass 2 evidence (Jordan playtest 2026-07-28)** — confirmed in
+  play: CheapMind retrains the same 10B model forever, capped ~62 cap,
+  only price-adjusts; FrontierMax sits on cash + idle GPUs and
+  under-invests in training; only 10B rival models ever trained (params
+  never vary); FrontierMax never prices to compete on cap/$; consumers
+  overall too price-sensitive — enterprise/developers should pay up for
+  the frontier (elasticity rebalance = ranked problem #10, now
+  play-confirmed); margins should compress as competitors multiply.
+  Future tie-in: richer model metrics (vibes/identity) later justify
+  premium prices. → next engine cycle after distill-disable lands.
 - **Distillation rework: espionage distillation** (Jordan 2026-07-28,
   after temporary disable) — distill from YOUR models (safe, known
   qualities) or risk distilling from RIVAL models via their APIs, picking

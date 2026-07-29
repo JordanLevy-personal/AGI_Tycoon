@@ -25,6 +25,7 @@ import type {
   QuarterReport,
   RivalLifecycleStatus,
   RivalStrategy,
+  Segment,
 } from '../engine/types';
 import {
   ANOMALY_HISTORY_DAYS,
@@ -75,6 +76,11 @@ export interface AutoplayQuarterSample {
   /** Who actually held the benchmark lead when the books closed. `benchmarkRank`
    * says whether it was the player; this says who it was when it was not. */
   benchLeaderLab: string;
+  /** Balance pass 2: the player's share of DELIVERED tokens inside each
+   * customer segment. One aggregate share cannot answer "do enterprises pay up
+   * for the frontier?" — that question is a per-segment one, and the elasticity
+   * rebalance is judged on it. */
+  segmentShareServed: Record<Segment, number>;
 }
 
 export interface AutoplayRivalSummary {
@@ -224,6 +230,14 @@ export interface RivalOperationsSample {
   ownedGpusEnd: number;
   ordersPlaced: number;
   unitsOrdered: number;
+  /** Balance pass 2: every distinct model size this lab actually trained, in
+   * billions of parameters, ascending. Before this cycle the answer for every
+   * lab in every run was exactly `[10]`. */
+  modelParamsB: number[];
+  /** Mean net per day across the run — the margin-compression read. */
+  meanNetPerDay: number;
+  /** The flagship's list price at the end of the run. */
+  endPrice: number;
 }
 
 export interface AutoplayRun {
@@ -366,6 +380,9 @@ interface RivalOperationsReadings {
   ownedGpusStart: number;
   ownedGpusEnd: number;
   days: number;
+  modelParamsB: Set<number>;
+  netTotal: number;
+  endPrice: number;
 }
 
 /** A book this thin is rounding error, in M tokens/day. Shared with the
@@ -404,9 +421,16 @@ function _sampleRivalOperations(
       ownedGpusStart: rival.company.gpus,
       ownedGpusEnd: rival.company.gpus,
       days: 0,
+      modelParamsB: new Set<number>(),
+      netTotal: 0,
+      endPrice: rival.price,
     };
     readings.days += 1;
     readings.ownedGpusEnd = rival.company.gpus;
+    readings.endPrice = rival.price;
+    for (const model of rival.models ?? []) {
+      readings.modelParamsB.add(Math.round(model.paramsB * 100) / 100);
+    }
     const autoRented = rival.company.autoRentedGpus ?? 0;
     readings.autoRentedTotal += autoRented;
     readings.peakAutoRentedGpus = Math.max(readings.peakAutoRentedGpus, autoRented);
@@ -416,6 +440,9 @@ function _sampleRivalOperations(
     );
     if (autoRented > 0) {
       readings.daysAutoRenting += 1;
+    }
+    if (row) {
+      readings.netTotal += row.netToday;
     }
     if (row && row.demandTokens > RIVAL_DEMAND_FLOOR) {
       const share = row.servedTokens / row.demandTokens;
@@ -462,6 +489,10 @@ function _summariseRivalOperations(
       ownedGpusEnd: readings.ownedGpusEnd,
       ordersPlaced: orders.length,
       unitsOrdered: orders.reduce((sum, order) => sum + order.units, 0),
+      modelParamsB: [...readings.modelParamsB].sort((left, right) => left - right),
+      meanNetPerDay:
+        readings.days > 0 ? readings.netTotal / readings.days : 0,
+      endPrice: readings.endPrice,
     };
   });
 }
@@ -648,7 +679,25 @@ function _quarterSample(
     bestCapability: _bestCapability(result.state),
     rivalCapabilities: _rivalCapabilities(result.state),
     benchLeaderLab: benchmarkLeaderboard(result.state)[0]?.lab ?? 'nobody',
+    segmentShareServed: _segmentShareServed(result.dayStats),
   };
+}
+
+/** The player's share of delivered tokens inside each segment, from the same
+ * settled actor rows `marketShare` is computed off. */
+function _segmentShareServed(stats: DayStats): Record<Segment, number> {
+  const share = { developers: 0, enterprise: 0, massMarket: 0 };
+  for (const segment of Object.keys(share) as Segment[]) {
+    let total = 0;
+    let player = 0;
+    for (const actor of stats.actorStats) {
+      const served = actor.segmentServed?.[segment] ?? 0;
+      total += served;
+      if (actor.actorKind === 'player') player += served;
+    }
+    share[segment] = total > 0 ? player / total : 0;
+  }
+  return share;
 }
 
 function _finalSummary(
@@ -771,6 +820,7 @@ export function renderAutoplayReport(
   lines.push(..._anomaliesSection(runs, policies));
   lines.push(..._endingsSection(runs, policies));
   lines.push(..._outcomesSection(runs, policies));
+  lines.push(..._segmentShareSection(runs, policies));
   lines.push(..._seedSpreadSection(runs, policies));
   lines.push(..._computeSection(runs, policies));
   lines.push(..._rivalOrdersSection(runs, policies));
@@ -1180,6 +1230,85 @@ function _rivalOperationsSection(runs: AutoplayRun[]): string[] {
     _row(['---', '---', '---:', '---:', '---:', '---:', '---:', '---:', '---:', '---:']),
     ...rows,
     '',
+    ..._rivalPortfolioSection(byLab),
+  ];
+}
+
+/**
+ * What each rival lab actually built and what it charged for it.
+ *
+ * The two numbers balance pass 2 is judged on from the rivals' side: model
+ * sizes (before this cycle every lab in every run trained exactly one size,
+ * 10B, because `TrainingProfile` never named one) and margin. A field where
+ * competitors strengthen is a field where net per day compresses.
+ */
+function _rivalPortfolioSection(
+  byLab: Map<string, RivalOperationsSample[]>,
+): string[] {
+  const rows = [...byLab.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([lab, samples]) => {
+      const sizes = [
+        ...new Set(samples.flatMap((entry) => entry.modelParamsB ?? [])),
+      ].sort((left, right) => left - right);
+      return _row([
+        lab,
+        samples[0]!.strategy,
+        sizes.length === 0 ? '-' : sizes.map((size) => `${size}B`).join(', '),
+        _number(_median(samples.map((entry) => entry.endPrice ?? 0)), 2),
+        _money(_median(samples.map((entry) => entry.meanNetPerDay ?? 0))),
+      ]);
+    });
+  return [
+    '### Rival portfolios — model sizes, price and margin',
+    '',
+    'Sizes are every distinct parameter count the lab trained, pooled across ' +
+      'runs; price is the flagship at the close; margin is mean net per day.',
+    '',
+    _row(['lab', 'doctrine', 'model sizes trained', 'end price', 'mean net/day']),
+    _row(['---', '---', '---', '---:', '---:']),
+    ...rows,
+    '',
+  ];
+}
+
+/**
+ * Does the frontier actually sell to the people who should buy it?
+ *
+ * One aggregate share cannot answer ranked problem #10. The elasticity
+ * rebalance is a claim about *segments* — that enterprises and developers pay
+ * up for capability while the massMarket keeps shopping on price — and this is
+ * the table that either shows it or does not.
+ */
+function _segmentShareSection(runs: AutoplayRun[], policies: string[]): string[] {
+  const segments: Segment[] = ['developers', 'enterprise', 'massMarket'];
+  const rows = policies.map((policy) => {
+    const finals = runs
+      .filter((run) => run.policy === policy)
+      .flatMap((run) => {
+        const last = run.quarters.at(-1)?.segmentShareServed;
+        return last ? [last] : [];
+      });
+    return _row([
+      policy,
+      ...segments.map((segment) =>
+        finals.length === 0
+          ? '-'
+          : _percent(_median(finals.map((entry) => entry[segment]))),
+      ),
+    ]);
+  });
+  return [
+    '## Player share by segment (final quarter)',
+    '',
+    'Median share of DELIVERED tokens inside each segment at the last quarter ' +
+      'close. Capability should buy developers and enterprise; price should buy ' +
+      'the massMarket.',
+    '',
+    _row(['policy', ...segments]),
+    _row(['---', ...segments.map(() => '---:')]),
+    ...rows,
+    '',
   ];
 }
 
@@ -1240,7 +1369,30 @@ function _benchLeadSection(runs: AutoplayRun[], policies: string[]): string[] {
       0,
     )}`,
     '',
+    // The difficulty question in one number. A lead the player takes and never
+    // has to defend is a crown decided in Q4; a lead taken back is a game.
+    `Quarters a RIVAL took the lead off the player: ${runs.reduce(
+      (sum, run) => sum + _leadTakesFromPlayer(run),
+      0,
+    )}`,
+    '',
   ];
+}
+
+const PLAYER_LEADERBOARD_LAB = 'You';
+
+/** Quarter closes where the player held the bench lead at the previous close
+ * and a rival holds it at this one. */
+function _leadTakesFromPlayer(run: AutoplayRun): number {
+  let takes = 0;
+  for (let index = 1; index < run.quarters.length; index += 1) {
+    const before = run.quarters[index - 1]!.benchLeaderLab;
+    const now = run.quarters[index]!.benchLeaderLab;
+    if (before === PLAYER_LEADERBOARD_LAB && now !== PLAYER_LEADERBOARD_LAB) {
+      takes += 1;
+    }
+  }
+  return takes;
 }
 
 /** The quarter the player first closed at rank 1; the horizon if never. */

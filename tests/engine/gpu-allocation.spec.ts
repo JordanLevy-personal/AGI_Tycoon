@@ -27,9 +27,19 @@ import { makeCompany, makeModel, makeRival, makeState } from './fixtures';
  * (1.75 x 1.35). Against one capability-70 rival the halo hands it ~1.24x the
  * tokens its own uncontested demand curve would have asked for.
  */
+/** Racks this fixture's lab owns.
+ *
+ * 100 (the shared default) -> 160 in balance pass 2. Enterprise and developer
+ * appeal now scale as capability^2.8 and ^2.6, so a capability-90 model wins a
+ * visibly larger contested book than it did — 100 racks stopped covering it and
+ * the fixture's own precondition ("the fleet is big enough to serve the whole
+ * contested book") stopped holding. The contract under test is about how idle
+ * capacity is split, so the fleet is a fixture parameter, not a claim. */
+const CONTESTED_FLEET = 160;
+
 function contestedState(overrides: Partial<GameState> = {}): GameState {
   return makeState({
-    company: makeCompany({ trust: 75 }),
+    company: makeCompany({ trust: 75, gpus: CONTESTED_FLEET }),
     models: [
       makeModel({
         stats: { capability: 90, knowledge: 90, alignment: 90, efficiency: 50, safety: 50 },
@@ -55,7 +65,7 @@ describe('auto-reserve sizes idle GPUs from contested demand', () => {
     const baseline = runDay(state, []);
     // Precondition: the fleet is big enough to serve the whole contested book.
     expect(baseline.dayStats.degradation).toBe(0);
-    expect(baseline.dayStats.gpusServing).toBeLessThan(100);
+    expect(baseline.dayStats.gpusServing).toBeLessThan(CONTESTED_FLEET);
 
     const withAuto = runDay(state, [AUTO_RUN]);
 
@@ -75,7 +85,7 @@ describe('auto-reserve sizes idle GPUs from contested demand', () => {
 
     // "Protect serving" must not collapse into "never train": the auto run
     // gets the fleet minus what the contested book actually needs.
-    const genuinelyIdle = 100 - baseline.dayStats.gpusServing;
+    const genuinelyIdle = CONTESTED_FLEET - baseline.dayStats.gpusServing;
     expect(withAuto.state.trainingRuns[0].investedGpuDays).toBeCloseTo(
       genuinelyIdle,
       3,
@@ -91,7 +101,7 @@ describe('auto-reserve sizes idle GPUs from contested demand', () => {
       { ...AUTO_RUN, name: 'B' } as PlayerAction,
     ]);
 
-    const share = (100 - baseline.dayStats.gpusServing) / 2;
+    const share = (CONTESTED_FLEET - baseline.dayStats.gpusServing) / 2;
     expect(result.state.trainingRuns[0].investedGpuDays).toBeCloseTo(share, 3);
     expect(result.state.trainingRuns[1].investedGpuDays).toBeCloseTo(share, 3);
     expect(result.dayStats.degradation).toBe(0);

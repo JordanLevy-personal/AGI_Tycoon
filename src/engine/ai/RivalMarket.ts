@@ -134,7 +134,8 @@ function referenceUtility(segment: Segment): number {
     config.knowledgeWeight * knowledge +
     config.alignmentWeight * alignment;
   return (
-    (score / REFERENCE_CAPABILITY) ** CAPABILITY_DEMAND_EXPONENT *
+    (score / REFERENCE_CAPABILITY) **
+      (config.capabilityExponent ?? CAPABILITY_DEMAND_EXPONENT) *
     (REFERENCE_PRICE / REFERENCE_PRICE) ** config.elasticity
   );
 }

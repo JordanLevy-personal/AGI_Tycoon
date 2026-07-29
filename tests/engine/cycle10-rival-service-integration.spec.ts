@@ -136,15 +136,36 @@ describe('Cycle 10: autonomous rival service recovery', () => {
       accepted.some((entry) => entry.action.type === 'setPrice'),
       'CheapMind never moved a price in twelve quarters',
     ).toBe(true);
+    // Restated 2026-07-29 (balance pass 2) from "no accepted price is above
+    // the ceiling" to "no accepted price RAISES a price above the ceiling",
+    // which is what the ceiling has always meant. CheapMind inherits CM-1 at
+    // its $4 launch price, well over 1.6x doctrine; since this cycle its own
+    // trained models are sub-reference-size and cheaper still, so CM-1 is the
+    // one the reanchor walks DOWN — $4.00 -> $3.40 on day 34. A cut through
+    // the ceiling from above is the machinery working, and the old assertion
+    // could not tell it apart from a repair drifting up through the ceiling.
+    const priceBefore = new Map<string, number>();
+    for (const rival of createInitialState(RUN_SEED).rivals) {
+      for (const model of rival.models ?? []) {
+        priceBefore.set(model.id, model.price);
+      }
+    }
+    const raisesPastCeiling: number[] = [];
+    for (const entry of accepted) {
+      if (entry.action.type !== 'setPrice') continue;
+      const before = priceBefore.get(entry.action.modelId);
+      if (
+        entry.action.price > CHEAP_DOCTRINE_PRICE * RIVAL_PRICE_REPAIR_CEILING &&
+        (before === undefined || entry.action.price > before)
+      ) {
+        raisesPastCeiling.push(entry.action.price);
+      }
+      priceBefore.set(entry.action.modelId, entry.action.price);
+    }
     expect(
-      accepted.some(
-        (entry) =>
-          entry.action.type === 'setPrice' &&
-          entry.action.price >
-            CHEAP_DOCTRINE_PRICE * RIVAL_PRICE_REPAIR_CEILING,
-      ),
+      raisesPastCeiling,
       'price repair drifted past the doctrine ceiling',
-    ).toBe(false);
+    ).toEqual([]);
     expect(cheap.decision.operatingResponse).toMatchObject({
       ruleId: expect.stringMatching(
         /^(unprofitable-service-repair|healthy-price-reanchor|profitable-capacity-recovery)$/,
@@ -163,7 +184,15 @@ describe('Cycle 10: autonomous rival service recovery', () => {
     const highWater = run.actorDays
       .filter((entry) => entry.actorId === cheap.id)
       .reduce((most, entry) => Math.max(most, entry.rentedGpus), 0);
-    expect(highWater).toBeGreaterThan(CHEAP_PROGRAM_RENTALS);
+    // `>` -> `>=` on 2026-07-29 (balance pass 2), and the reason is the point
+    // again. CheapMind's models are 2.75-4B now rather than 10B, and
+    // `perGpuDailyThroughput` divides by parameter count: the same rack carries
+    // roughly three and a half times the tokens it used to. The lab reaches its
+    // program level and stops there because the book fits — which is what
+    // "trains strong SMALL models" is supposed to buy it. The bound that was
+    // always the content of this test, that doctrine does not run away, is
+    // below and unchanged.
+    expect(highWater).toBeGreaterThanOrEqual(CHEAP_PROGRAM_RENTALS);
     expect(
       highWater,
       'CheapMind grew its rented fleet more than 2.5x past its program level',

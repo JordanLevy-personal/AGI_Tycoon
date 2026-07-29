@@ -1,6 +1,12 @@
 import {
   GPU_RENT_PER_QUARTER,
+  PARAMS_CAPABILITY_EXPONENT,
   REFERENCE_PARAMS_B,
+  RIVAL_BENCH_PRESSURE_BONUS,
+  RIVAL_IDLE_TRAINING_GPUS,
+  RIVAL_IDLE_TRAINING_MIN_CASH,
+  RIVAL_IDLE_TRAINING_MIN_QUARTERS,
+  RIVAL_PARAMS_FLEET_REFERENCE,
   SCALING_K,
 } from '../constants';
 import { canFocus } from '../_research';
@@ -32,7 +38,12 @@ import {
   selectRivalComputePlan,
   type RivalComputePlan,
 } from './RivalComputePlan';
-import { programAnchorPrice, rivalDoctrinePrice } from './RivalPricing';
+import {
+  competitiveAnchorPrice,
+  dominatingOffer,
+  rivalDoctrinePrice,
+  type MarketPriceOffer,
+} from './RivalPricing';
 
 /**
  * The bounded information a rival policy receives at a decision point.
@@ -61,6 +72,12 @@ export interface RivalObservation {
   /** The fleet its own settled book asked for. A rival's models carry no
    * demand curve, so this is the only serving forecast it has. */
   servingForecastGpus?: number;
+  /** Balance pass 2: every model anybody can buy today, as capability against
+   * price. A lab reads this to find out whether its own flagship is dominated
+   * — strictly beaten on both axes — which is the one price signal it was
+   * missing. Absent means "no market visibility", and pricing falls back to
+   * pure doctrine, exactly as it behaved before this cycle. */
+  marketOffers?: readonly MarketPriceOffer[];
 }
 
 /** A deterministic batch of canonical commands plus its player-facing intent. */
@@ -110,8 +127,24 @@ export interface RivalPolicy {
   plan(observation: RivalObservation): RivalCorePlan;
 }
 
-type TrainingProfile = {
+/**
+ * What a doctrine trains, and how ambitious it is about it.
+ *
+ * Balance pass 2 added the parameter dimension. Until this cycle every rival
+ * model in the game was exactly `REFERENCE_PARAMS_B`, because nothing here
+ * named a size and `trainingTarget` solved the scaling law without the params
+ * factor — which is why Jordan only ever saw 10B rival models, and why the
+ * cheap lab could not actually be cheap: parameter count is where serving cost
+ * comes from (`perGpuDailyThroughput` divides by it) and where capability comes
+ * from (`capabilityFromCompute` multiplies effective compute by
+ * `(params/ref)^0.5`). Small is cheap to serve and expensive to train up; big
+ * is the reverse. That trade is the whole difference between the doctrines.
+ */
+export type TrainingProfile = {
   capabilityStep: number;
+  /** Capability offset from the player's best this doctrine steers toward.
+   * Negative is a deliberate step behind; zero or positive is a lab that
+   * intends to hold the frontier itself. */
   playerLead: number;
   minimumGpuDays: number;
   reserveFraction: number;
@@ -119,6 +152,27 @@ type TrainingProfile = {
   posttrainGpuDays: number;
   maximumBaseCapability: number;
   maximumTrainingDays: number;
+  /** Model size this doctrine builds at `RIVAL_PARAMS_FLEET_REFERENCE` racks. */
+  paramsB: number;
+  /** Size floor, whatever the fleet says. A frontier lab with ten GPUs is not
+   * suddenly a small-model shop; it is a frontier lab that cannot afford a run. */
+  minimumParamsB: number;
+  /** Size ceiling. An unbounded fleet does not buy an unbounded model — past a
+   * point the serving cost is unsellable at any price the doctrine charges. */
+  maximumParamsB: number;
+  /**
+   * Days a run of this doctrine takes at minimum, however many racks are free.
+   *
+   * A pretrain is not divisible to zero: parallelism limits, the data pipeline,
+   * and the evals in between are calendar time you cannot buy down with more
+   * GPUs. Balance pass 2 needs it for a second reason — without it FrontierMax
+   * put 195 racks on an 1,140 GPU-day run, finished in six days, and could
+   * therefore answer any player release inside the same quarter it happened.
+   * A competitor who always answers before the books close is a competitor you
+   * are never actually ahead of, which is why the baseline recorded zero rival
+   * lead-takes in twelve quarters. The reservation is paced to this instead.
+   */
+  minimumTrainingDays: number;
 };
 
 export interface RivalProgram {
@@ -131,49 +185,136 @@ export interface RivalProgram {
   rentalCap: number;
 };
 
+/**
+ * The frontier doctrine, post-balance-pass-2: hold the frontier, do not trail
+ * it. `playerLead` −2 was the politest number in the file — it guaranteed that
+ * however hard a player pushed, FrontierMax's next run landed two points short,
+ * which is exactly the plateau Jordan watched for twelve quarters. +2 means the
+ * lab whose entire identity is "we are the frontier" aims to be, bounded by its
+ * own compute and cash rather than by manners.
+ */
 const FRONTIER_TRAINING: TrainingProfile = {
-  capabilityStep: 6,
-  playerLead: -2,
+  // 6 -> 3. `capabilityStep` is the metronome — progress for its own sake,
+  // whatever anyone else is doing — and at 6 it was most of this doctrine's
+  // growth: FrontierMax reached capability 86 by Q3 against a player still on
+  // its opening model, then had nothing left to answer the player's first real
+  // release with. Halving the metronome and raising the ceiling moves the same
+  // ambition onto the responsive term (`playerLead` + `RIVAL_BENCH_PRESSURE_
+  // BONUS`), so the lab advances steadily while unopposed and *hard* the
+  // quarter you ship something that beats it. That is the difference between a
+  // rival that is merely fast and a rival that is competing with you.
+  capabilityStep: 3,
+  playerLead: 2,
   minimumGpuDays: 1_200,
   reserveFraction: 0.78,
   releaseIntervalQuarters: 2,
   posttrainGpuDays: 220,
-  maximumBaseCapability: 83,
+  // 83 -> 88. The old ceiling was the second half of the politeness: even with
+  // `playerLead` fixed, a hard cap that landed FrontierMax at 91.4 against a
+  // competent player's 92 meant the lab could not take the frontier back
+  // however much compute it had. Each point of ceiling is worth ~1.14 points of
+  // realized capability once its post-train lands: 83 -> 91.4 (never leads
+  // again after the player's first real model), 88 -> 97.1 (leads every quarter
+  // of every run and the frontier identity loses its crown outright). 85 lands
+  // it at ~93.5 — above Titan and below Titan-2, which is the window where the
+  // lead can change hands twice in one run.
+  maximumBaseCapability: 85,
   maximumTrainingDays: 60,
+  paramsB: 40,
+  minimumParamsB: 16,
+  minimumTrainingDays: 45,
+  maximumParamsB: 80,
 };
 
+/**
+ * The value doctrine: strong SMALL models. It gives up ground on the benchmark
+ * (a 3B model needs ~1.8x the compute of a 10B one to reach the same score) and
+ * takes it back at the serving desk (~3.3x the tokens per GPU), which is what
+ * lets it hold a sub-$2 price without bleeding. `maximumBaseCapability` 62 -> 72
+ * because a lab that stops improving at 62 stops being a competitor at all —
+ * Jordan watched CheapMind retrain the same model for a year.
+ */
 const CHEAP_TRAINING: TrainingProfile = {
   capabilityStep: 2,
-  playerLead: -12,
+  playerLead: -8,
   minimumGpuDays: 40,
   reserveFraction: 0.48,
   releaseIntervalQuarters: 2,
   posttrainGpuDays: 0,
-  maximumBaseCapability: 62,
+  maximumBaseCapability: 72,
   maximumTrainingDays: 70,
+  paramsB: 5,
+  minimumParamsB: 2,
+  minimumTrainingDays: 30,
+  maximumParamsB: 8,
 };
 
 const OPEN_TRAINING: TrainingProfile = {
   capabilityStep: 5,
-  playerLead: -5,
+  playerLead: -2,
   minimumGpuDays: 800,
   reserveFraction: 0.62,
   releaseIntervalQuarters: 2,
   posttrainGpuDays: 160,
   maximumBaseCapability: 78,
   maximumTrainingDays: 65,
+  paramsB: 20,
+  minimumParamsB: 8,
+  minimumTrainingDays: 40,
+  maximumParamsB: 32,
 };
 
 const ENTERPRISE_TRAINING: TrainingProfile = {
   capabilityStep: 4,
-  playerLead: -6,
+  playerLead: -3,
   minimumGpuDays: 500,
   reserveFraction: 0.5,
   releaseIntervalQuarters: 2,
   posttrainGpuDays: 160,
   maximumBaseCapability: 80,
   maximumTrainingDays: 65,
+  paramsB: 16,
+  minimumParamsB: 6,
+  minimumTrainingDays: 40,
+  maximumParamsB: 28,
 };
+
+/** Every doctrine's training profile, by archetype. Exported so a contract test
+ * can assert the ambition rather than infer it from a run's outcome. */
+export const RIVAL_TRAINING_PROFILES: Readonly<
+  Record<RivalStrategy, TrainingProfile>
+> = {
+  frontier: FRONTIER_TRAINING,
+  cheap: CHEAP_TRAINING,
+  open: OPEN_TRAINING,
+  enterprise: ENTERPRISE_TRAINING,
+};
+
+/**
+ * The model size a doctrine builds with the fleet it actually has.
+ *
+ * A lab does not choose a parameter count in a vacuum: a big model is only
+ * worth training if there are racks to serve it on. Size therefore scales
+ * linearly with the fleet against `RIVAL_PARAMS_FLEET_REFERENCE`, clamped into
+ * the doctrine's own band — so FrontierMax's 220 opening racks buy a 44B model
+ * and CheapMind's 110 buy a 2.75B one, and both grow as their fleets do.
+ */
+export function rivalTrainingParamsB(
+  strategy: RivalStrategy,
+  fleetGpus: number,
+): number {
+  return _profileParamsB(RIVAL_TRAINING_PROFILES[strategy], fleetGpus);
+}
+
+function _profileParamsB(profile: TrainingProfile, fleetGpus: number): number {
+  const scaled =
+    (profile.paramsB * Math.max(0, fleetGpus)) / RIVAL_PARAMS_FLEET_REFERENCE;
+  const bounded = Math.min(
+    profile.maximumParamsB,
+    Math.max(profile.minimumParamsB, scaled),
+  );
+  return Math.round(bounded * 100) / 100;
+}
 
 const FRONTIER_PROGRAM: RivalProgram = {
   id: 'frontier',
@@ -305,31 +446,119 @@ function freeTrainingGpus(rival: Rival, reserveFraction: number): number {
   return Math.min(free, Math.max(1, Math.floor(fleet * reserveFraction)));
 }
 
-function trainingTarget(
+function rivalFleet(rival: Rival): number {
+  return Math.max(0, rival.company.gpus + rival.company.rentedGpus);
+}
+
+/** Losing the benchmark to the player is evidence, and evidence should change
+ * the size of the next run — not only whether there is one. */
+function benchPressureBonus(observation: RivalObservation): number {
+  return observation.playerBestCapability > observation.rival.capability
+    ? RIVAL_BENCH_PRESSURE_BONUS
+    : 0;
+}
+
+function desiredCapability(
   observation: RivalObservation,
   profile: TrainingProfile,
 ): number {
   const { rival } = observation;
-  const desiredCapability = Math.min(
+  return Math.min(
     profile.maximumBaseCapability,
     Math.max(
       rival.capability + profile.capabilityStep,
-      observation.playerBestCapability + profile.playerLead,
+      observation.playerBestCapability +
+        profile.playerLead +
+        benchPressureBonus(observation),
     ),
   );
+}
+
+/**
+ * GPU-days to reach the capability this doctrine is aiming at, at the model
+ * size it is aiming to build.
+ *
+ * The params factor is the piece balance pass 2 added. `capabilityFromCompute`
+ * multiplies effective compute by `(paramsB/ref)^PARAMS_CAPABILITY_EXPONENT`,
+ * so inverting the scaling law has to divide by the same term. Without it every
+ * rival solved the law as though it were training a 10B model, which is exactly
+ * what it then trained.
+ *
+ * `minimumGpuDays` is applied BEFORE that division, in reference-size days.
+ * Applied after, a doctrine's floor turned into free capability the moment it
+ * trained big — FrontierMax's 1,200-day minimum landed a 44B model at
+ * capability 68 in Q1 instead of 61, and it held 83 by Q3 with the player still
+ * on its opening model. The floor says "a run worth doing is this much
+ * compute", not "a run worth doing is this much capability".
+ */
+function trainingTarget(
+  observation: RivalObservation,
+  profile: TrainingProfile,
+  paramsB: number,
+): number {
+  const { rival } = observation;
   const effectiveTrainingMultiplier =
     rival.research.multipliers.algoEfficiency *
     rival.research.multipliers.dataQuality;
-  const scalingTarget = Math.ceil(
-    10 ** (desiredCapability / SCALING_K) /
+  const paramsFactor =
+    (Math.max(0.01, paramsB) / REFERENCE_PARAMS_B) ** PARAMS_CAPABILITY_EXPONENT;
+  const referenceSizeTarget = Math.max(
+    profile.minimumGpuDays,
+    10 ** (desiredCapability(observation, profile) / SCALING_K) /
       Math.max(0.01, effectiveTrainingMultiplier),
   );
-  const fleet = Math.max(1, rival.company.gpus + rival.company.rentedGpus);
-  const boundedTarget = Math.min(
-    scalingTarget,
-    fleet * profile.maximumTrainingDays,
+  const fleet = Math.max(1, rivalFleet(rival));
+  return Math.ceil(
+    Math.min(referenceSizeTarget / paramsFactor, fleet * profile.maximumTrainingDays),
   );
-  return Math.ceil(Math.max(profile.minimumGpuDays, boundedTarget));
+}
+
+/**
+ * Idle capacity as an argument for training: racks beyond what yesterday's book
+ * asked for and beyond what today's runs already hold, with money in the bank
+ * and headroom left on the doctrine's ceiling.
+ *
+ * What it actually buys is a *cadence*, not a licence. A lab under this rule
+ * ships the quarter after its last release instead of waiting out the
+ * doctrine's two — Jordan's "rivals that fully use their resources and punish
+ * idle play". Without that clock the rule is a runaway: FrontierMax's 220 racks
+ * finish a 1,140 GPU-day run in a week, so it shipped a generation every ten
+ * days and held capability 85 by the end of Q1 with the player still on its
+ * opening model. Serving is never robbed either way — the reservation is sized
+ * off the same forecast and `_enforceRivalServeFirst` outranks it.
+ *
+ * An undefined forecast means the caller has no market visibility, and an
+ * unscheduled run is not started on a guess.
+ */
+function idleFleetPressure(
+  observation: RivalObservation,
+  profile: TrainingProfile,
+): boolean {
+  const { rival } = observation;
+  if (observation.servingForecastGpus === undefined) {
+    return false;
+  }
+  if (
+    observation.quarter - rival.lastReleaseQuarter <
+    RIVAL_IDLE_TRAINING_MIN_QUARTERS
+  ) {
+    return false;
+  }
+  const reserved = rival.trainingRuns.reduce(
+    (total, run) => total + Math.max(0, run.reservedGpus),
+    0,
+  );
+  const idle =
+    rivalFleet(rival) -
+    Math.max(0, observation.servingForecastGpus) -
+    reserved;
+  return (
+    idle >= RIVAL_IDLE_TRAINING_GPUS &&
+    rival.company.cash >= RIVAL_IDLE_TRAINING_MIN_CASH &&
+    // Idle racks are not a reason to burn a quarter of opex on a run that
+    // cannot move the number. A lab already at its doctrine's ceiling holds.
+    desiredCapability(observation, profile) > rival.capability
+  );
 }
 
 function needsAnotherPretrain(
@@ -339,12 +568,24 @@ function needsAnotherPretrain(
   if (observation.rival.decision.modelCounter <= 1) {
     return true;
   }
-  const responsiveTarget = observation.playerBestCapability + profile.playerLead;
+  const responsiveTarget =
+    observation.playerBestCapability +
+    profile.playerLead +
+    benchPressureBonus(observation);
   const playerThreat = observation.rival.capability + 1 < responsiveTarget;
+  // Under bench pressure the schedule tightens by a quarter: a lab that has
+  // just lost the frontier does not wait out its usual cadence to answer.
+  const interval = Math.max(
+    1,
+    profile.releaseIntervalQuarters -
+      (benchPressureBonus(observation) > 0 ? 1 : 0),
+  );
   const scheduledUpgrade =
-    observation.quarter - observation.rival.lastReleaseQuarter >=
-    profile.releaseIntervalQuarters;
-  return playerThreat || scheduledUpgrade;
+    observation.quarter - observation.rival.lastReleaseQuarter >= interval;
+  // Idle racks and money in the bank are their own argument. Serving is not
+  // robbed: the reservation below is still sized off the same forecast, and
+  // `_enforceRivalServeFirst` still outranks any training hold.
+  return playerThreat || scheduledUpgrade || idleFleetPressure(observation, profile);
 }
 
 function startPretrain(
@@ -355,15 +596,25 @@ function startPretrain(
   if (hasActivePretrain(rival.trainingRuns) || hasAnyActiveTraining(rival.trainingRuns)) {
     return undefined;
   }
-  const reservedGpus = freeTrainingGpus(rival, profile.reserveFraction);
-  if (reservedGpus <= 0) {
+  const capacity = freeTrainingGpus(rival, profile.reserveFraction);
+  if (capacity <= 0) {
     return undefined;
   }
+  const paramsB = _profileParamsB(profile, rivalFleet(rival));
+  const targetGpuDays = trainingTarget(observation, profile, paramsB);
+  // Pace the reservation to the doctrine's minimum run length rather than
+  // throwing every free rack at it. See `TrainingProfile.minimumTrainingDays`:
+  // the racks this leaves alone are racks serving customers.
+  const paced = Math.max(
+    1,
+    Math.ceil(targetGpuDays / Math.max(1, profile.minimumTrainingDays)),
+  );
   return {
     type: 'startPretrain',
     name: nextModelName(rival),
-    targetGpuDays: trainingTarget(observation, profile),
-    reservedGpus,
+    targetGpuDays,
+    reservedGpus: Math.min(capacity, paced),
+    paramsB,
   };
 }
 
@@ -839,8 +1090,21 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
   const corePlan = getRivalPolicy(rival.strategy).plan(plannedObservation);
   const serviceDoctrine = RIVAL_SERVICE_DOCTRINES[rival.strategy];
   // Price posture follows the *active* program, so a pivot is finally visible
-  // on the price tag rather than only in the rationale text.
+  // on the price tag rather than only in the rationale text. Balance pass 2
+  // adds the other half: what the rest of the market is charging for the same
+  // capability. A flagship somebody strictly beats on both axes is a product
+  // nobody rational buys, and the anchor moves under it.
   const pricedModel = newestServingModel(rival);
+  const dominator = pricedModel
+    ? dominatingOffer(
+        {
+          actorId: rival.id,
+          capability: pricedModel.stats.capability,
+          price: pricedModel.price,
+        },
+        observation.marketOffers ?? [],
+      )
+    : undefined;
   const servicePlan = selectRivalServiceResponse({
     day: observation.day,
     strategy: rival.strategy,
@@ -849,8 +1113,14 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
     evidence: rival.lastDayStats,
     servingModel: pricedModel,
     doctrinePrice: pricedModel
-      ? programAnchorPrice(rival.strategy, selection.strategy, pricedModel)
+      ? competitiveAnchorPrice(
+          rival.strategy,
+          selection.strategy,
+          pricedModel,
+          dominator,
+        )
       : undefined,
+    dominated: dominator !== undefined,
     healthyServiceDays: rival.decision.healthyServiceDays ?? 0,
     programChanged: changedProgram,
     trainingRuns: rival.trainingRuns,

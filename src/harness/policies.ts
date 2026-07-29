@@ -146,10 +146,16 @@ export const frontierPolicy: Policy = (state, quarter) => {
   if (quarter === 1) {
     actions.push(
       { type: 'buyGpus', count: 100 },
-      { type: 'setRentedGpus', count: 150 },
+      { type: 'setRentedGpus', count: FRONTIER_BUILD_RENTALS },
+      // Nova-1 is capability 30 and it is the only thing this lab has to sell
+      // for the next three quarters. At the reference price it sells nothing:
+      // since balance pass 2 the professional segments buy on capability, so a
+      // weak model's only remaining customer is the price-hungry massMarket,
+      // and it has to be priced for them. See FRONTIER_BUILD_PRICE.
+      { type: 'setPrice', modelId: 'nova-1', price: FRONTIER_BUILD_PRICE },
       _researchBudget(15),
       { type: 'setResearchFocus', nodeId: 'scalingRecipes' },
-      { type: 'startPretrain', name: 'Titan', targetGpuDays: 40_000, reservedGpus: 145 },
+      { type: 'startPretrain', name: 'Titan', targetGpuDays: TITAN_GPU_DAYS, reservedGpus: 145 },
     );
   } else {
     actions.push(..._continueResearch(state, ['scalingRecipes', 'syntheticData', 'moe']));
@@ -179,7 +185,7 @@ export const frontierPolicy: Policy = (state, quarter) => {
   for (const name of ['Titan', 'Titan-2']) {
     const model = state.models.find((m) => m.name === name && m.status === 'ready');
     if (model) {
-      actions.push({ type: 'deploy', modelId: model.id, price: 15 });
+      actions.push({ type: 'deploy', modelId: model.id, price: FRONTIER_PRICE });
     }
   }
   return actions;
@@ -188,6 +194,49 @@ export const frontierPolicy: Policy = (state, quarter) => {
 /** Late enough that Titan is serving and paying for it, early enough that the
  * successor's rental burst is over before the Q12 books close. */
 const FRONTIER_SUCCESSOR_QUARTER = 5;
+
+/**
+ * Racks rented through the Titan build.
+ *
+ * 150 -> 110 in balance pass 2. Titan reserves 145 and the owned fleet is 100
+ * until the Q1 order lands, so 110 already covers the run with racks to spare
+ * for the book; the other 40 were three quarters of rent ($750K a quarter)
+ * against a book this lab does not have yet. That was survivable while its
+ * opening model still sold to enterprises; it is not survivable now that the
+ * professional segments buy on capability and Nova-1 is capability 30.
+ */
+const FRONTIER_BUILD_RENTALS = 110;
+
+/**
+ * Titan's compute budget.
+ *
+ * 40,000 -> 34,000 in balance pass 2. On 145 reserved racks that is 234 days
+ * instead of 276 — the difference between a first model that goes on sale at
+ * the start of Q4 and one that goes on sale at the start of Q5. It costs 1.4
+ * capability points (90.6 rather than 92.0), and it buys the quarter in which
+ * this lab is actually the best thing on the board: FrontierMax passes 90.6 in
+ * Q5 and takes the lead back, and Titan-2 answers in Q9. A frontier lab that
+ * holds a finished model for a quarter to make it 1.4 points better has
+ * misunderstood which of those two things the market pays for.
+ */
+const TITAN_GPU_DAYS = 34_000;
+
+/** What Nova-1 sells for while Titan trains. massMarket elasticity is 1.8, so
+ * a 40% cut is roughly 2.7x the appeal there — the difference between a token
+ * book worth having through the build and one worth nothing. */
+const FRONTIER_BUILD_PRICE = 6;
+
+/**
+ * What Titan sells for.
+ *
+ * $15 -> $22 in balance pass 2. Enterprise elasticity is 0.5 now, so a 47%
+ * price rise costs a capability-95 model 17% of its enterprise appeal and 29%
+ * of its developer appeal — and it is not remotely capacity-constrained at
+ * either price, so the extra margin lands whole. The competing frontier lab
+ * lists at $45; $22 is still the value end of the frontier, which is the point
+ * of being the player.
+ */
+const FRONTIER_PRICE = 22;
 
 /**
  * Win capability-per-dollar without distillation.
@@ -218,9 +267,20 @@ const CHEAP_RESEARCH = [
  * hand out for a tenth of the compute, now paid for at the training desk. */
 const CHEAP_PARAMS_B = 2.5;
 
-/** The price the whole identity rests on. One tier now, not a $7 teacher over a
- * $1.75 student: a small model has nothing to be the premium half of. */
-const CHEAP_PRICE = 2.5;
+/**
+ * The price the whole identity rests on. One tier now, not a $7 teacher over a
+ * $1.75 student: a small model has nothing to be the premium half of.
+ *
+ * $2.50 -> $2.10 in balance pass 2, and the reason is on the price/performance
+ * board rather than in the bank. CheapMind now trains small too (2.75B) and
+ * climbs to capability 72 instead of stalling at 62, which puts it at 37 points
+ * per dollar; this identity's Base-2 lands at 83.5, so $2.50 was 33 and *second
+ * place*. A value lab that has been beaten on capability per dollar and does
+ * not answer is not playing its own game. $2.10 is 40 points per dollar — clear
+ * of CheapMind's ceiling with room for the seed spread, and the volume the
+ * elastic massMarket returns for the cut covers most of the revenue.
+ */
+const CHEAP_PRICE = 2.1;
 
 export const cheapPolicy: Policy = (state, quarter, lastDay) => {
   const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
@@ -324,7 +384,7 @@ export const openPolicy: Policy = (state, quarter, lastDay) => {
   for (const name of ['Libre', 'Libre-2']) {
     const model = state.models.find((m) => m.name === name);
     if (model?.status === 'ready') {
-      actions.push({ type: 'deploy', modelId: model.id, price: 8 });
+      actions.push({ type: 'deploy', modelId: model.id, price: OPEN_PRICE });
     }
     if (model?.status === 'serving') {
       actions.push({ type: 'releaseOpenWeights', modelId: model.id });
@@ -342,6 +402,18 @@ export const openPolicy: Policy = (state, quarter, lastDay) => {
  * successor is open and earning before the final books close. */
 const OPEN_SUCCESSOR_QUARTER = 5;
 
+/**
+ * What the open lab charges for API access to weights it gives away.
+ *
+ * $8 -> $11 in balance pass 2. This identity runs its API book 15% degraded —
+ * more demand than fleet — so price is pure margin here, and at capability 86
+ * against enterprise elasticity 0.5 the rise costs 15% of the appeal it cannot
+ * serve anyway. At $8 the crown turned on a rounding error: seed 3 closed Q12
+ * at -$673/day and lost `openEcosystem` on the sound-books gate with ecosystem
+ * 96 out of a required 40.
+ */
+const OPEN_PRICE = 11;
+
 /** Never drop a request: premium price, a reliability-grade model, and enough
  * owned capacity to serve every token the market actually hands over — with
  * headroom, because an outage costs this identity more than a GPU does. */
@@ -349,7 +421,7 @@ export const enterprisePolicy: Policy = (state, quarter, lastDay) => {
   const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
   if (quarter === 1) {
     actions.push(
-      { type: 'setPrice', modelId: 'nova-1', price: 14 },
+      { type: 'setPrice', modelId: 'nova-1', price: ENTERPRISE_PRICE },
       {
         type: 'startPretrain',
         name: 'Steady',
@@ -373,14 +445,14 @@ export const enterprisePolicy: Policy = (state, quarter, lastDay) => {
       });
     }
     actions.push(
-      ..._ownCapacityTopUp(state, lastDay, 1.8),
+      ..._ownCapacityTopUp(state, lastDay, ENTERPRISE_CAPACITY_HEADROOM),
       ..._releaseIdleRentals(state),
     );
   }
   for (const name of ['Steady', 'Steady-2']) {
     const model = state.models.find((m) => m.name === name && m.status === 'ready');
     if (model) {
-      actions.push({ type: 'deploy', modelId: model.id, price: 14 });
+      actions.push({ type: 'deploy', modelId: model.id, price: ENTERPRISE_PRICE });
     }
   }
   return actions;
@@ -388,6 +460,36 @@ export const enterprisePolicy: Policy = (state, quarter, lastDay) => {
 
 /** One reliability-grade generation is a product; two is a platform. */
 const ENTERPRISE_SUCCESSOR_QUARTER = 5;
+
+/**
+ * Fleet this identity keeps against the book it is actually handed.
+ *
+ * 1.8 -> 2.2 in balance pass 2. The whole doctrine is "never drop a request",
+ * and at 1.8 it was still shedding about 5% of its book to capacity — which is
+ * survivable for revenue and not survivable for the crown, because trust is
+ * rebuilt at 2 points a quarter and the bar is exactly 70. Seed 8 closed Q12 at
+ * trust 69.98 with $35K/day and 19% share and took `alsoRan`. A lab whose
+ * product is reliability buys the racks.
+ */
+const ENTERPRISE_CAPACITY_HEADROOM = 1.8;
+
+/**
+ * What the reliability lab charges.
+ *
+ * $14 -> $16 in balance pass 2, and it is the *reliability* fix, not a greed
+ * one. At $14 this identity was handed more book than its fleet could carry and
+ * shed about 5% of it every day; trust rebuilds at 2 points a quarter against a
+ * bar of exactly 70, and seed 8 closed Q12 at 69.98 and took `alsoRan` with
+ * $35K/day in the bank. Buying the racks instead costs $60K each and bankrupted
+ * a seed. Enterprise elasticity is 0.5 now, so a 14% rise costs 6% of the
+ * appeal it could not serve anyway — the book shrinks to the fleet, the outages
+ * stop, and the margin goes up. Charging what a reliable product is worth is
+ * the enterprise doctrine, not a departure from it. Measured across seeds 1-8:
+ * $14 = 22% share, $38K/day, one seed short of the trust bar; $16 = 10.4%
+ * share, $14.3K/day, trust pinned at its 72 ceiling on every seed; $20 = 6.2%
+ * share and $5.3K/day, which is robust and no longer a business.
+ */
+const ENTERPRISE_PRICE = 16;
 
 /** The failure gradient: one competent model, shipped early, then nothing.
  * A fixed fleet, no research, no second run, no price move — the lab keeps

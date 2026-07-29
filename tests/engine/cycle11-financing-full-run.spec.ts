@@ -212,10 +212,22 @@ describe('Cycle 11: full-run financing comparison', () => {
     // most of the difference (36.6% -> 34.7%) and FrontierMax a little (13.1%
     // -> 12.4%), because the pool is zero-sum. The passive player, still doing
     // nothing, fades 0.539% -> 0.509%.
-    expect(shares.player).toBeCloseTo(0.00509, 4);
-    expect(shares.frontiermax).toBeCloseTo(0.1241, 3);
-    expect(shares.cheapmind).toBeCloseTo(0.4807, 3);
-    expect(shares.openforge).toBeCloseTo(0.3473, 3);
-    expect(shares.enterpriseai).toBeCloseTo(0.0427, 3);
+    // Re-pinned an eighth time, 2026-07-29, for balance pass 2 — all three
+    // fronts land on this snapshot at once, and they mostly pull the same way.
+    // Enterprise and developer demand now scales as capability^2.8 and ^2.6
+    // against elasticities of 0.5 and 0.9, so the two labs with the strongest
+    // models gain: FrontierMax 12.4% -> 15.5% and EnterpriseAI 4.3% -> 8.7%,
+    // and they gain it from the two that were winning on price alone —
+    // CheapMind 48.1% -> 44.0% and OpenForge 34.7% -> 31.6%. Rival training
+    // ambition compounds it: FrontierMax trains 40B+ models and holds the bench
+    // outright on this seed. The passive player fades again, 0.509% -> 0.189%,
+    // and for the reason it always does — everyone else answered and it did
+    // not. That is the elasticity rebalance doing exactly what ranked problem
+    // #10 asked for, read on the one seed in this repo where nobody is playing.
+    expect(shares.player).toBeCloseTo(0.00189, 4);
+    expect(shares.frontiermax).toBeCloseTo(0.1553, 3);
+    expect(shares.cheapmind).toBeCloseTo(0.4402, 3);
+    expect(shares.openforge).toBeCloseTo(0.3157, 3);
+    expect(shares.enterpriseai).toBeCloseTo(0.0870, 3);
   });
 });

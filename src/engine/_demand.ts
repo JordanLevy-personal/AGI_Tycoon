@@ -304,7 +304,9 @@ export function modelSegmentDemandUtility(model: ModelEntity, segment: Segment):
   const config = SEGMENTS[segment];
   const price = Math.max(model.price, 0.01);
   const score = segmentScore(model, segment);
-  const appeal = (Math.max(1, score) / 50) ** CAPABILITY_DEMAND_EXPONENT;
+  const appeal =
+    (Math.max(1, score) / 50) **
+    (config.capabilityExponent ?? CAPABILITY_DEMAND_EXPONENT);
   return (
     appeal *
     (REFERENCE_PRICE / price) ** config.elasticity *

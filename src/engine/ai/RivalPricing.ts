@@ -2,8 +2,21 @@ import {
   REFERENCE_PARAMS_B,
   RIVAL_PRICE_PIVOT_FLOOR,
   RIVAL_PRICE_REPAIR_CEILING,
+  RIVAL_PRICE_UNDERCUT_MARGIN,
 } from '../constants';
 import type { ModelEntity, RivalStrategy } from '../types';
+
+/** One model anybody can buy today, reduced to the two axes a buyer compares.
+ * The engine-side equivalent of a point on the Models tab's Pareto chart. */
+export interface MarketPriceOffer {
+  actorId: string;
+  capability: number;
+  price: number;
+}
+
+type PricedModel = Pick<ModelEntity, 'paramsB'> & {
+  stats: Pick<ModelEntity['stats'], 'capability'>;
+};
 
 /**
  * One source of truth for what a strategy charges.
@@ -56,6 +69,66 @@ export function programAnchorPrice(
 }
 
 /**
+ * The cheapest offer that beats `mine` on both axes, if anyone does.
+ *
+ * The same strict dominance the Models tab's Pareto chart draws
+ * (`src/ui/paretoFrontier.ts`), reimplemented here because the engine may not
+ * import the UI. Strict on purpose: an identical offer is not a reason to cut,
+ * and a lab never dominates itself, so its own catalogue is excluded. Cheapest
+ * rather than best, because the cheapest dominator is the offer a customer
+ * actually switches to.
+ */
+export function dominatingOffer(
+  mine: MarketPriceOffer,
+  offers: readonly MarketPriceOffer[],
+): MarketPriceOffer | undefined {
+  let best: MarketPriceOffer | undefined;
+  for (const offer of offers) {
+    if (offer.actorId === mine.actorId) continue;
+    if (offer.capability < mine.capability || offer.price > mine.price) continue;
+    if (offer.capability === mine.capability && offer.price === mine.price) continue;
+    if (
+      !best ||
+      offer.price < best.price ||
+      (offer.price === best.price && offer.capability > best.capability)
+    ) {
+      best = offer;
+    }
+  }
+  return best;
+}
+
+/**
+ * The anchor a lab steers toward once the market has an opinion about it.
+ *
+ * An undominated lab is on doctrine and this changes nothing. A dominated one
+ * — somebody is selling more capability for less money, so nobody rational
+ * buys its flagship — aims at whichever is lower of matching the dominator's
+ * capability per dollar and simply pricing under it, then stops at the same
+ * `RIVAL_PRICE_PIVOT_FLOOR` a strategic pivot stops at. That floor is the
+ * reason this is an extension of the Cycle 2 anchor rather than a second
+ * pricing system: a frontier lab may answer a discounter, it may not become one.
+ */
+export function competitiveAnchorPrice(
+  coreStrategy: RivalStrategy,
+  activeProgram: RivalStrategy,
+  model: PricedModel,
+  dominator: MarketPriceOffer | undefined,
+): number {
+  const anchor = programAnchorPrice(coreStrategy, activeProgram, model);
+  if (!dominator || !(dominator.capability > 0) || !(dominator.price > 0)) {
+    return anchor;
+  }
+  const matchedValue =
+    (model.stats.capability * dominator.price) / dominator.capability;
+  const underDominator = dominator.price * RIVAL_PRICE_UNDERCUT_MARGIN;
+  const floor = rivalDoctrinePrice(coreStrategy, model) * RIVAL_PRICE_PIVOT_FLOOR;
+  return _round(
+    Math.min(anchor, Math.max(floor, Math.min(matchedValue, underDominator))),
+  );
+}
+
+/**
  * Emergency margin defence, bounded. Repair may lift price by `fraction`, but
  * never past `RIVAL_PRICE_REPAIR_CEILING` x the doctrine anchor: a crisis
  * changes a lab's price, not its identity.
@@ -94,11 +167,21 @@ export function isOffAnchor(
   return Math.abs(price - doctrinePrice) / doctrinePrice > tolerance;
 }
 
-function _cheapPrice(
-  model: Pick<ModelEntity, 'paramsB'> & { stats: Pick<ModelEntity['stats'], 'capability'> },
-): number {
+function _cheapPrice(model: PricedModel): number {
   if (model.paramsB < REFERENCE_PARAMS_B) {
-    return 1.5;
+    // A sub-reference model is cheap to serve, so the value doctrine prices it
+    // off that cost rather than off its benchmark — but not at a flat $1.50.
+    // Balance pass 2 made small models the cheap lab's *whole* portfolio (it
+    // trains at 2-8B now, it does not distil), and a fixed price meant a lab
+    // that spent a year improving a model charged the same for it either way.
+    // The divisor is 24 rather than the 20 the reference-size branch uses, so a
+    // small model is always the cheaper half of the value doctrine, and it is
+    // calibrated to CheapMind's actual range (capability 28 at launch, 72 at
+    // its ceiling): the anchor leaves its floor immediately and reaches its cap
+    // around capability 47. At 32 the anchor never left $1.20 in the lab's
+    // first three quarters, and a value lab whose price tag never moves is not
+    // running a price campaign.
+    return _round(Math.max(1.2, Math.min(1.95, model.stats.capability / 24)));
   }
   return _round(
     Math.max(1.6, Math.min(1.95, model.stats.capability / 20)),

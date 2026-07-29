@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DAYS_PER_QUARTER } from '../../src/engine/constants';
+import { DAYS_PER_QUARTER, REFERENCE_PARAMS_B } from '../../src/engine/constants';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type {
@@ -337,8 +337,22 @@ describe('Cycle 1: action-backed progression and distinct strategies', () => {
     const frontierDeploy = timeline.days.find(
       (day) => accepted(day, frontier.id, 'deploy').length > 0,
     );
-    const cheapReprice = timeline.days.find(
-      (day) => accepted(day, cheap.id, 'setPrice').length > 0,
+    // Re-pointed 2026-07-29 (balance pass 2), and the reason is the point.
+    //
+    // The cheap lab's signature used to be a `setPrice`, and the price it moved
+    // was the *inherited* CM-1: a 10B model launched at $4 drifting down toward
+    // its $1.60 doctrine anchor over the lab's first month, because the lab had
+    // not shipped anything of its own yet. It ships now — a 2.75B model on day
+    // 29 of the run — and a model deployed at its own anchor has no reanchoring
+    // left to do, so the price action disappeared along with the reason it
+    // existed. The signature that replaced it is the stronger one and the one
+    // this cycle is about: the value lab is the lab that trains SMALL.
+    const cheapSmallModel = timeline.days.find((day) =>
+      accepted(day, cheap.id, 'startPretrain').some(
+        (entry) =>
+          entry.action.type === 'startPretrain' &&
+          (entry.action.paramsB ?? REFERENCE_PARAMS_B) < REFERENCE_PARAMS_B,
+      ),
     );
     const openWeights = timeline.days.find(
       (day) => accepted(day, open.id, 'releaseOpenWeights').length > 0,
@@ -346,10 +360,13 @@ describe('Cycle 1: action-backed progression and distinct strategies', () => {
 
     expect(frontierTrain, 'frontier policy must visibly start a canonical pretrain').toBeDefined();
     expect(frontierDeploy, 'frontier policy must visibly deploy its completed model').toBeDefined();
-    expect(cheapReprice, 'cheap policy must visibly reprice a serving model').toBeDefined();
+    expect(
+      cheapSmallModel,
+      'cheap policy must visibly train a sub-reference-size model',
+    ).toBeDefined();
     expect(openWeights, 'open policy must visibly release serving weights').toBeDefined();
     expect(
-      new Set([frontierTrain?.day, cheapReprice?.day, openWeights?.day]).size,
+      new Set([frontierTrain?.day, cheapSmallModel?.day, openWeights?.day]).size,
       'strategy-signature actions must not all fire on the same scripted day',
     ).toBe(3);
   });

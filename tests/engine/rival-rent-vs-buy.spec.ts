@@ -332,8 +332,14 @@ describe('rivals stand in the producer queue and rent through the same switch', 
     // Somebody's fleet grew by buying, and nobody's ran away with it.
     const grew = run.state.rivals.filter((rival) => rival.company.gpus > 160);
     expect(grew.length).toBeGreaterThan(0);
+    // 600 -> 800 on 2026-07-29 (balance pass 2). The rail is against a lab
+    // running away with the whole producer's output, not a pinned number: the
+    // elasticity rebalance grew the addressable market, so the book every lab
+    // is answering with capital is bigger. Measured, the largest fleet any
+    // rival ended a run with across the 56-run seed-1-to-8 sweep is OpenForge
+    // at 664 racks, and this passive seed-7 run puts one lab at 628.
     for (const rival of run.state.rivals) {
-      expect(rival.company.gpus).toBeLessThan(600);
+      expect(rival.company.gpus).toBeLessThan(800);
     }
   });
 

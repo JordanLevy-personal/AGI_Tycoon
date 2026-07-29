@@ -292,20 +292,127 @@ export const HYPE_ON_MODEL_COMPLETE = 15;
 export const DEMAND_GROWTH_PER_CAPABILITY = 0.0025;
 
 /** Demand level scales with (segment score/50)^this: appealing models serve
- * more tokens at the same price, not just grow faster. */
+ * more tokens at the same price, not just grow faster. The default a segment
+ * without its own `capabilityExponent` falls back to, and still massMarket's
+ * own number. */
 export const CAPABILITY_DEMAND_EXPONENT = 2;
 
+// === BALANCE PASS 2 — capability matters (2026-07-29) ========================
+//
+// Everything between this marker and its closing one is the block ranked
+// problem #10 was answered in, kept together so the queued difficulty presets
+// (docs/ideas.md, "Difficulty levels") can overlay it as one unit rather than
+// hunting individual constants out of the file.
+//
+// The finding, confirmed in Jordan's 2026-07-28 playtest: price dominated
+// capability in every segment, so a capability-28 model at $4 out-sold a
+// capability-70 model at $15 to *enterprise buyers*. Enterprises and developers
+// do not shop that way — they buy the best thing that clears their bar and
+// argue about the invoice later. massMarket does shop that way, and keeps
+// doing so on purpose.
+//
+// Fixture evidence (tests/engine/balance2-capability-matters.spec.ts), utility
+// of cap-70-at-$15 / cap-50-at-$8 / cap-28-at-$4:
+//
+//   segment      before (rank)                  after (rank)
+//   developers   1.07 / 1.40 / 1.24  (MID)      1.67 / 1.22 / 0.51  (FRONTIER)
+//   enterprise   1.48 / 1.17 / 0.60  (FRONTIER) 2.10 / 1.12 / 0.31  (FRONTIER)
+//   massMarket   0.94 / 1.49 / 1.63  (BUDGET)   unchanged           (BUDGET)
+//
+// Enterprise already preferred the frontier model but only by 1.26x over the
+// mid one; at 2.8/0.5 it is 1.87x, which is a preference a player can steer by.
+
 /** The demand segments (v2.7). Each weights knowledge vs alignment
- * differently and has its own price elasticity; tamShare splits the TAM.
- * Segment score = wK*knowledge + wA*alignment; appeal = (score/50)^CDE. */
+ * differently and has its own price elasticity and capability exponent;
+ * tamShare splits the TAM. Segment score = wK*knowledge + wA*alignment;
+ * appeal = (score/50)^capabilityExponent x (REFERENCE_PRICE/price)^elasticity.
+ *
+ * Balance pass 2 moved two numbers per professional segment:
+ *   developers  elasticity 1.5 -> 0.9, capabilityExponent 2 -> 2.6
+ *   enterprise  elasticity 0.7 -> 0.5, capabilityExponent 2 -> 2.8
+ *   massMarket  unchanged (1.8 / 2) — Jordan endorses a price-hungry consumer.
+ */
 export const SEGMENTS: Record<
   import('./types').Segment,
-  { tamShare: number; knowledgeWeight: number; alignmentWeight: number; elasticity: number }
+  {
+    tamShare: number;
+    knowledgeWeight: number;
+    alignmentWeight: number;
+    elasticity: number;
+    capabilityExponent: number;
+  }
 > = {
-  developers: { tamShare: 0.3, knowledgeWeight: 0.7, alignmentWeight: 0.3, elasticity: 1.5 },
-  enterprise: { tamShare: 0.3, knowledgeWeight: 0.35, alignmentWeight: 0.65, elasticity: 0.7 },
-  massMarket: { tamShare: 0.4, knowledgeWeight: 0.25, alignmentWeight: 0.75, elasticity: 1.8 },
+  developers: {
+    tamShare: 0.3,
+    knowledgeWeight: 0.7,
+    alignmentWeight: 0.3,
+    elasticity: 0.9,
+    capabilityExponent: 2.6,
+  },
+  enterprise: {
+    tamShare: 0.3,
+    knowledgeWeight: 0.35,
+    alignmentWeight: 0.65,
+    elasticity: 0.5,
+    capabilityExponent: 2.8,
+  },
+  massMarket: {
+    tamShare: 0.4,
+    knowledgeWeight: 0.25,
+    alignmentWeight: 0.75,
+    elasticity: 1.8,
+    capabilityExponent: CAPABILITY_DEMAND_EXPONENT,
+  },
 };
+
+// --- Balance pass 2: rival ambition -----------------------------------------
+//
+// Jordan: "CheapMind retrains the same 10B model forever... FrontierMax sits on
+// cash and idle GPUs and under-invests in training." A rival's `TrainingProfile`
+// now carries a parameter size, and these three numbers are what turn that size
+// and a fleet into a decision.
+
+/** Fleet, in GPUs, at which a doctrine trains exactly its nominal model size.
+ * A lab only builds a model it can afford to serve, so parameter count scales
+ * with the racks it actually owns — between the doctrine's own floor and its
+ * ambition. 200 is roughly the opening fleet of the two mid labs. */
+export const RIVAL_PARAMS_FLEET_REFERENCE = 200;
+
+/** Capability points a doctrine adds to its target when the player's best model
+ * is ahead of it. Losing the bench is evidence, and evidence should change the
+ * size of the next run — not only whether there is one. */
+export const RIVAL_BENCH_PRESSURE_BONUS = 3;
+
+/** Idle racks — fleet beyond what yesterday's book asked for — at which a lab
+ * with an open training slot starts a run it had not scheduled. Serving is
+ * never robbed: the reservation is still sized against the same serving
+ * forecast, and `_enforceRivalServeFirst` still outranks it. */
+export const RIVAL_IDLE_TRAINING_GPUS = 40;
+
+/** Cash a lab wants in the bank before it spends idle capacity on an
+ * unscheduled run. A run is a quarter of opex it cannot get back. */
+export const RIVAL_IDLE_TRAINING_MIN_CASH = 2_000_000;
+
+/** Quarters since a lab's last release before idle racks may pull its next run
+ * forward. What the idle rule buys is a cadence — ship the quarter after you
+ * shipped, instead of waiting out the doctrine's two — not a licence to train
+ * continuously. Measured: without this clock FrontierMax finished a run every
+ * ten days and held capability 85 by the end of Q1. */
+export const RIVAL_IDLE_TRAINING_MIN_QUARTERS = 1;
+
+// --- Balance pass 2: competitive pricing -------------------------------------
+
+/** Share of the gap to the competitive anchor a *dominated* lab closes at one
+ * decision. Deliberately far larger than `RIVAL_PRICE_REANCHOR_FRACTION`: being
+ * strictly beaten on both price and capability is not a slow drift away from
+ * doctrine, it is a product nobody rational buys, and it is answered now. */
+export const RIVAL_PRICE_UNDERCUT_FRACTION = 0.5;
+
+/** How far under a dominating offer's price a lab aims when it answers. Just
+ * enough to leave the dominated set — undercutting is an escape, not a war. */
+export const RIVAL_PRICE_UNDERCUT_MARGIN = 0.95;
+
+// === END BALANCE PASS 2 =======================================================
 
 /** Demand dynamics (v2.7 stage 2). Sentiment 50 and momentum 0 are exactly
  * neutral, so the quiet fixture stays numerically quiet. */

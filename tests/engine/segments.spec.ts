@@ -33,7 +33,13 @@ function expectedDailyDemand(model: {
   bias?: Partial<Record<Segment, number>>;
 }): number {
   return SEGS.reduce((sum, seg) => {
-    const appeal = (score(seg, model.k, model.a) / 50) ** CAPABILITY_DEMAND_EXPONENT;
+    // Balance pass 2 (2026-07-29): the capability exponent is per segment now,
+    // not one number for the whole market — enterprises and developers weigh
+    // capability harder than the massMarket does. `CAPABILITY_DEMAND_EXPONENT`
+    // survives as the default and as massMarket's own value.
+    const appeal =
+      (score(seg, model.k, model.a) / 50) **
+      (SEGMENTS[seg].capabilityExponent ?? CAPABILITY_DEMAND_EXPONENT);
     const priceFactor = (REFERENCE_PRICE / model.price) ** SEGMENTS[seg].elasticity;
     const biasFactor = model.bias?.[seg] ?? 1;
     return sum + ((model.demandBase * model.mix[seg]) / DAYS_PER_QUARTER) * appeal * priceFactor * biasFactor;

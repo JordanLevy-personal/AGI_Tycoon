@@ -3,6 +3,7 @@ import {
   GPU_RENT_PER_QUARTER,
   RIVAL_PRICE_REANCHOR_FRACTION,
   RIVAL_PRICE_REANCHOR_HEALTHY_DAYS,
+  RIVAL_PRICE_UNDERCUT_FRACTION,
 } from '../constants';
 import type {
   ActorDayStats,
@@ -64,6 +65,10 @@ export interface RivalServiceResponseInput {
   /** True on the tick a strategic pivot changed the active program — and so
    * changed the price the lab is meant to be charging. */
   programChanged?: boolean;
+  /** Balance pass 2: somebody on sale today beats this lab's flagship on both
+   * capability and price. A dominated offer is one nobody rational buys, so the
+   * lab answers now rather than waiting out a healthy window. */
+  dominated?: boolean;
 }
 
 export interface RivalServiceDoctrine {
@@ -81,6 +86,7 @@ export type RivalServiceResponseRule =
   | 'healthy-service'
   | 'healthy-price-reanchor'
   | 'pivot-price-reanchor'
+  | 'dominated-price-cut'
   | 'outage-not-saturated'
   | 'profitable-capacity-recovery'
   | 'unprofitable-service-repair';
@@ -210,9 +216,14 @@ function priceRepairAction(
  * sustained window — or has just pivoted into a different program — walks its
  * price one step back toward what that program charges.
  */
+type ReanchorRule =
+  | 'healthy-price-reanchor'
+  | 'pivot-price-reanchor'
+  | 'dominated-price-cut';
+
 function _priceReanchorAction(
   input: RivalServiceResponseInput,
-): { action: PlayerAction; ruleId: 'healthy-price-reanchor' | 'pivot-price-reanchor' } | undefined {
+): { action: PlayerAction; ruleId: ReanchorRule } | undefined {
   const model = input.servingModel;
   const anchor = input.doctrinePrice;
   if (
@@ -230,21 +241,29 @@ function _priceReanchorAction(
   const pivoted = input.programChanged === true;
   const settled =
     (input.healthyServiceDays ?? 0) >= RIVAL_PRICE_REANCHOR_HEALTHY_DAYS;
-  if (!pivoted && !settled) {
+  // Balance pass 2. Domination is only an argument for coming DOWN: a lab
+  // beaten on both axes whose anchor sits above its price has a capability
+  // problem, not a pricing one, and raising the tag would be the wrong answer.
+  const undercutting = input.dominated === true && anchor < model.price;
+  if (!pivoted && !settled && !undercutting) {
     return undefined;
   }
 
   const price = reanchoredPrice(
     model.price,
     anchor,
-    RIVAL_PRICE_REANCHOR_FRACTION,
+    undercutting ? RIVAL_PRICE_UNDERCUT_FRACTION : RIVAL_PRICE_REANCHOR_FRACTION,
   );
   if (price === model.price) {
     return undefined;
   }
   return {
     action: { type: 'setPrice', modelId: model.id, price },
-    ruleId: pivoted ? 'pivot-price-reanchor' : 'healthy-price-reanchor',
+    ruleId: undercutting
+      ? 'dominated-price-cut'
+      : pivoted
+        ? 'pivot-price-reanchor'
+        : 'healthy-price-reanchor',
   };
 }
 
@@ -260,11 +279,22 @@ function _reanchorResponse(
     actions: [reanchor.action],
     ruleId: reanchor.ruleId,
     evidenceDay,
-    rationale:
-      reanchor.ruleId === 'pivot-price-reanchor'
-        ? `${input.strategy} repositions price toward what its active program charges.`
-        : `${input.strategy} walks an emergency price repair back toward its doctrine after a sustained healthy window.`,
+    rationale: _reanchorRationale(input.strategy, reanchor.ruleId),
   };
+}
+
+function _reanchorRationale(
+  strategy: RivalStrategy,
+  ruleId: ReanchorRule,
+): string {
+  switch (ruleId) {
+    case 'dominated-price-cut':
+      return `${strategy} cuts price: a better model is on sale for less, and nobody buys a dominated one.`;
+    case 'pivot-price-reanchor':
+      return `${strategy} repositions price toward what its active program charges.`;
+    case 'healthy-price-reanchor':
+      return `${strategy} walks an emergency price repair back toward its doctrine after a sustained healthy window.`;
+  }
 }
 
 function efficiencyFocusAction(

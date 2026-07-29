@@ -94,6 +94,7 @@ import {
   recordRivalMarketEvidence,
 } from './ai/RivalMarketMemory';
 import { planRivalDecision } from './ai/RivalPolicy';
+import type { MarketPriceOffer } from './ai/RivalPricing';
 import { SERVICE_OUTAGE_THRESHOLD } from './ai/RivalServiceResponse';
 import {
   estimateRivalDemand,
@@ -1243,6 +1244,33 @@ function _announceRival(
  *
  * Pass one only: decide, act, train, research, and price an appeal. Nobody is
  * served until `_resolveMarketDay` has divided the contested pool. */
+/**
+ * Everything a customer could put on a purchase order today, as capability
+ * against price.
+ *
+ * Eligibility is the leaderboards' own — `isBoardEligible` for what is on sale,
+ * `pricePerfEligibleRivals` for whose catalogue still trades — so a lab's idea
+ * of the market is exactly the board the player reads on the Models tab.
+ */
+function _marketPriceOffers(state: GameState): MarketPriceOffer[] {
+  const offers: MarketPriceOffer[] = [];
+  const collect = (actorId: string, models: readonly ModelEntity[]): void => {
+    for (const model of models) {
+      if (!isBoardEligible(model) || model.price <= 0) continue;
+      offers.push({
+        actorId,
+        capability: model.stats.capability,
+        price: model.price,
+      });
+    }
+  };
+  collect('player', state.models);
+  for (const rival of pricePerfEligibleRivals(state.rivals)) {
+    collect(rival.id, rival.models ?? []);
+  }
+  return offers;
+}
+
 function _advanceRivalAgents(
   state: GameState,
   day: number,
@@ -1256,6 +1284,10 @@ function _advanceRivalAgents(
   // tick, avoiding actor-order advantages inside this map.
   const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
   const playerIsBenchmarkLeader = playerBenchmarkRank(state) === 1;
+  // Balance pass 2: the price/capability cross-section every lab can see —
+  // read once, at the opening of the day, so no rival prices against a move a
+  // rival earlier in the loop made this morning.
+  const marketOffers = _marketPriceOffers(state);
 
   const contexts = state.rivals.map((rawRival) => {
     const rival = normalizeRival(
@@ -1309,6 +1341,7 @@ function _advanceRivalAgents(
         openGpuOrderUnits:
           openOrderFor(state.gpuMarket.producer, rival.id)?.order.units ?? 0,
         servingForecastGpus,
+        marketOffers,
       });
       const context = _applyActions(shell, plan.actions, rival.id, 'rival');
       deprecationToday = context.deprecationToday;

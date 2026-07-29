@@ -1254,7 +1254,9 @@ function _rivalPortfolioSection(
       return _row([
         lab,
         samples[0]!.strategy,
-        sizes.length === 0 ? '-' : sizes.map((size) => `${size}B`).join(', '),
+        sizes.length === 0
+          ? '-'
+          : `${sizes.length} distinct: ${sizes[0]}B - ${sizes.at(-1)}B (median ${_median(sizes)}B)`,
         _number(_median(samples.map((entry) => entry.endPrice ?? 0)), 2),
         _money(_median(samples.map((entry) => entry.meanNetPerDay ?? 0))),
       ]);

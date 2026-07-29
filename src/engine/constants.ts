@@ -394,6 +394,24 @@ export const BENCHMARK_CEILING_STEP = 25;
 /** Quarterly hype bonus for holding benchmark rank 1, 2, or 3. */
 export const HYPE_RANK_BONUS = [8, 5, 2] as const;
 
+/**
+ * Distillation is OFF this build (Jordan, 2026-07-28).
+ *
+ * The playtest verdict: a distilled student reaches ~90-95% of a much larger
+ * teacher at a quarter of the serving cost once the RL upgrades are on it, for
+ * 10% of the teacher's compute. That is not a strategy, it is a free seat on
+ * the price/performance frontier — every identity's best move became "train a
+ * teacher, then distill it", which makes the other three identities worse
+ * versions of the cheap one.
+ *
+ * The mechanic is parked, not deleted: the action, the compute law, the bench
+ * inheritance and the research node all stay, unreachable, until the espionage
+ * rework lands (distill your own models safely, or pull from a rival's API and
+ * risk getting caught). See docs/ideas.md, "Distillation rework: espionage
+ * distillation". Flip this to `true` and the whole mechanic comes back.
+ */
+export const DISTILLATION_ENABLED = false;
+
 /** Distilled models cost this fraction of the source pretrain compute. */
 export const DISTILL_COMPUTE_FRACTION = 0.1;
 

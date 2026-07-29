@@ -104,7 +104,11 @@ import {
   computeRivalServing,
   type RivalDemandRequest,
 } from './ai/RivalOperations';
-import { findTechNode } from './data/techTree';
+import { findTechNode, isTechNodeEnabled } from './data/techTree';
+import {
+  DISTILLATION_DISABLED_REASON,
+  isDistillationEnabled,
+} from './featureFlags';
 import { SCALING_K } from './constants';
 import {
   capabilityFromCompute,
@@ -567,6 +571,15 @@ function _applyActions(
             _warn(state, `setResearchQueue dropped already unlocked node: ${nodeId}`);
             continue;
           }
+          // Dropped rather than kept-and-skipped: a queue whose head can never
+          // clear is a queue that never advances.
+          if (!isTechNodeEnabled(nodeId)) {
+            _warn(
+              state,
+              `setResearchQueue dropped ${nodeId}: ${DISTILLATION_DISABLED_REASON}`,
+            );
+            continue;
+          }
           queue.push(node.id);
         }
         state.research.queue = queue;
@@ -648,6 +661,13 @@ function _applyActions(
       }
 
       case 'distill': {
+        // The parked-mechanic gate, ahead of the unlock check: the player and
+        // every rival execute this same case, so one line is the whole parity
+        // story. See constants.ts DISTILLATION_ENABLED for why.
+        if (!isDistillationEnabled()) {
+          _warn(state, `distill rejected: ${DISTILLATION_DISABLED_REASON}`);
+          break;
+        }
         if (!state.research.unlocked.includes('distillation')) {
           _warn(state, 'distill rejected: distillation research is not unlocked');
           break;

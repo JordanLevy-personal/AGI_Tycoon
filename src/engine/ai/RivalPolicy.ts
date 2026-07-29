@@ -4,6 +4,8 @@ import {
   SCALING_K,
 } from '../constants';
 import { canFocus } from '../_research';
+import { isTechNodeEnabled } from '../data/techTree';
+import { isDistillationEnabled } from '../featureFlags';
 import type {
   ModelEntity,
   PlayerAction,
@@ -408,8 +410,11 @@ function programActions(
 ): PlayerAction[] {
   const { quarter, rival } = observation;
   const actions: PlayerAction[] = [];
+  // A node this build has parked is not "remaining" — leaving it in would hold
+  // the research budget open forever against a purchase that can never clear.
   const researchRemaining = program.researchRoadmap.filter(
-    (nodeId) => !rival.research.unlocked.includes(nodeId),
+    (nodeId) =>
+      !rival.research.unlocked.includes(nodeId) && isTechNodeEnabled(nodeId),
   );
 
   const desiredFocus = researchRemaining.find(
@@ -610,7 +615,11 @@ const cheapPolicy: RivalPolicy = {
       return idleTrainingRationale(rival, 'cost-efficient');
     }
 
+    // Parity with the player: the canonical executor rejects a distill either
+    // way, but a controller that keeps issuing an action it knows is refused is
+    // a controller lying about its plan on The Wire.
     if (
+      isDistillationEnabled() &&
       serving &&
       rival.research.unlocked.includes('distillation') &&
       !rival.models.some((model) => model.paramsB < REFERENCE_PARAMS_B)

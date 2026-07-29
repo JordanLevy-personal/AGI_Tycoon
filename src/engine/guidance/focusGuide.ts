@@ -1,6 +1,7 @@
 import {
   ECOSYSTEM_WIN_THRESHOLD,
   MEANINGFUL_ADOPTION_SHARE,
+  REFERENCE_PARAMS_B,
   TRUST_WIN_THRESHOLD,
 } from '../constants';
 import type {
@@ -97,7 +98,7 @@ const FOCUS_GUIDES: Record<GuidanceFocus, FocusDefinition> = {
   },
   efficiency: {
     label: 'Efficient Utility',
-    summary: 'Win on capability per dollar with throughput research and distillation.',
+    summary: 'Win on capability per dollar with throughput research and right-sized models.',
     milestones: [
       {
         id: 'efficiency-research',
@@ -112,13 +113,29 @@ const FOCUS_GUIDES: Record<GuidanceFocus, FocusDefinition> = {
         complete: ({ state }) =>
           state.research.unlocked.includes('quantization'),
       },
+      // Was "unlock and ship a distilled model" until 2026-07-28, when
+      // distillation was parked (constants.ts DISTILLATION_ENABLED). The
+      // milestone it replaces was unreachable without the mechanic — nothing
+      // else in the engine lifts stats.efficiency above 50 — and a guide with
+      // a step that can never turn green is worse than no guide.
       {
-        id: 'efficiency-distill',
-        label: 'Unlock and ship a distilled model',
-        detail: 'A small student converts research into a durable cost lead.',
-        target: modelsTarget('distill', 'Models & API → Distill'),
+        id: 'efficiency-right-sized',
+        label: 'Ship a right-sized model',
+        detail:
+          `Train under ${REFERENCE_PARAMS_B}B: a smaller model gives up some capability ` +
+          'and serves proportionally more tokens per GPU, which is where the margin is.',
+        target: {
+          tab: 'models',
+          section: 'train-new-model',
+          control: 'start-pretrain',
+          label: 'Models & API → Train New Model',
+        },
         complete: ({ state }) =>
-          state.models.some((model) => model.stats.efficiency > 50),
+          state.models.some(
+            (model) =>
+              model.paramsB < REFERENCE_PARAMS_B &&
+              (model.status === 'serving' || model.status === 'openWeights'),
+          ),
       },
       {
         id: 'efficiency-lead-price-perf',

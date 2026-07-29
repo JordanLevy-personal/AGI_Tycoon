@@ -1,3 +1,4 @@
+import { isFeatureEnabled } from '../featureFlags';
 import type { TechNode } from '../types';
 
 // Realistic techniques only: every node changes how the economy works, and its
@@ -78,4 +79,20 @@ export const TECH_TREE: TechNode[] = [
 
 export function findTechNode(id: string): TechNode | undefined {
   return TECH_TREE.find((node) => node.id === id);
+}
+
+/**
+ * Does this node still do anything in this build?
+ *
+ * A node whose only effect unlocks a parked mechanic stays in the tree — the
+ * shape of the tree is part of how the game reads — but it is not purchasable,
+ * because 90 research points for a feature that cannot be reached is a trap.
+ * Nodes with any live effect stay live.
+ */
+export function isTechNodeEnabled(id: string): boolean {
+  const node = findTechNode(id);
+  if (!node) return false;
+  return node.effects.some(
+    (effect) => effect.kind !== 'unlock' || isFeatureEnabled(effect.feature),
+  );
 }

@@ -18,6 +18,7 @@ import type { DayStats, ModelEntity, ModelStatus, Segment } from '../../engine/t
 import { money, num, tokens } from '../format';
 import { ModelDemandPopup } from '../components/ModelDemandPopup';
 import { getPortfolioPrefs, rememberPortfolioPrefs } from '../chartPrefs';
+import { distillPanelView } from '../distillPanel';
 import { portfolioView } from '../modelPortfolio';
 import { useGame } from '../store';
 import { trainingEta } from '../trainingEta';
@@ -250,7 +251,7 @@ export function ModelsTab() {
 
       <TrainNewModel defaultName={nextName} idleNow={idleNow} />
 
-      {state.research.unlocked.includes('distillation') ? <DistillPanel /> : null}
+      <DistillPanel />
     </div>
   );
 }
@@ -891,17 +892,31 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
 
 function DistillPanel() {
   const { state, act } = useGame();
-  const sources = state.models.filter((model) => ['serving', 'openWeights', 'ready'].includes(model.status));
+  const view = distillPanelView({ models: state.models, unlocked: state.research.unlocked });
+  const sources = view.sources;
   const [sourceId, setSourceId] = useState(sources[0]?.id ?? '');
   const [name, setName] = useState('Distill-1');
   const source = sources.find((model) => model.id === sourceId);
   const projectedCapability = (source?.stats.capability ?? 0) * DISTILL_CAPABILITY_FACTOR;
   const targetGpuDays = (source?.investedPretrainCompute ?? 0) * DISTILL_COMPUTE_FRACTION;
 
+  if (view.mode === 'hidden') return null;
+
+  // Parked, not gone: the panel says so in one line and renders nothing the
+  // player can operate. See constants.ts DISTILLATION_ENABLED.
+  if (view.mode === 'disabled') {
+    return (
+      <section className="panel">
+        <div className="panel-title">DISTILL</div>
+        <div className="dim">{view.note}</div>
+      </section>
+    );
+  }
+
   return (
     <section className="panel">
       <div className="panel-title">DISTILL</div>
-      {sources.length === 0 ? (
+      {view.empty ? (
         <div className="dim num">no source models available</div>
       ) : (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>

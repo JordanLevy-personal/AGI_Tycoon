@@ -1,3 +1,4 @@
+import { REFERENCE_PARAMS_B } from '../constants';
 import { findDataSource } from '../data/dataSources';
 import type { GameState, TrainingRun } from '../types';
 import type {
@@ -7,6 +8,10 @@ import type {
   GuidanceContext,
   NavigationTarget,
 } from './types';
+
+/** The size the efficiency guide points at: a quarter of the reference, which
+ * is exactly the serving economics distillation used to hand out free. */
+const EFFICIENCY_PARAMS_B = REFERENCE_PARAMS_B / 4;
 
 const MODELS_TRAIN_TARGET: NavigationTarget = {
   tab: 'models',
@@ -173,91 +178,69 @@ const DECISION_RULES: readonly DecisionRule[] = [
       };
     },
   },
+  // Rewritten 2026-07-28, when distillation was parked (constants.ts
+  // DISTILLATION_ENABLED). These three rules used to be one script — train a
+  // teacher, unlock Distillation, distill it — and the identity has to buy the
+  // same serving economics at the training desk now: train SMALL. The scaling
+  // law charges (paramsB/reference)^0.5 inside the log, so a quarter-sized
+  // model gives up ~6 capability against the same compute and serves four
+  // times the tokens per GPU. Guidance says exactly that, because it is the
+  // whole trade the player is being asked to make.
   {
-    id: 'efficiency-train-base',
+    id: 'efficiency-train-right-sized',
     matches: (context, current) =>
       context.focus === 'efficiency' &&
       current.training === 'idle' &&
-      context.state.models.length === 1,
+      !context.state.models.some(
+        (model) => model.paramsB < REFERENCE_PARAMS_B,
+      ),
     build: (_context, current) => ({
-      id: 'efficiency-train-base',
-      title: 'Train the distillation teacher',
+      id: 'efficiency-train-right-sized',
+      title: 'Train small, on purpose',
       instruction:
-        'Start a modest Base model now; it becomes the teacher for the cheap utility you will distill later.',
+        `Start a ${EFFICIENCY_PARAMS_B}B run in Models & API. It gives up some capability against ` +
+        `a ${REFERENCE_PARAMS_B}B model on the same compute and serves ` +
+        `${Math.round(REFERENCE_PARAMS_B / EFFICIENCY_PARAMS_B)}x the tokens per GPU — that gap is your margin.`,
       urgency: 'normal',
       target: MODELS_TRAIN_TARGET,
       action: {
         type: 'startPretrain',
         name: 'Base',
-        targetGpuDays: 600,
+        targetGpuDays: 1_200,
         reservedGpus: 50,
+        paramsB: EFFICIENCY_PARAMS_B,
       },
       signals: current,
     }),
   },
   {
-    id: 'efficiency-unlock-distillation',
+    id: 'efficiency-throughput-chain',
     matches: (context) =>
       context.focus === 'efficiency' &&
-      context.state.models.length > 1 &&
-      !context.state.research.unlocked.includes('distillation'),
-    build: (context, current) => {
-      const nextNode = context.state.research.unlocked.includes('rlhfStack')
-        ? 'distillation'
-        : 'rlhfStack';
-      const nextLabel =
-        nextNode === 'distillation' ? 'Distillation' : 'Post-training Stack';
-      return {
-        id: 'efficiency-unlock-distillation',
-        title: `Unlock ${nextLabel}`,
-        instruction:
-          `Focus ${nextLabel} in Research so the Base model can become a low-cost student.`,
-        urgency: 'normal',
-        target: {
-          tab: 'research',
-          section: 'tech-tree',
-          control: nextNode,
-          label: `Research → ${nextLabel} → Focus`,
-        },
-        action: { type: 'setResearchFocus', nodeId: nextNode },
-        signals: current,
-      };
-    },
-  },
-  {
-    id: 'efficiency-distill',
-    matches: (context) =>
-      context.focus === 'efficiency' &&
-      context.state.research.unlocked.includes('distillation') &&
-      !context.state.models.some((model) => model.stats.efficiency > 50),
-    build: (context, current) => {
-      const source = context.state.models.find((model) =>
-        ['serving', 'ready', 'openWeights'].includes(model.status),
-      );
-      return {
-        id: 'efficiency-distill',
-        title: 'Distill the utility model',
-        instruction:
-          'Open Models & API and distill your strongest available teacher into a cheap student.',
-        urgency: 'normal',
-        target: {
-          tab: 'models',
-          section: 'distill',
-          control: 'distill',
-          label: 'Models & API → Distill',
-        },
-        ...(source
-          ? {
-              action: {
-                type: 'distill' as const,
-                sourceModelId: source.id,
-                name: 'Mini',
-              },
-            }
-          : {}),
-        signals: current,
-      };
-    },
+      context.state.research.unlocked.includes('quantization') &&
+      !context.state.research.unlocked.includes('speculativeDecoding'),
+    build: (context, current) => ({
+      id: 'efficiency-throughput-chain',
+      title: 'Finish the throughput chain',
+      instruction:
+        'Focus Speculative Decoding & Batching in Research: every point of throughput is volume the low price can carry without another rack.',
+      urgency: 'normal',
+      target: {
+        tab: 'research',
+        section: 'tech-tree',
+        control: 'speculativeDecoding',
+        label: 'Research → Speculative Decoding & Batching → Focus',
+      },
+      ...(context.state.research.focusNodeId !== 'speculativeDecoding'
+        ? {
+            action: {
+              type: 'setResearchFocus' as const,
+              nodeId: 'speculativeDecoding',
+            },
+          }
+        : {}),
+      signals: current,
+    }),
   },
   {
     id: 'open-release',

@@ -155,12 +155,29 @@ describe('Cycle 2 balance contracts', () => {
     expect(frontier.capability).toBeGreaterThanOrEqual(82);
   });
 
-  it('CheapMind distills a utility model and holds its final price at or below $3.25', () => {
+  // Retuned 2026-07-28, when distillation was parked (constants.ts
+  // DISTILLATION_ENABLED). This used to read "CheapMind distills a utility
+  // model and holds its final price at or below $3.25", and the distill count
+  // was the interesting half: the value doctrine expressed itself as a cheap
+  // student rather than as a price. With the mechanic parked, CheapMind's
+  // doctrine has only the price and the release cadence left, so those are what
+  // the contract pins — and it must issue NO distill command, because a
+  // controller that keeps proposing a refused action is planning in bad faith.
+  // Measured on this run: price $1.95, six action-backed releases, $16.3M cash.
+  // What it lost is the 2.5B `-Lite`; see the report on this cycle.
+  it('CheapMind holds a value price and ships, without reaching for a parked mechanic', () => {
     const cheap = rivalByName(passive, 'CheapMind');
+    expect(acceptedFor(passive, cheap, 'distill')).toHaveLength(0);
     expect(
-      acceptedFor(passive, cheap, 'distill').length,
-      'CheapMind never issued an accepted distillation command',
-    ).toBeGreaterThanOrEqual(1);
+      passive.rivalActions.filter(
+        (entry) => entry.actorId === cheap.id && entry.action.type === 'distill',
+      ),
+      'CheapMind proposed a distillation this build cannot execute',
+    ).toHaveLength(0);
+    expect(
+      acceptedFor(passive, cheap, 'deploy').length,
+      `CheapMind accepted ${acceptedFor(passive, cheap, 'deploy').length} deploys`,
+    ).toBeGreaterThanOrEqual(4);
     expect(cheap.price).toBeLessThanOrEqual(3.25);
   });
 

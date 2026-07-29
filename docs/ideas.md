@@ -87,6 +87,13 @@ differently. The next depth comes from:
   record, with GPU orders and deliveries now on the spine), the per-model
   demand popup, and the Pareto frontier chart. Notes in
   docs/design/ui-drilldown-pass.md ("Batch 3").
+- **Distillation disabled + portfolio top-5 — SHIPPED 2026-07-28.**
+  Distillation is parked behind `DISTILLATION_ENABLED = false` pending the
+  espionage rework (see Queued), the scripted cheap identity was rebuilt
+  around small-parameter pretrains plus the throughput chain, and the
+  Models portfolio table shows the top five by capability with a VIEW ALL
+  control. Notes and harness before/after in
+  docs/design/deeper-replayable-plan.md ("Distillation parked").
 
 ## Next up (in order)
 1. **Deeper market segments** — the per-segment demand/share foundation, the
@@ -180,13 +187,29 @@ differently. The next depth comes from:
   Future tie-in: richer model metrics (vibes/identity) later justify
   premium prices. → next engine cycle after distill-disable lands.
 - **Distillation rework: espionage distillation** (Jordan 2026-07-28,
-  after temporary disable) — distill from YOUR models (safe, known
+  after temporary disable) — **DISTILLATION IS DISABLED AS OF THIS BUILD
+  (2026-07-28):** `DISTILLATION_ENABLED = false` in
+  `src/engine/constants.ts`. The action is refused for the player and every
+  rival, the research node is unfocusable and its unlock is inert, and the
+  Models tab shows a one-line disabled panel. Nothing was deleted — flip the
+  constant and the whole mechanic comes back; contract tests exercise both
+  states. Notes and the harness before/after in
+  docs/design/deeper-replayable-plan.md ("Distillation parked").
+  The rework itself: distill from YOUR models (safe, known
   qualities) or risk distilling from RIVAL models via their APIs, picking
   up their unique qualities. Risk = getting caught (real world: ToS bans,
   canary/watermark detection); mitigation is an ongoing cost (proxies,
   VPNs, server farms) that scales with how much you pull. Getting caught:
   trust/sentiment hit, maybe API cutoff event. Depends on models having
   distinct identity (below) — parked until then.
+- **Rival training profiles have no parameter size** (Fable 2026-07-28,
+  surfaced by the distillation disable) — `TrainingProfile` never sets
+  `paramsB`, so every rival model is 10B and `trainingTarget` solves the
+  scaling law without the params factor. CheapMind's only sub-reference
+  model was its distilled `-Lite`; with distillation parked, the player's
+  cheap route is small-parameter and the rival's is not. Give profiles a
+  size and teach `trainingTarget` to divide by `(paramsB/ref)^0.5`. Needs
+  its own before/after: it moves every pinned market snapshot.
 - **Model identity beyond three numbers** (Jordan 2026-07-28, deserves a
   deep dive) — more benchmarks, plus qualitative "vibes": accumulated user
   perceptions like personality, steerability, reliability-under-pressure —

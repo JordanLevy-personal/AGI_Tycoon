@@ -196,10 +196,26 @@ describe('Cycle 11: full-run financing comparison', () => {
     // contested pool is zero-sum and the tokens CheapMind used to drop were
     // theirs. The passive player fades from 0.628% to 0.539% for the reason it
     // always does: it is the only lab in the market not answering any of this.
-    expect(shares.player).toBeCloseTo(0.00539, 4);
-    expect(shares.frontiermax).toBeCloseTo(0.1306, 3);
-    expect(shares.cheapmind).toBeCloseTo(0.4536, 3);
-    expect(shares.openforge).toBeCloseTo(0.3659, 3);
-    expect(shares.enterpriseai).toBeCloseTo(0.0446, 3);
+    //
+    // Re-pinned a seventh time, 2026-07-28, for parking distillation
+    // (constants.ts DISTILLATION_ENABLED). CheapMind is the only lab whose
+    // program used the mechanic, and taking it away made CheapMind *stronger*
+    // on this seed: 45.4% -> 48.1%. That is not a paradox, and it is worth
+    // writing down. A rival holds one training slot at a time, so the distill
+    // spent the slot its next pretrain wanted: measured on this same seed, the
+    // distilling CheapMind ends with an eight-model ladder that peaks at
+    // capability 39 and a $14.4M book, against a seven-model ladder peaking at
+    // 43 and $16.3M without. It also advertised the 2.5B student, and a
+    // contested pool prices a lab on the model it is advertising. Distillation
+    // dominated in the PLAYER's hands — where the teacher is a real frontier
+    // run — and was a trap in a scripted cheap rival's. OpenForge concedes
+    // most of the difference (36.6% -> 34.7%) and FrontierMax a little (13.1%
+    // -> 12.4%), because the pool is zero-sum. The passive player, still doing
+    // nothing, fades 0.539% -> 0.509%.
+    expect(shares.player).toBeCloseTo(0.00509, 4);
+    expect(shares.frontiermax).toBeCloseTo(0.1241, 3);
+    expect(shares.cheapmind).toBeCloseTo(0.4807, 3);
+    expect(shares.openforge).toBeCloseTo(0.3473, 3);
+    expect(shares.enterpriseai).toBeCloseTo(0.0427, 3);
   });
 });

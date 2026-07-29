@@ -586,3 +586,89 @@ Also worth having on the table before that pass: rivals now serve essentially
 100% of their books (see the compute note's "Left open"). A market where every
 competitor is flawless has no failure to exploit, and `autoRentFleetMultiple` is
 the dial.
+
+## Distillation parked, and the portfolio table trimmed (2026-07-28) — shipped
+
+Two playtest-driven changes, one balance-bearing.
+
+**Distillation is OFF this build** (`constants.ts` `DISTILLATION_ENABLED = false`).
+Jordan's verdict: a distilled student reaches ~90-95% of a much larger teacher
+at a quarter of the serving cost once the RL upgrades are on it, for 10% of the
+teacher's compute. That is not a strategy, it is a free seat on the
+price/performance frontier — every identity's best move became "train a
+teacher, then distill it", which makes the other three identities worse
+versions of the cheap one. The rework it is waiting for is the espionage pass
+in `docs/ideas.md` ("Distillation rework: espionage distillation").
+
+Parked, not deleted. `src/engine/featureFlags.ts` holds the live read; the
+action, the compute law, the bench inheritance and the research node all stay,
+unreachable. One gate in the canonical `distill` case covers the player and
+every rival (one executor, so parity is a single line). `canFocus` refuses the
+research node, which is also the whole rival gate — both roadmap readers
+already filter through it — and `advanceResearchBy` makes the unlock effect
+inert so a stale save cannot resume its way back into the feature. The suite
+exercises **both** flag states: the mechanics contracts (bench split, params
+factor, canonical parity) flip it on and keep pinning the laws the rework will
+inherit.
+
+**The cheap identity had to be rebuilt around it.** The scripted `cheap` policy
+was a distillation script: train a 12,000 GPU-day teacher, spend a tenth of it
+on a quarter-sized student, sell the student at $1.75. It now buys the same
+serving economics honestly — it *trains* small (2.5B, a quarter of
+`REFERENCE_PARAMS_B`) on a bigger budget and runs the throughput chain
+(quantization → speculative decoding → scaling recipes → MoE). The scaling law
+charges `(paramsB/reference)^0.5` inside the log, so the parameter discount now
+costs ~6 capability instead of being free, which is exactly the trade a value
+lab should be making. Guidance was rewritten to say so: the unreachable "ship a
+distilled model" milestone (nothing else in the engine lifts `stats.efficiency`
+above 50) became "ship a right-sized model".
+
+Harness (seeds 1-3, events off, `distoff-before` -> `distoff-after`), median
+net/day and served share:
+
+| policy | before | after |
+| --- | --- | --- |
+| frontier | +$15.1k / 14.5% | +$20.1k / 15.1% |
+| cheap | +$654 / 45.2% | +$6.4k / 50.7% |
+| open | +$4.6k / 17.8% | +$3.2k / 17.3% |
+| enterprise | +$19.4k / 15.0% | +$21.9k / 16.1% |
+| mediocre | -$6.6k / 11.9% | -$6.6k / 11.8% |
+
+All seven endings hold on all three seeds; no anomaly in 21 runs. The cheap
+identity's crown is *not* harder — it is a better business than it was
+(+$654/day -> +$6.4k/day, $11.5M -> $15.1M final cash) because it stopped
+selling volume at $1.75. What got harder is the setup: the cheap route now
+costs a real 16,000 GPU-day run instead of 1,200 GPU-days of leftovers.
+
+The Pareto/frontier chart loses its distilled points. Those were the corner of
+the chart that made the picture uninteresting — a cluster of high-capability,
+near-free models that dominated everything else by construction. What is left
+is a frontier every point on which somebody paid full price for.
+
+**A note on the rivals, and a follow-up.** CheapMind was the only rival program
+that distilled, and taking it away made CheapMind *stronger*: on the Cycle 10
+seed-seven snapshot its share goes 45.4% -> 48.1%. A rival holds one training
+slot at a time, so the distill spent the slot its next pretrain wanted —
+measured on that seed, the distilling CheapMind ends with an eight-model ladder
+peaking at capability 39 and $14.4M, against a seven-model ladder peaking at 43
+and $16.3M without. It also advertised the 2.5B student, and a contested pool
+prices a lab on the model it is advertising. Distillation dominated in the
+*player's* hands, where the teacher is a real frontier run, and was a trap in a
+scripted cheap rival's.
+
+Left open, deliberately: CheapMind no longer has a sub-reference-size model at
+all, because `TrainingProfile` has no `paramsB` and `trainingTarget` does not
+account for one. The player's cheap route is now small-parameter and the
+rival's is not, which is a parity gap in the *doctrine* even though the action
+gate is at parity. Giving rival training profiles a size — and teaching
+`trainingTarget` to divide by the params factor — is the natural follow-up, and
+it needs its own before/after because it moves every pinned market snapshot.
+
+**Portfolio table: top five, with a way to see the rest.** Jordan: "the number
+of models gets quite large... I'd rather we just show the top 5 or so models,
+ranked at the top by capability, with a 'view more' button". `src/ui/modelPortfolio.ts`
+owns the ranking (deprecated last, then capability descending — one comparator
+for both views, so expanding never reshuffles what is already on screen) and
+the two rows that are never hidden: anything with a run in progress, and the
+selected model. The expand preference lives in `chartPrefs`' module-level
+memory alongside the share chart's.

@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  __resetFeatureFlags,
+  __setDistillationEnabled,
+} from '../../src/engine/featureFlags';
 import {
   applyActions,
   applyRivalActions,
@@ -118,6 +122,14 @@ function rivalLab(rival: Rival) {
 }
 
 describe('Cycle 2: autonomous rival action parity', () => {
+  // `distill` is a canonical action, and parity means every canonical action.
+  // It is parked in this build (constants.ts DISTILLATION_ENABLED), so the flag
+  // goes on here — the point of this suite is one executor, not which mechanics
+  // happen to be reachable. Parity while it is OFF is pinned separately, in
+  // distillation-disabled.spec.ts: both labs are refused with the same reason.
+  beforeEach(() => __setDistillationEnabled(true));
+  afterEach(() => __resetFeatureFlags());
+
   it('executes every canonical action for a rival with player-identical effects and actor-aware outcomes', () => {
     const models = [
       makeModel({

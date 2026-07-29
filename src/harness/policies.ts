@@ -189,31 +189,52 @@ export const frontierPolicy: Policy = (state, quarter) => {
  * successor's rental burst is over before the Q12 books close. */
 const FRONTIER_SUCCESSOR_QUARTER = 5;
 
-/** Win capability-per-dollar: train a base worth distilling, run the whole
- * inference-efficiency chain, and sell the distilled model at the lowest price
- * that still clears every rival on capability per dollar. A 600 GPU-day base
- * model is a demo, not a product: the distilled child inherits 75% of it, so
- * the base is the only lever on how good the cheap product can be. */
+/**
+ * Win capability-per-dollar without distillation.
+ *
+ * Until 2026-07-28 this identity was a distillation script: train a big
+ * teacher, spend a tenth of its compute on a quarter-sized student, sell the
+ * student for $1.75. Distillation is parked (constants.ts
+ * DISTILLATION_ENABLED), so the cheap lab now buys the same thing the honest
+ * way — it *trains* small.
+ *
+ * A 2.5B model serves four tokens per GPU for every one a 10B model serves,
+ * which was always where the cheap identity's margin came from; the difference
+ * is that the parameter discount now costs capability instead of being free.
+ * The scaling law charges (paramsB/10)^0.5 inside the log, so a quarter-sized
+ * model gives up 6 capability points against the same compute — recoverable by
+ * spending more compute, which is exactly the tradeoff a value lab should be
+ * making. The research chain answers the other half: throughput research is
+ * what lets one GPU carry the volume a $2 price tag brings in.
+ */
 const CHEAP_RESEARCH = [
-  'rlhfStack',
-  'distillation',
   'quantization',
   'speculativeDecoding',
+  'scalingRecipes',
+  'moe',
 ];
+
+/** A quarter of the reference size: the serving economics distillation used to
+ * hand out for a tenth of the compute, now paid for at the training desk. */
+const CHEAP_PARAMS_B = 2.5;
+
+/** The price the whole identity rests on. One tier now, not a $7 teacher over a
+ * $1.75 student: a small model has nothing to be the premium half of. */
+const CHEAP_PRICE = 2.5;
 
 export const cheapPolicy: Policy = (state, quarter, lastDay) => {
   const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
   if (quarter === 1) {
     actions.push(
-      // Distillation is the identity, so it comes first; the inference
-      // efficiency chain follows and pays for the volume.
+      // Throughput first: it compounds over every token the low price sells.
       _researchBudget(40),
-      { type: 'setResearchFocus', nodeId: 'rlhfStack' },
+      { type: 'setResearchFocus', nodeId: 'quantization' },
       {
         type: 'startPretrain',
         name: 'Base',
-        targetGpuDays: 12_000,
+        targetGpuDays: 16_000,
         reservedGpus: 90,
+        paramsB: CHEAP_PARAMS_B,
         // Rent the run, keep the owned fleet on customers.
         rentGpusForRun: 60,
       },
@@ -237,44 +258,16 @@ export const cheapPolicy: Policy = (state, quarter, lastDay) => {
     actions.push({
       type: 'startPretrain',
       name: 'Base-2',
-      targetGpuDays: 22_000,
+      targetGpuDays: 30_000,
       reservedGpus: 90,
+      paramsB: CHEAP_PARAMS_B,
       rentGpusForRun: 90,
     });
   }
   for (const name of ['Base', 'Base-2']) {
     const model = state.models.find((m) => m.name === name);
     if (model?.status === 'ready') {
-      actions.push({ type: 'deploy', modelId: model.id, price: 7 });
-    }
-  }
-  const base = state.models.find((m) => m.name === 'Base');
-  const base2 = state.models.find((m) => m.name === 'Base-2');
-  for (const [teacher, child] of [
-    [base, 'Mini'],
-    [base2, 'Mini-2'],
-  ] as const) {
-    const canDistill =
-      state.research.unlocked.includes('distillation') &&
-      teacher &&
-      (teacher.status === 'serving' || teacher.status === 'ready') &&
-      !_hasModel(state, child) &&
-      !state.trainingRuns.some((r) => r.kind === 'distill');
-    if (canDistill) {
-      // An auto-reserved distill starves in a saturated fleet, so this one gets
-      // rented capacity of its own.
-      actions.push({
-        type: 'distill',
-        sourceModelId: teacher.id,
-        name: child,
-        reservedGpus: 60,
-      });
-    }
-    const student = state.models.find(
-      (m) => m.name === child && m.status === 'ready',
-    );
-    if (student) {
-      actions.push({ type: 'deploy', modelId: student.id, price: 1.75 });
+      actions.push({ type: 'deploy', modelId: model.id, price: CHEAP_PRICE });
     }
   }
   if (quarter > 1) {
@@ -286,9 +279,9 @@ export const cheapPolicy: Policy = (state, quarter, lastDay) => {
   return actions;
 };
 
-/** Late enough that Base has paid for itself and the efficiency chain is
- * unlocked, early enough that the distilled successor is selling before the
- * final books close. */
+/** Late enough that Base has paid for itself and the throughput chain is
+ * unlocked, early enough that the successor is selling before the final books
+ * close. */
 const CHEAP_SUCCESSOR_QUARTER = 6;
 
 /** Give the weights away: train a model worth having, open it, and open the

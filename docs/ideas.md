@@ -162,6 +162,29 @@ differently. The next depth comes from:
    findings before the next balance pass.
 
 ## Queued
+- **Distillation rework: espionage distillation** (Jordan 2026-07-28,
+  after temporary disable) — distill from YOUR models (safe, known
+  qualities) or risk distilling from RIVAL models via their APIs, picking
+  up their unique qualities. Risk = getting caught (real world: ToS bans,
+  canary/watermark detection); mitigation is an ongoing cost (proxies,
+  VPNs, server farms) that scales with how much you pull. Getting caught:
+  trust/sentiment hit, maybe API cutoff event. Depends on models having
+  distinct identity (below) — parked until then.
+- **Model identity beyond three numbers** (Jordan 2026-07-28, deserves a
+  deep dive) — more benchmarks, plus qualitative "vibes": accumulated user
+  perceptions like personality, steerability, reliability-under-pressure —
+  ultimately expressible as numbers but EARNED through usage history, not
+  set at training. Prereq for espionage distillation ("their unique
+  qualities"), richer segments, and marketing. Design doc before any
+  cycle.
+- **AGI endgame: the intelligence explosion** (Jordan 2026-07-28, the
+  title's promise) — a capability threshold where models improve
+  themselves and iteration accelerates toward superintelligence. Paths in:
+  user-data flywheel (free tokens for data sharing / free tier as data
+  mining / API data-retention toggle that erodes trust), and SYNTHETIC
+  DATA AT SCALE as a first-class budget pool, not a research checkbox.
+  Full design thinking in docs/design/agi-endgame.md (drafted 2026-07-28)
+  including the reality-grounding Jordan asked for.
 - **Priority pricing / queue auctions for compute** (Jordan 2026-07-28,
   playtest first-thoughts on v2: "day 1 it feels too easy to secure cheaper
   compute") — paying more buys queue position: either (a) a priority

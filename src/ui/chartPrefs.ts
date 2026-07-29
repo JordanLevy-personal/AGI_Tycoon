@@ -20,3 +20,21 @@ export function getShareChartPrefs(): ShareChartPrefs {
 export function rememberShareChartPrefs(update: Partial<ShareChartPrefs>): void {
   _prefs = { ..._prefs, ...update };
 }
+
+export interface PortfolioPrefs {
+  /** True once the player has asked for the whole model list. */
+  expanded: boolean;
+}
+
+/** Same session-scoped memory, same reason: the Models table defaults to the
+ * top five, and a player who expanded it should not have to expand it again
+ * every time they check the market. */
+let _portfolioPrefs: PortfolioPrefs = { expanded: false };
+
+export function getPortfolioPrefs(): PortfolioPrefs {
+  return { ..._portfolioPrefs };
+}
+
+export function rememberPortfolioPrefs(update: Partial<PortfolioPrefs>): void {
+  _portfolioPrefs = { ..._portfolioPrefs, ...update };
+}

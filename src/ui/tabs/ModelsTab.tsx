@@ -17,6 +17,8 @@ import { DATA_SOURCES } from '../../engine/data/dataSources';
 import type { DayStats, ModelEntity, ModelStatus, Segment } from '../../engine/types';
 import { money, num, tokens } from '../format';
 import { ModelDemandPopup } from '../components/ModelDemandPopup';
+import { getPortfolioPrefs, rememberPortfolioPrefs } from '../chartPrefs';
+import { portfolioView } from '../modelPortfolio';
 import { useGame } from '../store';
 import { trainingEta } from '../trainingEta';
 
@@ -92,10 +94,21 @@ export function ModelsTab() {
   const { state, lastDay } = useGame();
   const visibleModels = state.models;
   const [selectedId, setSelectedId] = useState<string | undefined>();
+  const [expanded, setExpandedState] = useState(() => getPortfolioPrefs().expanded);
   // The row selects (repricing, post-training); the NAME opens the curve. Two
   // affordances, because reading a model and operating one are different jobs.
   const [demandModelId, setDemandModelId] = useState<string | undefined>();
   const selected = visibleModels.find((model) => model.id === selectedId);
+  const portfolio = portfolioView({
+    models: visibleModels,
+    trainingRuns: state.trainingRuns,
+    selectedId,
+    expanded,
+  });
+  const setExpanded = (value: boolean) => {
+    rememberPortfolioPrefs({ expanded: value });
+    setExpandedState(value);
+  };
   const nextName = `Model-${state.models.length + state.trainingRuns.length + 1}`;
   const fallbackReserved = state.trainingRuns.reduce((sum, run) => sum + run.reservedGpus, 0);
   const idleNow = lastDay
@@ -107,7 +120,7 @@ export function ModelsTab() {
     <div style={{ display: 'grid', gap: 16 }}>
       <section className="panel">
         <div className="panel-title">PORTFOLIO</div>
-        {visibleModels.length === 0 ? (
+        {portfolio.empty ? (
           <div className="dim num">no models</div>
         ) : (
           <table className="data-table">
@@ -130,7 +143,7 @@ export function ModelsTab() {
               </tr>
             </thead>
             <tbody>
-              {visibleModels.map((model) => {
+              {portfolio.rows.map((model) => {
                 const daily = dailyByModel.get(model.id);
                 const trainingRun = state.trainingRuns.find((run) => run.modelId === model.id);
                 const postTraining = state.trainingRuns.some(
@@ -214,6 +227,18 @@ export function ModelsTab() {
             </tbody>
           </table>
         )}
+        {portfolio.canExpand ? (
+          <div style={{ marginTop: 8 }}>
+            <button className="btn" type="button" onClick={() => setExpanded(!portfolio.expanded)}>
+              {portfolio.toggleLabel}
+            </button>
+            {portfolio.hiddenCount > 0 ? (
+              <span className="dim" style={{ marginLeft: 8 }}>
+                {portfolio.hiddenCount} more not shown
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </section>
 
       <ModelDemandPopup

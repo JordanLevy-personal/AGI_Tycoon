@@ -1,6 +1,7 @@
 # AGI endgame — the intelligence explosion arc
 
-Draft 2026-07-28 (Fable, from Jordan's design session). Status: DESIGN ONLY.
+Draft 2026-07-28; updated 2026-08-06 from Jordan's research/talent notes.
+Status: DESIGN ONLY.
 Jordan: "the name AGI Tycoon implies that we are racing towards AGI, and the
 singularity... models smart enough to improve themselves... exponentially
 iterate faster and faster." He asked for reality-grounding; corrections and
@@ -61,6 +62,15 @@ penalty with a visible warning). This is where "scaling this up may be a
 key" plays out — but it EATS COMPUTE, competing with training and serving
 for the same fleet. Real tension, existing systems.
 
+**Research programs are the bridge, not a shop of instant bonuses.** Funded
+programs improve data quality, curation, token efficiency, architecture, and
+the methods used to automate research. Cash and compute set the possible pace,
+but relevant talent sets the effective ceiling. The first implementation can
+use aggregate talent domains/capacity; a later employee system can supply the
+same interface through named hires, loyalty, and poaching. This keeps the AGI
+arc dependent on building a capable lab without making the full employee
+sub-game a prerequisite for the core model-development loop.
+
 **Phase 3 — automated research / the explosion.** At a capability
 threshold (research-gated, not free): models join your R&D. Mechanically:
 research throughput and training efficiency gain multipliers proportional
@@ -85,6 +95,8 @@ possible (and legible) loss.
 Requires first: model identity work (phase whatever — vibes/benches),
 difficulty pass (a contested frontier makes the race mean something),
 probably the user-count demand model (data-for-tokens wants users, not
-just tokens). This is the LAST major arc, not the next cycle. Everything
-above is written to reuse existing systems (compute market, research,
-dataQuality, alignment bench, trust) rather than bolt on a new game.
+just tokens), and a small aggregate talent layer for research gates. The full
+individual-employee/poaching game is not a prerequisite. This is the LAST major
+arc, not the next cycle. Everything above is written to reuse existing systems
+(compute market, research, dataQuality, alignment bench, trust) rather than
+bolt on a new game.

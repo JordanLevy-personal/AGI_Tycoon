@@ -258,6 +258,37 @@ differently. The next depth comes from:
   DATA AT SCALE as a first-class budget pool, not a research checkbox.
   Full design thinking in docs/design/agi-endgame.md (drafted 2026-07-28)
   including the reality-grounding Jordan asked for.
+- **Research programs gated by talent** (Jordan 2026-08-06) — replace
+  research-as-a-flat-upgrade with funded programs that improve data quality,
+  synthetic-data curation, token efficiency, architectures, and research
+  methods over time. Money and compute are necessary but not sufficient:
+  each program needs enough relevant talent. Ship the first version with
+  aggregate talent domains/capacity so the model-development and AGI loops do
+  not wait for the much larger individual-employee game. Individual
+  researchers, hiring, loyalty, and poaching can later implement the same
+  talent interface without rewriting research.
+- **Customer loyalty and switching costs** (Jordan 2026-08-06) — once the
+  user-count demand model exists, track earned loyalty by segment and possibly
+  by model/lab. Reliability, satisfaction, price history, model identity, and
+  trust build retention; outages, exploitative data retention, and abrupt
+  price changes spend it. This is the player-facing form of the deeper-segment
+  retention/switching-cost item, not a generic permanent demand bonus.
+- **Individual employees, employee loyalty, and talent poaching** (Jordan
+  2026-08-06; deliberately later) — named researchers and operators have
+  domain skill, status goals, compensation, attachment to teams, and loyalty.
+  Labs can recruit rivals' talent with money, title, mission, resources, or
+  prestige; retention depends on whether employees feel valued. This is a
+  substantial management sub-game and should follow the aggregate talent gate,
+  model-development loop, and user/data economy rather than block them.
+- **Funding lifecycle and incumbent asymmetry** (Jordan 2026-08-06) — start
+  as a startup with limited founder cash and a Series A process instead of an
+  unexplained cash pile, then support later rounds with valuation, dilution,
+  runway, investor terms, and down-round pressure. Contrast the startup with a
+  cash-flow-funded incumbent that does not need external capital; the startup's
+  route to victory is disruption, focus, and faster compounding rather than
+  matching the incumbent's opening balance sheet. Research real funding-round
+  mechanics before the design cycle; reuse the existing offer/dilution engine
+  where it fits.
 - **Priority pricing / queue auctions for compute** (Jordan 2026-07-28,
   playtest first-thoughts on v2: "day 1 it feels too easy to secure cheaper
   compute") — paying more buys queue position: either (a) a priority

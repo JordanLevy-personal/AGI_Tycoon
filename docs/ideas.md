@@ -34,8 +34,14 @@ differently. The next depth comes from:
    removed the dead scalar rival path, steepened the parameter law, made
    CheapMind use real model margins, smoothed market halos, and validated three
    measured difficulty openings across 420 final autoplay runs. **v0.5 model
-   laboratory is next.** Its contract work starts after the v0.4 tag so this
-   checkpoint remains an exact, independently testable boundary.
+   laboratory is complete on the experiment branch.** Pure Red/Green contracts
+   now drive plan validation, uncertainty guidance, selected datasets, weighted
+   idle-GPU allocation, durable checkpoints, seeded realization, architecture
+   identity, explained demand, and earned perceptions. Central actions,
+   schema-three saves and telemetry, live rival rich plans, the player Models
+   flow, prior-tag migration fixtures, atomic storage, browser containment, and
+   the final 420-run matrix are Green. The next implementation milestone is
+   v0.6 users, loyalty, and the data economy.
 
 0. **Adaptive rival agency** (Jordan 2026-07-07; Codex worktree
    `codex/agi-autonomous-rivals`, 2026-07-26) — competitors become autonomous
@@ -92,7 +98,8 @@ differently. The next depth comes from:
   canonical action honoured daily for the player and every rival, and rivals no
   longer park their whole cluster on a training run while dropping paying
   requests. Notes: docs/design/compute-market-v2.md.
-  Next: Cycle 4, training-run depth; then compute contracts.
+  Cycle 4 training-run depth is now shipped through the v0.5 model laboratory.
+  The next finish-game slice is v0.6 users, loyalty, and the data economy.
   Builds on codex/agi-autonomous-rivals (rival agency via action parity —
   ideas item "Rival agency" is now substantially shipped there, with gaps
   documented in the plan).
@@ -137,21 +144,12 @@ differently. The next depth comes from:
      price hikes after deployment hurt, price cuts help, effective serving
      helps, bad price-to-performance at release hurts, open releases help.
      Sentiment feeds demand growth and momentum.
-3. **Training-run depth + teach the scaling laws — next v0.5 milestone.**
-   - **Training allocation sliders** (Jordan 2026-07-27): a training sub-tab
-     showing every active run with a per-run percentage slider over idle
-     GPUs, constrained to sum to 100% (raising one lowers the others
-     proportionally). Fixes the workflow around the concurrent-training
-     stall bug (first run finishes → second must auto-absorb freed GPUs;
-     bug under investigation separately) and makes multi-run compute
-     strategy a first-class decision.
-   - Chinchilla in the UI: show the actual math (compute-optimal
-     params/tokens ratios) as an in-game explainer; the projection becomes a
-     **capability RANGE, not an exact number** (predictable from data,
-     architecture, params — vaguely, like real life).
-   - Dataset selection per pretrain (which owned data sources feed this run,
-     affecting capability mix and segment bias).
-   - Later: live loss curves during training runs.
+3. **Users, loyalty, and the data economy — next v0.6 milestone.**
+   - Add deterministic user cohorts and derive token demand from active users.
+   - Make switching, loyalty, churn, and contracts explicit per segment.
+   - Turn served usage into a bounded data flywheel with provenance and consent.
+   - Keep user counts out of v0.5 perception evidence until this real system
+     supplies them.
 4. **Claude playtest** — Fable plays a full run and files mechanical/UI
    findings before the next balance pass.
 

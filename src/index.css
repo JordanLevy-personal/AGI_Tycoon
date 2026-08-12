@@ -2114,7 +2114,55 @@ button:disabled {
   font-size: 10px;
 }
 
+/* --- Model laboratory ---------------------------------------------------- */
+
+.model-laboratory-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+
+.model-laboratory-grid > * {
+  min-width: 0;
+}
+
+.model-portfolio-scroll {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.model-laboratory-form {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.model-laboratory-form > * {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.model-laboratory-form :is(input, select) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.model-laboratory-scroll {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+
 @media (max-width: 900px) {
+  .model-laboratory-grid {
+    grid-template-columns: 1fr;
+  }
+
   .event-log-day {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;

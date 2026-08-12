@@ -33,6 +33,27 @@ type ObservedDay = {
   actorActions: ActorActionTelemetry[];
 };
 
+type PretrainAction = Extract<PlayerAction, { type: 'startPretrain' }>;
+
+function pretrainComputeBudget(action: PretrainAction): number {
+  return 'plan' in action
+    ? action.plan.computeBudgetGpuDays
+    : action.targetGpuDays;
+}
+
+function pretrainParameterCount(action: PretrainAction): number {
+  return 'plan' in action
+    ? action.plan.parameterCountB
+    : action.paramsB ?? REFERENCE_PARAMS_B;
+}
+
+function pretrainAllocation(action: PretrainAction): number {
+  if (!('plan' in action)) return action.reservedGpus;
+  return 'allocationSharePercent' in action
+    ? action.allocationSharePercent
+    : action.initialAllocationSharePercent;
+}
+
 const CANONICAL_ACTION_TYPES = new Set<PlayerAction['type']>([
   'startPretrain',
   'startPosttrain',
@@ -124,8 +145,8 @@ function expectCanonicalActionShape(entry: ActorActionTelemetry): void {
   switch (entry.action.type) {
     case 'startPretrain':
       expect(entry.action.name.length).toBeGreaterThan(0);
-      expect(entry.action.targetGpuDays).toBeGreaterThan(0);
-      expect(entry.action.reservedGpus).toBeGreaterThanOrEqual(0);
+      expect(pretrainComputeBudget(entry.action)).toBeGreaterThan(0);
+      expect(pretrainAllocation(entry.action)).toBeGreaterThanOrEqual(0);
       break;
     case 'deploy':
     case 'setPrice':
@@ -351,7 +372,7 @@ describe('Cycle 1: action-backed progression and distinct strategies', () => {
       accepted(day, cheap.id, 'startPretrain').some(
         (entry) =>
           entry.action.type === 'startPretrain' &&
-          (entry.action.paramsB ?? REFERENCE_PARAMS_B) < REFERENCE_PARAMS_B,
+          pretrainParameterCount(entry.action) < REFERENCE_PARAMS_B,
       ),
     );
     const openWeights = timeline.days.find(

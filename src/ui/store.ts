@@ -24,19 +24,33 @@ import {
   buildTelemetryDelta,
   createTelemetryCheckpoint,
   restoreTelemetryCursor,
+  telemetryCheckpointExceedsSession,
+  telemetryCheckpointLatestDay,
   type EventMode,
   type GuidanceFocusChange,
   type TelemetryActionOutcome,
   type TelemetryCursor,
   type TelemetryDayRecord,
+  type TelemetryEventRecord,
+  type TelemetryModelLabEvent,
+  type TelemetryModelPerceptionUpdate,
   type TelemetryRivalDecisionRecord,
   type TelemetrySessionInput,
 } from '../telemetry/payload';
+import { mapModelLabEventToTelemetry } from '../telemetry/modelLab';
+import {
+  isNoOpModelPerceptionUpdate,
+  mapModelPerceptionUpdateToTelemetry,
+} from '../telemetry/modelPerception';
 import {
   createTelemetryEnvelope,
   decodeTelemetryEnvelope,
 } from '../telemetry/envelope';
 import { buildTelemetryRequest } from '../telemetry/transport';
+import {
+  decodeTelemetryStorage,
+  encodeTelemetryStorage,
+} from '../telemetry/storageCodec';
 import {
   GAME_VERSION,
   TELEMETRY_SCHEMA_VERSION,
@@ -112,9 +126,11 @@ interface TelemetrySession {
   guidanceFocusHistory: GuidanceFocusChange[];
   days: TelemetryDayRecord[];
   actions: TelemetryActionOutcome[];
-  events: FeedItem[];
+  events: TelemetryEventRecord[];
   reports: QuarterReport[];
   rivalDecisions: TelemetryRivalDecisionRecord[];
+  modelLabEvents: TelemetryModelLabEvent[];
+  modelPerceptionUpdates: TelemetryModelPerceptionUpdate[];
 }
 
 export interface GameStore {
@@ -186,10 +202,21 @@ const QUICK_SAVE_ID = 'quicksave';
 const AUTO_SAVE_IDS = ['auto-1', 'auto-2', 'auto-3'] as const;
 const RESERVED_SLOT_IDS = new Set<string>([QUICK_SAVE_ID, ...AUTO_SAVE_IDS]);
 const TICK_INTERVAL_MS = 300;
+const SAVE_SLOT_FAILURE_MESSAGE =
+  'Save failed — browser storage is full or unavailable.';
+const AUTO_SAVE_FAILURE_MESSAGE =
+  'Autosave failed — browser storage is full or unavailable.';
+const TELEMETRY_STORAGE_FAILURE_MESSAGE =
+  'Telemetry storage write failed; the in-memory run continues and reload will resume from the last saved telemetry checkpoint.';
+const TELEMETRY_COMPRESSION_THRESHOLD = 256 * 1024;
+const TELEMETRY_PERSIST_INTERVAL_DAYS = DAYS_PER_QUARTER;
+const TELEMETRY_ACTION_PERSIST_DELAY_MS = 200;
 
 let tickInterval: ReturnType<typeof setInterval> | undefined;
 let rememberedSpeed: Exclude<GameStore['speed'], 0> = 1;
 let telemetrySession: TelemetrySession;
+let telemetryPersistedDay = 0;
+let telemetryActionPersistTimer: ReturnType<typeof setTimeout> | undefined;
 let telemetryCursor: TelemetryCursor = {
   days: 0,
   actions: 0,
@@ -230,6 +257,8 @@ function _createTelemetrySession(
     events: [],
     reports: [],
     rivalDecisions: [],
+    modelLabEvents: [],
+    modelPerceptionUpdates: [],
   };
 }
 
@@ -278,6 +307,62 @@ function _telemetryInput(reports: QuarterReport[]): TelemetrySessionInput {
     ...telemetrySession,
     reports: reports as unknown as TelemetrySessionInput['reports'],
   };
+}
+
+function _latestTelemetryDay(session: Partial<TelemetrySession>): number {
+  let latest = 0;
+  const includeDay = (value: unknown): void => {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      latest = Math.max(latest, value);
+    }
+  };
+  const includeDatedRecords = (records: unknown): void => {
+    if (!Array.isArray(records)) return;
+    for (const record of records) {
+      if (typeof record === 'object' && record !== null) {
+        includeDay((record as { day?: unknown }).day);
+      }
+    }
+  };
+
+  includeDatedRecords(session.guidanceFocusHistory);
+  includeDatedRecords(session.days);
+  includeDatedRecords(session.actions);
+  includeDatedRecords(session.events);
+  includeDatedRecords(session.rivalDecisions);
+  includeDatedRecords(session.modelLabEvents);
+  includeDatedRecords(session.modelPerceptionUpdates);
+  if (Array.isArray(session.reports)) {
+    for (const report of session.reports) {
+      if (typeof report === 'object' && report !== null) {
+        const quarter = (report as { quarter?: unknown }).quarter;
+        if (typeof quarter === 'number' && Number.isFinite(quarter)) {
+          includeDay(quarter * DAYS_PER_QUARTER);
+        }
+      }
+    }
+  }
+  const terminalState = (
+    session as Partial<TelemetrySession> & {
+      terminalState?: { day?: unknown };
+    }
+  ).terminalState;
+  includeDay(terminalState?.day);
+  return latest;
+}
+
+function _recordTelemetryStorageFailure(
+  session: TelemetrySession,
+  fallbackDay = 1,
+): void {
+  if (session.events.some((event) => event.kind === 'telemetryStorageFailure')) {
+    return;
+  }
+  session.events.push({
+    day: Math.max(1, _latestTelemetryDay(session), fallbackDay),
+    kind: 'telemetryStorageFailure',
+    message: TELEMETRY_STORAGE_FAILURE_MESSAGE,
+  });
 }
 
 function _terminalState(
@@ -329,15 +414,38 @@ function _terminalState(
   };
 }
 
+function _storedTelemetry(value: unknown): string {
+  const plain = JSON.stringify(value);
+  if (plain.length < TELEMETRY_COMPRESSION_THRESHOLD) return plain;
+  const compressed = encodeTelemetryStorage(value);
+  return compressed.length < plain.length ? compressed : plain;
+}
+
 function _persistTelemetry(
   reports: QuarterReport[],
   ending?: EndingEvaluation,
   terminalState?: ReturnType<typeof _terminalState>,
+  allowThrottle = false,
 ): void {
+  const latestDay = Math.max(
+    _latestTelemetryDay(telemetrySession),
+    terminalState?.day ?? 0,
+  );
+  if (
+    allowThrottle &&
+    telemetryPersistedDay > 0 &&
+    latestDay - telemetryPersistedDay < TELEMETRY_PERSIST_INTERVAL_DAYS
+  ) {
+    return;
+  }
+  if (telemetryActionPersistTimer !== undefined) {
+    clearTimeout(telemetryActionPersistTimer);
+    telemetryActionPersistTimer = undefined;
+  }
   try {
     _telemetryStorage().setItem(
       TELEMETRY_KEY,
-      JSON.stringify(
+      _storedTelemetry(
         createTelemetryEnvelope({
           ...telemetrySession,
           reports,
@@ -346,19 +454,67 @@ function _persistTelemetry(
         }),
       ),
     );
+    telemetryPersistedDay = latestDay;
   } catch {
-    // Telemetry persistence is best-effort; export still works from memory.
+    _recordTelemetryStorageFailure(telemetrySession);
   }
 }
 
-function _persistTelemetryCheckpoint(): void {
+function _scheduleTelemetryPersistence(reports: QuarterReport[]): void {
+  if (telemetryActionPersistTimer !== undefined) {
+    clearTimeout(telemetryActionPersistTimer);
+  }
+  const runId = telemetrySession.runId;
+  telemetryActionPersistTimer = setTimeout(() => {
+    telemetryActionPersistTimer = undefined;
+    if (telemetrySession.runId === runId) {
+      _persistTelemetry(reports);
+    }
+  }, TELEMETRY_ACTION_PERSIST_DELAY_MS);
+}
+
+function _persistTelemetryCheckpoint(
+  latestDay = _latestTelemetryDay(telemetrySession),
+): void {
   try {
     _telemetryStorage().setItem(
       TELEMETRY_CURSOR_KEY,
-      JSON.stringify(createTelemetryCheckpoint(telemetrySession.runId, telemetryCursor)),
+      JSON.stringify(
+        createTelemetryCheckpoint(
+          telemetrySession.runId,
+          telemetryCursor,
+          latestDay,
+        ),
+      ),
     );
   } catch {
-    // Checkpoint persistence is best-effort; a failed write retries from zero.
+    _recordTelemetryStorageFailure(telemetrySession);
+  }
+}
+
+function _loadTelemetryCheckpointLatestDay(runId: string): number {
+  try {
+    const raw = _telemetryStorage().getItem(TELEMETRY_CURSOR_KEY);
+    return telemetryCheckpointLatestDay(
+      runId,
+      raw ? JSON.parse(raw) : undefined,
+    );
+  } catch {
+    return 0;
+  }
+}
+
+function _loadTelemetryCheckpointExceedsSession(
+  session: TelemetrySessionInput,
+): boolean {
+  try {
+    const raw = _telemetryStorage().getItem(TELEMETRY_CURSOR_KEY);
+    return telemetryCheckpointExceedsSession(
+      session,
+      raw ? JSON.parse(raw) : undefined,
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -388,12 +544,7 @@ function _syncTelemetry(
         ending,
         terminalState,
       });
-      const hasRecords =
-        delta.payload.days.length > 0 ||
-        delta.payload.actions.length > 0 ||
-        delta.payload.events.length > 0 ||
-        delta.payload.reports.length > 0 ||
-        delta.payload.rivalDecisions.length > 0;
+      const hasRecords = telemetryDeltaHasRecords(delta.payload);
       if (!hasRecords && !ending) {
         return;
       }
@@ -405,7 +556,11 @@ function _syncTelemetry(
       );
       if (response.ok && telemetrySession.runId === syncRunId) {
         telemetryCursor = delta.cursor;
-        _persistTelemetryCheckpoint();
+        _persistTelemetryCheckpoint(
+          _latestTelemetryDay(
+            delta.payload as unknown as Partial<TelemetrySession>,
+          ),
+        );
       }
     })
     .catch(() => {
@@ -413,31 +568,117 @@ function _syncTelemetry(
     });
 }
 
+/** One predicate for every incremental collection the transport can carry. */
+export function telemetryDeltaHasRecords(payload: {
+  readonly days: readonly unknown[];
+  readonly actions: readonly unknown[];
+  readonly events: readonly unknown[];
+  readonly reports: readonly unknown[];
+  readonly rivalDecisions: readonly unknown[];
+  readonly modelLabEvents?: readonly unknown[];
+  readonly modelPerceptionUpdates?: readonly unknown[];
+}): boolean {
+  return (
+    payload.days.length > 0 ||
+    payload.actions.length > 0 ||
+    payload.events.length > 0 ||
+    payload.reports.length > 0 ||
+    payload.rivalDecisions.length > 0 ||
+    (payload.modelLabEvents?.length ?? 0) > 0 ||
+    (payload.modelPerceptionUpdates?.length ?? 0) > 0
+  );
+}
+
+function _writeVerifiedTelemetryStorage(
+  storage: Storage,
+  key: string,
+  value: string,
+): void {
+  storage.setItem(key, value);
+  if (storage.getItem(key) !== value) {
+    throw new Error(`telemetry storage did not retain ${key}`);
+  }
+}
+
+function _restoreTelemetryStorageValue(
+  storage: Storage,
+  key: string,
+  previous: string | null,
+): void {
+  try {
+    if (previous === null) storage.removeItem(key);
+    else storage.setItem(key, previous);
+  } catch {
+    // Preserve the strongest recovery point the storage provider retained.
+  }
+}
+
 function _replaceStoredTelemetry(
   state: GameState,
   archived: unknown,
+  options: {
+    readonly archivedRaw?: string;
+    readonly continuation?: {
+      readonly parentRunId: string;
+      readonly localRecoveryDay: number;
+      readonly syncedTelemetryDay: number;
+      readonly restoredSaveDay: number;
+    };
+  } = {},
 ): TelemetrySession {
   const replacement = _createTelemetrySession(state);
+  if (options.continuation) {
+    const {
+      parentRunId,
+      localRecoveryDay,
+      syncedTelemetryDay,
+      restoredSaveDay,
+    } =
+      options.continuation;
+    replacement.events.push({
+      day: restoredSaveDay,
+      kind: 'telemetryContinuation',
+      message:
+        `Continued from telemetry run ${parentRunId}: local recovery day ` +
+        `${localRecoveryDay}, synced telemetry day ${syncedTelemetryDay}, ` +
+        `restored save day ${restoredSaveDay} cannot safely resume the prior sequence.`,
+    });
+  }
+  const storage = _telemetryStorage();
+  const previousArchive = storage.getItem(PREV_TELEMETRY_KEY);
+  const previousCurrent = storage.getItem(TELEMETRY_KEY);
+  const previousCursor = storage.getItem(TELEMETRY_CURSOR_KEY);
   try {
-    const storage = _telemetryStorage();
-    storage.setItem(PREV_TELEMETRY_KEY, JSON.stringify(archived));
-    storage.setItem(
+    _writeVerifiedTelemetryStorage(
+      storage,
+      PREV_TELEMETRY_KEY,
+      options.archivedRaw ?? _storedTelemetry(archived),
+    );
+    _writeVerifiedTelemetryStorage(
+      storage,
       TELEMETRY_KEY,
-      JSON.stringify(createTelemetryEnvelope(replacement)),
+      _storedTelemetry(createTelemetryEnvelope(replacement)),
     );
     storage.removeItem(TELEMETRY_CURSOR_KEY);
+    if (storage.getItem(TELEMETRY_CURSOR_KEY) !== null) {
+      throw new Error('telemetry storage did not remove the old cursor');
+    }
   } catch {
-    // Rotation is best-effort; the in-memory run still has a new identity.
+    _restoreTelemetryStorageValue(storage, PREV_TELEMETRY_KEY, previousArchive);
+    _restoreTelemetryStorageValue(storage, TELEMETRY_KEY, previousCurrent);
+    _restoreTelemetryStorageValue(storage, TELEMETRY_CURSOR_KEY, previousCursor);
+    _recordTelemetryStorageFailure(replacement, currentDay(state));
   }
   return replacement;
 }
 
 function _loadTelemetry(state: GameState): TelemetrySession {
   let archived: unknown;
+  let raw: string | null = null;
   try {
-    const raw = _telemetryStorage().getItem(TELEMETRY_KEY);
+    raw = _telemetryStorage().getItem(TELEMETRY_KEY);
     if (!raw) return _createTelemetrySession(state);
-    archived = JSON.parse(raw) as unknown;
+    archived = decodeTelemetryStorage(raw);
     const decoded = decodeTelemetryEnvelope<TelemetrySession>(archived);
     // Wrap raw legacy sessions before archival, but keep an already-versioned
     // source byte-for-byte equivalent when its game version is rejected.
@@ -446,7 +687,9 @@ function _loadTelemetry(state: GameState): TelemetrySession {
       decoded.schemaVersion !== TELEMETRY_SCHEMA_VERSION ||
       decoded.gameVersion !== GAME_VERSION
     ) {
-      return _replaceStoredTelemetry(state, archived);
+      return _replaceStoredTelemetry(state, archived, {
+        ...(decoded.schemaVersion === 0 ? {} : { archivedRaw: raw }),
+      });
     }
     const saved = decoded.payload as Partial<TelemetrySession>;
     if (
@@ -457,6 +700,27 @@ function _loadTelemetry(state: GameState): TelemetrySession {
       !Array.isArray(saved.actions)
     ) {
       return _replaceStoredTelemetry(state, decoded);
+    }
+    const restoredSaveDay = currentDay(state);
+    const localRecoveryDay = _latestTelemetryDay(saved);
+    const syncedTelemetryDay = _loadTelemetryCheckpointLatestDay(decoded.runId);
+    const remoteSequenceAhead = _loadTelemetryCheckpointExceedsSession(
+      saved as TelemetrySessionInput,
+    );
+    if (
+      remoteSequenceAhead ||
+      syncedTelemetryDay > localRecoveryDay ||
+      Math.max(localRecoveryDay, syncedTelemetryDay) > restoredSaveDay
+    ) {
+      return _replaceStoredTelemetry(state, decoded, {
+        archivedRaw: raw,
+        continuation: {
+          parentRunId: decoded.runId,
+          localRecoveryDay,
+          syncedTelemetryDay,
+          restoredSaveDay,
+        },
+      });
     }
     const actions = saved.actions.map((savedAction) => {
       const legacy = savedAction as TelemetryActionOutcome & {
@@ -508,9 +772,19 @@ function _loadTelemetry(state: GameState): TelemetrySession {
       rivalDecisions: Array.isArray(saved.rivalDecisions)
         ? saved.rivalDecisions.map((decision) => ({ ...decision }))
         : [],
+      modelLabEvents: Array.isArray(saved.modelLabEvents)
+        ? structuredClone(saved.modelLabEvents)
+        : [],
+      modelPerceptionUpdates: Array.isArray(saved.modelPerceptionUpdates)
+        ? structuredClone(saved.modelPerceptionUpdates)
+        : [],
     };
   } catch {
-    return _replaceStoredTelemetry(state, archived);
+    return _replaceStoredTelemetry(
+      state,
+      archived,
+      raw === null ? {} : { archivedRaw: raw },
+    );
   }
 }
 
@@ -575,6 +849,11 @@ function _freshGame(
     reports: 0,
     rivalDecisions: 0,
   };
+  telemetryPersistedDay = 0;
+  if (telemetryActionPersistTimer !== undefined) {
+    clearTimeout(telemetryActionPersistTimer);
+    telemetryActionPersistTimer = undefined;
+  }
   telemetrySyncQueue = Promise.resolve();
   return {
     state,
@@ -735,30 +1014,68 @@ function _loadSlots(): SaveSlotMeta[] {
   }
 }
 
+function _slotIndexPayload(slots: SaveSlotMeta[]): string {
+  const reserved = slots.filter((slot) => RESERVED_SLOT_IDS.has(slot.id));
+  const manual = slots
+    .filter((slot) => !RESERVED_SLOT_IDS.has(slot.id))
+    .slice(0, SLOT_CAP);
+  return JSON.stringify([...reserved, ...manual]);
+}
+
+function _writeVerifiedStorage(key: string, value: string): void {
+  localStorage.setItem(key, value);
+  if (localStorage.getItem(key) !== value) {
+    throw new Error(`storage did not retain ${key}`);
+  }
+}
+
 function _persistSlots(slots: SaveSlotMeta[]): void {
   try {
-    const reserved = slots.filter((slot) => RESERVED_SLOT_IDS.has(slot.id));
-    const manual = slots.filter((slot) => !RESERVED_SLOT_IDS.has(slot.id)).slice(0, SLOT_CAP);
-    localStorage.setItem(SLOT_INDEX_KEY, JSON.stringify([...reserved, ...manual]));
+    _writeVerifiedStorage(SLOT_INDEX_KEY, _slotIndexPayload(slots));
   } catch {
     // Slot index persistence is best-effort.
   }
 }
 
-function _saveReservedSlot(id: string, name: string, store: PersistedGame): SaveSlotMeta {
-  const meta: SaveSlotMeta = {
-    id,
-    name,
-    savedAt: new Date().toISOString(),
-    quarter: store.state.quarter,
-    cash: store.state.company.cash,
-  };
+function _restoreStorageValue(key: string, previous: string | null): void {
   try {
-    localStorage.setItem(_slotKey(id), _serializedSave(store, meta.savedAt));
+    if (previous === null) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, previous);
+    }
   } catch {
-    // Slot snapshot persistence is best-effort.
+    // The original value is already the best recovery point available.
   }
-  return meta;
+}
+
+/** Persist the snapshot and its index as one visible slot transaction. */
+function _persistVisibleSlot(
+  meta: SaveSlotMeta,
+  store: PersistedGame,
+  slots: SaveSlotMeta[],
+): boolean {
+  const snapshotKey = _slotKey(meta.id);
+  let previousSnapshot: string | null | undefined;
+  let previousIndex: string | null | undefined;
+  try {
+    previousSnapshot = localStorage.getItem(snapshotKey);
+    previousIndex = localStorage.getItem(SLOT_INDEX_KEY);
+    _writeVerifiedStorage(
+      snapshotKey,
+      _serializedSave(store, meta.savedAt),
+    );
+    _writeVerifiedStorage(SLOT_INDEX_KEY, _slotIndexPayload(slots));
+    return true;
+  } catch {
+    if (previousSnapshot !== undefined) {
+      _restoreStorageValue(snapshotKey, previousSnapshot);
+    }
+    if (previousIndex !== undefined) {
+      _restoreStorageValue(SLOT_INDEX_KEY, previousIndex);
+    }
+    return false;
+  }
 }
 
 function _upsertSlot(slots: SaveSlotMeta[], meta: SaveSlotMeta): SaveSlotMeta[] {
@@ -769,17 +1086,25 @@ function _manualSlotCount(slots: SaveSlotMeta[]): number {
   return slots.filter((slot) => !RESERVED_SLOT_IDS.has(slot.id)).length;
 }
 
-function _writeQuarterAutosave(store: PersistedGame, slots: SaveSlotMeta[]): SaveSlotMeta[] {
-  for (let index = AUTO_SAVE_IDS.length - 1; index > 0; index -= 1) {
-    const previousId = AUTO_SAVE_IDS[index - 1];
-    const nextId = AUTO_SAVE_IDS[index];
-    const previousRaw = localStorage.getItem(_slotKey(previousId));
-    if (previousRaw) {
-      localStorage.setItem(_slotKey(nextId), previousRaw);
-    } else {
-      localStorage.removeItem(_slotKey(nextId));
-    }
+function _removeVerifiedStorage(key: string): void {
+  localStorage.removeItem(key);
+  if (localStorage.getItem(key) !== null) {
+    throw new Error(`storage did not remove ${key}`);
   }
+}
+
+function _writeQuarterAutosave(
+  store: PersistedGame,
+  slots: SaveSlotMeta[],
+): { readonly slots: SaveSlotMeta[]; readonly saved: boolean } {
+  const savedAt = new Date().toISOString();
+  const newestMeta: SaveSlotMeta = {
+    id: AUTO_SAVE_IDS[0],
+    name: `Auto · Q${store.state.quarter}`,
+    savedAt,
+    quarter: store.state.quarter,
+    cash: store.state.company.cash,
+  };
   const metaById = new Map(slots.map((slot) => [slot.id, slot]));
   for (let index = AUTO_SAVE_IDS.length - 1; index > 0; index -= 1) {
     const previous = metaById.get(AUTO_SAVE_IDS[index - 1]);
@@ -789,12 +1114,51 @@ function _writeQuarterAutosave(store: PersistedGame, slots: SaveSlotMeta[]): Sav
       metaById.delete(AUTO_SAVE_IDS[index]);
     }
   }
-  metaById.set(AUTO_SAVE_IDS[0], _saveReservedSlot(AUTO_SAVE_IDS[0], `Auto · Q${store.state.quarter}`, store));
+  metaById.set(AUTO_SAVE_IDS[0], newestMeta);
   const orderedAutos = AUTO_SAVE_IDS.flatMap((id) => {
     const meta = metaById.get(id);
     return meta ? [meta] : [];
   });
-  return [...orderedAutos, ...slots.filter((slot) => !AUTO_SAVE_IDS.includes(slot.id as (typeof AUTO_SAVE_IDS)[number]))];
+  const nextSlots = [
+    ...orderedAutos,
+    ...slots.filter(
+      (slot) =>
+        !AUTO_SAVE_IDS.includes(
+          slot.id as (typeof AUTO_SAVE_IDS)[number],
+        ),
+    ),
+  ];
+  const slotKeys = AUTO_SAVE_IDS.map(_slotKey);
+  const transactionKeys = [...slotKeys, SLOT_INDEX_KEY];
+  const previous = new Map<string, string | null>();
+
+  try {
+    for (const key of transactionKeys) {
+      previous.set(key, localStorage.getItem(key));
+    }
+    const desired = new Map<string, string | null>([
+      [slotKeys[0], _serializedSave(store, savedAt)],
+      [slotKeys[1], previous.get(slotKeys[0]) ?? null],
+      [slotKeys[2], previous.get(slotKeys[1]) ?? null],
+    ]);
+    for (const key of slotKeys) {
+      const value = desired.get(key) ?? null;
+      if (value === null) {
+        _removeVerifiedStorage(key);
+      } else {
+        _writeVerifiedStorage(key, value);
+      }
+    }
+    _writeVerifiedStorage(SLOT_INDEX_KEY, _slotIndexPayload(nextSlots));
+    return { slots: nextSlots, saved: true };
+  } catch {
+    for (const key of transactionKeys) {
+      if (previous.has(key)) {
+        _restoreStorageValue(key, previous.get(key) ?? null);
+      }
+    }
+    return { slots, saved: false };
+  }
 }
 
 function _slotFallbackName(state: GameState): string {
@@ -935,6 +1299,16 @@ function _tick(get: () => GameStore): void {
       (day.rivalDecisions ?? []).map((decision) => ({ ...decision })),
     ),
   );
+  const modelLabEvents = batch.results.flatMap((day) =>
+    day.modelLabEvents.map(mapModelLabEventToTelemetry),
+  );
+  telemetrySession.modelLabEvents.push(...modelLabEvents);
+  const modelPerceptionUpdates = batch.results.flatMap((day) =>
+    day.modelPerceptionUpdates
+      .filter((update) => !isNoOpModelPerceptionUpdate(update))
+      .map(mapModelPerceptionUpdateToTelemetry),
+  );
+  telemetrySession.modelPerceptionUpdates.push(...modelPerceptionUpdates);
   telemetrySession.events.push(...feedItems);
   const dailySeries = [
     ...store.dailySeries,
@@ -990,12 +1364,34 @@ function _tick(get: () => GameStore): void {
 
   if (result.quarterReport || ending) {
     _persist(next);
-    _persistTelemetry(nextReports, ending, terminalState);
+  }
+  if (
+    result.quarterReport ||
+    ending ||
+    modelLabEvents.length > 0 ||
+    modelPerceptionUpdates.length > 0
+  ) {
+    _persistTelemetry(
+      nextReports,
+      ending,
+      terminalState,
+      !result.quarterReport && !ending,
+    );
     _syncTelemetry(nextReports, ending, terminalState);
+  }
+  if (result.quarterReport || ending) {
     if (result.quarterReport) {
-      const slots = _writeQuarterAutosave(next, store.slots);
-      _persistSlots(slots);
-      useGame.setState({ slots });
+      const autosave = _writeQuarterAutosave(next, store.slots);
+      if (autosave.saved) {
+        useGame.setState({ slots: autosave.slots });
+      } else {
+        const notices = [
+          ...next.notices,
+          AUTO_SAVE_FAILURE_MESSAGE,
+        ].slice(-NOTICE_CAP);
+        useGame.setState({ notices });
+        _persist({ ...next, notices });
+      }
     }
   }
 
@@ -1035,6 +1431,9 @@ export const useGame = create<GameStore>((set, get) => ({
     telemetrySession.actions.push(
       ...result.actorActions.map((outcome) => _actionTelemetry(actionDay, outcome)),
     );
+    telemetrySession.modelLabEvents.push(
+      ...result.modelLabEvents.map(mapModelLabEventToTelemetry),
+    );
     // Player commands land outside the tick loop, so the timeline has to be
     // written here too or the player's own releases never reach it.
     const labEvents = [
@@ -1066,7 +1465,14 @@ export const useGame = create<GameStore>((set, get) => ({
       labEvents,
       attention,
     });
-    _persistTelemetry(get().reports);
+    if (action.type === 'setTrainingAllocation') {
+      _scheduleTelemetryPersistence(get().reports);
+    } else {
+      _persistTelemetry(get().reports);
+    }
+    if (result.modelLabEvents.length > 0) {
+      _syncTelemetry(get().reports);
+    }
     return result.warnings;
   },
 
@@ -1117,11 +1523,7 @@ export const useGame = create<GameStore>((set, get) => ({
         : {},
     );
     const envelope = createTelemetryEnvelope(full.payload);
-    // Keep the v0.3.0 top-level fields for one compatibility window so local
-    // analysis scripts can read a v0.3.1 export while they adopt `payload`.
-    // The versioned envelope remains canonical, and network ingest sends only
-    // that envelope.
-    return JSON.stringify({ ...full.payload, ...envelope });
+    return JSON.stringify(envelope);
   },
 
   pause: () => {
@@ -1164,7 +1566,7 @@ export const useGame = create<GameStore>((set, get) => ({
     try {
       _telemetryStorage().setItem(
         PREV_TELEMETRY_KEY,
-        JSON.stringify(
+        _storedTelemetry(
           createTelemetryEnvelope({
             ...telemetrySession,
             reports: get().reports,
@@ -1199,20 +1601,31 @@ export const useGame = create<GameStore>((set, get) => ({
       cash: store.state.company.cash,
     };
     const slots = _upsertSlot(store.slots, meta);
-    try {
-      localStorage.setItem(_slotKey(id), _serializedSave(store, meta.savedAt));
-    } catch {
-      // Slot snapshot persistence is best-effort.
+    if (!_persistVisibleSlot(meta, store, slots)) {
+      const notices = _notice(store, SAVE_SLOT_FAILURE_MESSAGE);
+      set({ notices });
+      _persist({ ...store, notices });
+      return;
     }
-    _persistSlots(slots);
     set({ slots });
   },
 
   quickSave: () => {
     const store = get();
-    const meta = _saveReservedSlot(QUICK_SAVE_ID, `Quicksave · Q${store.state.quarter}`, store);
+    const meta: SaveSlotMeta = {
+      id: QUICK_SAVE_ID,
+      name: `Quicksave · Q${store.state.quarter}`,
+      savedAt: new Date().toISOString(),
+      quarter: store.state.quarter,
+      cash: store.state.company.cash,
+    };
     const slots = _upsertSlot(store.slots, meta);
-    _persistSlots(slots);
+    if (!_persistVisibleSlot(meta, store, slots)) {
+      const notices = _notice(store, SAVE_SLOT_FAILURE_MESSAGE);
+      set({ notices });
+      _persist({ ...store, notices });
+      return;
+    }
     const notices = _notice(store, 'saved ✓');
     set({ slots, notices });
     _persist({ ...store, notices });
@@ -1290,6 +1703,7 @@ export const useGame = create<GameStore>((set, get) => ({
       reports: 0,
       rivalDecisions: 0,
     };
+    telemetryPersistedDay = 0;
     telemetrySyncQueue = Promise.resolve();
     _persistTelemetryCheckpoint();
     set(loaded);
@@ -1310,4 +1724,5 @@ export const useGame = create<GameStore>((set, get) => ({
 }));
 
 telemetrySession = _loadTelemetry(useGame.getState().state);
+telemetryPersistedDay = _latestTelemetryDay(telemetrySession);
 telemetryCursor = _loadTelemetryCheckpoint(telemetrySession);

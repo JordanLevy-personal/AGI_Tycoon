@@ -22,7 +22,7 @@ type FullRun = {
 };
 
 function runPassiveSeedSeven(): FullRun {
-  let state = createInitialState(7);
+  let state = createInitialState(7, { rulesetId: 'v0.4.0' });
   let final: DayResult | undefined;
   const reports: QuarterReport[] = [];
   const actorDays: ActorDayStats[] = [];

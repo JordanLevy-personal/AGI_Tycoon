@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 2,
+  "gameVersion": "0.4.0-alpha.1",
+  "runId": "v0.4-schema-two",
+  "rulesetId": "v0.4.0",
+  "difficultyId": "challenger",
+  "payload": {
+    "runId": "v0.4-schema-two",
+    "startedAt": "2026-08-12T12:00:00.000Z",
+    "seed": 4040,
+    "rulesetId": "v0.4.0",
+    "difficultyId": "challenger",
+    "eventMode": "off",
+    "guidanceFocusHistory": [],
+    "days": [],
+    "actions": [],
+    "events": [],
+    "reports": [],
+    "rivalDecisions": []
+  }
+}

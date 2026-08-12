@@ -273,7 +273,11 @@ describe('the player is contested, never starved', () => {
 
       const orderedOnDay = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
       let after = runDay(state, [{ type: 'buyGpus', count: 120 }]).state;
-      const order = after.gpuMarket.producer.queue.at(-1);
+      // Rich rivals can place a later order on the same day. Select the
+      // player's canonical order instead of assuming it is the queue tail.
+      const order = after.gpuMarket.producer.queue.find(
+        (candidate) => candidate.buyerId === 'player',
+      );
       expect(order, `seed ${seed} got no Q5 order at all`).toBeDefined();
       expect(order!.units).toBe(120);
 

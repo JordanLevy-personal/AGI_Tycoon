@@ -203,6 +203,7 @@ function createRival(
     company: rivalCompany(setup),
     models: [rivalModel(id, modelName, modelVersion, setup.capability, setup.price)],
     trainingRuns: [],
+    nextTrainingRunSequence: 1,
     research: blankResearch(),
     pendingGpuDeliveries: [],
     dataSources: [],
@@ -255,6 +256,13 @@ export function normalizeRival(
           demandMix: { ...model.demandMix },
           demandRamp: model.demandRamp ? { ...model.demandRamp } : undefined,
           segmentBias: model.segmentBias ? { ...model.segmentBias } : undefined,
+          identity: model.identity ? structuredClone(model.identity) : undefined,
+          demandExplanation: model.demandExplanation
+            ? structuredClone(model.demandExplanation)
+            : undefined,
+          trainingRealization: model.trainingRealization
+            ? structuredClone(model.trainingRealization)
+            : undefined,
           lifetime: { ...model.lifetime },
         }))
       : [
@@ -320,7 +328,9 @@ export function normalizeRival(
     ...rival,
     company,
     models,
-    trainingRuns: (rival.trainingRuns ?? []).map((run) => ({ ...run })),
+    trainingRuns: (rival.trainingRuns ?? []).map((run) => structuredClone(run)),
+    nextTrainingRunSequence:
+      rival.nextTrainingRunSequence ?? Math.max(1, models.length),
     research,
     pendingGpuDeliveries: (rival.pendingGpuDeliveries ?? []).map((delivery) => ({
       ...delivery,
@@ -579,6 +589,7 @@ export function createInitialState(
       },
     ],
     trainingRuns: [],
+    nextTrainingRunSequence: 1,
     research: {
       focusNodeId: undefined,
       queue: [],

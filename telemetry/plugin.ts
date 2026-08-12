@@ -20,6 +20,8 @@ import {
   LEGACY_V031_RULESET_ID,
   type DifficultyId,
 } from '../src/engine/core/rules.js';
+import type { SequencedTelemetryModelLabEvent } from '../src/telemetry/modelLab.js';
+import type { SequencedTelemetryModelPerceptionUpdate } from '../src/telemetry/modelPerception.js';
 
 export interface TelemetryStatement {
   run(...params: unknown[]): void;
@@ -119,10 +121,13 @@ export interface TelemetrySession {
   days: TelemetryDay[];
   actions: TelemetryAction[];
   events: TelemetryEvent[];
+  /** Structured v0.5 model-laboratory records. Absent on schema-2 input. */
+  modelLabEvents?: SequencedTelemetryModelLabEvent[];
+  /** Settled v0.5 earned-perception changes. Absent on schema-2 input. */
+  modelPerceptionUpdates?: SequencedTelemetryModelPerceptionUpdate[];
   reports?: Array<{
     quarter: number;
     actorFinance?: ActorQuarterFinanceStats[];
-    [key: string]: unknown;
   }>;
   rivalDecisions?: Array<{
     day: number;
@@ -154,7 +159,6 @@ export interface TelemetrySession {
     ecosystem: number;
     ownershipFraction: number;
     achievedEndings: EndingEvaluation['achieved'];
-    [key: string]: unknown;
   };
 }
 
@@ -272,6 +276,26 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
     INSERT INTO events(run_id, day, kind, message)
     VALUES (@run_id, @day, @kind, @message)
   `);
+  const upsertModelLabEvent = db.prepare(`
+    INSERT OR REPLACE INTO model_lab_events(
+      run_id, seq, day, kind, actor_id, actor_kind,
+      training_run_id, run_sequence, model_id, record
+    )
+    VALUES (
+      @run_id, @seq, @day, @kind, @actor_id, @actor_kind,
+      @training_run_id, @run_sequence, @model_id, @record
+    )
+  `);
+  const upsertModelPerceptionUpdate = db.prepare(`
+    INSERT OR REPLACE INTO model_perception_updates(
+      run_id, seq, day, actor_id, actor_kind, model_id,
+      before_values, after_values, contributions, record
+    )
+    VALUES (
+      @run_id, @seq, @day, @actor_id, @actor_kind, @model_id,
+      @before_values, @after_values, @contributions, @record
+    )
+  `);
   const upsertReport = db.prepare(`
     INSERT OR REPLACE INTO quarter_reports(run_id, quarter, report)
     VALUES (@run_id, @quarter, @report)
@@ -323,6 +347,14 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
     const lastDay = Math.max(
       session.terminalState?.day ?? 0,
       session.days.reduce((max, day) => Math.max(max, day.day), 0),
+      (session.modelLabEvents ?? []).reduce(
+        (max, event) => Math.max(max, event.day),
+        0,
+      ),
+      (session.modelPerceptionUpdates ?? []).reduce(
+        (max, update) => Math.max(max, update.day),
+        0,
+      ),
     );
     upsertRun.run({
       id: session.runId,
@@ -401,6 +433,38 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
         status: action.status,
         reason: action.reason ?? null,
         warnings: JSON.stringify(action.warnings),
+      });
+    }
+    for (const event of session.modelLabEvents ?? []) {
+      upsertModelLabEvent.run({
+        run_id: session.runId,
+        seq: event.seq,
+        day: event.day,
+        kind: event.kind,
+        actor_id: event.actorId,
+        actor_kind: event.actorKind,
+        training_run_id: event.trainingRunId,
+        run_sequence: event.runSequence,
+        model_id:
+          event.kind === 'training-completed' ||
+          event.kind === 'posttraining-completed'
+            ? event.modelId
+            : null,
+        record: JSON.stringify(event),
+      });
+    }
+    for (const update of session.modelPerceptionUpdates ?? []) {
+      upsertModelPerceptionUpdate.run({
+        run_id: session.runId,
+        seq: update.seq,
+        day: update.day,
+        actor_id: update.actorId,
+        actor_kind: update.actorKind,
+        model_id: update.modelId,
+        before_values: JSON.stringify(update.before),
+        after_values: JSON.stringify(update.after),
+        contributions: JSON.stringify(update.contributions),
+        record: JSON.stringify(update),
       });
     }
     if (session.events.length > 0) {
@@ -612,6 +676,32 @@ function _createSchema(db: TelemetryDatabase): void {
       day INTEGER,
       kind TEXT,
       message TEXT
+    );
+    CREATE TABLE IF NOT EXISTS model_lab_events(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      kind TEXT,
+      actor_id TEXT,
+      actor_kind TEXT,
+      training_run_id TEXT,
+      run_sequence INTEGER,
+      model_id TEXT,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
+    CREATE TABLE IF NOT EXISTS model_perception_updates(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      actor_id TEXT,
+      actor_kind TEXT,
+      model_id TEXT,
+      before_values TEXT NOT NULL,
+      after_values TEXT NOT NULL,
+      contributions TEXT NOT NULL,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
     );
     CREATE TABLE IF NOT EXISTS quarter_reports(
       run_id TEXT,

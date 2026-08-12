@@ -128,6 +128,18 @@ describe('telemetry schema boundary', () => {
     expect(exported.schemaVersion).toBe(TELEMETRY_SCHEMA_VERSION);
     expect(exported.gameVersion).toBe(GAME_VERSION);
     expect(exported.runId).toBe(exported.payload.runId);
+    expect(Object.keys(exported).sort()).toEqual(
+      [
+        'difficultyId',
+        'gameVersion',
+        'payload',
+        'rulesetId',
+        'runId',
+        'schemaVersion',
+      ].sort(),
+    );
+    expect(exported).not.toHaveProperty('days');
+    expect(exported).not.toHaveProperty('guidanceFocusHistory');
   });
 
   it('persists the resumable internal session in a current version envelope', async () => {

@@ -121,7 +121,14 @@ export function buildActionReceipt(
       return {
         ...base,
         title: 'Training started',
-        detail: `${action.name} targets ${action.targetGpuDays.toLocaleString()} GPU-days with ${action.reservedGpus.toLocaleString()} GPUs reserved.`,
+        detail:
+          'plan' in action
+            ? `${action.name} targets ${action.plan.computeBudgetGpuDays.toLocaleString()} GPU-days with ${(
+                'allocationSharePercent' in action
+                  ? action.allocationSharePercent
+                  : action.initialAllocationSharePercent
+              ).toLocaleString()}% of idle GPUs.`
+            : `${action.name} targets ${action.targetGpuDays.toLocaleString()} GPU-days with ${action.reservedGpus.toLocaleString()} GPUs reserved.`,
       };
     case 'startPosttrain':
       return {
@@ -148,6 +155,12 @@ export function buildActionReceipt(
         detail: action.autoReserve
           ? 'The run now soaks idle GPUs automatically.'
           : 'The run now uses its manual reservation.',
+      };
+    case 'setTrainingAllocation':
+      return {
+        ...base,
+        title: 'Training allocation updated',
+        detail: `${action.sharePercent.toLocaleString()}% of idle GPUs assigned to ${action.runId}.`,
       };
     case 'deploy':
       return {

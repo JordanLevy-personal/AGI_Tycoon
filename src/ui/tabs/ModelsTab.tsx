@@ -14,14 +14,39 @@ import {
 import { capabilityFromCompute, posttrainCeiling } from '../../engine/_scaling';
 import { resolveRuleset } from '../../engine/core/rules';
 import { DATA_SOURCES } from '../../engine/data/dataSources';
+import {
+  prepareModelLabRun,
+} from '../../engine/modelLab/ModelLaboratory';
+import {
+  MODEL_LAB_ARCHITECTURE_DEFINITIONS,
+  MODEL_LAB_CORPUS_CATALOG,
+  resolveOwnedModelLabCorpusIds,
+} from '../../engine/modelLab/catalogs';
+import { computeOptimalGuidance } from '../../engine/training/CapabilityEstimator';
+import { createTrainingPlanValidator } from '../../engine/training/TrainingPlanValidator';
+import type { TrainingPlan } from '../../engine/training/contracts';
 import type { DayStats, ModelEntity, ModelStatus, Segment } from '../../engine/types';
 import { money, num, tokens } from '../format';
 import { ModelDemandPopup } from '../components/ModelDemandPopup';
+import { ModelIdentityCard } from '../components/ModelIdentityCard';
+import { TrainingAllocationPanel } from '../components/TrainingAllocationPanel';
+import { TrainingCurve } from '../components/TrainingCurve';
+import {
+  TrainingPlanForm,
+  type TrainingPlanFormChange,
+} from '../components/TrainingPlanForm';
 import { getPortfolioPrefs, rememberPortfolioPrefs } from '../chartPrefs';
 import { distillPanelView } from '../distillPanel';
 import { portfolioView } from '../modelPortfolio';
 import { useGame } from '../store';
 import { trainingEta } from '../trainingEta';
+import {
+  buildActiveTrainingView,
+  buildCompletedModelIdentityView,
+  buildTrainingCostQuoteView,
+  buildTrainingPlanFormView,
+  type ModelLaboratoryDraft,
+} from '../modelLaboratoryView';
 
 const STATUS_CLASS: Record<ModelStatus, string> = {
   training: 'warn',
@@ -60,6 +85,143 @@ const RENT_RELEASE_NOTE = 'rented GPUs release automatically when the run comple
 const PARAM_MIN_B = 1;
 const PARAM_MAX_B = 200;
 
+const MODEL_LAB_OBJECTIVE_PRESETS: Readonly<
+  Record<string, TrainingPlan['objectiveWeights']>
+> = Object.freeze({
+  'balanced-dense': Object.freeze({
+    knowledge: 0.25,
+    reasoning: 0.25,
+    coding: 0.25,
+    alignment: 0.25,
+  }),
+  'developer-transformer': Object.freeze({
+    knowledge: 0.2,
+    reasoning: 0.25,
+    coding: 0.45,
+    alignment: 0.1,
+  }),
+  'audited-dense': Object.freeze({
+    knowledge: 0.25,
+    reasoning: 0.2,
+    coding: 0.1,
+    alignment: 0.45,
+  }),
+  'efficient-moe': Object.freeze({
+    knowledge: 0.25,
+    reasoning: 0.25,
+    coding: 0.2,
+    alignment: 0.3,
+  }),
+});
+
+function _defaultModelLabPlan(): TrainingPlan {
+  return {
+    id: 'plan-balanced-dense',
+    architectureId: 'balanced-dense',
+    parameterCountB: 10,
+    tokenBudgetB: 200,
+    computeBudgetGpuDays: 1_000,
+    dataset: {
+      slices: [{ corpusId: 'public-web', tokensB: 200 }],
+      totalTokensB: 200,
+      syntheticShare: 0,
+    },
+    objectiveWeights: { ...MODEL_LAB_OBJECTIVE_PRESETS['balanced-dense'] },
+    allocationPolicyId: 'weighted-idle',
+  };
+}
+
+function _modelLabCorpusLabel(id: string): string {
+  return id
+    .split('-')
+    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
+    .join(' ');
+}
+
+function _withEvenCorpusAllocation(
+  plan: TrainingPlan,
+  corpusIds: readonly string[],
+  totalTokensB: number,
+): TrainingPlan {
+  const safeTotal = Number.isFinite(totalTokensB) ? Math.max(0, totalTokensB) : 0;
+  const share = corpusIds.length > 0 ? safeTotal / corpusIds.length : 0;
+  return {
+    ...plan,
+    tokenBudgetB: safeTotal,
+    dataset: {
+      ...plan.dataset,
+      slices: corpusIds.map((corpusId) => ({ corpusId, tokensB: share })),
+      totalTokensB: safeTotal,
+    },
+  };
+}
+
+function _updateModelLabDraft(
+  draft: ModelLaboratoryDraft,
+  change: TrainingPlanFormChange,
+): ModelLaboratoryDraft {
+  if (change.field === 'modelName') {
+    return { ...draft, modelName: change.value };
+  }
+  if (change.field === 'architectureId') {
+    const objectiveWeights =
+      MODEL_LAB_OBJECTIVE_PRESETS[change.value] ?? draft.plan.objectiveWeights;
+    return {
+      ...draft,
+      plan: {
+        ...draft.plan,
+        id: `plan-${change.value}`,
+        architectureId: change.value,
+        objectiveWeights: { ...objectiveWeights },
+      },
+    };
+  }
+  if (change.field === 'corpusIds') {
+    return {
+      ...draft,
+      plan: _withEvenCorpusAllocation(
+        draft.plan,
+        change.value,
+        draft.plan.tokenBudgetB,
+      ),
+    };
+  }
+  if (change.field === 'corpusTokensB') {
+    const value = Number.isFinite(change.value) ? Math.max(0, change.value) : 0;
+    const slices = draft.plan.dataset.slices.map((slice) =>
+      slice.corpusId === change.corpusId ? { ...slice, tokensB: value } : slice,
+    );
+    const totalTokensB = slices.reduce((sum, slice) => sum + slice.tokensB, 0);
+    return {
+      ...draft,
+      plan: {
+        ...draft.plan,
+        tokenBudgetB: totalTokensB,
+        dataset: { ...draft.plan.dataset, slices, totalTokensB },
+      },
+    };
+  }
+
+  const value = Number.isFinite(change.value) ? Math.max(0, change.value) : 0;
+  if (change.field === 'tokenBudgetB') {
+    return {
+      ...draft,
+      plan: _withEvenCorpusAllocation(
+        draft.plan,
+        draft.plan.dataset.slices.map((slice) => slice.corpusId),
+        value,
+      ),
+    };
+  }
+  return {
+    ...draft,
+    plan: {
+      ...draft.plan,
+      [change.field]: value,
+    },
+  };
+}
+
 function _paramsFromSlider(value: number): number {
   return Math.round(10 ** (Math.log10(PARAM_MIN_B) + (value / 100) * (Math.log10(PARAM_MAX_B) - Math.log10(PARAM_MIN_B))));
 }
@@ -93,6 +255,7 @@ function _ownedSegmentBiasLabels(sourceIds: string[]): string[] {
 
 export function ModelsTab() {
   const { state, lastDay } = useGame();
+  const rules = resolveRuleset(state);
   const visibleModels = state.models;
   const [selectedId, setSelectedId] = useState<string | undefined>();
   const [expanded, setExpandedState] = useState(() => getPortfolioPrefs().expanded);
@@ -124,7 +287,13 @@ export function ModelsTab() {
         {portfolio.empty ? (
           <div className="dim num">no models</div>
         ) : (
-          <table className="data-table">
+          <div
+            className="model-portfolio-scroll"
+            role="region"
+            aria-label="Model portfolio"
+            tabIndex={0}
+          >
+            <table className="data-table">
             <thead>
               <tr>
                 <th>NAME</th>
@@ -226,7 +395,8 @@ export function ModelsTab() {
                 );
               })}
             </tbody>
-          </table>
+            </table>
+          </div>
         )}
         {portfolio.canExpand ? (
           <div style={{ marginTop: 8 }}>
@@ -249,10 +419,193 @@ export function ModelsTab() {
 
       <ModelControls model={selected} />
 
-      <TrainNewModel defaultName={nextName} idleNow={idleNow} />
+      {rules.modelLab.enabled ? (
+        <ModelLaboratorySection defaultName={nextName} />
+      ) : (
+        <TrainNewModel defaultName={nextName} idleNow={idleNow} />
+      )}
 
       <DistillPanel />
     </div>
+  );
+}
+
+function ModelLaboratorySection({ defaultName }: { defaultName: string }) {
+  const { state, lastDay, act } = useGame();
+  const [draft, setDraft] = useState<ModelLaboratoryDraft>(() => ({
+    modelName: defaultName,
+    plan: _defaultModelLabPlan(),
+    initialAllocationSharePercent: 100,
+  }));
+  const rules = resolveRuleset(state);
+  const ownedCorpusIds = resolveOwnedModelLabCorpusIds(state.dataSources);
+  const validator = createTrainingPlanValidator();
+  const baseValidation = validator.validate(draft.plan, {
+    actorId: 'player',
+    availableArchitectureIds: MODEL_LAB_ARCHITECTURE_DEFINITIONS.map(
+      (architecture) => architecture.id,
+    ),
+    ownedCorpusIds,
+    availableAllocationPolicyIds: rules.modelLab.allocationPolicyIds,
+  });
+  const compatibilityScalingLaw = {
+    estimate(input: {
+      computeBudgetGpuDays: number;
+      algorithmicEfficiency: number;
+      dataQuality: number;
+      parameterCountB: number;
+    }) {
+      return capabilityFromCompute(
+        input.computeBudgetGpuDays,
+        input.algorithmicEfficiency,
+        input.dataQuality,
+        input.parameterCountB,
+        rules.training,
+      );
+    },
+  };
+  const preparation = prepareModelLabRun({
+    actorId: 'player',
+    runSequence: state.nextTrainingRunSequence ?? 1,
+    plan: draft.plan,
+    acquiredCorpusIds: state.dataSources,
+    algorithmicEfficiency: state.research.multipliers.algoEfficiency,
+    rulesetId: state.rulesetId,
+    seed: state.seed,
+    rules: rules.modelLab,
+    compatibilityScalingLaw,
+  });
+  const fallbackPreparation = preparation.ok
+    ? preparation
+    : prepareModelLabRun({
+        actorId: 'player',
+        runSequence: state.nextTrainingRunSequence ?? 1,
+        plan: _defaultModelLabPlan(),
+        acquiredCorpusIds: state.dataSources,
+        algorithmicEfficiency: state.research.multipliers.algoEfficiency,
+        rulesetId: state.rulesetId,
+        seed: state.seed,
+        rules: rules.modelLab,
+        compatibilityScalingLaw,
+      });
+  if (!fallbackPreparation.ok) {
+    throw new Error('The current model-laboratory rules rejected the baseline plan.');
+  }
+  const validation =
+    baseValidation.valid && !preparation.ok
+      ? {
+          valid: false as const,
+          issues: preparation.messages.map((message, index) => ({
+            code: 'invalid-corpus-allocation' as const,
+            path: `dataset.slices.${index}`,
+            message,
+          })),
+        }
+      : baseValidation;
+  const costQuote = buildTrainingCostQuoteView({
+    plan: draft.plan,
+    market: {
+      rentPerGpuQuarterUsd: state.gpuMarket.rentPerQuarter,
+      daysPerQuarter: DAYS_PER_QUARTER,
+      servingModels: (lastDay?.models ?? []).map((model) => ({
+        revenueUsdPerDay: model.revenue,
+        costUsdPerDay: model.cost,
+        gpusUsed: model.gpusUsed,
+      })),
+    },
+  });
+  const view = buildTrainingPlanFormView({
+    draft,
+    architectures: MODEL_LAB_ARCHITECTURE_DEFINITIONS.map((architecture) => ({
+      id: architecture.id,
+      label: architecture.label,
+      description: architecture.description,
+      available: true,
+    })),
+    corpora: MODEL_LAB_CORPUS_CATALOG.map((corpus) => ({
+      id: corpus.id,
+      label: _modelLabCorpusLabel(corpus.id),
+      availableTokensB: corpus.availableTokensB,
+      owned: ownedCorpusIds.includes(corpus.id),
+    })),
+    validation,
+    projection: preparation.ok
+      ? preparation.projection
+      : fallbackPreparation.projection,
+    guidance: computeOptimalGuidance(
+      draft.plan,
+      rules.modelLab.estimator.computeOptimal,
+    ),
+    costQuote,
+  });
+  const richRuns = state.trainingRuns.filter(
+    (run) => run.plan && run.allocation && run.checkpointRecord,
+  );
+  const assignableGpus = Math.max(
+    0,
+    state.company.gpus +
+      state.company.rentedGpus -
+      (lastDay?.gpusServing ?? 0),
+  );
+  const activeView = buildActiveTrainingView({
+    assignableGpus,
+    runs: richRuns.map((run) => ({
+      runId: run.id,
+      modelName:
+        state.models.find((model) => model.id === run.modelId)?.name ?? run.modelId,
+      sharePercent: run.allocation!.sharePercent,
+      assignedGpus: run.lastInvestedGpus ?? 0,
+      checkpointRecord: run.checkpointRecord!,
+    })),
+  });
+  const completedIdentityViews = state.models.flatMap((model) =>
+    model.identity
+      ? [buildCompletedModelIdentityView({ model, identity: model.identity })]
+      : [],
+  );
+
+  return (
+    <section data-guidance-section="train-new-model" tabIndex={-1}>
+      <div className="model-laboratory-grid">
+        <TrainingPlanForm
+          draft={draft}
+          validation={validation}
+          view={view}
+          onChange={(change) => setDraft((current) => _updateModelLabDraft(current, change))}
+          onStart={(action) => {
+            const warnings = act(action);
+            if (warnings.length === 0) {
+              setDraft((current) => ({
+                ...current,
+                modelName: `Model-${state.models.length + state.trainingRuns.length + 2}`,
+              }));
+            }
+          }}
+        />
+        <div style={{ display: 'grid', gap: 16, minWidth: 0 }}>
+          {activeView.rows.length > 0 ? (
+            <>
+              <TrainingAllocationPanel view={activeView} onAction={act} />
+              {activeView.rows.map((run) => (
+                <TrainingCurve key={run.runId} run={run} />
+              ))}
+            </>
+          ) : (
+            <section className="panel">
+              <div className="panel-title">TRAINING ALLOCATION</div>
+              <div className="dim">No rich training run is active.</div>
+            </section>
+          )}
+        </div>
+      </div>
+      {completedIdentityViews.length > 0 ? (
+        <div style={{ display: 'grid', gap: 16, marginTop: 16 }}>
+          {completedIdentityViews.map((identityView) => (
+            <ModelIdentityCard key={identityView.modelId} view={identityView} />
+          ))}
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -528,7 +881,7 @@ function ModelControls({ model }: { model?: ModelEntity }) {
           </div>
         ) : null}
 
-        {model?.status === 'training' && trainingRun ? (
+        {model?.status === 'training' && trainingRun && !trainingRun.plan ? (
           <div style={{ display: 'grid', gap: 8 }}>
             <div className="bar">
               <div className="bar-fill" style={{ width: `${Math.min(100, Math.max(0, trainingProgress) * 100)}%` }} />

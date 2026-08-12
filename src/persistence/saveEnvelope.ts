@@ -65,7 +65,7 @@ function requireValidStateIdentity(state: Record<string, unknown>): void {
     throw new SaveMigrationError(
       SAVE_SCHEMA_VERSION,
       SAVE_SCHEMA_VERSION,
-      'schema 2 state is missing ruleset or difficulty identity',
+      `schema ${SAVE_SCHEMA_VERSION} state is missing ruleset or difficulty identity`,
     );
   }
   try {
@@ -82,6 +82,55 @@ function requireValidStateIdentity(state: Record<string, unknown>): void {
       { cause },
     );
   }
+}
+
+function isPositiveSequence(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 1;
+}
+
+function requireModelLabSequences(state: Record<string, unknown>): void {
+  if (!isPositiveSequence(state.nextTrainingRunSequence)) {
+    throw new SaveMigrationError(
+      SAVE_SCHEMA_VERSION,
+      SAVE_SCHEMA_VERSION,
+      'schema 3 state is missing a valid next training sequence',
+    );
+  }
+  if (
+    !Array.isArray(state.rivals) ||
+    state.rivals.some(
+      (rival) =>
+        !isRecord(rival) ||
+        !isPositiveSequence(rival.nextTrainingRunSequence),
+    )
+  ) {
+    throw new SaveMigrationError(
+      SAVE_SCHEMA_VERSION,
+      SAVE_SCHEMA_VERSION,
+      'schema 3 rival is missing a valid next training sequence',
+    );
+  }
+}
+
+function inferredNextTrainingRunSequence(actor: Record<string, unknown>): number {
+  const sequences: number[] = [];
+  if (Array.isArray(actor.trainingRuns)) {
+    for (const run of actor.trainingRuns) {
+      if (isRecord(run) && isPositiveSequence(run.runSequence)) {
+        sequences.push(run.runSequence);
+      }
+    }
+  }
+  if (Array.isArray(actor.models)) {
+    for (const model of actor.models) {
+      if (!isRecord(model) || !isRecord(model.identity)) continue;
+      const provenance = model.identity.provenance;
+      if (isRecord(provenance) && isPositiveSequence(provenance.runSequence)) {
+        sequences.push(provenance.runSequence);
+      }
+    }
+  }
+  return Math.max(1, ...sequences.map((sequence) => sequence + 1));
 }
 
 function schemaVersionOf(input: unknown): number {
@@ -220,9 +269,38 @@ const SCHEMA_ONE_TO_TWO: SaveMigration = {
   },
 };
 
+const SCHEMA_TWO_TO_THREE: SaveMigration = {
+  from: 2,
+  to: 3,
+  migrate(input) {
+    if (!isRecord(input) || !isRecord(input.state)) {
+      throw new Error('schema 2 save is missing its game state');
+    }
+    const state = input.state;
+    const rivals = Array.isArray(state.rivals)
+      ? state.rivals.map((rival) => {
+          if (!isRecord(rival)) return rival;
+          return {
+            ...rival,
+            nextTrainingRunSequence: inferredNextTrainingRunSequence(rival),
+          };
+        })
+      : state.rivals;
+    return {
+      ...input,
+      schemaVersion: 3,
+      state: {
+        ...state,
+        nextTrainingRunSequence: inferredNextTrainingRunSequence(state),
+        rivals,
+      },
+    };
+  },
+};
+
 const DEFAULT_SAVE_MIGRATIONS = new SaveMigrationRegistry(
   SAVE_SCHEMA_VERSION,
-  [V030_TO_SCHEMA_ONE, SCHEMA_ONE_TO_TWO],
+  [V030_TO_SCHEMA_ONE, SCHEMA_ONE_TO_TWO, SCHEMA_TWO_TO_THREE],
 );
 
 function currentEnvelope(input: unknown): SaveEnvelope {
@@ -249,6 +327,7 @@ function currentEnvelope(input: unknown): SaveEnvelope {
     );
   }
   requireValidStateIdentity(input.state);
+  requireModelLabSequences(input.state);
   return input as unknown as SaveEnvelope;
 }
 
@@ -259,6 +338,7 @@ export function createSaveEnvelope<TPresentation extends SavePresentation>(
   createdAtIso: string,
 ): SaveEnvelope<TPresentation> {
   requireValidStateIdentity(state as unknown as Record<string, unknown>);
+  requireModelLabSequences(state as unknown as Record<string, unknown>);
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
     gameVersion: GAME_VERSION,

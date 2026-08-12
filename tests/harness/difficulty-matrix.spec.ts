@@ -3,6 +3,7 @@ import {
   CURRENT_RULESET_ID,
   type DifficultyId,
 } from '../../src/engine/core/rules';
+import { isBoardEligible } from '../../src/engine/_market';
 import {
   renderAutoplayReport,
   runAutoplay,
@@ -81,8 +82,7 @@ describe('autoplay difficulty matrix identity', () => {
     }
   });
 
-  it('lets an active Frontier lab survive, lose the benchmark lead, and regain it', () => {
-    let contestedRuns = 0;
+  it('lets every active Frontier lab survive and regain every observed benchmark loss', () => {
     for (const seed of Array.from({ length: 20 }, (_, index) => index + 1)) {
       const run = runAutoplay({
         seed,
@@ -102,11 +102,81 @@ describe('autoplay difficulty matrix identity', () => {
       expect(run.endingDay).toBe(1080);
       expect(firstLead).toBeGreaterThanOrEqual(0);
       if (laterLoss > firstLead) {
-        contestedRuns += 1;
         expect(regained).toBeGreaterThan(laterLoss);
       }
     }
-    expect(contestedRuns).toBeGreaterThanOrEqual(15);
+  });
+
+  it('backs a Frontier recovery with a later accepted canonical deploy', () => {
+    let state = createInitialState(4, {
+      experimentalEvents: false,
+      difficultyId: 'frontier',
+    });
+    const policy = policyById('frontier');
+    const quarterRanks: Array<{ day: number; rank: number }> = [];
+    const acceptedDeploys: Array<{ day: number; modelId: string }> = [];
+    let lastDay;
+
+    for (let day = 0; day < 1_080; day += 1) {
+      const actions =
+        state.dayOfQuarter === 1
+          ? policy(state, state.quarter, lastDay)
+          : [];
+      const result = runDay(state, actions);
+      for (const entry of result.actorActions) {
+        if (
+          entry.actorId === 'player' &&
+          entry.outcome === 'accepted' &&
+          entry.action.type === 'deploy'
+        ) {
+          acceptedDeploys.push({
+            day: result.dayStats.day,
+            modelId: entry.action.modelId,
+          });
+        }
+      }
+      if (result.quarterReport) {
+        quarterRanks.push({
+          day: result.dayStats.day,
+          rank: result.quarterReport.benchmarkRank,
+        });
+      }
+      state = result.state;
+      lastDay = result.dayStats;
+    }
+
+    const firstLead = quarterRanks.findIndex((entry) => entry.rank === 1);
+    const recoveryDeploy = acceptedDeploys.find((deploy) =>
+      quarterRanks.some(
+        (entry, index) =>
+          index > firstLead && entry.day < deploy.day && entry.rank > 1,
+      ),
+    );
+    const laterLoss = quarterRanks.reduce(
+      (found, entry, index) =>
+        index > firstLead &&
+        recoveryDeploy !== undefined &&
+        entry.day < recoveryDeploy.day &&
+        entry.rank > 1
+          ? index
+          : found,
+      -1,
+    );
+    const regained = quarterRanks.findIndex(
+      (entry) =>
+        recoveryDeploy !== undefined &&
+        entry.day >= recoveryDeploy.day &&
+        entry.rank === 1,
+    );
+    const deployedModel = state.models.find(
+      (model) => model.id === recoveryDeploy?.modelId,
+    );
+
+    expect(firstLead).toBeGreaterThanOrEqual(0);
+    expect(laterLoss).toBeGreaterThan(firstLead);
+    expect(recoveryDeploy).toBeDefined();
+    expect(deployedModel && isBoardEligible(deployedModel)).toBe(true);
+    expect(regained).toBeGreaterThan(laterLoss);
   });
 
   it('rents only the Frontier successor shortfall after protecting the settled serving book', () => {

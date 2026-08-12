@@ -103,9 +103,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('telemetry schema 2 ruleset identity', () => {
+describe('telemetry ruleset identity across schemas', () => {
   it('keeps ruleset and difficulty identity in every delta', () => {
-    expect(TELEMETRY_SCHEMA_VERSION).toBe(2);
+    expect(TELEMETRY_SCHEMA_VERSION).toBe(3);
     const session = makeSession('delta-identity', 'ruleset-v0.4-frontier', 'frontier');
     const snapshot = structuredClone(session);
 
@@ -134,7 +134,7 @@ describe('telemetry schema 2 ruleset identity', () => {
       sessionStorage.getItem('agi-tycoon-telemetry-v1') ?? 'null',
     );
 
-    expect(exported.schemaVersion).toBe(2);
+    expect(exported.schemaVersion).toBe(3);
     expect(exported.payload.rulesetId).toEqual(expect.any(String));
     expect(exported.payload.difficultyId).toBe('frontier');
     expect(exported.rulesetId).toBe(exported.payload.rulesetId);
@@ -156,13 +156,13 @@ describe('telemetry schema 2 ruleset identity', () => {
     expect(
       db.prepare('SELECT * FROM runs WHERE id = ?').get('sqlite-identity'),
     ).toMatchObject({
-      telemetry_schema_version: 2,
+      telemetry_schema_version: 3,
       ruleset_id: 'ruleset-v0.4-frontier',
       difficulty_id: 'frontier',
     });
   });
 
-  it('refuses to create schema 2 from a payload without explicit identity', () => {
+  it('refuses to create the current schema without explicit identity', () => {
     const current = makeSession('missing-created-identity');
     const { rulesetId: _rulesetId, difficultyId: _difficultyId, ...missing } = current;
 
@@ -195,7 +195,7 @@ describe('telemetry schema 2 ruleset identity', () => {
     ).toThrow(/ruleset|difficulty|identity/i);
   });
 
-  it('rejects mismatched explicit schema 2 identity', () => {
+  it('rejects mismatched explicit current-schema identity', () => {
     const current = makeSession('mismatched-decoded-identity');
 
     expect(() =>

@@ -1,4 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runDay } from '../../src/engine/simulation';
+import { createInitialState, currentDay } from '../../src/engine/state';
+import type { DayStats } from '../../src/engine/types';
+import { createSaveEnvelope } from '../../src/persistence/saveEnvelope';
+import { createTelemetryEnvelope } from '../../src/telemetry/envelope';
+import type {
+  TelemetryDayRecord,
+  TelemetrySessionInput,
+} from '../../src/telemetry/payload';
 
 class MemoryStorage implements Storage {
   readonly #values = new Map<string, string>();
@@ -28,13 +37,150 @@ class MemoryStorage implements Storage {
   }
 }
 
+class QuotaTelemetryStorage extends MemoryStorage {
+  failTelemetryWrites = false;
+  failNextSetKey: string | undefined;
+  byteLimit = Number.POSITIVE_INFINITY;
+  largestTelemetryBytes = 0;
+  telemetryWrites = 0;
+
+  totalBytes(replacement?: { key: string; value: string }): number {
+    const values = new Map<string, string>();
+    for (let index = 0; index < this.length; index += 1) {
+      const key = this.key(index);
+      if (key) values.set(key, this.getItem(key) ?? '');
+    }
+    if (replacement) values.set(replacement.key, replacement.value);
+    return [...values.values()].reduce(
+      (total, value) => total + new TextEncoder().encode(value).byteLength,
+      0,
+    );
+  }
+
+  override setItem(key: string, value: string): void {
+    if (this.failNextSetKey === key) {
+      this.failNextSetKey = undefined;
+      throw new DOMException('Injected storage failure', 'QuotaExceededError');
+    }
+    if (this.failTelemetryWrites && key === TELEMETRY_KEY) {
+      throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+    }
+    if (key.startsWith('agi-tycoon-telemetry-')) {
+      if (key === TELEMETRY_KEY) this.telemetryWrites += 1;
+      const bytes = this.totalBytes({ key, value });
+      this.largestTelemetryBytes = Math.max(
+        this.largestTelemetryBytes,
+        bytes,
+      );
+      if (bytes > this.byteLimit) {
+        throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+      }
+    }
+    super.setItem(key, value);
+  }
+}
+
+const SAVE_KEY = 'agi-tycoon-save-v3';
 const TELEMETRY_KEY = 'agi-tycoon-telemetry-v1';
+const PREVIOUS_TELEMETRY_KEY = 'agi-tycoon-telemetry-v1-prev';
 const TELEMETRY_CURSOR_KEY = 'agi-tycoon-telemetry-cursor-v1';
+
+function dayRecord(day: number): TelemetryDayRecord {
+  return {
+    day,
+    cash: 1,
+    revenueToday: 0,
+    costToday: 0,
+    netToday: 0,
+    degradation: 0,
+    gpusServing: 0,
+    freeGpus: 0,
+    reservedGpus: 0,
+    rentedGpus: 0,
+    hype: 0,
+    trust: 0,
+    marketShare: 0,
+    tam: 0,
+    shares: [],
+    actorStats: [],
+  };
+}
+
+function installDay181SaveAndDay201Telemetry(): {
+  readonly priorEnvelope: ReturnType<typeof createTelemetryEnvelope>;
+} {
+  let state = createInitialState(18_201);
+  let lastDay: DayStats | undefined;
+  for (let elapsed = 0; elapsed < 180; elapsed += 1) {
+    const result = runDay(state, []);
+    state = result.state;
+    lastDay = result.dayStats;
+  }
+  expect(currentDay(state)).toBe(181);
+  localStorage.setItem(
+    SAVE_KEY,
+    JSON.stringify(
+      createSaveEnvelope(
+        state,
+        { reports: [], history: [], lastDay },
+        '2026-08-12T20:00:00.000Z',
+      ),
+    ),
+  );
+  const session = {
+    runId: 'run-before-rollback',
+    startedAt: '2026-08-12T20:00:00.000Z',
+    seed: state.seed,
+    rulesetId: state.rulesetId,
+    difficultyId: state.difficultyId,
+    eventMode: 'off',
+    guidanceFocusHistory: [],
+    days: [dayRecord(201)],
+    actions: [],
+    events: [],
+    reports: [],
+    rivalDecisions: [],
+    modelLabEvents: [],
+    modelPerceptionUpdates: [],
+  } satisfies TelemetrySessionInput;
+  const priorEnvelope = createTelemetryEnvelope(session);
+  sessionStorage.setItem(TELEMETRY_KEY, JSON.stringify(priorEnvelope, null, 2));
+  return { priorEnvelope };
+}
+
+function installDay181SaveAndSyncedDay201Checkpoint(): {
+  readonly priorEnvelope: ReturnType<typeof createTelemetryEnvelope>;
+} {
+  const { priorEnvelope: aheadEnvelope } = installDay181SaveAndDay201Telemetry();
+  const alignedEnvelope = createTelemetryEnvelope({
+    ...aheadEnvelope.payload,
+    days: [dayRecord(181)],
+  });
+  sessionStorage.setItem(TELEMETRY_KEY, JSON.stringify(alignedEnvelope));
+  sessionStorage.setItem(
+    TELEMETRY_CURSOR_KEY,
+    JSON.stringify({
+      runId: alignedEnvelope.runId,
+      latestDay: 201,
+      cursor: {
+        days: 1,
+        actions: 0,
+        events: 0,
+        reports: 0,
+        rivalDecisions: 0,
+      },
+    }),
+  );
+  return { priorEnvelope: alignedEnvelope };
+}
+
+let telemetryStorage: QuotaTelemetryStorage;
 
 beforeEach(() => {
   vi.resetModules();
   vi.stubGlobal('localStorage', new MemoryStorage());
-  vi.stubGlobal('sessionStorage', new MemoryStorage());
+  telemetryStorage = new QuotaTelemetryStorage();
+  vi.stubGlobal('sessionStorage', telemetryStorage);
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => new Response(undefined, { status: 204 })),
@@ -47,6 +193,101 @@ afterEach(() => {
 });
 
 describe('per-tab telemetry persistence', () => {
+  it('keeps two complete schema-3 runs and the prior archive inside a 5 MiB tab quota', async () => {
+    vi.useFakeTimers();
+    telemetryStorage.byteLimit = 5 * 1024 * 1024;
+    const { useGame } = await import('../../src/ui/store');
+    const runId = JSON.parse(useGame.getState().exportTelemetry()).runId;
+
+    for (let tick = 0; tick < 400 && !useGame.getState().ending; tick += 1) {
+      if (useGame.getState().speed === 0) {
+        useGame.getState().setSpeed(4);
+      }
+      await vi.advanceTimersByTimeAsync(300);
+      await Promise.resolve();
+    }
+
+    expect(useGame.getState().ending).toBeDefined();
+    expect(useGame.getState().lastDay?.day).toBe(1_080);
+    const storedRaw = sessionStorage.getItem(TELEMETRY_KEY);
+    expect(storedRaw).not.toBeNull();
+    expect(storedRaw).toMatch(/^agi-telemetry-gzip-v1:/);
+    expect(new TextEncoder().encode(storedRaw ?? '').byteLength).toBeLessThanOrEqual(
+      telemetryStorage.byteLimit,
+    );
+    const exported = JSON.parse(useGame.getState().exportTelemetry()) as {
+      runId: string;
+      payload: {
+        events: Array<{ kind: string }>;
+        days: unknown[];
+        actions: unknown[];
+        reports: unknown[];
+        rivalDecisions: unknown[];
+        modelLabEvents: unknown[];
+        modelPerceptionUpdates: unknown[];
+      };
+      days?: unknown;
+    };
+    expect(telemetryStorage.largestTelemetryBytes).toBeLessThanOrEqual(
+      telemetryStorage.byteLimit,
+    );
+    expect(exported.runId).toBe(runId);
+    expect(Object.hasOwn(exported, 'days')).toBe(false);
+    expect(
+      exported.payload.events.some(
+        (event) => event.kind === 'telemetryStorageFailure',
+      ),
+    ).toBe(false);
+
+    useGame.getState().newGame();
+    const secondRunId = JSON.parse(
+      useGame.getState().exportTelemetry(),
+    ).runId as string;
+    for (let tick = 0; tick < 400 && !useGame.getState().ending; tick += 1) {
+      if (useGame.getState().speed === 0) {
+        useGame.getState().setSpeed(4);
+      }
+      await vi.advanceTimersByTimeAsync(300);
+      await Promise.resolve();
+    }
+    expect(useGame.getState().lastDay?.day).toBe(1_080);
+    expect(sessionStorage.getItem(PREVIOUS_TELEMETRY_KEY)).toMatch(
+      /^agi-telemetry-gzip-v1:/,
+    );
+    expect(telemetryStorage.totalBytes()).toBeLessThanOrEqual(
+      telemetryStorage.byteLimit,
+    );
+    expect(
+      JSON.parse(useGame.getState().exportTelemetry()).payload.events.some(
+        (event: { kind: string }) => event.kind === 'telemetryStorageFailure',
+      ),
+    ).toBe(false);
+
+    vi.resetModules();
+    const reloaded = await import('../../src/ui/store');
+    expect(JSON.parse(reloaded.useGame.getState().exportTelemetry()).runId).toBe(
+      secondRunId,
+    );
+  }, 120_000);
+
+  it('coalesces repeated allocation changes into one full recovery write', async () => {
+    vi.useFakeTimers();
+    const { useGame } = await import('../../src/ui/store');
+    telemetryStorage.telemetryWrites = 0;
+
+    for (let sharePercent = 1; sharePercent <= 20; sharePercent += 1) {
+      useGame.getState().act({
+        type: 'setTrainingAllocation',
+        runId: 'missing-run',
+        sharePercent,
+      });
+    }
+
+    expect(telemetryStorage.telemetryWrites).toBe(0);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(telemetryStorage.telemetryWrites).toBe(1);
+  });
+
   it('exports one comparable actor operating row for the player and every rival', async () => {
     vi.useFakeTimers();
     const { useGame } = await import('../../src/ui/store');
@@ -55,20 +296,22 @@ describe('per-tab telemetry persistence', () => {
     await vi.advanceTimersByTimeAsync(300);
     useGame.getState().pause();
 
-    const payload = JSON.parse(useGame.getState().exportTelemetry()) as {
-      days: Array<{
-        day: number;
-        actorStats: Array<{
-          actorId: string;
-          actorKind: 'player' | 'rival';
-          revenueToday: number;
-          netToday: number;
-          degradation: number;
-          trustDelta: number;
+    const exported = JSON.parse(useGame.getState().exportTelemetry()) as {
+      payload: {
+        days: Array<{
+          day: number;
+          actorStats: Array<{
+            actorId: string;
+            actorKind: 'player' | 'rival';
+            revenueToday: number;
+            netToday: number;
+            degradation: number;
+            trustDelta: number;
+          }>;
         }>;
-      }>;
+      };
     };
-    const actorStats = payload.days[0]?.actorStats ?? [];
+    const actorStats = exported.payload.days[0]?.actorStats ?? [];
 
     expect(actorStats).toHaveLength(5);
     expect(new Set(actorStats.map((entry) => entry.actorId))).toEqual(
@@ -103,6 +346,77 @@ describe('per-tab telemetry persistence', () => {
     );
   });
 
+  it('archives corrupt compressed bytes and installs one reloadable replacement', async () => {
+    const corrupt = 'agi-telemetry-gzip-v1:not-base64!';
+    sessionStorage.setItem(TELEMETRY_KEY, corrupt);
+
+    const { useGame } = await import('../../src/ui/store');
+    useGame.getState().setGuidanceFocus('frontier');
+    const firstRunId = JSON.parse(useGame.getState().exportTelemetry()).runId as string;
+    const replacementRaw = sessionStorage.getItem(TELEMETRY_KEY);
+
+    expect(sessionStorage.getItem(PREVIOUS_TELEMETRY_KEY)).toBe(corrupt);
+    expect(replacementRaw).not.toBe(corrupt);
+    expect(JSON.parse(replacementRaw ?? 'null').runId).toBe(firstRunId);
+
+    vi.resetModules();
+    const reloaded = await import('../../src/ui/store');
+    expect(JSON.parse(reloaded.useGame.getState().exportTelemetry()).runId).toBe(
+      firstRunId,
+    );
+  });
+
+  it('rolls back every recovery key when telemetry rotation fails mid-write', async () => {
+    const state = createInitialState(91_002);
+    const source = createTelemetryEnvelope({
+      runId: 'rotation-source',
+      startedAt: '2026-08-12T20:00:00.000Z',
+      seed: state.seed + 1,
+      rulesetId: state.rulesetId,
+      difficultyId: state.difficultyId,
+      eventMode: 'off',
+      guidanceFocusHistory: [],
+      days: [],
+      actions: [],
+      events: [],
+      reports: [],
+      rivalDecisions: [],
+      modelLabEvents: [],
+      modelPerceptionUpdates: [],
+    } satisfies TelemetrySessionInput);
+    const sourceRaw = JSON.stringify(source);
+    const priorRaw = JSON.stringify({ prior: 'keep-me' });
+    const cursorRaw = JSON.stringify({ runId: source.runId, cursor: {} });
+    sessionStorage.setItem(TELEMETRY_KEY, sourceRaw);
+    sessionStorage.setItem(PREVIOUS_TELEMETRY_KEY, priorRaw);
+    sessionStorage.setItem(TELEMETRY_CURSOR_KEY, cursorRaw);
+    localStorage.setItem(
+      SAVE_KEY,
+      JSON.stringify(
+        createSaveEnvelope(
+          state,
+          { reports: [], history: [] },
+          '2026-08-12T20:00:00.000Z',
+        ),
+      ),
+    );
+    telemetryStorage.failNextSetKey = TELEMETRY_KEY;
+
+    const { useGame } = await import('../../src/ui/store');
+
+    expect(sessionStorage.getItem(TELEMETRY_KEY)).toBe(sourceRaw);
+    expect(sessionStorage.getItem(PREVIOUS_TELEMETRY_KEY)).toBe(priorRaw);
+    expect(sessionStorage.getItem(TELEMETRY_CURSOR_KEY)).toBe(cursorRaw);
+    expect(
+      JSON.parse(useGame.getState().exportTelemetry()).payload.events,
+    ).toContainEqual({
+      day: 1,
+      kind: 'telemetryStorageFailure',
+      message:
+        'Telemetry storage write failed; the in-memory run continues and reload will resume from the last saved telemetry checkpoint.',
+    });
+  });
+
   it('starts an independent run when a second tab has its own session storage', async () => {
     const firstTabStorage = sessionStorage;
     const { useGame } = await import('../../src/ui/store');
@@ -119,6 +433,160 @@ describe('per-tab telemetry persistence', () => {
 
     expect(secondRunId).not.toBe(firstRunId);
     expect(firstTabStorage.getItem(TELEMETRY_KEY)).toBe(firstPayload);
+  });
+
+  it('rotates telemetry that is ahead of a restored quarter save into a lineage-linked run', async () => {
+    vi.useFakeTimers();
+    const { priorEnvelope } = installDay181SaveAndDay201Telemetry();
+    const priorRaw = sessionStorage.getItem(TELEMETRY_KEY);
+
+    const { useGame } = await import('../../src/ui/store');
+    const continued = JSON.parse(useGame.getState().exportTelemetry()) as {
+      runId: string;
+      payload: {
+        days: Array<{ day: number }>;
+        events: Array<{ day: number; kind: string; message: string }>;
+        modelLabEvents: Array<{ seq: number; day: number }>;
+        modelPerceptionUpdates: Array<{ seq: number; day: number }>;
+      };
+    };
+
+    expect(continued.runId).not.toBe(priorEnvelope.runId);
+    expect(continued.payload.days).toEqual([]);
+    expect(continued.payload.events).toEqual([
+      {
+        day: 181,
+        kind: 'telemetryContinuation',
+        message:
+          'Continued from telemetry run run-before-rollback: local recovery day 201, synced telemetry day 0, restored save day 181 cannot safely resume the prior sequence.',
+      },
+    ]);
+    expect(sessionStorage.getItem(PREVIOUS_TELEMETRY_KEY)).toBe(priorRaw);
+
+    useGame.getState().setSpeed(1);
+    await vi.advanceTimersByTimeAsync(300);
+    await Promise.resolve();
+    useGame.getState().pause();
+
+    const afterTick = JSON.parse(useGame.getState().exportTelemetry()).payload as {
+      days: Array<{ day: number }>;
+      events: Array<{ day: number }>;
+      modelLabEvents: Array<{ seq: number; day: number }>;
+      modelPerceptionUpdates: Array<{ seq: number; day: number }>;
+    };
+    expect(afterTick.days.map((day) => day.day)).toEqual([181]);
+    expect(afterTick.events.every((event) => event.day >= 181)).toBe(true);
+    expect(
+      afterTick.modelLabEvents.map((event) => event.seq),
+    ).toEqual(afterTick.modelLabEvents.map((_, index) => index));
+    expect(
+      afterTick.modelPerceptionUpdates.map((update) => update.seq),
+    ).toEqual(afterTick.modelPerceptionUpdates.map((_, index) => index));
+  });
+
+  it('rotates when the network checkpoint is ahead of the local throttled snapshot', async () => {
+    const { priorEnvelope } = installDay181SaveAndSyncedDay201Checkpoint();
+    const priorRaw = sessionStorage.getItem(TELEMETRY_KEY);
+
+    const { useGame } = await import('../../src/ui/store');
+    const continued = JSON.parse(useGame.getState().exportTelemetry()) as {
+      runId: string;
+      payload: { events: Array<{ day: number; kind: string; message: string }> };
+    };
+
+    expect(continued.runId).not.toBe(priorEnvelope.runId);
+    expect(continued.payload.events).toEqual([
+      {
+        day: 181,
+        kind: 'telemetryContinuation',
+        message:
+          'Continued from telemetry run run-before-rollback: local recovery day 181, synced telemetry day 201, restored save day 181 cannot safely resume the prior sequence.',
+      },
+    ]);
+    expect(sessionStorage.getItem(PREVIOUS_TELEMETRY_KEY)).toBe(priorRaw);
+  });
+
+  it('rotates when the save is ahead but the remote sequence exceeds local recovery', async () => {
+    const fixture = installDay181SaveAndSyncedDay201Checkpoint();
+    let state = createInitialState(18_201);
+    let lastDay: DayStats | undefined;
+    for (let elapsed = 0; elapsed < 201; elapsed += 1) {
+      const result = runDay(state, []);
+      state = result.state;
+      lastDay = result.dayStats;
+    }
+    expect(currentDay(state)).toBe(202);
+    localStorage.setItem(
+      SAVE_KEY,
+      JSON.stringify(
+        createSaveEnvelope(
+          state,
+          { reports: [], history: [], lastDay },
+          '2026-08-12T20:10:00.000Z',
+        ),
+      ),
+    );
+
+    const { useGame } = await import('../../src/ui/store');
+    const continued = JSON.parse(useGame.getState().exportTelemetry()) as {
+      runId: string;
+      payload: { events: Array<{ message: string }> };
+    };
+    expect(continued.runId).not.toBe(fixture.priorEnvelope.runId);
+    expect(continued.payload.events[0]?.message).toBe(
+      'Continued from telemetry run run-before-rollback: local recovery day 181, synced telemetry day 201, restored save day 202 cannot safely resume the prior sequence.',
+    );
+  });
+
+  it('records the newest accepted network day in the small cursor checkpoint', async () => {
+    vi.useFakeTimers();
+    const { useGame } = await import('../../src/ui/store');
+
+    useGame.getState().setSpeed(1);
+    await vi.advanceTimersByTimeAsync(300);
+    await Promise.resolve();
+    await Promise.resolve();
+    useGame.getState().pause();
+
+    expect(
+      JSON.parse(sessionStorage.getItem(TELEMETRY_CURSOR_KEY) ?? 'null'),
+    ).toMatchObject({
+      runId: JSON.parse(useGame.getState().exportTelemetry()).runId,
+      latestDay: 1,
+    });
+  });
+
+  it('keeps the last valid session reloadable and records a failed telemetry write in memory', async () => {
+    const { useGame } = await import('../../src/ui/store');
+    useGame.getState().setGuidanceFocus('enterprise');
+    const firstRaw = sessionStorage.getItem(TELEMETRY_KEY);
+    const firstRunId = JSON.parse(firstRaw ?? 'null').runId as string;
+    telemetryStorage.failTelemetryWrites = true;
+
+    useGame.getState().setGuidanceFocus('open');
+
+    expect(sessionStorage.getItem(TELEMETRY_KEY)).toBe(firstRaw);
+    const failed = JSON.parse(useGame.getState().exportTelemetry()).payload as {
+      events: Array<{ kind: string; message: string }>;
+    };
+    expect(failed.events).toContainEqual({
+      day: 1,
+      kind: 'telemetryStorageFailure',
+      message:
+        'Telemetry storage write failed; the in-memory run continues and reload will resume from the last saved telemetry checkpoint.',
+    });
+
+    telemetryStorage.failTelemetryWrites = false;
+    vi.resetModules();
+    const reloaded = await import('../../src/ui/store');
+    const restored = JSON.parse(reloaded.useGame.getState().exportTelemetry()) as {
+      runId: string;
+      payload: { guidanceFocusHistory: Array<{ focus: string }> };
+    };
+    expect(restored.runId).toBe(firstRunId);
+    expect(restored.payload.guidanceFocusHistory).toEqual([
+      { day: 1, focus: 'enterprise' },
+    ]);
   });
 
   it('never installs an old in-flight response cursor into a newly created run', async () => {

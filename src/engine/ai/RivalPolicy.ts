@@ -11,6 +11,7 @@ import {
 import { canFocus } from '../_research';
 import {
   CURRENT_BASE_RULESET,
+  type ModelLabRules,
   type RivalRules,
   type TrainingRules,
 } from '../core/rules';
@@ -48,6 +49,8 @@ import {
   rivalDoctrinePrice,
   type MarketPriceOffer,
 } from './RivalPricing';
+import { createRivalModelLabStartAction } from './RivalModelLabPlanner';
+import { selectRivalPriceLadderActions } from './RivalPriceLadder';
 
 /**
  * The bounded information a rival policy receives at a decision point.
@@ -84,6 +87,8 @@ export interface RivalObservation {
   marketOffers?: readonly MarketPriceOffer[];
   /** The training law used by both capability evaluation and its inverse. */
   trainingRules?: TrainingRules;
+  /** The versioned rich-plan law. Undefined keeps pre-v0.5 callers legacy. */
+  modelLabRules?: ModelLabRules;
   /** Difficulty-specific rival ambition. The simulation supplies this from the
    * immutable ruleset stored on the game. */
   rivalRules?: RivalRules;
@@ -621,6 +626,25 @@ function startPretrain(
   }
   const paramsB = _profileParamsB(profile, rivalFleet(rival));
   const targetGpuDays = trainingTarget(observation, profile, paramsB);
+  if (observation.modelLabRules?.enabled) {
+    return createRivalModelLabStartAction({
+      actorId: rival.id,
+      strategy: rival.strategy,
+      runSequence: rival.nextTrainingRunSequence ?? 1,
+      name: nextModelName(rival),
+      doctrineParameterCountB: paramsB,
+      doctrineComputeBudgetGpuDays: targetGpuDays,
+      algorithmicEfficiency: rival.research.multipliers.algoEfficiency,
+      doctrineDataQuality: rival.research.multipliers.dataQuality,
+      maximumRequestedGpus: capacity,
+      minimumTrainingDays: profile.minimumTrainingDays,
+      fleetGpus: rivalFleet(rival),
+      acquiredDataSourceIds: rival.dataSources,
+      trainingRules:
+        observation.trainingRules ?? CURRENT_BASE_RULESET.training,
+      rules: observation.modelLabRules,
+    });
+  }
   // Pace the reservation to the doctrine's minimum run length rather than
   // throwing every free rack at it. See `TrainingProfile.minimumTrainingDays`:
   // the racks this leaves alone are racks serving customers.
@@ -628,11 +652,12 @@ function startPretrain(
     1,
     Math.ceil(targetGpuDays / Math.max(1, profile.minimumTrainingDays)),
   );
+  const requestedGpus = Math.min(capacity, paced);
   return {
     type: 'startPretrain',
     name: nextModelName(rival),
     targetGpuDays,
-    reservedGpus: Math.min(capacity, paced),
+    reservedGpus: requestedGpus,
     paramsB,
   };
 }
@@ -1159,6 +1184,20 @@ export function planRivalDecision(
     },
     effectiveRivalRules,
   );
+  const ladderPriceActions = observation.modelLabRules?.enabled
+    ? selectRivalPriceLadderActions({
+        day: observation.day,
+        actorId: rival.id,
+        coreStrategy: rival.strategy,
+        activeProgram: selection.strategy,
+        servingModels: servingModels(rival),
+        marketOffers: observation.marketOffers ?? [],
+        evidence: rival.lastDayStats,
+        healthyServiceDays: rival.decision.healthyServiceDays ?? 0,
+        programChanged: changedProgram,
+        rules: effectiveRivalRules,
+      })
+    : [];
   const fundingPlan = selectRivalFundingResponse({
     day: observation.day,
     quarter: observation.quarter,
@@ -1187,7 +1226,10 @@ export function planRivalDecision(
   });
   const actions = composeRivalActions([
     { source: 'funding', actions: fundingPlan.actions },
-    { source: 'service', actions: servicePlan.actions },
+    {
+      source: 'service',
+      actions: [...ladderPriceActions, ...servicePlan.actions],
+    },
     { source: 'compute', actions: computePlan.actions },
     { source: 'core', actions: corePlan.actions },
     { source: 'program', actions: program },

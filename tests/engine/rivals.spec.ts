@@ -154,6 +154,8 @@ describe('rank-driven hype', () => {
     // model left sitting `ready` never moves rank and so never earns the rank
     // bonus. Deploying is what a player chasing the rank would do anyway; the
     // contract under test is still "bonus only on an improvement".
+    const rival = makeRival({ strategy: 'cheap', capability: 32 });
+    rival.decision.nextDecisionDay = DAYS_PER_QUARTER + 1;
     const state = makeState({
       models: [
         makeModel({
@@ -161,7 +163,7 @@ describe('rank-driven hype', () => {
           baseCapability: 30,
         }),
       ],
-      rivals: [makeRival({ strategy: 'cheap', capability: 32 })],
+      rivals: [rival],
     });
     let result = runDay(state, [
       { type: 'startPretrain', name: 'Nova-2', targetGpuDays: 60, reservedGpus: 60 },

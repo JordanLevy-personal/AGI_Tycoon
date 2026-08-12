@@ -104,6 +104,18 @@ describe('v0.4 rules identity', () => {
 });
 
 describe('Founder, Challenger, and Frontier presets', () => {
+  it('reuses one immutable resolved rules object for the same stored identity', () => {
+    const first = rulesFor('challenger');
+    const replay = resolveRuleset({
+      rulesetId: CURRENT_RULESET_ID,
+      difficultyId: 'challenger',
+    });
+
+    expect(replay).toBe(first);
+    expect(rulesFor('founder')).not.toBe(first);
+    expect(rulesFor('frontier')).not.toBe(first);
+  });
+
   it('publishes every player-visible rule axis in each chooser summary', () => {
     const expected = {
       founder: ['$32M', '140 GPUs', 'supply 1.25x', 'cloud 1.20x', 'rival target -3', 'interval 1.25x', 'contest 1.05'],

@@ -38,6 +38,15 @@ type RivalProgramRun = {
   state: GameState;
 };
 
+type PretrainAction = Extract<PlayerAction, { type: 'startPretrain' }>;
+
+/** Compare the same compute commitment across legacy and rich action shapes. */
+function pretrainComputeBudget(action: PretrainAction): number {
+  return 'plan' in action
+    ? action.plan.computeBudgetGpuDays
+    : action.targetGpuDays;
+}
+
 const STRATEGIC_FAMILY: Readonly<Record<PlayerAction['type'], StrategicFamily>> = {
   startPretrain: 'training',
   startPosttrain: 'training',
@@ -237,9 +246,9 @@ describe('Cycle 2: sustained autonomous rival strategy programs', () => {
         continue;
       }
       expect(
-        pressuredTraining.action.targetGpuDays,
+        pretrainComputeBudget(pressuredTraining.action),
         `${rival.name} should increase its compute-backed response to a large player lead`,
-      ).toBeGreaterThan(baselineTraining.action.targetGpuDays);
+      ).toBeGreaterThan(pretrainComputeBudget(baselineTraining.action));
     }
   });
 });

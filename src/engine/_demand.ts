@@ -16,6 +16,8 @@ import {
   SENTIMENT_DEMAND_GROWTH,
   TOKENS_PER_GPU_QUARTER,
 } from './constants';
+import { CURRENT_BASE_RULESET } from './core/rules';
+import { explainRichModelDemand } from './modelLab/ModelLaboratory';
 import type { DemandFactors, ModelEntity, Segment } from './types';
 
 export interface DailyServingInput {
@@ -303,6 +305,15 @@ export function dailyDemandBySegment(
 export function modelSegmentDemandUtility(model: ModelEntity, segment: Segment): number {
   const config = SEGMENTS[segment];
   const price = Math.max(model.price, 0.01);
+  if (model.identity) {
+    const explanation =
+      model.demandExplanation ??
+      explainRichModelDemand(model.identity, CURRENT_BASE_RULESET.modelLab);
+    const strength =
+      explanation.segments.find((entry) => entry.segment === segment)
+        ?.strength ?? 1;
+    return strength * (REFERENCE_PRICE / price) ** config.elasticity;
+  }
   const score = segmentScore(model, segment);
   const appeal =
     (Math.max(1, score) / 50) **

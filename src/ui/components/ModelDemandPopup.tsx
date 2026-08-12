@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 import { num, pct, tokens } from '../format';
 import { deriveLabEvents, mergeLabEvents } from '../labEvents';
+import { buildModelDemandExplanationView } from '../modelLaboratoryView';
 import { buildModelDemandChart } from '../modelDemandSeries';
 import { useGame } from '../store';
 
@@ -42,6 +43,13 @@ export function ModelDemandPopup({
   const events = useMemo(
     () => mergeLabEvents(labEvents, deriveLabEvents(state)),
     [labEvents, state],
+  );
+  const demandExplanation = useMemo(
+    () =>
+      model?.demandExplanation
+        ? buildModelDemandExplanationView(model.demandExplanation)
+        : undefined,
+    [model?.demandExplanation],
   );
 
   useEffect(() => {
@@ -99,6 +107,50 @@ export function ModelDemandPopup({
           ✕
         </button>
       </div>
+
+      {demandExplanation ? (
+        <section className="lab-profile-block" aria-label="Demand explanation">
+          <div className="panel-title">DEMAND STRENGTH</div>
+          <div className="dim">
+            Stored model evidence. Each named factor contributes to the segment
+            strength used by demand.
+          </div>
+          <div className="model-laboratory-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>SEGMENT / TERM</th>
+                  <th className="num">FACTOR</th>
+                  <th>WHY</th>
+                </tr>
+              </thead>
+              {demandExplanation.segments.map((segment) => (
+                <tbody key={segment.segment}>
+                  <tr>
+                    <th scope="rowgroup" colSpan={3}>
+                      {segment.segment} ·{' '}
+                      <span className="num">
+                        {segment.strength.toFixed(3)}× strength
+                      </span>
+                    </th>
+                  </tr>
+                  {segment.terms.map((term, index) => (
+                    <tr
+                      key={`${segment.segment}:${term.sourceKind}:${term.sourceId}:${index}`}
+                    >
+                      <th scope="row">
+                        {term.sourceKind} · {term.sourceId}
+                      </th>
+                      <td className="num">{term.multiplier.toFixed(3)}×</td>
+                      <td>{term.message}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              ))}
+            </table>
+          </div>
+        </section>
+      ) : null}
 
       {chart.empty ? (
         <div className="dim num">no traded days yet — unpause to build the curve</div>

@@ -753,7 +753,22 @@ commitments, success requirements, or selected-guide grades.
   immediately actionable, and time controls follow the player through long
   tabs without becoming a modal-layer or responsive-layout hazard.
 
-## TODO
+## Current milestone
+
+- v0.5 Model Laboratory is complete on the experiment branch. Rich canonical
+  pretraining, durable actor run sequences, weighted allocation and release,
+  checkpoints, seeded identities, explained demand, earned perceptions, rival
+  portfolios, schema-3 saves, and schema-3 telemetry are integrated.
+- Production projection uses an injected compatibility scaling law and an 80%
+  interval inside the seeded safety bound. The calibrated set covers three
+  segment plans and 200 deterministic seeds per plan.
+- The player Models flow composes the shared validator, p10/p50/p90 projection,
+  compute-optimal guidance, owned-corpus selection, weighted allocation,
+  checkpoint curves, stored identity, economic-cost quote, and stored demand
+  explanation. Legacy v0.4 rules keep the old action shape.
+- The next implementation milestone is v0.6 users, loyalty, and the data
+  economy. The user checkpoint for v0.5 remains Jordan's unguided review of
+  three different model plans.
 
 - Add longer-horizon rent-versus-buy planning once the daily compute market can
   reflect rival demand, then continue hybrid/full-run browser comparisons
@@ -916,3 +931,45 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   `docs/testing/v0.4-browser-smoke.md`.
 - The next milestone is the v0.5 model laboratory. Its contract work remains
   outside this exact v0.4 checkpoint. No merge or push to `main` was performed.
+
+## v0.5 model laboratory complete — 2026-08-12
+
+- Added pure plan validation, selected-dataset resolution, compute-optimal
+  guidance, calibrated p10/p50/p90 projection, weighted idle-GPU allocation,
+  deterministic checkpoint/loss curves, seeded realization, architecture
+  identity, explained segment demand, earned perception, identity
+  re-snapshotting, and economic-cost quoting.
+- Player and rival actors now use the same rich model-laboratory contracts and
+  canonical action executor. Each actor owns a durable run sequence. Rivals
+  plan rich models and maintain bounded multi-model price ladders.
+- Preserved compatibility capability as knowledge plus alignment divided by
+  two. Dataset segment bias enters demand once. Post-training updates identity
+  without losing plan, dataset, trait, perception, or run provenance.
+- Save schema 3 persists the complete rich state. Frozen v0.4 save and
+  telemetry fixtures prove immutable migration. Current and legacy rulesets
+  remain distinct, and v0.4 replays do not fabricate rich identity.
+- Telemetry schema 3 records plans, checkpoints, completions, post-training,
+  realized identities, and exact perception contributions as transient streams.
+  The SQLite sink uses idempotent sequence keys. Catalog version 13 documents
+  the new fields.
+- Added bounded compressed tab recovery, public canonical export, atomic
+  rotation, sequence-safe continuation after save rewind, no-change perception
+  filtering, and coalesced high-frequency allocation persistence. A current
+  plus prior complete run fits inside the tested 5 MiB aggregate quota.
+- Added the complete player Models flow: plan form, economic-cost quote,
+  allocation controls, checkpoint curve, completed identity, and stored
+  segment-demand explanation. Wide tables scroll internally. The document is
+  contained at 320, 768, 1,280, and 1,920 CSS pixels.
+- Final balance evidence covered 300 maintained and 120 control runs. All 420
+  artifacts were present and had zero attribution anomalies. Every maintained
+  run reached day 1,080. All 60 active Frontier-policy runs survived and
+  reached rank 1; all 41 observed later losses recovered. The old v0.4
+  15-of-20 loss-frequency proxy was replaced by the semantic recovery invariant
+  plus an accepted-deploy causal test.
+- Complete automated gate under Node 26.4.0: 163/163 files and 1,342/1,342
+  tests passed. Production build, lint, catalog parse, CLI help, and diff checks
+  passed. The existing large-bundle warning remains.
+- Tracked evidence:
+  `docs/testing/evidence/v0.5.0-alpha.1-autoplay.md` and
+  `docs/testing/v0.5-browser-smoke.md`.
+- No merge or push to `main` was performed.

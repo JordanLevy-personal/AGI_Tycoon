@@ -1,5 +1,5 @@
 {
-  "version": 10,
+  "version": 13,
   "updatedAt": "2026-08-12",
   "purpose": "Canonical catalog of current AGI Tycoon playtest telemetry and planned records for comparing evidence-backed autonomous rival decisions, human-equivalent actions, run configuration, and emergent outcomes.",
   "reviewPolicy": {
@@ -50,7 +50,7 @@
           "type": "string",
           "source": "GameState.rulesetId -> TelemetrySession.rulesetId -> runs.ruleset_id",
           "implemented": true,
-          "rationale": "Identifies the immutable economic-law registry used by the run so analysis never mixes legacy v0.3.1 behavior with current v0.4 behavior."
+          "rationale": "Identifies the immutable economic-law registry used by the run so analysis never mixes legacy v0.3.1 or v0.4 behavior with current v0.5 behavior."
         },
         {
           "name": "difficultyId",
@@ -545,7 +545,7 @@
           "type": "enum",
           "source": "FeedItem.kind -> events.kind",
           "implemented": true,
-          "rationale": "Currently distinguishes model-ready, GPU delivery, research, funding-offer, and rival-release events."
+          "rationale": "Distinguishes gameplay events plus telemetryContinuation after a save rewind and telemetryStorageFailure when the in-memory run is ahead of its last durable checkpoint."
         },
         {
           "name": "message",
@@ -609,6 +609,218 @@
           "source": "planned structured model and training event payload",
           "implemented": false,
           "rationale": "Stores raw model stats, compute targets, invested GPU-days, price, and other event-specific values needed for later balancing."
+        }
+      ]
+    },
+    {
+      "name": "modelLaboratoryEvents",
+      "source": "ActionResult.modelLabEvents and DayResult.modelLabEvents -> src/ui/store.ts TelemetrySession.modelLabEvents -> telemetry/plugin.ts model_lab_events table",
+      "rationale": "Stores each accepted rich plan, fixed training checkpoint, seeded pretraining completion, and post-training identity resnapshot as an actor-attributed transient result. This preserves decisions and outcomes that cannot be reconstructed after completed runs leave GameState.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "runId",
+          "type": "uuid",
+          "source": "TelemetrySession.runId -> model_lab_events.run_id",
+          "implemented": true,
+          "rationale": "Joins the model-laboratory event to its playtest run."
+        },
+        {
+          "name": "seq",
+          "type": "integer",
+          "source": "buildTelemetryDelta absolute modelLabEvents offset -> model_lab_events.seq",
+          "implemented": true,
+          "rationale": "Provides stable, idempotent ordering when several actors cross several checkpoints on one day."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "source": "ModelLabDomainEvent.day -> model_lab_events.day",
+          "implemented": true,
+          "rationale": "Places the event on the shared simulation timeline."
+        },
+        {
+          "name": "kind",
+          "type": "enum:training-plan-created|training-checkpoint|training-completed|posttraining-completed",
+          "source": "TelemetryModelLabEvent.kind -> model_lab_events.kind",
+          "implemented": true,
+          "rationale": "Distinguishes the decision, progress, realized pretraining identity, and post-training identity boundaries."
+        },
+        {
+          "name": "actorId",
+          "type": "string",
+          "source": "ModelLabDomainEvent.actorId -> model_lab_events.actor_id",
+          "implemented": true,
+          "rationale": "Attributes the event to the player or the exact rival lab."
+        },
+        {
+          "name": "actorKind",
+          "type": "enum:player|rival",
+          "source": "ModelLabDomainEvent.actorKind -> model_lab_events.actor_kind",
+          "implemented": true,
+          "rationale": "Supports direct player-versus-rival contract comparisons."
+        },
+        {
+          "name": "trainingRunId",
+          "type": "string",
+          "source": "ModelLabDomainEvent.trainingRunId -> model_lab_events.training_run_id",
+          "implemented": true,
+          "rationale": "Joins the plan, every checkpoint, and completion for one active run."
+        },
+        {
+          "name": "runSequence",
+          "type": "positive-integer",
+          "source": "ModelLabDomainEvent.runSequence -> model_lab_events.run_sequence",
+          "implemented": true,
+          "rationale": "Preserves the durable actor-local sequence used by seeded realization and replay."
+        },
+        {
+          "name": "modelId",
+          "type": "nullable-string",
+          "source": "TelemetryTrainingCompleted.modelId or TelemetryPosttrainingCompleted.modelId -> model_lab_events.model_id",
+          "implemented": true,
+          "rationale": "Joins pretraining and post-training completions to the realized model; plan and checkpoint rows remain null."
+        },
+        {
+          "name": "plan",
+          "type": "nullable-json-object",
+          "source": "TelemetryTrainingPlanCreated.plan -> model_lab_events.record",
+          "implemented": true,
+          "rationale": "Captures plan ID, architecture, parameter, token and compute budgets, exact selected dataset, objective weights, and allocation policy."
+        },
+        {
+          "name": "allocationSharePercent",
+          "type": "nullable-number",
+          "source": "TelemetryTrainingPlanCreated.allocationSharePercent -> model_lab_events.record",
+          "implemented": true,
+          "rationale": "Records the normalized initial weighted-idle allocation for the accepted plan."
+        },
+        {
+          "name": "checkpoint",
+          "type": "nullable-json-object",
+          "source": "TelemetryTrainingCheckpoint.checkpoint -> model_lab_events.record",
+          "implemented": true,
+          "rationale": "Captures threshold progress, invested GPU-days, loss, and projected benchmark evidence."
+        },
+        {
+          "name": "projection",
+          "type": "nullable-json-object",
+          "source": "TelemetryTrainingCheckpoint.projection -> model_lab_events.record",
+          "implemented": true,
+          "rationale": "Retains the p10, p50, p90, and confidence range shown before completion."
+        },
+        {
+          "name": "realization",
+          "type": "nullable-json-object",
+          "source": "TelemetryTrainingCompleted.realization -> model_lab_events.record",
+          "implemented": true,
+          "rationale": "Captures the seed and bounded per-benchmark variation that realized the completed result."
+        },
+        {
+          "name": "identity",
+          "type": "nullable-json-object",
+          "source": "TelemetryTrainingCompleted or TelemetryPosttrainingCompleted benchmarks, traits, and earnedPerceptions -> model_lab_events.record",
+          "implemented": true,
+          "rationale": "Stores each current four-benchmark vector, bounded architecture traits, and earned-perception snapshot for demand and balance analysis."
+        }
+      ]
+    },
+    {
+      "name": "modelPerceptionUpdates",
+      "source": "DayResult.modelPerceptionUpdates -> src/ui/store.ts TelemetrySession.modelPerceptionUpdates -> telemetry/plugin.ts model_perception_updates table",
+      "rationale": "Stores each settled earned-perception change as a transient actor/model/day record. Raw contribution evidence lets playtest analysis explain and reconcile reliability, value, price, and incident effects without adding event history to GameState.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "runId",
+          "type": "uuid",
+          "source": "TelemetrySession.runId -> model_perception_updates.run_id",
+          "implemented": true,
+          "rationale": "Joins the perception change to its playtest run."
+        },
+        {
+          "name": "seq",
+          "type": "integer",
+          "source": "buildTelemetryDelta absolute modelPerceptionUpdates offset -> model_perception_updates.seq",
+          "implemented": true,
+          "rationale": "Provides stable, idempotent ordering when several models change on one day."
+        },
+        {
+          "name": "day",
+          "type": "integer",
+          "source": "EarnedPerceptionUpdate.day -> model_perception_updates.day",
+          "implemented": true,
+          "rationale": "Places the settled update on the shared simulation timeline."
+        },
+        {
+          "name": "actorId",
+          "type": "string",
+          "source": "EarnedPerceptionUpdate.subject.actorId -> model_perception_updates.actor_id",
+          "implemented": true,
+          "rationale": "Attributes the update to the player or exact rival lab."
+        },
+        {
+          "name": "actorKind",
+          "type": "enum:player|rival",
+          "source": "mapModelPerceptionUpdateToTelemetry -> model_perception_updates.actor_kind",
+          "implemented": true,
+          "rationale": "Supports direct player-versus-rival contract comparisons."
+        },
+        {
+          "name": "modelId",
+          "type": "string",
+          "source": "EarnedPerceptionUpdate.subject.modelId -> model_perception_updates.model_id",
+          "implemented": true,
+          "rationale": "Joins the evidence and change to the exact serving model."
+        },
+        {
+          "name": "before",
+          "type": "perception-vector",
+          "source": "EarnedPerceptionUpdate.before -> model_perception_updates.before_values",
+          "implemented": true,
+          "rationale": "Stores reliability, steerability, and price fairness before settled evidence is applied."
+        },
+        {
+          "name": "after",
+          "type": "perception-vector",
+          "source": "EarnedPerceptionUpdate.after -> model_perception_updates.after_values",
+          "implemented": true,
+          "rationale": "Stores reliability, steerability, and price fairness after settled evidence is applied."
+        },
+        {
+          "name": "contributionSourceKinds",
+          "type": "enum-array:reliability|usage|value|incidents",
+          "source": "EarnedPerceptionUpdate.contributions[].sourceKind -> model_perception_updates.contributions",
+          "implemented": true,
+          "rationale": "Identifies the public evidence family for each ordered contribution."
+        },
+        {
+          "name": "contributionSourceIds",
+          "type": "string-array",
+          "source": "EarnedPerceptionUpdate.contributions[].sourceId -> model_perception_updates.contributions",
+          "implemented": true,
+          "rationale": "Retains canonical service-rate, realized-value, active-user, or incident identities for analysis."
+        },
+        {
+          "name": "contributionSignals",
+          "type": "number-array",
+          "source": "EarnedPerceptionUpdate.contributions[].signal -> model_perception_updates.contributions",
+          "implemented": true,
+          "rationale": "Stores each normalized raw signal before rule coefficients and bounds are applied."
+        },
+        {
+          "name": "contributionRequestedDeltas",
+          "type": "perception-vector-array",
+          "source": "EarnedPerceptionUpdate.contributions[].requestedDelta -> model_perception_updates.contributions",
+          "implemented": true,
+          "rationale": "Shows the unbounded change requested by each evidence source."
+        },
+        {
+          "name": "contributionAppliedDeltas",
+          "type": "perception-vector-array",
+          "source": "EarnedPerceptionUpdate.contributions[].appliedDelta -> model_perception_updates.contributions",
+          "implemented": true,
+          "rationale": "Lets analysis reconcile before plus ordered applied contributions to after, including caps."
         }
       ]
     },

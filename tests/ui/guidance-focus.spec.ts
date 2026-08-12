@@ -102,17 +102,19 @@ describe('switchable advisory guidance focus', () => {
       useGame.getState().exportTelemetry(),
     ) as {
       runId: string;
-      guidanceFocusHistory?: Array<{
-        day: number;
-        focus: GuidanceFocus;
-      }>;
+      payload: {
+        guidanceFocusHistory?: Array<{
+          day: number;
+          focus: GuidanceFocus;
+        }>;
+      };
     };
     expect(telemetry.runId).toBe(telemetryRunId);
     expect(
-      telemetry.guidanceFocusHistory?.map((entry) => entry.focus),
+      telemetry.payload.guidanceFocusHistory?.map((entry) => entry.focus),
     ).toEqual(['frontier', 'open']);
     expect(
-      telemetry.guidanceFocusHistory?.every(
+      telemetry.payload.guidanceFocusHistory?.every(
         (entry, index, history) =>
           index === 0 || entry.day >= history[index - 1].day,
       ),

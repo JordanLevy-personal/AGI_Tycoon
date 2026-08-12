@@ -50,7 +50,8 @@ export function createTelemetryEnvelope<T extends CurrentTelemetryPayloadIdentit
     !Object.hasOwn(DIFFICULTY_PRESETS, payload.difficultyId)
   ) {
     throw new Error(
-      'Telemetry schema 2 payload is missing ruleset or difficulty identity.',
+      `Telemetry schema ${TELEMETRY_SCHEMA_VERSION} payload is missing ` +
+        'ruleset or difficulty identity.',
     );
   }
   return {
@@ -63,9 +64,58 @@ export function createTelemetryEnvelope<T extends CurrentTelemetryPayloadIdentit
   };
 }
 
+function decodeIdentifiedEnvelope<T extends TelemetryPayloadIdentity>(
+  input: Record<string, unknown>,
+  schemaVersion: number,
+): TelemetryEnvelope<T> {
+  if (
+    typeof input.gameVersion !== 'string' ||
+    typeof input.runId !== 'string' ||
+    !hasRunId(input.payload)
+  ) {
+    throw new Error('Telemetry envelope is missing version or run identity.');
+  }
+  if (input.runId !== input.payload.runId) {
+    throw new Error('Telemetry envelope runId does not match its payload.');
+  }
+  if (
+    typeof input.rulesetId !== 'string' ||
+    input.rulesetId.length === 0 ||
+    typeof input.difficultyId !== 'string' ||
+    !Object.hasOwn(DIFFICULTY_PRESETS, input.difficultyId) ||
+    typeof input.payload.rulesetId !== 'string' ||
+    input.payload.rulesetId.length === 0 ||
+    typeof input.payload.difficultyId !== 'string' ||
+    !Object.hasOwn(DIFFICULTY_PRESETS, input.payload.difficultyId)
+  ) {
+    throw new Error(
+      `Telemetry schema ${schemaVersion} envelope and payload require ` +
+        'ruleset and difficulty identity.',
+    );
+  }
+  const payloadRuleset = input.payload.rulesetId;
+  const payloadDifficulty = input.payload.difficultyId as DifficultyId;
+  if (
+    input.rulesetId !== payloadRuleset ||
+    input.difficultyId !== payloadDifficulty
+  ) {
+    throw new Error(
+      'Telemetry envelope ruleset or difficulty does not match its payload.',
+    );
+  }
+  return {
+    ...(input as unknown as TelemetryEnvelope<T>),
+    schemaVersion,
+    rulesetId: input.rulesetId,
+    difficultyId: input.difficultyId as DifficultyId,
+    payload: input.payload as T,
+  };
+}
+
 /**
- * Decode current envelopes and the flat payloads written before v0.3.1.
- * The decoder does not mutate either form. Future schemas fail explicitly.
+ * Decode current envelopes and every public legacy boundary. The decoder does
+ * not mutate its input. Schema 2 remains sparse: it does not gain fabricated
+ * model-laboratory records when the current schema advances.
  */
 export function decodeTelemetryEnvelope<T extends TelemetryPayloadIdentity>(
   input: unknown,
@@ -110,46 +160,12 @@ export function decodeTelemetryEnvelope<T extends TelemetryPayloadIdentity>(
     };
   }
 
+  if (input.schemaVersion === 2) {
+    return decodeIdentifiedEnvelope<T>(input, 2);
+  }
+
   if (input.schemaVersion !== TELEMETRY_SCHEMA_VERSION) {
     throw new Error(`Unsupported telemetry schema: ${String(input.schemaVersion)}.`);
   }
-  if (
-    typeof input.gameVersion !== 'string' ||
-    typeof input.runId !== 'string' ||
-    !hasRunId(input.payload)
-  ) {
-    throw new Error('Telemetry envelope is missing version or run identity.');
-  }
-  if (input.runId !== input.payload.runId) {
-    throw new Error('Telemetry envelope runId does not match its payload.');
-  }
-  if (
-    typeof input.rulesetId !== 'string' ||
-    input.rulesetId.length === 0 ||
-    typeof input.difficultyId !== 'string' ||
-    !Object.hasOwn(DIFFICULTY_PRESETS, input.difficultyId) ||
-    !isRecord(input.payload) ||
-    typeof input.payload.rulesetId !== 'string' ||
-    input.payload.rulesetId.length === 0 ||
-    typeof input.payload.difficultyId !== 'string' ||
-    !Object.hasOwn(DIFFICULTY_PRESETS, input.payload.difficultyId)
-  ) {
-    throw new Error(
-      'Telemetry schema 2 envelope and payload require ruleset and difficulty identity.',
-    );
-  }
-  const payloadRuleset = input.payload.rulesetId;
-  const payloadDifficulty = input.payload.difficultyId as DifficultyId;
-  if (
-    input.rulesetId !== payloadRuleset ||
-    input.difficultyId !== payloadDifficulty
-  ) {
-    throw new Error('Telemetry envelope ruleset or difficulty does not match its payload.');
-  }
-  return {
-    ...(input as unknown as TelemetryEnvelope<T>),
-    rulesetId: input.rulesetId,
-    difficultyId: input.difficultyId as DifficultyId,
-    payload: input.payload as T,
-  };
+  return decodeIdentifiedEnvelope<T>(input, TELEMETRY_SCHEMA_VERSION);
 }

@@ -3,6 +3,23 @@
 // function of (state, actions, rng) and returns a new state plus a QuarterReport
 // whose attribution traces must exactly account for every metric change.
 
+import type {
+  ModelDemandExplanation,
+  ModelIdentity,
+} from './models/contracts.js';
+import type {
+  CapabilityRange,
+  TrainingPlan,
+} from './training/contracts.js';
+import type { DatasetIdentityEvidence } from './models/contracts.js';
+import type {
+  TrainingAllocation,
+} from './training/TrainingAllocator.js';
+import type { TrainingCheckpointRecord } from './training/TrainingCheckpointRecorder.js';
+import type { TrainingRealization } from './training/TrainingRealizer.js';
+import type { ModelLabDomainEvent } from './modelLab/events.js';
+import type { EarnedPerceptionUpdate } from './models/EarnedPerceptionUpdater.js';
+
 export type Rng = () => number;
 
 export type Segment = 'developers' | 'enterprise' | 'massMarket';
@@ -52,6 +69,12 @@ export interface ModelEntity {
   /** Per-segment appeal multipliers captured at train time from owned data
    * sources (codeArchive -> developers, publisherDeal -> enterprise, ...). */
   segmentBias?: Partial<Record<Segment, number>>;
+  /** v0.5 multi-benchmark identity. Undefined on legacy models. */
+  identity?: ModelIdentity;
+  /** Named factors whose product is the rich segment strength. */
+  demandExplanation?: ModelDemandExplanation;
+  /** Seeded completion evidence, including the fixed checkpoint curve. */
+  trainingRealization?: TrainingRealization;
   releasedQuarter?: number;
   /** Absolute day index (same numbering as `DayStats.day`) the model was first
    * deployed. Undefined on anything that predates the record — including every
@@ -100,6 +123,14 @@ export interface TrainingRun {
   /** Pretrain runs: when set (> 0), completion auto-starts a posttrain run
    * on the new model with this GPU-day budget and the same reservation. */
   chainedPosttrainGpuDays?: number;
+  /** Durable per-actor sequence used by seeded v0.5 realization. */
+  runSequence?: number;
+  /** Rich v0.5 plan. Undefined keeps a legacy run on its original law. */
+  plan?: TrainingPlan;
+  projection?: CapabilityRange;
+  datasetEvidence?: DatasetIdentityEvidence;
+  allocation?: TrainingAllocation;
+  checkpointRecord?: TrainingCheckpointRecord;
 }
 
 /** Daily multiplicative demand forces on one model; 1 = neutral. The UI
@@ -589,6 +620,8 @@ export interface Rival {
   company: Company;
   models: ModelEntity[];
   trainingRuns: TrainingRun[];
+  /** Next durable sequence for any new pretraining run. */
+  nextTrainingRunSequence?: number;
   research: ResearchState;
   // No `gpuMarket`: since Cycle 3 there is one shared compute market on
   // GameState, and a rival buys and rents off the same shelf as the player.
@@ -745,6 +778,8 @@ export interface GameState {
   company: Company;
   models: ModelEntity[];
   trainingRuns: TrainingRun[];
+  /** Next durable sequence for any new player pretraining run. */
+  nextTrainingRunSequence?: number;
   research: ResearchState;
   rivals: Rival[];
   market: MarketState;
@@ -799,6 +834,25 @@ export type PlayerAction =
       rentGpusForRun?: number;
     }
   | {
+      type: 'startPretrain';
+      name: string;
+      /** UI adapter alias. The engine normalizes this to one stored share. */
+      plan: TrainingPlan;
+      initialAllocationSharePercent: number;
+      posttrainGpuDays?: number;
+      rentGpusForRun?: number;
+    }
+  | {
+      type: 'startPretrain';
+      name: string;
+      /** Complete v0.5 model-laboratory plan. */
+      plan: TrainingPlan;
+      /** Percentage of idle, serving-protected compute assigned to this run. */
+      allocationSharePercent: number;
+      posttrainGpuDays?: number;
+      rentGpusForRun?: number;
+    }
+  | {
       type: 'startPosttrain';
       modelId: string;
       reservedGpus: number;
@@ -810,6 +864,7 @@ export type PlayerAction =
     }
   | { type: 'setTrainingReservation'; runId: string; reservedGpus: number }
   | { type: 'setTrainingAutoReserve'; runId: string; autoReserve: boolean }
+  | { type: 'setTrainingAllocation'; runId: string; sharePercent: number }
   | { type: 'deploy'; modelId: string; price: number }
   | { type: 'setPrice'; modelId: string; price: number }
   | { type: 'deprecate'; modelId: string }
@@ -886,6 +941,14 @@ export interface QuarterResult {
   report: QuarterReport;
 }
 
+export interface ActionResult {
+  state: GameState;
+  warnings: string[];
+  actorActions: ActorActionOutcome[];
+  /** Transient accepted model-laboratory outcomes for external adapters. */
+  modelLabEvents: ModelLabDomainEvent[];
+}
+
 export interface DayResult {
   state: GameState;
   dayStats: DayStats;
@@ -895,6 +958,10 @@ export interface DayResult {
   actorActions: ActorActionOutcome[];
   /** Every autonomous program decision made during this tick. */
   rivalDecisions: RivalDecisionTelemetry[];
+  /** New model-laboratory outcomes from this day only. */
+  modelLabEvents: ModelLabDomainEvent[];
+  /** Settled rich-model perception changes from this day only. */
+  modelPerceptionUpdates: EarnedPerceptionUpdate[];
   /** Present only when this day closed a quarter. */
   quarterReport?: QuarterReport;
 }

@@ -5,15 +5,27 @@ import {
   MARKET_LEADER_SHARE_MULTIPLIER,
   REFERENCE_PARAMS_B,
   RESEARCH_DOLLARS_PER_POINT,
+  SEGMENTS,
   TRUSTED_LAB_SHARE_MULTIPLIER,
   TRUST_WIN_THRESHOLD,
 } from '../constants.js';
+import type {
+  CapabilityEstimatorRules,
+} from '../training/contracts.js';
+import type { TrainingCheckpointRecorderRules } from '../training/TrainingCheckpointRecorder.js';
+import type { TrainingRealizationRules } from '../training/TrainingRealizer.js';
+import type {
+  ModelDemandRules,
+  ModelIdentityGeneratorRules,
+} from '../models/contracts.js';
+import type { EarnedPerceptionRules } from '../models/EarnedPerceptionUpdater.js';
 
 export type DifficultyId = 'founder' | 'challenger' | 'frontier';
-export type RulesetId = 'v0.3.1' | 'v0.4.0';
+export type RulesetId = 'v0.3.1' | 'v0.4.0' | 'v0.5.0';
 
 export const LEGACY_V031_RULESET_ID: RulesetId = 'v0.3.1';
-export const CURRENT_RULESET_ID: RulesetId = 'v0.4.0';
+export const LEGACY_V04_RULESET_ID: RulesetId = 'v0.4.0';
+export const CURRENT_RULESET_ID: RulesetId = 'v0.5.0';
 export const DEFAULT_DIFFICULTY_ID: DifficultyId = 'challenger';
 
 export interface MarketRules {
@@ -59,6 +71,18 @@ export interface ResearchRules {
   readonly daysPerQuarter: number;
 }
 
+/** Versioned model-laboratory rules. Legacy laws keep this slice disabled. */
+export interface ModelLabRules {
+  readonly enabled: boolean;
+  readonly estimator: CapabilityEstimatorRules;
+  readonly checkpoints: TrainingCheckpointRecorderRules;
+  readonly realization: TrainingRealizationRules;
+  readonly identity: ModelIdentityGeneratorRules;
+  readonly demand: ModelDemandRules;
+  readonly earnedPerceptions: EarnedPerceptionRules;
+  readonly allocationPolicyIds: readonly string[];
+}
+
 /** AGI rules are introduced with the takeoff system. The typed record exists
  * now so later systems can extend the ruleset without changing its shape. */
 export type AgiRules = Readonly<Record<string, never>>;
@@ -72,6 +96,7 @@ export interface Ruleset {
   readonly compute: ComputeRules;
   readonly finance: FinanceRules;
   readonly research: ResearchRules;
+  readonly modelLab: ModelLabRules;
   readonly agi: AgiRules;
 }
 
@@ -97,9 +122,191 @@ function freezeRuleset(rules: Ruleset): Ruleset {
     compute: Object.freeze({ ...rules.compute }),
     finance: Object.freeze({ ...rules.finance }),
     research: Object.freeze({ ...rules.research }),
+    modelLab: Object.freeze({
+      ...rules.modelLab,
+      estimator: Object.freeze({
+        ...rules.modelLab.estimator,
+        benchmarkIds: Object.freeze([
+          ...rules.modelLab.estimator.benchmarkIds,
+        ]),
+        computeOptimal: Object.freeze({
+          ...rules.modelLab.estimator.computeOptimal,
+        }),
+        range: Object.freeze({ ...rules.modelLab.estimator.range }),
+      }),
+      checkpoints: Object.freeze({
+        ...rules.modelLab.checkpoints,
+        progressThresholds: Object.freeze([
+          ...rules.modelLab.checkpoints.progressThresholds,
+        ]),
+      }),
+      realization: Object.freeze({ ...rules.modelLab.realization }),
+      identity: Object.freeze({ ...rules.modelLab.identity }),
+      earnedPerceptions: Object.freeze({
+        bounds: Object.freeze({ ...rules.modelLab.earnedPerceptions.bounds }),
+        reliability: Object.freeze({
+          ...rules.modelLab.earnedPerceptions.reliability,
+          deltaPerSignal: Object.freeze({
+            ...rules.modelLab.earnedPerceptions.reliability.deltaPerSignal,
+          }),
+        }),
+        usage: Object.freeze({
+          ...rules.modelLab.earnedPerceptions.usage,
+          deltaPerSignal: Object.freeze({
+            ...rules.modelLab.earnedPerceptions.usage.deltaPerSignal,
+          }),
+        }),
+        value: Object.freeze({
+          ...rules.modelLab.earnedPerceptions.value,
+          deltaPerSignal: Object.freeze({
+            ...rules.modelLab.earnedPerceptions.value.deltaPerSignal,
+          }),
+        }),
+        incidents: Object.freeze({
+          ...rules.modelLab.earnedPerceptions.incidents,
+          deltaPerSeverity: Object.freeze({
+            ...rules.modelLab.earnedPerceptions.incidents.deltaPerSeverity,
+          }),
+        }),
+      }),
+      demand: Object.freeze({
+        ...rules.modelLab.demand,
+        segments: Object.freeze(
+          Object.fromEntries(
+            Object.entries(rules.modelLab.demand.segments).map(
+              ([segment, rule]) => [
+                segment,
+                Object.freeze({
+                  benchmarkWeights: Object.freeze({
+                    ...rule.benchmarkWeights,
+                  }),
+                  capabilityExponent: rule.capabilityExponent,
+                  perceptionWeights: Object.freeze({
+                    ...rule.perceptionWeights,
+                  }),
+                }),
+              ],
+            ),
+          ) as unknown as ModelDemandRules['segments'],
+        ),
+      }),
+      allocationPolicyIds: Object.freeze([
+        ...rules.modelLab.allocationPolicyIds,
+      ]),
+    }),
     agi: Object.freeze({ ...rules.agi }),
   });
 }
+
+const MODEL_LAB_RULES: ModelLabRules = {
+  enabled: false,
+  estimator: {
+    benchmarkIds: ['knowledge', 'reasoning', 'coding', 'alignment'],
+    computeOptimal: {
+      referenceComputeBudgetGpuDays: 1_000,
+      referenceParameterCountB: 10,
+      referenceTokenBudgetB: 200,
+      balanceToleranceFraction: 0.1,
+    },
+    range: { relativeWidth: 0.04, confidence: 0.8 },
+  },
+  checkpoints: {
+    progressThresholds: [0.1, 0.25, 0.5, 0.75, 1],
+    maximumCheckpoints: 5,
+    lossDecay: 3,
+  },
+  realization: { maximumVariationFraction: 0.05 },
+  identity: { maximumTraitVariationFraction: 0.05 },
+  earnedPerceptions: {
+    bounds: {
+      minimum: -1,
+      maximum: 1,
+      maximumAbsoluteChangePerUpdate: 0.08,
+    },
+    reliability: {
+      targetServiceRate: 0.98,
+      deltaPerSignal: {
+        reliability: 1,
+        steerability: 0.1,
+        priceFairness: 0,
+      },
+    },
+    usage: {
+      referenceActiveUsers: 1_000,
+      maximumSignal: 1,
+      deltaPerSignal: {
+        reliability: 0.04,
+        steerability: 0.06,
+        priceFairness: 0.02,
+      },
+    },
+    value: {
+      neutralValuePerPrice: 10,
+      maximumAbsoluteSignal: 1,
+      deltaPerSignal: {
+        reliability: 0,
+        steerability: 0.05,
+        priceFairness: 0.4,
+      },
+    },
+    incidents: {
+      maximumSeverityPerIncident: 1,
+      deltaPerSeverity: {
+        reliability: -0.8,
+        steerability: -0.2,
+        priceFairness: -0.05,
+      },
+    },
+  },
+  demand: {
+    benchmarkReference: 50,
+    segments: {
+      developers: {
+      benchmarkWeights: {
+          knowledge: 0.1,
+          reasoning: 0.2,
+          coding: 0.8,
+        alignment: 0.05,
+      },
+      capabilityExponent: SEGMENTS.developers.capabilityExponent,
+      perceptionWeights: {
+          reliability: 0.05,
+          steerability: 0.15,
+          priceFairness: 0.05,
+        },
+      },
+      enterprise: {
+      benchmarkWeights: {
+          knowledge: 0.2,
+          reasoning: 0.2,
+          coding: 0.1,
+        alignment: 0.8,
+      },
+      capabilityExponent: SEGMENTS.enterprise.capabilityExponent,
+      perceptionWeights: {
+          reliability: 0.25,
+          steerability: 0.05,
+          priceFairness: 0.1,
+        },
+      },
+      massMarket: {
+      benchmarkWeights: {
+          knowledge: 0.1,
+          reasoning: 0.1,
+          coding: 0.1,
+        alignment: 0.05,
+      },
+      capabilityExponent: SEGMENTS.massMarket.capabilityExponent,
+      perceptionWeights: {
+          reliability: 0.1,
+          steerability: 0.1,
+          priceFairness: 0.3,
+        },
+      },
+    },
+  },
+  allocationPolicyIds: ['weighted-idle'],
+};
 
 /** Frozen Challenger laws from v0.3.1. This export remains the replay baseline. */
 export const BASE_RULESET: Ruleset = freezeRuleset({
@@ -132,13 +339,14 @@ export const BASE_RULESET: Ruleset = freezeRuleset({
     dollarsPerPoint: RESEARCH_DOLLARS_PER_POINT,
     daysPerQuarter: DAYS_PER_QUARTER,
   },
+  modelLab: MODEL_LAB_RULES,
   agi: {},
 });
 
-/** Current Challenger laws. Presets are explicit overlays on this record. */
-export const CURRENT_BASE_RULESET: Ruleset = freezeRuleset({
+/** Frozen v0.4 laws remain available for exact save replay. */
+export const LEGACY_V04_RULESET: Ruleset = freezeRuleset({
   ...BASE_RULESET,
-  id: CURRENT_RULESET_ID,
+  id: LEGACY_V04_RULESET_ID,
   training: {
     ...BASE_RULESET.training,
     paramsCapabilityExponent: 0.9,
@@ -152,6 +360,13 @@ export const CURRENT_BASE_RULESET: Ruleset = freezeRuleset({
     ...BASE_RULESET.rivals,
     modelMarginPricingEnabled: true,
   },
+});
+
+/** Current Challenger laws. v0.5 adds the model lab without retuning v0.4. */
+export const CURRENT_BASE_RULESET: Ruleset = freezeRuleset({
+  ...LEGACY_V04_RULESET,
+  id: CURRENT_RULESET_ID,
+  modelLab: { ...MODEL_LAB_RULES, enabled: true },
 });
 
 export const LEGACY_V031_RULESET = BASE_RULESET;
@@ -253,6 +468,21 @@ function assertDifficulty(value: string): asserts value is DifficultyId {
   }
 }
 
+const RESOLVED_RULESET_CACHE = new Map<string, Ruleset>();
+
+function resolvedPreset(
+  base: Ruleset,
+  difficultyId: DifficultyId,
+): Ruleset {
+  const key = `${base.id}:${difficultyId}`;
+  const cached = RESOLVED_RULESET_CACHE.get(key);
+  if (cached) return cached;
+
+  const resolved = DIFFICULTY_PRESETS[difficultyId].apply(base);
+  RESOLVED_RULESET_CACHE.set(key, resolved);
+  return resolved;
+}
+
 /** Resolve one immutable rules record from the identity stored on a game. */
 export function resolveRuleset(identity: RulesetIdentity): Ruleset;
 export function resolveRuleset(
@@ -279,8 +509,11 @@ export function resolveRuleset(
     }
     return LEGACY_V031_RULESET;
   }
+  if (rulesetId === LEGACY_V04_RULESET_ID) {
+    return resolvedPreset(LEGACY_V04_RULESET, difficultyId);
+  }
   if (rulesetId === CURRENT_RULESET_ID) {
-    return DIFFICULTY_PRESETS[difficultyId].apply(CURRENT_BASE_RULESET);
+    return resolvedPreset(CURRENT_BASE_RULESET, difficultyId);
   }
   throw new Error(`Unknown ruleset: ${String(rulesetId)}.`);
 }

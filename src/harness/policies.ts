@@ -2,10 +2,15 @@ import {
   GAME_LENGTH_QUARTERS,
   RESEARCH_DOLLARS_PER_POINT,
 } from '../engine/constants';
+import { resolveRuleset } from '../engine/core/rules';
 
 import { runDay } from '../engine/simulation';
 import { createInitialState, currentDay } from '../engine/state';
 import type { DayStats, GameState, PlayerAction } from '../engine/types';
+import {
+  adaptHarnessModelLabActions,
+  harnessModelDeploymentPrice,
+} from './modelLaboratoryPolicy';
 
 // Scripted strategies for the balance harness. Each plays a straightforward,
 // human-plausible version of one strategic identity — if a scripted policy
@@ -165,9 +170,10 @@ function _ownCapacityTopUp(
  * board mid-game and lands before the final quarter's books close. */
 export const frontierPolicy: Policy = (state, quarter, lastDay) => {
   const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
+  const richModelLab = resolveRuleset(state).modelLab.enabled;
   if (quarter === 1) {
     actions.push(
-      { type: 'buyGpus', count: 100 },
+      { type: 'buyGpus', count: richModelLab ? 50 : 100 },
       { type: 'setRentedGpus', count: FRONTIER_BUILD_RENTALS },
       // Nova-1 is capability 30 and it is the only thing this lab has to sell
       // for the next three quarters. At the reference price it sells nothing:
@@ -184,7 +190,7 @@ export const frontierPolicy: Policy = (state, quarter, lastDay) => {
     // GPUs bought in Q1 arrive after the lead time; push the reservation
     // back up once the fleet can support it.
     const titanRun = state.trainingRuns[0];
-    if (titanRun && titanRun.reservedGpus < 145) {
+    if (titanRun && !titanRun.plan && titanRun.reservedGpus < 145) {
       actions.push({ type: 'setTrainingReservation', runId: titanRun.id, reservedGpus: 145 });
     }
     // The successor is paid for with a rental burst, so the owned fleet keeps
@@ -202,20 +208,61 @@ export const frontierPolicy: Policy = (state, quarter, lastDay) => {
         rentGpusForRun: _trainingBurstRentals(state, lastDay, 150),
       });
     }
+    const titan2 = state.models.find((model) => model.name === 'Titan-2');
+    const titan2Run = titan2
+      ? state.trainingRuns.find((run) => run.modelId === titan2.id)
+      : undefined;
+    if (richModelLab && titan2Run && lastDay) {
+      const servingNeed = Math.ceil(
+        lastDay.gpusServing / Math.max(0.05, 1 - lastDay.degradation),
+      );
+      const requiredRentals = Math.max(
+        0,
+        FRONTIER_SUCCESSOR_TARGET_GPUS + servingNeed - state.company.gpus,
+      );
+      if (requiredRentals !== state.company.rentedGpus) {
+        actions.push({ type: 'setRentedGpus', count: requiredRentals });
+      }
+    }
     actions.push(..._releaseIdleRentals(state));
+    if (
+      richModelLab &&
+      titan2 &&
+      (titan2.status === 'ready' || titan2.status === 'serving') &&
+      !titan2Run
+    ) {
+      actions.push(..._ownCapacityTopUp(state, lastDay, 1));
+    }
   }
   for (const name of ['Titan', 'Titan-2']) {
     const model = state.models.find((m) => m.name === name && m.status === 'ready');
-    if (model) {
-      actions.push({ type: 'deploy', modelId: model.id, price: FRONTIER_PRICE });
+    const launchQuarter =
+      name === 'Titan'
+        ? FRONTIER_FIRST_LAUNCH_QUARTER
+        : FRONTIER_SUCCESSOR_LAUNCH_QUARTER;
+    if (model && (!richModelLab || quarter >= launchQuarter)) {
+      actions.push({
+        type: 'deploy',
+        modelId: model.id,
+        price: harnessModelDeploymentPrice(state, 'frontier', FRONTIER_PRICE),
+      });
+      const nova = state.models.find(
+        (candidate) => candidate.id === 'nova-1' && candidate.status === 'serving',
+      );
+      if (richModelLab && name === 'Titan' && nova) {
+        actions.push({ type: 'deprecate', modelId: nova.id });
+      }
     }
   }
-  return actions;
+  return adaptHarnessModelLabActions(state, actions, 'frontier');
 };
 
 /** Late enough that Titan is serving and paying for it, early enough that the
  * successor's rental burst is over before the Q12 books close. */
 const FRONTIER_SUCCESSOR_QUARTER = 5;
+const FRONTIER_FIRST_LAUNCH_QUARTER = 4;
+const FRONTIER_SUCCESSOR_LAUNCH_QUARTER = 10;
+const FRONTIER_SUCCESSOR_TARGET_GPUS = 150;
 
 /**
  * Racks rented through the Titan build.
@@ -230,7 +277,7 @@ const FRONTIER_SUCCESSOR_QUARTER = 5;
 const FRONTIER_BUILD_RENTALS = 110;
 
 /**
- * Titan's compute budget.
+ * Titan's legacy compute budget.
  *
  * 40,000 -> 34,000 in balance pass 2. On 145 reserved racks that is 234 days
  * instead of 276 — the difference between a first model that goes on sale at
@@ -240,6 +287,10 @@ const FRONTIER_BUILD_RENTALS = 110;
  * Q5 and takes the lead back, and Titan-2 answers in Q9. A frontier lab that
  * holds a finished model for a quarter to make it 1.4 points better has
  * misunderstood which of those two things the market pays for.
+ *
+ * The v0.5 harness adapter converts the first rich Titan plan to a
+ * compute-optimal 29,000 GPU-day plan with weighted idle allocation. This
+ * constant stays exact for v0.4 replay compatibility.
  */
 const TITAN_GPU_DAYS = 34_000;
 
@@ -349,7 +400,11 @@ export const cheapPolicy: Policy = (state, quarter, lastDay) => {
   for (const name of ['Base', 'Base-2']) {
     const model = state.models.find((m) => m.name === name);
     if (model?.status === 'ready') {
-      actions.push({ type: 'deploy', modelId: model.id, price: CHEAP_PRICE });
+      actions.push({
+        type: 'deploy',
+        modelId: model.id,
+        price: harnessModelDeploymentPrice(state, 'cheap', CHEAP_PRICE),
+      });
     }
   }
   if (quarter > 1) {
@@ -358,7 +413,7 @@ export const cheapPolicy: Policy = (state, quarter, lastDay) => {
       ..._releaseIdleRentals(state),
     );
   }
-  return actions;
+  return adaptHarnessModelLabActions(state, actions, 'cheap');
 };
 
 /** Late enough that Base has paid for itself and the throughput chain is
@@ -417,7 +472,7 @@ export const openPolicy: Policy = (state, quarter, lastDay) => {
   if (libre?.status === 'openWeights' && nova?.status === 'serving') {
     actions.push({ type: 'releaseOpenWeights', modelId: 'nova-1' });
   }
-  return actions;
+  return adaptHarnessModelLabActions(state, actions, 'open');
 };
 
 /** Late enough that Libre's ecosystem has compounded, early enough that the
@@ -477,7 +532,7 @@ export const enterprisePolicy: Policy = (state, quarter, lastDay) => {
       actions.push({ type: 'deploy', modelId: model.id, price: ENTERPRISE_PRICE });
     }
   }
-  return actions;
+  return adaptHarnessModelLabActions(state, actions, 'enterprise');
 };
 
 /** One reliability-grade generation is a product; two is a platform. */
@@ -527,7 +582,7 @@ export const mediocrePolicy: Policy = (state, quarter) => {
   if (successor?.status === 'ready') {
     actions.push({ type: 'deploy', modelId: successor.id, price: 6 });
   }
-  return actions;
+  return adaptHarnessModelLabActions(state, actions, 'mediocre');
 };
 
 /**
@@ -627,7 +682,7 @@ export function createSlowDeployerPolicy(): Policy {
     if (state.dayOfQuarter === 1) {
       actions.push(..._releaseIdleRentals(state));
     }
-    return actions;
+    return adaptHarnessModelLabActions(state, actions, 'frontier');
   };
 }
 
@@ -681,7 +736,7 @@ export function createComputeHungryPolicy(): Policy {
     if (!open && units >= 25) {
       actions.push({ type: 'buyGpus', count: units });
     }
-    return actions;
+    return adaptHarnessModelLabActions(state, actions, 'frontier');
   };
 }
 

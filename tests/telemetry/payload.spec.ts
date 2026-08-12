@@ -3,6 +3,8 @@ import {
   buildTelemetryDelta,
   createTelemetryCheckpoint,
   restoreTelemetryCursor,
+  telemetryCheckpointExceedsSession,
+  telemetryCheckpointLatestDay,
   type TelemetryCheckpoint,
   type TelemetryCursor,
   type TelemetryDayRecord,
@@ -635,6 +637,46 @@ describe('telemetry checkpoint recovery', () => {
 
     checkpoint.cursor.days = 0;
     expect(cursor.days).toBe(2);
+  });
+
+  it('records a validated remote high-water day without trusting another run', () => {
+    const checkpoint = createTelemetryCheckpoint(
+      extendedSession.runId,
+      EMPTY_CURSOR,
+      201,
+    );
+
+    expect(checkpoint.latestDay).toBe(201);
+    expect(
+      telemetryCheckpointLatestDay(extendedSession.runId, checkpoint),
+    ).toBe(201);
+    expect(telemetryCheckpointLatestDay('another-run', checkpoint)).toBe(0);
+    expect(
+      telemetryCheckpointLatestDay(extendedSession.runId, {
+        ...checkpoint,
+        latestDay: Number.NaN,
+      }),
+    ).toBe(0);
+  });
+
+  it('detects accepted remote sequence counts beyond the local recovery copy', () => {
+    const checkpoint = createTelemetryCheckpoint(extendedSession.runId, {
+      days: extendedSession.days.length,
+      actions: extendedSession.actions.length + 1,
+      events: extendedSession.events.length,
+      reports: extendedSession.reports.length,
+      rivalDecisions: extendedSession.rivalDecisions.length,
+    });
+
+    expect(
+      telemetryCheckpointExceedsSession(extendedSession, checkpoint),
+    ).toBe(true);
+    expect(
+      telemetryCheckpointExceedsSession(extendedSession, {
+        ...checkpoint,
+        runId: 'another-run',
+      }),
+    ).toBe(false);
   });
 
   it('restores only the matching run, clamps stale counts, and resumes with appended records', () => {

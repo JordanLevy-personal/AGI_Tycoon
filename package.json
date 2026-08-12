@@ -1,7 +1,7 @@
 {
   "name": "agi-tycoon",
   "private": true,
-  "version": "0.4.0-alpha.1",
+  "version": "0.5.0-alpha.1",
   "type": "module",
   "scripts": {
     "autoplay": "tsx scripts/autoplay.ts",
@@ -13,6 +13,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "fflate": "0.8.3",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "recharts": "^3.9.2",

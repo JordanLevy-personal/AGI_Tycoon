@@ -128,12 +128,31 @@ import {
   BASE_RULESET,
   resolveRuleset,
   type Ruleset,
-  type TrainingRules,
 } from './core/rules';
+import {
+  completeModelLabRun,
+  createModelLabAllocator,
+  explainRichModelDemand,
+  prepareModelLabRun,
+  recordModelLabProgress,
+} from './modelLab/ModelLaboratory';
+import { createEarnedPerceptionUpdater } from './models/EarnedPerceptionUpdater.js';
+import type { EarnedPerceptionUpdate } from './models/EarnedPerceptionUpdater.js';
+import { resnapshotPosttrainedIdentity } from './models/ModelIdentityResnapshot.js';
+import type {
+  ModelLabActorKind,
+  ModelLabDomainEvent,
+} from './modelLab/events.js';
+import type {
+  CompatibilityScalingLaw,
+  CompatibilityScalingLawInput,
+} from './training/contracts';
+import { TRAINING_ALLOCATION_EPSILON } from './training/TrainingAllocator.js';
 import { dailyResearchSystem } from './research/DailyResearchSystem';
 import { findDataSource } from './data/dataSources';
 import { currentDay, normalizeRival, playerLabName } from './state';
 import type {
+  ActionResult,
   ActorActionOutcome,
   ActorDayStats,
   ActorQuarterFinanceStats,
@@ -172,12 +191,13 @@ interface ReservationPlan {
 interface ActionContext {
   deprecationToday: number;
   actorActions: ActorActionOutcome[];
+  modelLabEvents: ModelLabDomainEvent[];
 }
 
 export function applyActions(
   state: GameState,
   actions: PlayerAction[],
-): { state: GameState; warnings: string[]; actorActions: ActorActionOutcome[] } {
+): ActionResult {
   const next = _cloneState(state);
   next.accrual = _cloneAccrual(state.accrual);
   _snapshotQuarterStart(next);
@@ -187,6 +207,7 @@ export function applyActions(
     state: next,
     warnings: next.accrual.warnings.slice(warningStart),
     actorActions: context.actorActions,
+    modelLabEvents: context.modelLabEvents,
   };
 }
 
@@ -200,7 +221,7 @@ export function applyRivalActions(
   state: GameState,
   rivalId: string,
   actions: PlayerAction[],
-): { state: GameState; warnings: string[]; actorActions: ActorActionOutcome[] } {
+): ActionResult {
   const next = _cloneState(state);
   const rivalIndex = next.rivals.findIndex((candidate) => candidate.id === rivalId);
   if (rivalIndex < 0) {
@@ -215,6 +236,7 @@ export function applyRivalActions(
         warnings: [`rival actions rejected: unknown actor ${rivalId}`],
         reason: `rival actions rejected: unknown actor ${rivalId}`,
       })),
+      modelLabEvents: [],
     };
   }
 
@@ -237,6 +259,7 @@ export function applyRivalActions(
     state: next,
     warnings: shell.accrual.warnings.slice(warningStart),
     actorActions: context.actorActions,
+    modelLabEvents: context.modelLabEvents,
   };
 }
 
@@ -245,16 +268,34 @@ function _rulesForState(state: Readonly<GameState>): Ruleset {
   return resolveRuleset(state);
 }
 
+function _compatibilityScalingLaw(
+  rules: Ruleset,
+): CompatibilityScalingLaw {
+  return Object.freeze({
+    estimate(input: CompatibilityScalingLawInput) {
+      return capabilityFromCompute(
+        input.computeBudgetGpuDays,
+        input.algorithmicEfficiency,
+        input.dataQuality,
+        input.parameterCountB,
+        rules.training,
+      );
+    },
+  });
+}
+
 export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): DayResult {
   let next = _cloneState(state);
   const rules = _rulesForState(next);
   next.accrual = _cloneAccrual(state.accrual);
   const day = currentDay(state);
   const events: GameEvent[] = [];
+  const modelPerceptionUpdates: EarnedPerceptionUpdate[] = [];
   const playerTrustBefore = next.company.trust;
 
   _snapshotQuarterStart(next);
   const actionContext = _applyActions(next, actions, 'player', 'player');
+  const modelLabEvents = [...actionContext.modelLabEvents];
   _receiveDeliveries(next, day, events);
   // The production line runs after the day's orders are in, so an order placed
   // today is in the queue the line is working through today. That ordering is
@@ -270,8 +311,17 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   const rampingModelIds = _advanceDemandRamps(next);
   _switchDemandDaily(next);
   const rivalAdvance = _advanceRivalAgents(next, day, events, rules);
+  modelLabEvents.push(...rivalAdvance.modelLabEvents);
   const contest = _resolveMarketDay(next, rivalAdvance, day, rules);
-  _settleRivalDay(next, day, rivalAdvance, contest, events);
+  _settleRivalDay(
+    next,
+    day,
+    rivalAdvance,
+    contest,
+    events,
+    modelPerceptionUpdates,
+    rules,
+  );
   const reservations = _planReservations(
     next,
     _servingHeadroomGpus(next, contest.playerRequests),
@@ -280,8 +330,13 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     next,
     reservations,
     events,
+    {
+      day,
+      actorKind: 'player',
+      events: modelLabEvents,
+    },
     1,
-    rules.training,
+    rules,
   );
   const researchResult = _runDailyResearch(next, events, rules);
   next = researchResult.state;
@@ -292,6 +347,15 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     servingGpus,
     rampingModelIds,
     contest.playerRequests,
+  );
+  modelPerceptionUpdates.push(
+    ..._updateEarnedModelPerceptions(
+      next.models,
+      'player',
+      day,
+      serving.models,
+      rules,
+    ),
   );
   _updateTrust(next, serving.degradation, actionContext.deprecationToday);
   _updateSentimentForServing(next, serving.degradation);
@@ -397,6 +461,8 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
         ...rivalAdvance.actorActions,
       ],
       rivalDecisions: rivalAdvance.rivalDecisions,
+      modelLabEvents,
+      modelPerceptionUpdates,
       quarterReport,
     };
   }
@@ -411,6 +477,8 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
       ...rivalAdvance.actorActions,
     ],
     rivalDecisions: rivalAdvance.rivalDecisions,
+    modelLabEvents,
+    modelPerceptionUpdates,
   };
 }
 
@@ -465,6 +533,7 @@ function _applyActions(
 ): ActionContext {
   let deprecationToday = 0;
   const actorActions: ActorActionOutcome[] = [];
+  const modelLabEvents: ModelLabDomainEvent[] = [];
 
   for (const action of actions) {
     const warningStart = state.accrual.warnings.length;
@@ -634,7 +703,118 @@ function _applyActions(
       }
 
       case 'startPretrain': {
-        const model = _createTrainingModel(state, action.name, action.paramsB ?? REFERENCE_PARAMS_B);
+        if ('plan' in action) {
+          const rules = _rulesForState(state);
+          const sharePercent =
+            'allocationSharePercent' in action
+              ? action.allocationSharePercent
+              : action.initialAllocationSharePercent;
+          if (
+            !Number.isFinite(sharePercent) ||
+            sharePercent < 0 ||
+            sharePercent > 100
+          ) {
+            _warn(
+              state,
+              'startPretrain rejected: allocation share must be between 0 and 100',
+            );
+            break;
+          }
+          const runSequence = state.nextTrainingRunSequence ?? 1;
+          const prepared = prepareModelLabRun({
+            actorId,
+            runSequence,
+            plan: action.plan,
+            acquiredCorpusIds: state.dataSources,
+            algorithmicEfficiency: state.research.multipliers.algoEfficiency,
+            rulesetId: state.rulesetId,
+            seed: state.seed,
+            rules: rules.modelLab,
+            compatibilityScalingLaw: _compatibilityScalingLaw(rules),
+          });
+          if (!prepared.ok) {
+            for (const message of prepared.messages) {
+              _warn(state, `startPretrain rejected: ${message}`);
+            }
+            break;
+          }
+
+          const model = _createTrainingModel(
+            state,
+            action.name,
+            prepared.plan.parameterCountB,
+          );
+          model.dataQuality = prepared.datasetEvidence.dataQualityFactor;
+          model.segmentBias = undefined;
+          const rentedForRun = _rentForRun(
+            state,
+            action.rentGpusForRun,
+            action.type,
+          );
+          const runId = _nextRunId(state);
+          const allocations = createModelLabAllocator().setShare(
+            state.trainingRuns.flatMap((run) =>
+              run.plan && run.allocation
+                ? [
+                    {
+                      runId: run.id,
+                      sharePercent: run.allocation.sharePercent,
+                    },
+                  ]
+                : [],
+            ),
+            runId,
+            sharePercent,
+          );
+          for (const allocation of allocations) {
+            const existing = state.trainingRuns.find(
+              (run) => run.id === allocation.runId,
+            );
+            if (existing?.plan) existing.allocation = allocation;
+          }
+          state.models.push(model);
+          state.trainingRuns.push({
+            id: runId,
+            kind: 'pretrain',
+            modelId: model.id,
+            reservedGpus: 0,
+            autoReserve: true,
+            rentedForRun,
+            targetGpuDays: prepared.plan.computeBudgetGpuDays,
+            investedGpuDays: 0,
+            runSequence,
+            plan: prepared.plan,
+            projection: prepared.projection,
+            datasetEvidence: prepared.datasetEvidence,
+            allocation:
+              allocations.find((allocation) => allocation.runId === runId) ??
+              { runId, sharePercent },
+            checkpointRecord: prepared.checkpointRecord,
+            chainedPosttrainGpuDays:
+              action.posttrainGpuDays !== undefined &&
+              action.posttrainGpuDays > 0
+                ? action.posttrainGpuDays
+                : undefined,
+          });
+          state.nextTrainingRunSequence = runSequence + 1;
+          modelLabEvents.push({
+            kind: 'plan-created',
+            day: currentDay(state),
+            actorId,
+            actorKind: origin,
+            trainingRunId: runId,
+            runSequence,
+            plan: structuredClone(prepared.plan),
+            allocationSharePercent: sharePercent,
+          });
+          break;
+        }
+
+        const model = _createTrainingModel(
+          state,
+          action.name,
+          action.paramsB ?? REFERENCE_PARAMS_B,
+        );
         // Rent BEFORE clamping so the reservation can count the new capacity.
         const rentedForRun = _rentForRun(state, action.rentGpusForRun, action.type);
         const reservedGpus = _clampReservation(state, action.reservedGpus, action.type);
@@ -653,6 +833,51 @@ function _applyActions(
               ? action.posttrainGpuDays
               : undefined,
         });
+        break;
+      }
+
+      case 'setTrainingAllocation': {
+        const selected = state.trainingRuns.find(
+          (run) => run.id === action.runId && run.plan,
+        );
+        if (!selected) {
+          _warn(
+            state,
+            `setTrainingAllocation rejected: unknown model-lab run ${action.runId}`,
+          );
+          break;
+        }
+        if (
+          !Number.isFinite(action.sharePercent) ||
+          action.sharePercent < 0 ||
+          action.sharePercent > 100
+        ) {
+          _warn(
+            state,
+            'setTrainingAllocation rejected: share must be between 0 and 100',
+          );
+          break;
+        }
+        const allocations = createModelLabAllocator().setShare(
+          state.trainingRuns.flatMap((run) =>
+            run.plan && run.allocation
+              ? [
+                  {
+                    runId: run.id,
+                    sharePercent: run.allocation.sharePercent,
+                  },
+                ]
+              : [],
+          ),
+          action.runId,
+          action.sharePercent,
+        );
+        for (const allocation of allocations) {
+          const run = state.trainingRuns.find(
+            (candidate) => candidate.id === allocation.runId,
+          );
+          if (run?.plan) run.allocation = allocation;
+        }
         break;
       }
 
@@ -890,14 +1115,14 @@ function _applyActions(
     actorActions.push({
       actorId,
       origin,
-      action: { ...action },
+      action: structuredClone(action),
       outcome: reason ? 'rejected' : 'accepted',
       warnings,
       ...(reason ? { reason } : {}),
     });
   }
 
-  return { deprecationToday, actorActions };
+  return { deprecationToday, actorActions, modelLabEvents };
 }
 
 /**
@@ -916,30 +1141,64 @@ function _planReservations(
   demandGpus: number,
 ): ReservationPlan {
   const fleet = _fleetGpus(state);
-  const autoRuns = state.trainingRuns.filter((run) => run.autoReserve);
+  const richRuns = state.trainingRuns.filter(
+    (run) => run.plan !== undefined,
+  );
+  const legacyAutoRuns = state.trainingRuns.filter(
+    (run) => run.plan === undefined && run.autoReserve,
+  );
   const manualReserved = state.trainingRuns.reduce(
-    (sum, run) => sum + (run.autoReserve ? 0 : _plannedManualHold(run)),
+    (sum, run) =>
+      sum +
+      (run.plan === undefined && !run.autoReserve
+        ? _plannedManualHold(run)
+        : 0),
     0,
   );
-  const idle = Math.max(0, fleet - manualReserved - Math.max(0, demandGpus));
-  const autoByRunId = _shareIdleAcrossAutoRuns(autoRuns, idle);
-  const totalReserved =
-    manualReserved +
-    autoRuns.reduce((sum, run) => sum + (autoByRunId.get(run.id) ?? 0), 0);
+  const richAllocation = createModelLabAllocator().assignDay({
+    totalGpus: Math.max(0, fleet - manualReserved),
+    servingRequiredGpus: Math.max(0, demandGpus),
+    allocations: richRuns.map((run) => ({
+      runId: run.id,
+      sharePercent: run.allocation?.sharePercent ?? 0,
+    })),
+    workloads: richRuns.map((run) => ({
+      runId: run.id,
+      remainingGpuDays: _remainingGpuDays(run),
+    })),
+  });
+  const richByRunId = new Map(
+    richAllocation.assignments.map((assignment) => [
+      assignment.runId,
+      assignment.assignedGpus,
+    ]),
+  );
+  const legacyIdle = richAllocation.idleGpus;
+  const autoByRunId = _shareIdleAcrossAutoRuns(
+    legacyAutoRuns,
+    legacyIdle,
+  );
+  const totalReserved = state.trainingRuns.reduce((sum, run) => {
+    if (run.plan) return sum + (richByRunId.get(run.id) ?? 0);
+    if (run.autoReserve) return sum + (autoByRunId.get(run.id) ?? 0);
+    return sum + _plannedManualHold(run);
+  }, 0);
   const scale = totalReserved > fleet && totalReserved > 0 ? fleet / totalReserved : 1;
   const effectiveByRunId = new Map<string, number>();
   let totalEffectiveReserved = 0;
 
   for (const run of state.trainingRuns) {
-    const planned = run.autoReserve
-      ? (autoByRunId.get(run.id) ?? 0)
-      : _plannedManualHold(run);
+    const planned = run.plan
+      ? (richByRunId.get(run.id) ?? 0)
+      : run.autoReserve
+        ? (autoByRunId.get(run.id) ?? 0)
+        : _plannedManualHold(run);
     const effective = planned * scale;
     effectiveByRunId.set(run.id, effective);
     totalEffectiveReserved += effective;
   }
 
-  _warnOnStarvedAutoRuns(state, autoRuns, idle);
+  _warnOnStarvedAutoRuns(state, legacyAutoRuns, legacyIdle);
 
   return {
     effectiveByRunId,
@@ -1112,6 +1371,7 @@ interface RivalDayContext {
 interface RivalDayPlan {
   actorActions: ActorActionOutcome[];
   rivalDecisions: RivalDecisionTelemetry[];
+  modelLabEvents: ModelLabDomainEvent[];
   contexts: RivalDayContext[];
   /** The lab holding the benchmark at the opening of the day. */
   benchmarkLeaderLab?: string;
@@ -1303,6 +1563,7 @@ function _advanceRivalAgents(
 ): RivalDayPlan {
   const actorActions: ActorActionOutcome[] = [];
   const rivalDecisions: RivalDecisionTelemetry[] = [];
+  const modelLabEvents: ModelLabDomainEvent[] = [];
   const playerBestCapability = _bestPlayerCapability(state) ?? 0;
   // Customer demand is priced against the benchmark leader known at the
   // opening of the day. A release earns the leader multiplier on the next
@@ -1370,12 +1631,14 @@ function _advanceRivalAgents(
         servingForecastGpus,
         marketOffers,
         trainingRules: rules.training,
+        modelLabRules: rules.modelLab,
         rivalRules: rules.rivals,
       }, rules.rivals);
       const context = _applyActions(shell, plan.actions, rival.id, 'rival');
       deprecationToday = context.deprecationToday;
       todayActions = context.actorActions;
       actorActions.push(...todayActions);
+      modelLabEvents.push(...context.modelLabEvents);
       const evidenceDay =
         plan.response.evidenceDay !== undefined &&
         plan.response.evidenceDay < day
@@ -1516,8 +1779,13 @@ function _advanceRivalAgents(
       shell,
       reservations,
       rivalEvents,
+      {
+        day,
+        actorKind: 'rival',
+        events: modelLabEvents,
+      },
       rivalTrainingCompute(state.seed, rival.id, day),
-      rules.training,
+      rules,
     );
     const researchResult = _runDailyResearch(shell, rivalEvents, rules);
     shell = researchResult.state;
@@ -1564,6 +1832,7 @@ function _advanceRivalAgents(
   return {
     actorActions,
     rivalDecisions,
+    modelLabEvents,
     contexts,
     benchmarkLeaderLab,
     benchmarkLeaderCapability,
@@ -1581,6 +1850,8 @@ function _settleRivalDay(
   plan: RivalDayPlan,
   contest: ContestedMarketDay,
   events: GameEvent[],
+  modelPerceptionUpdates: EarnedPerceptionUpdate[],
+  rules: Ruleset,
 ): void {
   state.rivals = plan.contexts.map((context) => {
     const {
@@ -1622,6 +1893,15 @@ function _settleRivalDay(
       model.lifetime.revenue += modelOutcome.revenue;
       model.lifetime.cost += modelOutcome.cost;
     }
+    modelPerceptionUpdates.push(
+      ..._updateEarnedModelPerceptions(
+        shell.models,
+        operatingRival.id,
+        day,
+        serving.models,
+        rules,
+      ),
+    );
     _updateTrust(shell, serving.degradation, deprecationToday);
     _updateSentimentForServing(shell, serving.degradation);
     _updateMomentum(shell, serving.degradation, momentumKick);
@@ -1858,9 +2138,17 @@ function _rivalShell(state: GameState, rival: Rival): GameState {
       demandMix: { ...model.demandMix },
       demandRamp: model.demandRamp ? { ...model.demandRamp } : undefined,
       segmentBias: model.segmentBias ? { ...model.segmentBias } : undefined,
+      identity: model.identity ? structuredClone(model.identity) : undefined,
+      demandExplanation: model.demandExplanation
+        ? structuredClone(model.demandExplanation)
+        : undefined,
+      trainingRealization: model.trainingRealization
+        ? structuredClone(model.trainingRealization)
+        : undefined,
       lifetime: { ...model.lifetime },
     })),
-    trainingRuns: rival.trainingRuns.map((run) => ({ ...run })),
+    trainingRuns: rival.trainingRuns.map((run) => _cloneTrainingRun(run)),
+    nextTrainingRunSequence: rival.nextTrainingRunSequence ?? 1,
     research: {
       ...rival.research,
       queue: [...rival.research.queue],
@@ -1896,6 +2184,7 @@ function _syncRivalResources(
     company: shell.company,
     models: shell.models,
     trainingRuns: shell.trainingRuns,
+    nextTrainingRunSequence: shell.nextTrainingRunSequence,
     research: shell.research,
     pendingGpuDeliveries: shell.pendingGpuDeliveries,
     dataSources: shell.dataSources,
@@ -1957,11 +2246,17 @@ function _advanceTraining(
   state: GameState,
   reservations: ReservationPlan,
   events: GameEvent[],
+  modelLab: {
+    readonly day: number;
+    readonly actorKind: ModelLabActorKind;
+    readonly events: ModelLabDomainEvent[];
+  },
   computeNoise = 1,
-  trainingRules: TrainingRules = BASE_RULESET.training,
+  rules: Ruleset = BASE_RULESET,
 ): number {
   const remaining: TrainingRun[] = [];
   let momentumKick = 0;
+  let completedRichRun = false;
 
   for (const run of state.trainingRuns) {
     const investedToday = reservations.effectiveByRunId.get(run.id) ?? 0;
@@ -1969,7 +2264,7 @@ function _advanceTraining(
     const absorbed = run.autoReserve
       ? investedToday
       : Math.min(run.reservedGpus, investedToday);
-    const advanced = {
+    const advanced: TrainingRun = {
       ...run,
       lastInvestedGpus: absorbed,
       investedGpuDays: Math.min(
@@ -1977,6 +2272,37 @@ function _advanceTraining(
         run.investedGpuDays + absorbed,
       ),
     };
+    if (
+      advanced.targetGpuDays - advanced.investedGpuDays <=
+      TRAINING_ALLOCATION_EPSILON
+    ) {
+      advanced.investedGpuDays = advanced.targetGpuDays;
+    }
+    if (advanced.plan && advanced.checkpointRecord) {
+      const previousCheckpointCount =
+        advanced.checkpointRecord.checkpoints.length;
+      advanced.checkpointRecord = recordModelLabProgress(
+        advanced.checkpointRecord,
+        advanced.investedGpuDays,
+        rules.modelLab,
+      );
+      if (advanced.projection) {
+        for (const checkpoint of advanced.checkpointRecord.checkpoints.slice(
+          previousCheckpointCount,
+        )) {
+          modelLab.events.push({
+            kind: 'checkpoint-recorded',
+            day: modelLab.day,
+            actorId: advanced.checkpointRecord.key.actorId,
+            actorKind: modelLab.actorKind,
+            trainingRunId: advanced.id,
+            runSequence: advanced.checkpointRecord.key.runSequence,
+            checkpoint: structuredClone(checkpoint),
+            projection: structuredClone(advanced.projection),
+          });
+        }
+      }
+    }
 
     if (advanced.investedGpuDays < advanced.targetGpuDays) {
       remaining.push(advanced);
@@ -1991,20 +2317,59 @@ function _advanceTraining(
     _releaseRunRentals(state, advanced, model.name);
 
     if (advanced.kind === 'pretrain') {
-      const capability = capabilityFromCompute(
-        advanced.investedGpuDays * computeNoise,
-        model.algoEfficiency,
-        model.dataQuality,
-        model.paramsB,
-        trainingRules,
-      );
-      const split = pretrainBenchSplit(capability);
-      model.status = 'ready';
-      model.baseCapability = capability;
-      model.stats.capability = capability;
-      model.stats.knowledge = split.knowledge;
-      model.stats.alignment = split.alignment;
-      model.investedPretrainCompute = advanced.investedGpuDays;
+      if (
+        advanced.plan &&
+        advanced.datasetEvidence &&
+        advanced.checkpointRecord
+      ) {
+        const completion = completeModelLabRun({
+          record: advanced.checkpointRecord,
+          seed: state.seed,
+          plan: advanced.plan,
+          datasetEvidence: advanced.datasetEvidence,
+          rulesetId: state.rulesetId,
+          rules: rules.modelLab,
+        });
+        model.identity = completion.identity;
+        model.demandExplanation = explainRichModelDemand(
+          completion.identity,
+          rules.modelLab,
+        );
+        model.trainingRealization = completion.realization;
+        model.status = 'ready';
+        model.stats.knowledge = completion.identity.benchmarks.knowledge;
+        model.stats.alignment = completion.identity.benchmarks.alignment;
+        model.stats.capability = completion.identity.compatibilityCapability;
+        model.baseCapability = completion.identity.compatibilityCapability;
+        model.investedPretrainCompute = advanced.investedGpuDays;
+        modelLab.events.push({
+          kind: 'training-completed',
+          day: modelLab.day,
+          actorId: completion.realization.key.actorId,
+          actorKind: modelLab.actorKind,
+          trainingRunId: advanced.id,
+          runSequence: completion.realization.key.runSequence,
+          modelId: model.id,
+          realization: structuredClone(completion.realization),
+          identity: structuredClone(completion.identity),
+        });
+        completedRichRun = true;
+      } else {
+        const capability = capabilityFromCompute(
+          advanced.investedGpuDays * computeNoise,
+          model.algoEfficiency,
+          model.dataQuality,
+          model.paramsB,
+          rules.training,
+        );
+        const split = pretrainBenchSplit(capability);
+        model.status = 'ready';
+        model.baseCapability = capability;
+        model.stats.capability = capability;
+        model.stats.knowledge = split.knowledge;
+        model.stats.alignment = split.alignment;
+        model.investedPretrainCompute = advanced.investedGpuDays;
+      }
       _mutateHype(
         state,
         'modelComplete',
@@ -2032,6 +2397,26 @@ function _advanceTraining(
       model.stats.alignment += gains.alignment;
       model.stats.capability = (model.stats.knowledge + model.stats.alignment) / 2;
       model.investedPosttrainCompute += advanced.investedGpuDays;
+      if (model.identity) {
+        model.identity = resnapshotPosttrainedIdentity(model.identity, {
+          knowledge: model.stats.knowledge,
+          alignment: model.stats.alignment,
+        });
+        model.demandExplanation = explainRichModelDemand(
+          model.identity,
+          rules.modelLab,
+        );
+        modelLab.events.push({
+          kind: 'posttraining-completed',
+          day: modelLab.day,
+          actorId: model.identity.provenance.actorId,
+          actorKind: modelLab.actorKind,
+          trainingRunId: advanced.id,
+          runSequence: model.identity.provenance.runSequence,
+          modelId: model.id,
+          identity: structuredClone(model.identity),
+        });
+      }
       state.accrual.headlines.push(`${model.name} completed post-training`);
       // Its own kind, not `modelReady`: a post-train on a model that is already
       // serving has nothing to deploy, and stopping the clock to say so is an
@@ -2078,8 +2463,32 @@ function _advanceTraining(
     }
   }
 
+  if (completedRichRun) {
+    _redistributeRemainingModelLabAllocations(remaining);
+  }
   state.trainingRuns = remaining;
   return momentumKick;
+}
+
+function _redistributeRemainingModelLabAllocations(
+  runs: TrainingRun[],
+): void {
+  const richRuns = runs.filter((run) => run.plan && run.allocation);
+  if (richRuns.length === 0) return;
+  const total = richRuns.reduce(
+    (sum, run) => sum + (run.allocation?.sharePercent ?? 0),
+    0,
+  );
+  const equal = total <= 1e-12 ? 100 / richRuns.length : undefined;
+  let assigned = 0;
+  for (const [index, run] of richRuns.entries()) {
+    const sharePercent =
+      index === richRuns.length - 1
+        ? Math.max(0, 100 - assigned)
+        : equal ?? ((run.allocation?.sharePercent ?? 0) / total) * 100;
+    assigned += sharePercent;
+    run.allocation = { runId: run.id, sharePercent };
+  }
 }
 
 /** Pre-allocated post-training: a completing pretrain with a chained budget
@@ -2268,6 +2677,74 @@ function _modelQualityBySegment(model: ModelEntity): Record<Segment, number> {
       modelSegmentDemandUtility(model, segment),
     ]),
   ) as Record<Segment, number>;
+}
+
+interface SettledModelPerceptionRow {
+  readonly modelId: string;
+  readonly demandTokens: number;
+  readonly servedTokens: number;
+  readonly revenue: number;
+}
+
+function _updateEarnedModelPerceptions(
+  models: ModelEntity[],
+  actorId: string,
+  day: number,
+  settled: readonly SettledModelPerceptionRow[],
+  rules: Ruleset,
+): EarnedPerceptionUpdate[] {
+  if (!rules.modelLab.enabled) return [];
+
+  const updater = createEarnedPerceptionUpdater(
+    rules.modelLab.earnedPerceptions,
+  );
+  const settledById = new Map(
+    settled.map((row) => [row.modelId, row] as const),
+  );
+  const updates: EarnedPerceptionUpdate[] = [];
+  for (const model of [...models].sort((left, right) =>
+    left.id.localeCompare(right.id),
+  )) {
+    if (!model.identity) continue;
+    const row = settledById.get(model.id);
+    if (!row || row.demandTokens <= 0) continue;
+
+    const serviceShortfall = Math.max(
+      0,
+      1 - row.servedTokens / row.demandTokens,
+    );
+    const update = updater.update(model.identity.earnedPerceptions, {
+      subject: { actorId, modelId: model.id },
+      day,
+      reliability: {
+        requestedTokens: row.demandTokens,
+        servedTokens: row.servedTokens,
+      },
+      pricingValue: {
+        pricePerMillionTokens: model.price,
+        realizedValue: model.identity.compatibilityCapability,
+      },
+      incidents:
+        serviceShortfall > 0
+          ? [
+              {
+                incidentId: 'service-shortfall',
+                severity: serviceShortfall,
+              },
+            ]
+          : [],
+    });
+    model.identity = {
+      ...model.identity,
+      earnedPerceptions: update.after,
+    };
+    model.demandExplanation = explainRichModelDemand(
+      model.identity,
+      rules.modelLab,
+    );
+    updates.push(update);
+  }
+  return updates;
 }
 
 function _serveDaily(
@@ -3406,9 +3883,16 @@ function _cloneState(state: GameState): GameState {
       demandMix: { ...model.demandMix },
       demandRamp: model.demandRamp ? { ...model.demandRamp } : undefined,
       segmentBias: model.segmentBias ? { ...model.segmentBias } : undefined,
+      identity: model.identity ? structuredClone(model.identity) : undefined,
+      demandExplanation: model.demandExplanation
+        ? structuredClone(model.demandExplanation)
+        : undefined,
+      trainingRealization: model.trainingRealization
+        ? structuredClone(model.trainingRealization)
+        : undefined,
       lifetime: { ...model.lifetime },
     })),
-    trainingRuns: state.trainingRuns.map((run) => ({ ...run })),
+    trainingRuns: state.trainingRuns.map((run) => _cloneTrainingRun(run)),
     research: {
       ...state.research,
       queue: [...state.research.queue],
@@ -3440,6 +3924,21 @@ function _cloneState(state: GameState): GameState {
     dataSources: [...state.dataSources],
     pendingOffer: state.pendingOffer ? { ...state.pendingOffer } : undefined,
     accrual: _cloneAccrual(state.accrual),
+  };
+}
+
+function _cloneTrainingRun(run: TrainingRun): TrainingRun {
+  return {
+    ...run,
+    plan: run.plan ? structuredClone(run.plan) : undefined,
+    projection: run.projection ? structuredClone(run.projection) : undefined,
+    datasetEvidence: run.datasetEvidence
+      ? structuredClone(run.datasetEvidence)
+      : undefined,
+    allocation: run.allocation ? { ...run.allocation } : undefined,
+    checkpointRecord: run.checkpointRecord
+      ? structuredClone(run.checkpointRecord)
+      : undefined,
   };
 }
 

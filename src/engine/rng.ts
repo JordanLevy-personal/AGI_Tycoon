@@ -3,8 +3,8 @@ import {
   RIVAL_CADENCE_JITTER_DAYS,
   RIVAL_TRAINING_NOISE,
   SEGMENT_DEMAND_WOBBLE,
-} from './constants';
-import type { Rng, Segment } from './types';
+} from './constants.js';
+import type { Rng, Segment } from './types.js';
 
 /** Deterministic mulberry32 PRNG so entire runs replay from a seed. */
 export function createRng(seed: number): Rng {

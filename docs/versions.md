@@ -15,6 +15,24 @@ Validation at the tag:
 - 222 tests passed.
 - The production build passed.
 
+## v0.3.0 — deeper/replayable integration (2026-08-11)
+
+This version integrates the experimental deeper/replayable branch into
+`main`. It adds autonomous rivals, one contested market, shared serving and
+financing rules, the producer and hyperscaler compute market, headless balance
+testing, detailed telemetry, explicit failure states, and the expanded market
+and operations interface.
+
+Distillation stays disabled in this version. Its replacement depends on the
+future model-identity system.
+
+Validation at the tag:
+
+- The complete Vitest suite passed with the long simulation gates given their
+  required timeout.
+- The production build passed.
+- The playable browser flow passed a fresh-run smoke test.
+
 ## Compare or run an older version
 
 Compare two releases:

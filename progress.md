@@ -759,3 +759,27 @@ commitments, success requirements, or selected-guide grades.
   reflect rival demand, then continue hybrid/full-run browser comparisons
   without restoring hidden subsidies or turning advisory guideposts into
   outcome requirements.
+
+## v0.3.0 main integration — 2026-08-11
+
+Original prompt for this checkpoint: merge `fable/deeper-replayable` into
+`main`, preserve the former main as a small pre-1.0 version, assign the merged
+game a second version, then prepare a separate experimental completion plan.
+
+- Tagged the unchanged v2.7 gameplay plus its version ledger as `v0.2.0`.
+- Merged `fable/deeper-replayable` into `main` with an explicit merge commit.
+- Set the integrated package version to `0.3.0` and documented both rollback
+  points in `docs/versions.md`.
+- Validation passed with 117 Vitest files and 1,106 tests. The long simulation
+  gates require a 30-second test timeout on this machine. The production build,
+  lint, telemetry-catalog parse, and diff checks passed. Lint still reports the
+  existing unused `makeModel` test-helper warning.
+- Browser-tested a fresh run from D1 to D25: started Model-2, reached the D20
+  ready boundary, deployed it, confirmed served demand and profit, inspected
+  the live compute market and contested market, and found zero browser console
+  warnings or errors.
+- The standalone web-game client still cannot import `playwright`; the current
+  bundled in-app browser completed the interaction and screenshot pass.
+- Follow-up UX observations for the experimental plan: the model-ready banner
+  remains stale after that model is deployed, and the normal desktop market
+  viewport exposes a horizontal page scrollbar.

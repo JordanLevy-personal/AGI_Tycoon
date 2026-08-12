@@ -125,8 +125,8 @@ export const GPU_PRICE_ADJUST_PER_DAY = 0.06;
 /** Parameter count (B) at which serving throughput and the scaling law are calibrated. */
 export const REFERENCE_PARAMS_B = 10;
 
-/** Effective-compute exponent on (paramsB / REFERENCE_PARAMS_B) in the scaling law. */
-export const PARAMS_CAPABILITY_EXPONENT = 0.5;
+/** Frozen v0.3.1 effective-compute exponent. Current laws live in Ruleset. */
+export const LEGACY_V031_PARAMS_CAPABILITY_EXPONENT = 0.5;
 
 /** Distilled students shrink to this fraction of the teacher's parameters. */
 export const DISTILL_PARAMS_FACTOR = 0.25;
@@ -333,7 +333,7 @@ export const CAPABILITY_DEMAND_EXPONENT = 2;
  *   massMarket  unchanged (1.8 / 2) — Jordan endorses a price-hungry consumer.
  */
 export const SEGMENTS: Record<
-  import('./types').Segment,
+  import('./types.js').Segment,
   {
     tamShare: number;
     knowledgeWeight: number;
@@ -443,11 +443,6 @@ export const DEMAND_SWITCH_RATE = 0.35;
 /** Sharpness of the switching preference: target share ∝ utility^this. */
 export const DEMAND_SWITCH_SHARPNESS = 2;
 
-/** Rivals racing from behind: quarterly capability growth is multiplied by
- * (1 + this x max(0, playerBest - rivalCap) / 50) — nobody stays leapfrogged
- * for long (v2.7 difficulty slice). */
-export const RIVAL_CATCHUP_WEIGHT = 0.8;
-
 /** RL bleeds a little raw knowledge (the alignment tax, a real phenomenon):
  * post-train knowledge gain -= this fraction of the alignment gain. */
 export const ALIGNMENT_TAX = 0.1;
@@ -475,22 +470,6 @@ export const OPEN_WEIGHTS_DEMAND_RETENTION = 0.4;
 
 /** Demand multiplier from ecosystem: (1 + ecosystem/100 * ECOSYSTEM_DEMAND_WEIGHT). */
 export const ECOSYSTEM_DEMAND_WEIGHT = 0.3;
-
-/** Rival capability growth per quarter, by archetype.
- * Tuned so a fully-committed player pretrain can catch the frontier by Q12. */
-export const RIVAL_GROWTH: Record<'frontier' | 'cheap' | 'open' | 'enterprise', number> = {
-  frontier: 1.8,
-  cheap: 1.2,
-  open: 1.5,
-  enterprise: 1.4,
-};
-
-/** Quarters between rival model releases (version bump + headline).
- * 3 -> 2 (v2.6) -> 1 (v2.7): every rival ships every quarter, like you do. */
-export const RIVAL_RELEASE_INTERVAL = 1;
-
-/** Multiplicative quarterly price cut by the cheap archetype. */
-export const CHEAP_RIVAL_PRICE_CUT = 0.95;
 
 /** First benchmark saturates at this capability. */
 export const BENCHMARK_CEILING_START = 75;

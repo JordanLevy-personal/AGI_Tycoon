@@ -6,13 +6,13 @@ import {
   ECOSYSTEM_ON_OPEN_RELEASE,
   HYPE_ON_OPEN_RELEASE,
   OPEN_WEIGHTS_DEMAND_RETENTION,
-  PARAMS_CAPABILITY_EXPONENT,
   REFERENCE_PARAMS_B,
   SCALING_K,
   SEGMENTS,
   TOKENS_PER_GPU_QUARTER,
 } from '../../engine/constants';
 import { capabilityFromCompute, posttrainCeiling } from '../../engine/_scaling';
+import { resolveRuleset } from '../../engine/core/rules';
 import { DATA_SOURCES } from '../../engine/data/dataSources';
 import type { DayStats, ModelEntity, ModelStatus, Segment } from '../../engine/types';
 import { money, num, tokens } from '../format';
@@ -727,8 +727,12 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
   const reserved = Number(reservedGpus);
   const posttrainBudget = Number(posttrainGpuDays);
   const parsedRentForRun = Number(rentForRun);
-  const paramsCapabilityDelta = SCALING_K * PARAMS_CAPABILITY_EXPONENT * Math.log10(paramsB / REFERENCE_PARAMS_B);
-  const gpuCostMultiplier = paramsB / REFERENCE_PARAMS_B;
+  const trainingRules = resolveRuleset(state).training;
+  const paramsCapabilityDelta =
+    SCALING_K *
+    trainingRules.paramsCapabilityExponent *
+    Math.log10(paramsB / trainingRules.referenceParamsB);
+  const gpuCostMultiplier = paramsB / trainingRules.referenceParamsB;
   const trainingDataBiases = useMemo(() => _ownedSegmentBiasLabels(state.dataSources), [state.dataSources]);
   const projectedCapability = useMemo(
     () =>
@@ -738,9 +742,16 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
             state.research.multipliers.algoEfficiency,
             state.research.multipliers.dataQuality,
             paramsB,
+            trainingRules,
           )
         : 0,
-    [state.research.multipliers.algoEfficiency, state.research.multipliers.dataQuality, target, paramsB],
+    [
+      state.research.multipliers.algoEfficiency,
+      state.research.multipliers.dataQuality,
+      target,
+      paramsB,
+      trainingRules,
+    ],
   );
   const duration =
     Number.isFinite(target) && Number.isFinite(reserved) && reserved > 0 ? Math.ceil(Math.max(0, target) / reserved) : Infinity;

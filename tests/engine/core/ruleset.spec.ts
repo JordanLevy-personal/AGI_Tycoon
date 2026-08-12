@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DAYS_PER_QUARTER,
+  LEGACY_V031_PARAMS_CAPABILITY_EXPONENT,
   MARKET_CONTEST_SHARPNESS,
-  PARAMS_CAPABILITY_EXPONENT,
   REFERENCE_PARAMS_B,
   RESEARCH_DOLLARS_PER_POINT,
 } from '../../../src/engine/constants';
@@ -19,21 +19,29 @@ describe('v0.3.1 ruleset contracts', () => {
     expect(BASE_RULESET.compute.openingOwnedGpus).toBe(100);
     expect(BASE_RULESET.market.contestSharpness).toBe(MARKET_CONTEST_SHARPNESS);
     expect(BASE_RULESET.training.referenceParamsB).toBe(REFERENCE_PARAMS_B);
-    expect(BASE_RULESET.training.paramsCapabilityExponent).toBe(PARAMS_CAPABILITY_EXPONENT);
+    expect(BASE_RULESET.training.paramsCapabilityExponent).toBe(
+      LEGACY_V031_PARAMS_CAPABILITY_EXPONENT,
+    );
     expect(BASE_RULESET.research.dollarsPerPoint).toBe(RESEARCH_DOLLARS_PER_POINT);
     expect(BASE_RULESET.research.daysPerQuarter).toBe(DAYS_PER_QUARTER);
   });
 
-  it.each(['founder', 'challenger', 'frontier'] as DifficultyId[])(
-    '%s is a substitutable immutable overlay without a v0.3.1 balance change',
-    (difficulty) => {
-      const before = structuredClone(BASE_RULESET);
-      const applied = DIFFICULTY_PRESETS[difficulty].apply(BASE_RULESET);
+  it('keeps Challenger as the only valid overlay for the frozen v0.3.1 rules', () => {
+    const before = structuredClone(BASE_RULESET);
+    const applied = DIFFICULTY_PRESETS.challenger.apply(BASE_RULESET);
 
-      expect(BASE_RULESET).toEqual(before);
-      expect(applied).not.toBe(BASE_RULESET);
-      expect(applied.difficulty).toBe(difficulty);
-      expect({ ...applied, difficulty: 'challenger' }).toEqual(BASE_RULESET);
+    expect(BASE_RULESET).toEqual(before);
+    expect(applied).not.toBe(BASE_RULESET);
+    expect(applied).toEqual(BASE_RULESET);
+    expect(Object.isFrozen(applied)).toBe(true);
+  });
+
+  it.each(['founder', 'frontier'] as DifficultyId[])(
+    'rejects an invented v0.3.1 %s difficulty identity',
+    (difficulty) => {
+      expect(() => DIFFICULTY_PRESETS[difficulty].apply(BASE_RULESET)).toThrow(
+        /v0\.3\.1.*challenger only/i,
+      );
     },
   );
 });

@@ -1,7 +1,5 @@
 import {
   BENCHMARK_CEILING_STEP,
-  CHEAP_RIVAL_PRICE_CUT,
-  DAYS_PER_QUARTER,
   GPU_LEAD_TIME_DAYS,
   GPU_LEAD_TIME_MAX_DAYS,
   GPU_MARKET_SUPPLY_BASE,
@@ -13,12 +11,7 @@ import {
   GPU_SCARCITY_CURVE,
   GPU_SUPPLY_GROWTH,
   RIVAL_ALIGNMENT_RATIO,
-  RIVAL_CATCHUP_WEIGHT,
-  RIVAL_GROWTH,
   RIVAL_KNOWLEDGE_RATIO,
-  RIVAL_RELEASE_INTERVAL,
-  MOMENTUM_DECAY_DAILY,
-  MOMENTUM_ON_RELEASE,
 } from './constants';
 import { bestRentQuote, rentableCapacity } from './_hyperscalers';
 import {
@@ -127,50 +120,6 @@ export function playerPricePerfRank(state: GameState): number {
     return rivals.length + 1;
   }
   return 1 + rivals.filter((rival) => _pricePerfScore(rival.capability, rival.price) > playerBest.score).length;
-}
-
-export function advanceRivals(rivals: Rival[], quarter: number): { rivals: Rival[]; headlines: string[] } {
-  return applyRivalReleases(advanceRivalsDaily(rivals), quarter);
-}
-
-export function advanceRivalsDaily(
-  rivals: Rival[],
-  playerBestCapability?: number,
-  elapsedDaysInQuarter = 0,
-): Rival[] {
-  return rivals.map((rival) => ({
-    ...rival,
-    capability:
-      rival.capability +
-      (RIVAL_GROWTH[rival.strategy] / DAYS_PER_QUARTER) *
-        _catchupMultiplier(rival, playerBestCapability, elapsedDaysInQuarter),
-    price: rival.strategy === 'cheap' ? rival.price * CHEAP_RIVAL_PRICE_CUT ** (1 / DAYS_PER_QUARTER) : rival.price,
-    momentum: rival.momentum * MOMENTUM_DECAY_DAILY,
-  }));
-}
-
-export function applyRivalReleases(rivals: Rival[], quarter: number): { rivals: Rival[]; headlines: string[] } {
-  const headlines: string[] = [];
-  const advanced = rivals.map((rival) => {
-    const modelVersion =
-      quarter - rival.lastReleaseQuarter >= RIVAL_RELEASE_INTERVAL ? rival.modelVersion + 1 : rival.modelVersion;
-    const released = modelVersion !== rival.modelVersion;
-    const next: Rival = {
-      ...rival,
-      modelVersion,
-      modelName: released ? _versionedModelName(rival.modelName, modelVersion) : rival.modelName,
-      lastReleaseQuarter: released ? quarter : rival.lastReleaseQuarter,
-      momentum: released ? rival.momentum + MOMENTUM_ON_RELEASE : rival.momentum,
-    };
-
-    if (released) {
-      headlines.push(`${rival.name} released ${next.modelName}.`);
-    }
-
-    return next;
-  });
-
-  return { rivals: advanced, headlines };
 }
 
 // --- The compute market's headline quotes (v2) -------------------------------
@@ -350,28 +299,4 @@ function _pricePerfScore(capability: number, price: number): number {
 
 function _sortLeaderboard(entries: LeaderboardEntry[]): LeaderboardEntry[] {
   return [...entries].sort((a, b) => b.score - a.score);
-}
-
-function _catchupMultiplier(
-  rival: Rival,
-  playerBestCapability: number | undefined,
-  elapsedDaysInQuarter: number,
-): number {
-  if (playerBestCapability === undefined) {
-    return 1;
-  }
-  const baseDailyGrowth = RIVAL_GROWTH[rival.strategy] / DAYS_PER_QUARTER;
-  const elapsedPlainGrowth = Math.max(0, elapsedDaysInQuarter) * baseDailyGrowth;
-  const catchupPerPoint = RIVAL_CATCHUP_WEIGHT / 50;
-  const denominator = 1 - elapsedPlainGrowth * catchupPerPoint;
-  const quarterStartCapability =
-    denominator > 0
-      ? (rival.capability - elapsedPlainGrowth - elapsedPlainGrowth * catchupPerPoint * playerBestCapability) /
-        denominator
-      : rival.capability;
-  return 1 + RIVAL_CATCHUP_WEIGHT * Math.max(0, playerBestCapability - quarterStartCapability) / 50;
-}
-
-function _versionedModelName(modelName: string, version: number): string {
-  return /\d+$/.test(modelName) ? modelName.replace(/\d+$/, String(version)) : `${modelName}-${version}`;
 }

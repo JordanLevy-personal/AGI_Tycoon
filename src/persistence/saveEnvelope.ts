@@ -1,4 +1,11 @@
 import type { GameState } from '../engine/types';
+import {
+  DEFAULT_DIFFICULTY_ID,
+  LEGACY_V031_RULESET_ID,
+  resolveRuleset,
+  type DifficultyId,
+  type RulesetId,
+} from '../engine/core/rules';
 import { GAME_VERSION, SAVE_SCHEMA_VERSION } from '../version';
 
 export const LEGACY_V030_GAME_VERSION = '0.3.0' as const;
@@ -48,6 +55,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function clone<T>(value: T): T {
   return structuredClone(value);
+}
+
+function requireValidStateIdentity(state: Record<string, unknown>): void {
+  if (
+    typeof state.rulesetId !== 'string' ||
+    typeof state.difficultyId !== 'string'
+  ) {
+    throw new SaveMigrationError(
+      SAVE_SCHEMA_VERSION,
+      SAVE_SCHEMA_VERSION,
+      'schema 2 state is missing ruleset or difficulty identity',
+    );
+  }
+  try {
+    resolveRuleset(
+      state.rulesetId as RulesetId,
+      state.difficultyId as DifficultyId,
+    );
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    throw new SaveMigrationError(
+      SAVE_SCHEMA_VERSION,
+      SAVE_SCHEMA_VERSION,
+      `invalid ruleset identity: ${detail}`,
+      { cause },
+    );
+  }
 }
 
 function schemaVersionOf(input: unknown): number {
@@ -167,9 +201,28 @@ const V030_TO_SCHEMA_ONE: SaveMigration = {
   },
 };
 
+const SCHEMA_ONE_TO_TWO: SaveMigration = {
+  from: 1,
+  to: 2,
+  migrate(input) {
+    if (!isRecord(input) || !isRecord(input.state)) {
+      throw new Error('schema 1 save is missing its game state');
+    }
+    return {
+      ...input,
+      schemaVersion: 2,
+      state: {
+        ...input.state,
+        rulesetId: LEGACY_V031_RULESET_ID,
+        difficultyId: DEFAULT_DIFFICULTY_ID,
+      },
+    };
+  },
+};
+
 const DEFAULT_SAVE_MIGRATIONS = new SaveMigrationRegistry(
   SAVE_SCHEMA_VERSION,
-  [V030_TO_SCHEMA_ONE],
+  [V030_TO_SCHEMA_ONE, SCHEMA_ONE_TO_TWO],
 );
 
 function currentEnvelope(input: unknown): SaveEnvelope {
@@ -192,9 +245,10 @@ function currentEnvelope(input: unknown): SaveEnvelope {
     throw new SaveMigrationError(
       SAVE_SCHEMA_VERSION,
       SAVE_SCHEMA_VERSION,
-      'schema 1 envelope is missing version, creation time, state, or presentation',
+      `schema ${SAVE_SCHEMA_VERSION} envelope is missing version, creation time, state, or presentation`,
     );
   }
+  requireValidStateIdentity(input.state);
   return input as unknown as SaveEnvelope;
 }
 
@@ -204,6 +258,7 @@ export function createSaveEnvelope<TPresentation extends SavePresentation>(
   presentation: TPresentation,
   createdAtIso: string,
 ): SaveEnvelope<TPresentation> {
+  requireValidStateIdentity(state as unknown as Record<string, unknown>);
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
     gameVersion: GAME_VERSION,

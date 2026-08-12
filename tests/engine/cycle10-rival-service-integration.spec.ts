@@ -168,7 +168,7 @@ describe('Cycle 10: autonomous rival service recovery', () => {
     ).toEqual([]);
     expect(cheap.decision.operatingResponse).toMatchObject({
       ruleId: expect.stringMatching(
-        /^(unprofitable-service-repair|healthy-price-reanchor|profitable-capacity-recovery)$/,
+        /^(unprofitable-service-repair|healthy-price-reanchor|profitable-margin-cut|profitable-capacity-recovery)$/,
       ),
       evidenceDay: expect.any(Number),
     });

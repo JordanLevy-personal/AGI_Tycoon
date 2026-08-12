@@ -1,12 +1,12 @@
 import {
   ALIGNMENT_TAX,
-  PARAMS_CAPABILITY_EXPONENT,
   POST_TRAIN_RATE,
   POSTTRAIN_KNOWLEDGE_SHARE,
   PRETRAIN_ALIGNMENT_RATIO,
   REFERENCE_PARAMS_B,
   SCALING_K,
 } from './constants';
+import { CURRENT_BASE_RULESET, type TrainingRules } from './core/rules';
 
 export interface BenchSplit {
   knowledge: number;
@@ -18,12 +18,16 @@ export function capabilityFromCompute(
   algoEfficiency: number,
   dataQuality: number,
   paramsB = REFERENCE_PARAMS_B,
+  trainingRules: TrainingRules = CURRENT_BASE_RULESET.training,
 ): number {
   if (investedCompute <= 0) {
     return 0;
   }
 
-  const paramsFactor = (paramsB / REFERENCE_PARAMS_B) ** PARAMS_CAPABILITY_EXPONENT;
+  const referenceParamsB = Math.max(0.01, trainingRules.referenceParamsB);
+  const paramsFactor =
+    (Math.max(0.01, paramsB) / referenceParamsB) **
+    trainingRules.paramsCapabilityExponent;
   const effectiveCompute = investedCompute * algoEfficiency * dataQuality * paramsFactor;
   return Math.max(0, SCALING_K * Math.log10(effectiveCompute));
 }

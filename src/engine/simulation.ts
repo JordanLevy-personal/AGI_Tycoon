@@ -124,7 +124,12 @@ import {
 } from './rng';
 import type { EngineContext, TraceBooker } from './core/contracts';
 import { EngineKernel } from './core/EngineKernel';
-import { BASE_RULESET } from './core/rules';
+import {
+  BASE_RULESET,
+  resolveRuleset,
+  type Ruleset,
+  type TrainingRules,
+} from './core/rules';
 import { dailyResearchSystem } from './research/DailyResearchSystem';
 import { findDataSource } from './data/dataSources';
 import { currentDay, normalizeRival, playerLabName } from './state';
@@ -235,8 +240,14 @@ export function applyRivalActions(
   };
 }
 
+/** Persistence assigns legacy identity before a state reaches the engine. */
+function _rulesForState(state: Readonly<GameState>): Ruleset {
+  return resolveRuleset(state);
+}
+
 export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): DayResult {
   let next = _cloneState(state);
+  const rules = _rulesForState(next);
   next.accrual = _cloneAccrual(state.accrual);
   const day = currentDay(state);
   const events: GameEvent[] = [];
@@ -258,15 +269,21 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   // is contested, so every actor brings the same day's portfolio to the pool.
   const rampingModelIds = _advanceDemandRamps(next);
   _switchDemandDaily(next);
-  const rivalAdvance = _advanceRivalAgents(next, day, events);
-  const contest = _resolveMarketDay(next, rivalAdvance, day);
+  const rivalAdvance = _advanceRivalAgents(next, day, events, rules);
+  const contest = _resolveMarketDay(next, rivalAdvance, day, rules);
   _settleRivalDay(next, day, rivalAdvance, contest, events);
   const reservations = _planReservations(
     next,
     _servingHeadroomGpus(next, contest.playerRequests),
   );
-  const momentumKick = _advanceTraining(next, reservations, events);
-  const researchResult = _runDailyResearch(next, events);
+  const momentumKick = _advanceTraining(
+    next,
+    reservations,
+    events,
+    1,
+    rules.training,
+  );
+  const researchResult = _runDailyResearch(next, events, rules);
   next = researchResult.state;
   const researchSpend = researchResult.spend;
   const servingGpus = _servingGpusAfterTraining(next, reservations);
@@ -1098,6 +1115,8 @@ interface RivalDayPlan {
   contexts: RivalDayContext[];
   /** The lab holding the benchmark at the opening of the day. */
   benchmarkLeaderLab?: string;
+  /** Public capability score at the opening of the day. */
+  benchmarkLeaderCapability: number;
   playerIsBenchmarkLeader: boolean;
 }
 
@@ -1280,6 +1299,7 @@ function _advanceRivalAgents(
   state: GameState,
   day: number,
   events: GameEvent[],
+  rules: Ruleset,
 ): RivalDayPlan {
   const actorActions: ActorActionOutcome[] = [];
   const rivalDecisions: RivalDecisionTelemetry[] = [];
@@ -1287,7 +1307,9 @@ function _advanceRivalAgents(
   // Customer demand is priced against the benchmark leader known at the
   // opening of the day. A release earns the leader multiplier on the next
   // tick, avoiding actor-order advantages inside this map.
-  const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
+  const benchmarkLeader = benchmarkLeaderboard(state)[0];
+  const benchmarkLeaderLab = benchmarkLeader?.lab;
+  const benchmarkLeaderCapability = benchmarkLeader?.score ?? 0;
   const playerIsBenchmarkLeader = playerBenchmarkRank(state) === 1;
   // Balance pass 2: the price/capability cross-section every lab can see —
   // read once, at the opening of the day, so no rival prices against a move a
@@ -1347,7 +1369,9 @@ function _advanceRivalAgents(
           openOrderFor(state.gpuMarket.producer, rival.id)?.order.units ?? 0,
         servingForecastGpus,
         marketOffers,
-      });
+        trainingRules: rules.training,
+        rivalRules: rules.rivals,
+      }, rules.rivals);
       const context = _applyActions(shell, plan.actions, rival.id, 'rival');
       deprecationToday = context.deprecationToday;
       todayActions = context.actorActions;
@@ -1493,8 +1517,9 @@ function _advanceRivalAgents(
       reservations,
       rivalEvents,
       rivalTrainingCompute(state.seed, rival.id, day),
+      rules.training,
     );
-    const researchResult = _runDailyResearch(shell, rivalEvents);
+    const researchResult = _runDailyResearch(shell, rivalEvents, rules);
     shell = researchResult.state;
     const researchSpend = researchResult.spend;
     // A rival's routine training noise stays off the player's wire, but a
@@ -1514,6 +1539,10 @@ function _advanceRivalAgents(
       operatingRival,
       state.market,
       benchmarkLeaderLab,
+      {
+        benchmarkLeaderCapability,
+        marketRules: rules.market,
+      },
     );
 
     return {
@@ -1537,6 +1566,7 @@ function _advanceRivalAgents(
     rivalDecisions,
     contexts,
     benchmarkLeaderLab,
+    benchmarkLeaderCapability,
     playerIsBenchmarkLeader,
   };
 }
@@ -1639,6 +1669,11 @@ function _settleRivalDay(
       revenueToday,
       costToday,
       netToday: revenueToday - costToday,
+      models: serving.models.map((model) => ({
+        modelId: model.modelId,
+        revenue: model.revenue,
+        cost: model.cost,
+      })),
       degradation: serving.degradation,
       ownedGpus: rival.company.gpus,
       rentedGpus: rival.company.rentedGpus,
@@ -1811,6 +1846,8 @@ function _recordRivalMarketEvidence(
 
 function _rivalShell(state: GameState, rival: Rival): GameState {
   return {
+    rulesetId: state.rulesetId,
+    difficultyId: state.difficultyId,
     quarter: state.quarter,
     dayOfQuarter: state.dayOfQuarter,
     seed: state.seed,
@@ -1921,6 +1958,7 @@ function _advanceTraining(
   reservations: ReservationPlan,
   events: GameEvent[],
   computeNoise = 1,
+  trainingRules: TrainingRules = BASE_RULESET.training,
 ): number {
   const remaining: TrainingRun[] = [];
   let momentumKick = 0;
@@ -1958,6 +1996,7 @@ function _advanceTraining(
         model.algoEfficiency,
         model.dataQuality,
         model.paramsB,
+        trainingRules,
       );
       const split = pretrainBenchSplit(capability);
       model.status = 'ready';
@@ -2084,9 +2123,12 @@ const RESEARCH_TRACE_BOOKER: TraceBooker = {
 
 const DAILY_RESEARCH_KERNEL = new EngineKernel([dailyResearchSystem]);
 
-function _researchContext(state: Readonly<GameState>): EngineContext {
+function _researchContext(
+  state: Readonly<GameState>,
+  rules: Ruleset,
+): EngineContext {
   return {
-    rules: BASE_RULESET,
+    rules,
     rng: createRng(state.seed),
     trace: RESEARCH_TRACE_BOOKER,
   };
@@ -2095,8 +2137,12 @@ function _researchContext(state: Readonly<GameState>): EngineContext {
 function _runDailyResearch(
   state: Readonly<GameState>,
   events: GameEvent[],
+  rules: Ruleset,
 ): { state: GameState; spend: number } {
-  const result = DAILY_RESEARCH_KERNEL.advance(state, _researchContext(state));
+  const result = DAILY_RESEARCH_KERNEL.advance(
+    state,
+    _researchContext(state, rules),
+  );
   events.push(...result.events);
   const spend = result.contributions.length
     ? -result.contributions.reduce(
@@ -2126,10 +2172,14 @@ function _resolveMarketDay(
   state: GameState,
   plan: RivalDayPlan,
   day: number,
+  rules: Ruleset,
 ): ContestedMarketDay {
   const playerHalo = competitiveHaloMultiplier({
     benchmarkLeader: plan.playerIsBenchmarkLeader,
+    capabilityGap:
+      (_bestPlayerCapability(state) ?? 0) - plan.benchmarkLeaderCapability,
     trust: state.company.trust,
+    marketRules: rules.market,
   });
   const offers: MarketOffer[] = [
     ..._servableModels(state).map((model) => ({
@@ -2147,14 +2197,17 @@ function _resolveMarketDay(
       context.appeal ? _rivalMarketOffers(context, context.appeal) : [],
     ),
   ];
-  const outcome = resolveContestedMarket({
-    offers,
-    tamTokens: state.market.tamTokens,
-    adoption: state.market.segmentAdoption,
-    // Customers arrive lumpy. Mean-preserving, so the long-run pool is the
-    // deterministic pool and Cycle 1's conservation contract is untouched.
-    demandWobble: (segment) => segmentDemandWobble(state.seed, day, segment),
-  });
+  const outcome = resolveContestedMarket(
+    {
+      offers,
+      tamTokens: state.market.tamTokens,
+      adoption: state.market.segmentAdoption,
+      // Customers arrive lumpy. Mean-preserving, so the long-run pool is the
+      // deterministic pool and Cycle 1's conservation contract is untouched.
+      demandWobble: (segment) => segmentDemandWobble(state.seed, day, segment),
+    },
+    rules.market,
+  );
   state.market.segmentAdoption = outcome.adoption;
 
   const playerRequests = new Map<string, Record<Segment, number>>();

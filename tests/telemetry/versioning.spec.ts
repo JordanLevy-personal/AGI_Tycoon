@@ -8,6 +8,10 @@ import {
   TELEMETRY_SCHEMA_VERSION,
 } from '../../src/version';
 import { createInitialState } from '../../src/engine/state';
+import {
+  CURRENT_RULESET_ID,
+  DEFAULT_DIFFICULTY_ID,
+} from '../../src/engine/core/rules';
 
 class MemoryStorage implements Storage {
   readonly #values = new Map<string, string>();
@@ -41,6 +45,8 @@ const payload = {
   runId: 'run-version-contract',
   startedAt: '2026-08-11T20:00:00.000Z',
   seed: 3031,
+  rulesetId: CURRENT_RULESET_ID,
+  difficultyId: DEFAULT_DIFFICULTY_ID,
   eventMode: 'off' as const,
   guidanceFocusHistory: [],
   days: [],
@@ -49,6 +55,11 @@ const payload = {
   reports: [],
   rivalDecisions: [],
 };
+const {
+  rulesetId: _legacyRulesetId,
+  difficultyId: _legacyDifficultyId,
+  ...legacyPayload
+} = payload;
 
 const SAVE_KEY = 'agi-tycoon-save-v3';
 const TELEMETRY_KEY = 'agi-tycoon-telemetry-v1';
@@ -86,21 +97,23 @@ describe('telemetry schema boundary', () => {
       schemaVersion: TELEMETRY_SCHEMA_VERSION,
       gameVersion: GAME_VERSION,
       runId: payload.runId,
+      rulesetId: payload.rulesetId,
+      difficultyId: payload.difficultyId,
       payload,
     });
   });
 
   it('decodes an unversioned payload explicitly as legacy schema zero', () => {
-    const source = structuredClone(payload);
+    const source = structuredClone(legacyPayload);
     const decoded = decodeTelemetryEnvelope(source);
 
     expect(decoded).toEqual({
       schemaVersion: 0,
       gameVersion: 'legacy-unversioned',
       runId: payload.runId,
-      payload,
+      payload: legacyPayload,
     });
-    expect(source).toEqual(payload);
+    expect(source).toEqual(legacyPayload);
   });
 
   it('exports a versioned envelope from the game UI boundary', async () => {
@@ -139,7 +152,7 @@ describe('telemetry schema boundary', () => {
   });
 
   it('archives a legacy internal session and starts a current run', async () => {
-    installGameAndTelemetry(payload);
+    installGameAndTelemetry(legacyPayload);
 
     const { useGame } = await import('../../src/ui/store');
     const exported = JSON.parse(useGame.getState().exportTelemetry()) as {
@@ -182,6 +195,8 @@ describe('telemetry schema boundary', () => {
       schemaVersion: TELEMETRY_SCHEMA_VERSION,
       gameVersion: '0.3.0',
       runId: payload.runId,
+      rulesetId: payload.rulesetId,
+      difficultyId: payload.difficultyId,
       payload,
     };
     installGameAndTelemetry(mismatched);

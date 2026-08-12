@@ -43,7 +43,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('save envelope schema 1', () => {
+describe('current save envelope', () => {
   it('records the schema, build, clock supplied by persistence, state, and presentation', () => {
     const state = createInitialState(3_031);
     const presentation = { reports: [], activeTab: 'models' };
@@ -68,7 +68,7 @@ describe('save envelope schema 1', () => {
     const envelope = migrateSave(legacy);
 
     expect(legacy).toEqual(source);
-    expect(envelope.schemaVersion).toBe(1);
+    expect(envelope.schemaVersion).toBe(SAVE_SCHEMA_VERSION);
     expect(envelope.gameVersion).toBe('0.3.0');
     expect(envelope.presentation).toMatchObject({ guidanceFocus: 'frontier' });
 

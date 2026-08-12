@@ -7,6 +7,11 @@ import type {
   RivalStrategy,
 } from '../engine/types';
 import type { GuidanceFocus } from '../engine/guidance/types';
+import {
+  CURRENT_RULESET_ID,
+  DEFAULT_DIFFICULTY_ID,
+  type DifficultyId,
+} from '../engine/core/rules';
 
 export type EventMode = 'off' | 'experimental';
 
@@ -94,6 +99,9 @@ export interface TelemetrySessionInput {
   runId: string;
   startedAt: string;
   seed: number;
+  /** Optional only for source compatibility with pre-schema-2 callers. */
+  rulesetId?: string;
+  difficultyId?: DifficultyId;
   eventMode: EventMode;
   guidanceFocusHistory: GuidanceFocusChange[];
   days: TelemetryDayRecord[];
@@ -153,6 +161,8 @@ export interface TelemetryDeltaPayload {
   runId: string;
   startedAt: string;
   seed: number;
+  rulesetId: string;
+  difficultyId: DifficultyId;
   eventMode: EventMode;
   guidanceFocusHistory: GuidanceFocusChange[];
   days: TelemetryDayRecord[];
@@ -234,6 +244,8 @@ export function buildTelemetryDelta(
     runId: session.runId,
     startedAt: session.startedAt,
     seed: session.seed,
+    rulesetId: session.rulesetId ?? CURRENT_RULESET_ID,
+    difficultyId: session.difficultyId ?? DEFAULT_DIFFICULTY_ID,
     eventMode: session.eventMode,
     guidanceFocusHistory: session.guidanceFocusHistory.map(clone),
     days: session.days.slice(cursor.days).map(clone),

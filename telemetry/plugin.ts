@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import type { Plugin } from 'vite';
 import type {
+  ActorModelDayStats,
   ActorQuarterFinanceStats,
   EndingEvaluation,
   MarketShareEntry,
@@ -13,6 +14,12 @@ import {
   decodeTelemetryEnvelope,
   type TelemetryEnvelope,
 } from '../src/telemetry/envelope.js';
+import {
+  CURRENT_RULESET_ID,
+  DEFAULT_DIFFICULTY_ID,
+  LEGACY_V031_RULESET_ID,
+  type DifficultyId,
+} from '../src/engine/core/rules.js';
 
 export interface TelemetryStatement {
   run(...params: unknown[]): void;
@@ -74,6 +81,9 @@ export interface TelemetryActorDay {
   trustDelta: number;
   sentiment: number;
   momentum: number;
+  /** Settled serving economics by model. Policies use these rows instead of
+   * the lab-wide book when they decide whether a price cut can pay for itself. */
+  models?: ActorModelDayStats[];
 }
 
 export interface TelemetryAction {
@@ -97,6 +107,9 @@ export interface TelemetrySession {
   runId: string;
   startedAt: string;
   seed: number;
+  /** Optional only for legacy unversioned and schema-1 callers. */
+  rulesetId?: string;
+  difficultyId?: DifficultyId;
   eventMode?: 'off' | 'experimental';
   guidanceFocusHistory?: Array<{
     day: number;
@@ -180,11 +193,13 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
   const upsertRun = db.prepare(`
     INSERT INTO runs(
       id, started_at, seed, telemetry_schema_version, game_version,
+      ruleset_id, difficulty_id,
       event_mode, guidance_focus_history,
       last_day, ending, terminal_state, updated_at
     )
     VALUES (
       @id, @started_at, @seed, @telemetry_schema_version, @game_version,
+      @ruleset_id, @difficulty_id,
       @event_mode, @guidance_focus_history,
       @last_day, @ending, @terminal_state, @updated_at
     )
@@ -210,8 +225,8 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       terminal_state = COALESCE(excluded.terminal_state, runs.terminal_state),
       updated_at = excluded.updated_at
   `);
-  const selectRunVersion = db.prepare(`
-    SELECT telemetry_schema_version, game_version
+  const selectRunIdentity = db.prepare(`
+    SELECT telemetry_schema_version, game_version, ruleset_id, difficulty_id
     FROM runs
     WHERE id = ?
   `);
@@ -240,13 +255,14 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       run_id, day, actor_id, actor_kind, lab_name, strategy_id,
       cash, demand_tokens, served_tokens, revenue, cost, net, degradation,
       owned_gpus, rented_gpus, reserved_gpus, free_gpus, gpus_serving,
-      trust, trust_delta, sentiment, momentum
+      trust, trust_delta, sentiment, momentum, model_margins
     )
     VALUES (
       @run_id, @day, @actor_id, @actor_kind, @lab_name, @strategy_id,
       @cash, @demand_tokens, @served_tokens, @revenue, @cost, @net,
       @degradation, @owned_gpus, @rented_gpus, @reserved_gpus, @free_gpus,
-      @gpus_serving, @trust, @trust_delta, @sentiment, @momentum
+      @gpus_serving, @trust, @trust_delta, @sentiment, @momentum,
+      @model_margins
     )
   `);
   const deleteEventsFromDay = db.prepare(
@@ -301,6 +317,8 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
     session: TelemetrySession,
     telemetrySchemaVersion: number,
     gameVersion: string,
+    rulesetId: string,
+    difficultyId: string,
   ) => {
     const lastDay = Math.max(
       session.terminalState?.day ?? 0,
@@ -312,6 +330,8 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       seed: session.seed,
       telemetry_schema_version: telemetrySchemaVersion,
       game_version: gameVersion,
+      ruleset_id: rulesetId,
+      difficulty_id: difficultyId,
       event_mode: session.eventMode ?? null,
       guidance_focus_history: session.guidanceFocusHistory
         ? JSON.stringify(session.guidanceFocusHistory)
@@ -366,6 +386,7 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
           trust_delta: actor.trustDelta,
           sentiment: actor.sentiment,
           momentum: actor.momentum,
+          model_margins: JSON.stringify(actor.models ?? []),
         });
       }
     }
@@ -461,10 +482,21 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
   return {
     writeSession(input) {
       const decoded = decodeTelemetryEnvelope<TelemetrySession>(input);
-      const existing = selectRunVersion.get(decoded.runId) as
+      const isLegacySchema = decoded.schemaVersion < 2;
+      const rulesetId = isLegacySchema
+        ? LEGACY_V031_RULESET_ID
+        : decoded.rulesetId ?? decoded.payload.rulesetId ?? CURRENT_RULESET_ID;
+      const difficultyId = isLegacySchema
+        ? DEFAULT_DIFFICULTY_ID
+        : decoded.difficultyId ??
+          decoded.payload.difficultyId ??
+          DEFAULT_DIFFICULTY_ID;
+      const existing = selectRunIdentity.get(decoded.runId) as
         | {
             telemetry_schema_version: number;
             game_version: string;
+            ruleset_id: string;
+            difficulty_id: string;
           }
         | undefined;
       if (
@@ -478,10 +510,23 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
             `received schema ${decoded.schemaVersion} / ${decoded.gameVersion}.`,
         );
       }
+      if (
+        existing &&
+        (existing.ruleset_id !== rulesetId ||
+          existing.difficulty_id !== difficultyId)
+      ) {
+        throw new Error(
+          `Telemetry run identity mismatch for ${decoded.runId}: ` +
+            `stored ruleset ${existing.ruleset_id} / difficulty ${existing.difficulty_id}, ` +
+            `received ruleset ${rulesetId} / difficulty ${difficultyId}.`,
+        );
+      }
       writeDecodedSession(
         decoded.payload,
         decoded.schemaVersion,
         decoded.gameVersion,
+        rulesetId,
+        difficultyId,
       );
     },
   };
@@ -495,6 +540,8 @@ function _createSchema(db: TelemetryDatabase): void {
       seed INTEGER,
       telemetry_schema_version INTEGER NOT NULL DEFAULT 0,
       game_version TEXT NOT NULL DEFAULT 'legacy-unversioned',
+      ruleset_id TEXT NOT NULL DEFAULT 'v0.3.1',
+      difficulty_id TEXT NOT NULL DEFAULT 'challenger',
       strategy_intent TEXT,
       event_mode TEXT,
       guidance_focus_history TEXT,
@@ -545,6 +592,7 @@ function _createSchema(db: TelemetryDatabase): void {
       trust_delta REAL,
       sentiment REAL,
       momentum REAL,
+      model_margins TEXT NOT NULL DEFAULT '[]',
       PRIMARY KEY(run_id, day, actor_id)
     );
     CREATE TABLE IF NOT EXISTS actions(
@@ -631,6 +679,8 @@ function _migrateSchema(db: TelemetryDatabase): void {
     'ALTER TABLE runs ADD COLUMN guidance_focus_history TEXT',
     'ALTER TABLE runs ADD COLUMN telemetry_schema_version INTEGER NOT NULL DEFAULT 0',
     "ALTER TABLE runs ADD COLUMN game_version TEXT NOT NULL DEFAULT 'legacy-unversioned'",
+    "ALTER TABLE runs ADD COLUMN ruleset_id TEXT NOT NULL DEFAULT 'v0.3.1'",
+    "ALTER TABLE runs ADD COLUMN difficulty_id TEXT NOT NULL DEFAULT 'challenger'",
     'ALTER TABLE actions ADD COLUMN actor_id TEXT',
     'ALTER TABLE actions ADD COLUMN origin TEXT',
     'ALTER TABLE actions ADD COLUMN status TEXT',
@@ -644,6 +694,7 @@ function _migrateSchema(db: TelemetryDatabase): void {
     'ALTER TABLE rival_decisions ADD COLUMN funding_evidence_quarter INTEGER',
     'ALTER TABLE rival_decisions ADD COLUMN funding_runway_quarters REAL',
     'ALTER TABLE rival_decisions ADD COLUMN funding_rationale TEXT',
+    "ALTER TABLE actor_days ADD COLUMN model_margins TEXT NOT NULL DEFAULT '[]'",
   ]) {
     try {
       db.exec(statement);

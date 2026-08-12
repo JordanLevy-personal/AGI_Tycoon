@@ -17,6 +17,10 @@ import {
   type MarketOffer,
 } from '../../src/engine/_contest';
 import { estimateRivalDemand } from '../../src/engine/ai/RivalMarket';
+import {
+  BASE_RULESET,
+  CURRENT_BASE_RULESET,
+} from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type {
@@ -300,20 +304,28 @@ describe('contested demand pool', () => {
 });
 
 describe('leader and trust halos are real for every actor', () => {
-  it('composes one halo from the two published multipliers', () => {
+  it('keeps the legacy step law explicit and composes the smooth current halo', () => {
     expect(benchmarkLeaderHalo(true)).toBe(MARKET_LEADER_SHARE_MULTIPLIER);
     expect(benchmarkLeaderHalo(false)).toBe(1);
-    expect(trustedLabHalo(TRUST_WIN_THRESHOLD)).toBe(
+    expect(trustedLabHalo(TRUST_WIN_THRESHOLD, BASE_RULESET.market)).toBe(
       TRUSTED_LAB_SHARE_MULTIPLIER,
     );
-    expect(trustedLabHalo(TRUST_WIN_THRESHOLD - 0.1)).toBe(1);
+    expect(
+      trustedLabHalo(TRUST_WIN_THRESHOLD - 0.1, BASE_RULESET.market),
+    ).toBe(1);
+    const currentTrust = trustedLabHalo(
+      TRUST_WIN_THRESHOLD,
+      CURRENT_BASE_RULESET.market,
+    );
+    expect(currentTrust).toBeGreaterThan(1);
+    expect(currentTrust).toBeLessThan(TRUSTED_LAB_SHARE_MULTIPLIER);
     expect(
       competitiveHaloMultiplier({
         benchmarkLeader: true,
         trust: TRUST_WIN_THRESHOLD,
       }),
     ).toBeCloseTo(
-      MARKET_LEADER_SHARE_MULTIPLIER * TRUSTED_LAB_SHARE_MULTIPLIER,
+      MARKET_LEADER_SHARE_MULTIPLIER * currentTrust,
       12,
     );
   });
@@ -340,7 +352,10 @@ describe('leader and trust halos are real for every actor', () => {
     // Mirrored: the rival's halo shows up as the player's odds falling.
     const rivalHalo = rivalBelow / rivalAbove;
 
-    const expected = TRUSTED_LAB_SHARE_MULTIPLIER ** MARKET_CONTEST_SHARPNESS;
+    const expected =
+      (trustedLabHalo(TRUST_WIN_THRESHOLD) /
+        trustedLabHalo(TRUST_WIN_THRESHOLD - 0.1)) **
+      MARKET_CONTEST_SHARPNESS;
     expect(playerHalo).toBeCloseTo(expected, 9);
     // The rival's continuous trust term moves a hair over the same 0.1 points.
     expect(rivalHalo / playerHalo).toBeGreaterThan(1);
@@ -353,8 +368,9 @@ describe('leader and trust halos are real for every actor', () => {
     const playerLeads = developerOdds(duel({ rivalCapability: 45 }));
     const rivalLeads = developerOdds(duel({ rivalCapability: 55 }));
 
+    const relativeHalo = benchmarkLeaderHalo(0) / benchmarkLeaderHalo(-5);
     expect(playerLeads / rivalLeads).toBeCloseTo(
-      (MARKET_LEADER_SHARE_MULTIPLIER ** 2) ** MARKET_CONTEST_SHARPNESS,
+      (relativeHalo ** 2) ** MARKET_CONTEST_SHARPNESS,
       8,
     );
   });

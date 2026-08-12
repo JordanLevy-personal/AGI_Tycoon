@@ -10,6 +10,10 @@ import {
   GAME_VERSION,
   TELEMETRY_SCHEMA_VERSION,
 } from '../../src/version';
+import {
+  CURRENT_RULESET_ID,
+  DEFAULT_DIFFICULTY_ID,
+} from '../../src/engine/core/rules';
 
 type Row = Record<string, unknown>;
 
@@ -28,11 +32,18 @@ const Database = require('better-sqlite3') as new (
   filename: string,
 ) => TestDatabase;
 
-function makeSession(runId: string): TelemetrySession {
+type CurrentTelemetrySession = TelemetrySession & {
+  rulesetId: string;
+  difficultyId: typeof DEFAULT_DIFFICULTY_ID;
+};
+
+function makeSession(runId: string): CurrentTelemetrySession {
   return {
     runId,
     startedAt: '2026-08-11T20:00:00.000Z',
     seed: 3031,
+    rulesetId: CURRENT_RULESET_ID,
+    difficultyId: DEFAULT_DIFFICULTY_ID,
     eventMode: 'off',
     guidanceFocusHistory: [],
     days: [],
@@ -41,6 +52,12 @@ function makeSession(runId: string): TelemetrySession {
     reports: [],
     rivalDecisions: [],
   };
+}
+
+function makeLegacySession(runId: string): TelemetrySession {
+  const { rulesetId: _rulesetId, difficultyId: _difficultyId, ...legacy } =
+    makeSession(runId);
+  return legacy;
 }
 
 describe('versioned telemetry SQLite ingest', () => {
@@ -61,7 +78,7 @@ describe('versioned telemetry SQLite ingest', () => {
   });
 
   it('keeps ingesting legacy unversioned payloads through schema zero', () => {
-    store.writeSession(makeSession('legacy-run'));
+    store.writeSession(makeLegacySession('legacy-run'));
 
     const row = db.prepare('SELECT * FROM runs WHERE id = ?').get('legacy-run')!;
     expect(row.telemetry_schema_version).toBe(0);
@@ -71,7 +88,7 @@ describe('versioned telemetry SQLite ingest', () => {
   it('rejects a schema mismatch for an existing run without relabeling it', () => {
     store.writeSession(createTelemetryEnvelope(makeSession('stable-run')));
 
-    expect(() => store.writeSession(makeSession('stable-run'))).toThrow(
+    expect(() => store.writeSession(makeLegacySession('stable-run'))).toThrow(
       /telemetry run version mismatch/i,
     );
 
@@ -86,6 +103,8 @@ describe('versioned telemetry SQLite ingest', () => {
       schemaVersion: TELEMETRY_SCHEMA_VERSION,
       gameVersion: '0.3.0',
       runId: 'stable-run',
+      rulesetId: CURRENT_RULESET_ID,
+      difficultyId: DEFAULT_DIFFICULTY_ID,
       payload: makeSession('stable-run'),
     };
 

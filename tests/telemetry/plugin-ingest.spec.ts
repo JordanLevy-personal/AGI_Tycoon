@@ -316,6 +316,27 @@ describe('telemetry SQLite ingest', () => {
       expect(rival.served_tokens).toBe(60);
     });
 
+    it('stores the settled per-model books used by pricing policy', () => {
+      const day = makeDay(1);
+      const rival = day.actorStats[1] as (typeof day.actorStats)[number] & {
+        models: Array<{ modelId: string; revenue: number; cost: number }>;
+      };
+      rival.models = [
+        { modelId: 'enterprise-v2', revenue: 600_000, cost: 220_000 },
+      ];
+
+      store.writeSession(makeSession({ days: [day] }));
+
+      const row = db
+        .prepare(
+          'SELECT model_margins FROM actor_days WHERE actor_id = ?',
+        )
+        .get('rival-enterprise')!;
+      expect(JSON.parse(String(row.model_margins))).toEqual([
+        { modelId: 'enterprise-v2', revenue: 600_000, cost: 220_000 },
+      ]);
+    });
+
     it('tolerates days with no actor breakdown', () => {
       store.writeSession(
         makeSession({ days: [makeDay(1, { actorStats: undefined })] }),
@@ -608,6 +629,42 @@ describe('telemetry SQLite ingest', () => {
         legacy.prepare('SELECT * FROM days WHERE day = 6').get()!.market_shares,
       ).toContain('EnterpriseAI');
       expect(legacy.prepare('SELECT * FROM actor_days').all()).toHaveLength(2);
+    });
+
+    it('adds model margins to an existing actor-day table', () => {
+      const legacy = new Database(':memory:');
+      legacy.exec(`
+        CREATE TABLE actor_days(
+          run_id TEXT,
+          day INTEGER,
+          actor_id TEXT,
+          actor_kind TEXT,
+          lab_name TEXT,
+          strategy_id TEXT,
+          cash REAL,
+          demand_tokens REAL,
+          served_tokens REAL,
+          revenue REAL,
+          cost REAL,
+          net REAL,
+          degradation REAL,
+          owned_gpus REAL,
+          rented_gpus REAL,
+          reserved_gpus REAL,
+          free_gpus REAL,
+          gpus_serving REAL,
+          trust REAL,
+          trust_delta REAL,
+          sentiment REAL,
+          momentum REAL,
+          PRIMARY KEY(run_id, day, actor_id)
+        );
+      `);
+
+      createTelemetryStore(legacy);
+
+      const columns = legacy.prepare('PRAGMA table_info(actor_days)').all();
+      expect(columns.map((column) => column.name)).toContain('model_margins');
     });
 
     it('is idempotent when a second store opens the same database', () => {

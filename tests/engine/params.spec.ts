@@ -6,12 +6,12 @@ import {
 import {
   DAYS_PER_QUARTER,
   DISTILL_PARAMS_FACTOR,
-  PARAMS_CAPABILITY_EXPONENT,
   REFERENCE_PARAMS_B,
   SCALING_K,
   TOKENS_PER_GPU_QUARTER,
 } from '../../src/engine/constants';
 import { capabilityFromCompute } from '../../src/engine/_scaling';
+import { CURRENT_BASE_RULESET } from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
 import { makeModel, makeState } from './fixtures';
 
@@ -22,7 +22,12 @@ import { makeModel, makeState } from './fixtures';
 describe('scaling law: params factor', () => {
   it('boosts capability by (paramsB/reference)^exponent inside the log', () => {
     const expected =
-      SCALING_K * Math.log10(1000 * (40 / REFERENCE_PARAMS_B) ** PARAMS_CAPABILITY_EXPONENT);
+      SCALING_K *
+      Math.log10(
+        1000 *
+          (40 / REFERENCE_PARAMS_B) **
+            CURRENT_BASE_RULESET.training.paramsCapabilityExponent,
+      );
     expect(capabilityFromCompute(1000, 1, 1, 40)).toBeCloseTo(expected, 6);
   });
 

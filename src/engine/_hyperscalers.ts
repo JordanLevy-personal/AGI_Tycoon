@@ -65,14 +65,14 @@ const HYPERSCALER_SETUPS: readonly HyperscalerSetup[] = [
   },
 ];
 
-export function initialHyperscalers(): Hyperscaler[] {
+export function initialHyperscalers(fleetMultiplier = 1): Hyperscaler[] {
   return HYPERSCALER_SETUPS.map((setup) => {
     const baseRatePerQuarter = GPU_RENT_PER_QUARTER * setup.baseRateMultiple;
     return {
       id: setup.id,
       name: setup.name,
       flavor: setup.flavor,
-      fleet: setup.fleet,
+      fleet: Math.max(1, Math.round(setup.fleet * fleetMultiplier)),
       rentedOut: 0,
       baseRatePerQuarter,
       // The market did not start this morning. A pool that opens at zero

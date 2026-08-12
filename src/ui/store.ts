@@ -106,6 +106,8 @@ interface TelemetrySession {
   runId: string;
   startedAt: string;
   seed: number;
+  rulesetId: GameState['rulesetId'];
+  difficultyId: GameState['difficultyId'];
   eventMode: EventMode;
   guidanceFocusHistory: GuidanceFocusChange[];
   days: TelemetryDayRecord[];
@@ -217,6 +219,8 @@ function _createTelemetrySession(
     runId: randomRunId(),
     startedAt: new Date().toISOString(),
     seed: state.seed,
+    rulesetId: state.rulesetId,
+    difficultyId: state.difficultyId,
     eventMode: state.eventsEnabled ? 'experimental' : 'off',
     guidanceFocusHistory: guidanceFocus
       ? [{ day: currentDay, focus: guidanceFocus }]
@@ -435,15 +439,23 @@ function _loadTelemetry(state: GameState): TelemetrySession {
     if (!raw) return _createTelemetrySession(state);
     archived = JSON.parse(raw) as unknown;
     const decoded = decodeTelemetryEnvelope<TelemetrySession>(archived);
-    archived = decoded;
+    // Wrap raw legacy sessions before archival, but keep an already-versioned
+    // source byte-for-byte equivalent when its game version is rejected.
+    if (decoded.schemaVersion === 0) archived = decoded;
     if (
       decoded.schemaVersion !== TELEMETRY_SCHEMA_VERSION ||
       decoded.gameVersion !== GAME_VERSION
     ) {
-      return _replaceStoredTelemetry(state, decoded);
+      return _replaceStoredTelemetry(state, archived);
     }
     const saved = decoded.payload as Partial<TelemetrySession>;
-    if (saved.seed !== state.seed || !Array.isArray(saved.days) || !Array.isArray(saved.actions)) {
+    if (
+      saved.seed !== state.seed ||
+      saved.rulesetId !== state.rulesetId ||
+      saved.difficultyId !== state.difficultyId ||
+      !Array.isArray(saved.days) ||
+      !Array.isArray(saved.actions)
+    ) {
       return _replaceStoredTelemetry(state, decoded);
     }
     const actions = saved.actions.map((savedAction) => {
@@ -467,6 +479,8 @@ function _loadTelemetry(state: GameState): TelemetrySession {
       runId: saved.runId ?? randomRunId(),
       startedAt: saved.startedAt ?? new Date().toISOString(),
       seed: state.seed,
+      rulesetId: state.rulesetId,
+      difficultyId: state.difficultyId,
       eventMode:
         saved.eventMode === 'experimental' || saved.eventMode === 'off'
           ? saved.eventMode

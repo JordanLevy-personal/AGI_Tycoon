@@ -67,6 +67,41 @@ Validation at the tag:
   Market inspection, a clean console, and document containment at 320, 768,
   1280, and 1920 CSS pixels.
 
+## v0.4.0-alpha.1 — economic laws and difficulty (2026-08-12)
+
+This experimental prerelease makes the startup race obey explicit economic
+laws before later compounding systems arrive. It removes the dead free rival
+growth path, makes parameter scale materially affect capability, gives
+CheapMind real model-margin price actions, smooths public competitive halos,
+and ships measured Founder, Challenger, and Frontier openings.
+
+Save schema 2 and telemetry schema 2 preserve ruleset and difficulty identity.
+Telemetry catalog v10 also preserves the per-model settled serving book used by
+the price policy. Migrated v0.3.1 saves keep that new policy disabled through
+their legacy rival rules. The new-game dialog shows every preset axis and
+remains safe at desktop, portrait, and landscape sizes.
+
+Validation at the tag:
+
+- 135 Vitest files and 1,206 tests passed.
+- Production build, lint, catalog parse, diff check, and CLI help passed.
+- The maintained matrix completed 300 runs: 20 seeds x five policies x three
+  difficulties. The controls completed another 120 runs. Both matrices had
+  zero attribution anomalies.
+- All active Frontier seeds survived and regained the benchmark lead after a
+  later loss. Founder allowed the weak-opening recovery contract. Inactivity
+  ended in market irrelevance on Founder and Challenger, but bankruptcy on
+  Frontier.
+- The browser gate passed all three openings, the Challenger model lifecycle,
+  save/reload identity, keyboard and focus safety, narrow-dialog scrolling,
+  four Market widths, and a clean console.
+- Tracked evidence:
+  `docs/testing/evidence/v0.4.0-alpha.1-autoplay.md` and
+  `docs/testing/v0.4-browser-smoke.md`.
+
+This tag is for `codex/finish-game-experiment`. It is not approval to merge or
+push to `main`.
+
 ## Compare or run an older version
 
 Compare two releases:
@@ -74,6 +109,8 @@ Compare two releases:
 ```sh
 git diff --stat v0.2.0..v0.3.0
 git log --oneline v0.2.0..v0.3.0
+git diff --stat v0.3.1-alpha.1..v0.4.0-alpha.1
+git log --oneline v0.3.1-alpha.1..v0.4.0-alpha.1
 ```
 
 Create a side-by-side checkout without changing the active branch:

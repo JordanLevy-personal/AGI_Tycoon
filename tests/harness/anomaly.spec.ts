@@ -237,7 +237,7 @@ describe('detector: demand-jump', () => {
     expect(anomalies).toHaveLength(0);
   });
 
-  it('accepts a lab clearing (or losing) the trust bar', () => {
+  it('does not exempt a demand spike merely because trust crossed the smooth band center', () => {
     const below = { ...CALM, trust: TRUST_WIN_THRESHOLD - 0.1 };
     const above = { ...SPIKE, trust: TRUST_WIN_THRESHOLD };
     const anomalies = scanDayForAnomalies(
@@ -247,7 +247,9 @@ describe('detector: demand-jump', () => {
       ]),
     );
 
-    expect(anomalies).toHaveLength(0);
+    expect(anomalies).toEqual([
+      expect.objectContaining({ detector: 'demand-jump', actorId: 'player' }),
+    ]);
   });
 
   it('ignores a lab with no book to move', () => {

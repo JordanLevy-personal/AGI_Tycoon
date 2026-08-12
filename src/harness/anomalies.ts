@@ -3,7 +3,6 @@ import {
   LAUNCH_RAMP_DAYS,
   OPEN_WEIGHTS_RAMP_DAYS,
   RIVAL_SERVE_FLOOR_SHARE,
-  TRUST_WIN_THRESHOLD,
 } from '../engine/constants';
 import { runwayQuartersFromDailyNet } from '../engine/_funding';
 import { DISTRESSED_RUNWAY_QUARTERS } from '../engine/ai/RivalFundingResponse';
@@ -23,7 +22,7 @@ import type { ActorDayStats, DayResult, PlayerAction } from '../engine/types';
  * explanation is the load-bearing design here:
  *
  * - Market acts explain things. A deploy, a reprice, an open-weights release,
- *   a deprecation, a lab leaving, a lab crossing the trust bar: each of these
+ *   a deprecation, or a lab leaving: each of these
  *   re-divides a contested, zero-sum pool, and every lab's book may move.
  * - Announcements do not. A model finishing training, a post-train landing, a
  *   research node completing: these are buzz. Buzz is real (it pays hype and
@@ -60,10 +59,9 @@ export interface AnomalyWindow {
 export type AnomalyDetector = (window: AnomalyWindow) => Anomaly[];
 
 /** How much day-over-day movement in a lab's requested demand is worth a look.
- * Measured, not guessed: across the seven balance policies at seeds 1-3 the
- * unexplained tail tops out around 42% (a trust-bar crossing), and the
- * bench-at-ready bug moved a book by 111%. 25% sits clear of the ordinary
- * contest churn and well under the x1.75 leader halo. */
+ * The benchmark and reliability preferences are smooth in v0.4, so neither
+ * supplies a hidden threshold exemption. The bench-at-ready bug moved a book
+ * by 111%; 25% remains clear of ordinary contest churn. */
 export const DEMAND_JUMP_THRESHOLD = 0.25;
 
 /** Books this thin are rounding error; a lab with nothing to sell will swing
@@ -206,33 +204,7 @@ function _marketExplanations(window: AnomalyWindow, actorId: string): string[] {
     }
   }
 
-  // The trust halo is a cliff (x1.35 at TRUST_WIN_THRESHOLD) sitting on a
-  // continuously drifting number, so a lab creeping across it moves every
-  // lab's share on one tick with nobody having done anything.
-  for (let back = 0; back + 1 < days.length && back < _IMMEDIATE_LOOKBACK_DAYS; back += 1) {
-    const crossers = _trustBarCrossers(days[back + 1]!, days[back]!);
-    for (const lab of crossers) {
-      found.push(`${lab} crossed the trust bar (day -${back})`);
-    }
-  }
-
   return found;
-}
-
-/** Labs whose trust crossed TRUST_WIN_THRESHOLD, in either direction. */
-function _trustBarCrossers(before: DayResult, after: DayResult): string[] {
-  const crossed: string[] = [];
-  for (const row of after.dayStats.actorStats) {
-    const previous = _rowFor(before, row.actorId);
-    if (!previous) continue;
-    if (
-      (previous.trust >= TRUST_WIN_THRESHOLD) !==
-      (row.trust >= TRUST_WIN_THRESHOLD)
-    ) {
-      crossed.push(row.labName);
-    }
-  }
-  return crossed;
 }
 
 /**

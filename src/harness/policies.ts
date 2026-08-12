@@ -89,6 +89,28 @@ function _researchBudget(pointsPerQuarter: number): PlayerAction {
   };
 }
 
+/** Rent only the racks a training burst still needs after the settled serving
+ * book and today's owned/rented fleet are protected. */
+function _trainingBurstRentals(
+  state: GameState,
+  lastDay: DayStats | undefined,
+  reservedGpus: number,
+): number {
+  const servingNeed = lastDay
+    ? Math.ceil(
+        lastDay.gpusServing /
+          Math.max(0.05, 1 - lastDay.degradation),
+      )
+    : 0;
+  return Math.max(
+    0,
+    reservedGpus +
+      servingNeed -
+      state.company.gpus -
+      state.company.rentedGpus,
+  );
+}
+
 /**
  * Rent for bursts, own for the long haul.
  *
@@ -141,7 +163,7 @@ function _ownCapacityTopUp(
  * the training fleet for exactly as long as a run needs it. A frontier lab
  * that stops shipping stops being a frontier lab, so a successor goes on the
  * board mid-game and lands before the final quarter's books close. */
-export const frontierPolicy: Policy = (state, quarter) => {
+export const frontierPolicy: Policy = (state, quarter, lastDay) => {
   const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
   if (quarter === 1) {
     actions.push(
@@ -177,7 +199,7 @@ export const frontierPolicy: Policy = (state, quarter) => {
         name: 'Titan-2',
         targetGpuDays: 45_000,
         reservedGpus: 150,
-        rentGpusForRun: 150,
+        rentGpusForRun: _trainingBurstRentals(state, lastDay, 150),
       });
     }
     actions.push(..._releaseIdleRentals(state));

@@ -115,6 +115,13 @@ function makeDay(
         revenueToday: 600_000,
         costToday: 260_000,
         netToday: 340_000,
+        models: [
+          {
+            modelId: 'enterprise-v2',
+            revenue: 600_000,
+            cost: 220_000,
+          },
+        ],
         degradation: 0,
         ownedGpus: 80,
         rentedGpus: 10,
@@ -338,6 +345,13 @@ describe('buildTelemetryDelta', () => {
       strategyId: 'enterprise',
       revenueToday: 600_000,
       netToday: 340_000,
+      models: [
+        {
+          modelId: 'enterprise-v2',
+          revenue: 600_000,
+          cost: 220_000,
+        },
+      ],
     });
     expect(first.payload.days[0].actorStats).not.toBe(
       session.days[0].actorStats,
@@ -345,7 +359,9 @@ describe('buildTelemetryDelta', () => {
     expect(enterprise).not.toBe(session.days[0].actorStats[1]);
 
     session.days[0].actorStats[1].cash = 0;
+    session.days[0].actorStats[1].models![0].revenue = 0;
     expect(enterprise.cash).toBe(30_000_000);
+    expect(enterprise.models![0].revenue).toBe(600_000);
 
     const afterFirst = buildTelemetryDelta(session, first.cursor);
     expect(afterFirst.payload.days).toEqual([]);

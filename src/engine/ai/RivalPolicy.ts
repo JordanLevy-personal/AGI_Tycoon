@@ -1,6 +1,5 @@
 import {
   GPU_RENT_PER_QUARTER,
-  PARAMS_CAPABILITY_EXPONENT,
   REFERENCE_PARAMS_B,
   RIVAL_BENCH_PRESSURE_BONUS,
   RIVAL_IDLE_TRAINING_GPUS,
@@ -10,6 +9,11 @@ import {
   SCALING_K,
 } from '../constants';
 import { canFocus } from '../_research';
+import {
+  CURRENT_BASE_RULESET,
+  type RivalRules,
+  type TrainingRules,
+} from '../core/rules';
 import { isTechNodeEnabled } from '../data/techTree';
 import { isDistillationEnabled } from '../featureFlags';
 import type {
@@ -78,6 +82,11 @@ export interface RivalObservation {
    * missing. Absent means "no market visibility", and pricing falls back to
    * pure doctrine, exactly as it behaved before this cycle. */
   marketOffers?: readonly MarketPriceOffer[];
+  /** The training law used by both capability evaluation and its inverse. */
+  trainingRules?: TrainingRules;
+  /** Difficulty-specific rival ambition. The simulation supplies this from the
+   * immutable ruleset stored on the game. */
+  rivalRules?: RivalRules;
 }
 
 /** A deterministic batch of canonical commands plus its player-facing intent. */
@@ -136,8 +145,8 @@ export interface RivalPolicy {
  * factor — which is why Jordan only ever saw 10B rival models, and why the
  * cheap lab could not actually be cheap: parameter count is where serving cost
  * comes from (`perGpuDailyThroughput` divides by it) and where capability comes
- * from (`capabilityFromCompute` multiplies effective compute by
- * `(params/ref)^0.5`). Small is cheap to serve and expensive to train up; big
+ * from (`capabilityFromCompute` multiplies effective compute by the injected
+ * parameter-size law). Small is cheap to serve and expensive to train up; big
  * is the reverse. That trade is the whole difference between the doctrines.
  */
 export type TrainingProfile = {
@@ -463,12 +472,16 @@ function desiredCapability(
   profile: TrainingProfile,
 ): number {
   const { rival } = observation;
+  const ambitionOffset =
+    observation.rivalRules?.ambitionOffset ??
+    CURRENT_BASE_RULESET.rivals.ambitionOffset;
   return Math.min(
     profile.maximumBaseCapability,
     Math.max(
       rival.capability + profile.capabilityStep,
       observation.playerBestCapability +
         profile.playerLead +
+        ambitionOffset +
         benchPressureBonus(observation),
     ),
   );
@@ -479,8 +492,8 @@ function desiredCapability(
  * size it is aiming to build.
  *
  * The params factor is the piece balance pass 2 added. `capabilityFromCompute`
- * multiplies effective compute by `(paramsB/ref)^PARAMS_CAPABILITY_EXPONENT`,
- * so inverting the scaling law has to divide by the same term. Without it every
+ * multiplies effective compute by the injected parameter-size factor, so
+ * inverting the scaling law has to divide by the same term. Without it every
  * rival solved the law as though it were training a 10B model, which is exactly
  * what it then trained.
  *
@@ -500,8 +513,12 @@ function trainingTarget(
   const effectiveTrainingMultiplier =
     rival.research.multipliers.algoEfficiency *
     rival.research.multipliers.dataQuality;
+  const trainingRules =
+    observation.trainingRules ?? CURRENT_BASE_RULESET.training;
   const paramsFactor =
-    (Math.max(0.01, paramsB) / REFERENCE_PARAMS_B) ** PARAMS_CAPABILITY_EXPONENT;
+    (Math.max(0.01, paramsB) /
+      Math.max(0.01, trainingRules.referenceParamsB)) **
+    trainingRules.paramsCapabilityExponent;
   const referenceSizeTarget = Math.max(
     profile.minimumGpuDays,
     10 ** (desiredCapability(observation, profile) / SCALING_K) /
@@ -571,6 +588,8 @@ function needsAnotherPretrain(
   const responsiveTarget =
     observation.playerBestCapability +
     profile.playerLead +
+    (observation.rivalRules?.ambitionOffset ??
+      CURRENT_BASE_RULESET.rivals.ambitionOffset) +
     benchPressureBonus(observation);
   const playerThreat = observation.rival.capability + 1 < responsiveTarget;
   // Under bench pressure the schedule tightens by a quarter: a lab that has
@@ -1021,7 +1040,10 @@ export function getRivalPolicy(strategy: RivalStrategy): RivalPolicy {
 }
 
 /** Stable simulation entry point: select a policy and return its pure plan. */
-export function planRivalDecision(observation: RivalObservation): RivalPlan {
+export function planRivalDecision(
+  observation: RivalObservation,
+  rivalRules: RivalRules = CURRENT_BASE_RULESET.rivals,
+): RivalPlan {
   const { rival } = observation;
   const previousProgram =
     rival.decision.activeProgram ?? rival.strategy;
@@ -1079,9 +1101,13 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
       activeProgram: selection.strategy,
     },
   };
-  const plannedObservation = {
+  const effectiveRivalRules = observation.rivalRules ?? rivalRules;
+  const plannedObservation: RivalObservation = {
     ...observation,
     rival: plannedRival,
+    trainingRules:
+      observation.trainingRules ?? CURRENT_BASE_RULESET.training,
+    rivalRules: effectiveRivalRules,
   };
   const program = programActions(
     plannedObservation,
@@ -1105,31 +1131,34 @@ export function planRivalDecision(observation: RivalObservation): RivalPlan {
         observation.marketOffers ?? [],
       )
     : undefined;
-  const servicePlan = selectRivalServiceResponse({
-    day: observation.day,
-    strategy: rival.strategy,
-    currentRentedGpus: rival.company.rentedGpus,
-    rentPerQuarter: observation.rentPerQuarter,
-    evidence: rival.lastDayStats,
-    servingModel: pricedModel,
-    doctrinePrice: pricedModel
-      ? competitiveAnchorPrice(
-          rival.strategy,
-          selection.strategy,
-          pricedModel,
-          dominator,
-        )
-      : undefined,
-    dominated: dominator !== undefined,
-    healthyServiceDays: rival.decision.healthyServiceDays ?? 0,
-    programChanged: changedProgram,
-    trainingRuns: rival.trainingRuns,
-    eligibleResearchNodeIds:
-      serviceDoctrine.inferenceResearchPriority.filter(
-        (nodeId) => canFocus(nodeId, rival.research.unlocked).ok,
-      ),
-    currentResearchFocusNodeId: rival.research.focusNodeId,
-  });
+  const servicePlan = selectRivalServiceResponse(
+    {
+      day: observation.day,
+      strategy: rival.strategy,
+      currentRentedGpus: rival.company.rentedGpus,
+      rentPerQuarter: observation.rentPerQuarter,
+      evidence: rival.lastDayStats,
+      servingModel: pricedModel,
+      doctrinePrice: pricedModel
+        ? competitiveAnchorPrice(
+            rival.strategy,
+            selection.strategy,
+            pricedModel,
+            dominator,
+          )
+        : undefined,
+      dominated: dominator !== undefined,
+      healthyServiceDays: rival.decision.healthyServiceDays ?? 0,
+      programChanged: changedProgram,
+      trainingRuns: rival.trainingRuns,
+      eligibleResearchNodeIds:
+        serviceDoctrine.inferenceResearchPriority.filter(
+          (nodeId) => canFocus(nodeId, rival.research.unlocked).ok,
+        ),
+      currentResearchFocusNodeId: rival.research.focusNodeId,
+    },
+    effectiveRivalRules,
+  );
   const fundingPlan = selectRivalFundingResponse({
     day: observation.day,
     quarter: observation.quarter,

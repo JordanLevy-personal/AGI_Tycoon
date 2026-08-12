@@ -10,7 +10,16 @@ import type {
   PlayerAction,
   RivalStrategy,
 } from '../types';
-import { isOffAnchor, reanchoredPrice, repairedPrice } from './RivalPricing';
+import {
+  CURRENT_BASE_RULESET,
+  type RivalRules,
+} from '../core/rules';
+import {
+  cheapMarginPriceTarget,
+  isOffAnchor,
+  reanchoredPrice,
+  repairedPrice,
+} from './RivalPricing';
 
 export const SERVICE_OUTAGE_THRESHOLD = 0.05;
 export const SERVICE_SATURATION_THRESHOLD = 0.98;
@@ -28,7 +37,9 @@ export type RivalServiceEvidence = Pick<
   | 'revenueToday'
   | 'freeGpus'
   | 'gpusServing'
->;
+  | 'models'
+> &
+  Partial<Pick<ActorDayStats, 'costToday' | 'netToday'>>;
 
 export interface RivalServiceModel {
   id: string;
@@ -84,6 +95,7 @@ export interface RivalServiceDoctrine {
 export type RivalServiceResponseRule =
   | 'no-causal-evidence'
   | 'healthy-service'
+  | 'profitable-margin-cut'
   | 'healthy-price-reanchor'
   | 'pivot-price-reanchor'
   | 'dominated-price-cut'
@@ -223,6 +235,7 @@ type ReanchorRule =
 
 function _priceReanchorAction(
   input: RivalServiceResponseInput,
+  rivalRules: RivalRules,
 ): { action: PlayerAction; ruleId: ReanchorRule } | undefined {
   const model = input.servingModel;
   const anchor = input.doctrinePrice;
@@ -245,6 +258,21 @@ function _priceReanchorAction(
   // beaten on both axes whose anchor sits above its price has a capability
   // problem, not a pricing one, and raising the tag would be the wrong answer.
   const undercutting = input.dominated === true && anchor < model.price;
+  // Once a CheapMind actor has model-level books, its ordinary healthy price
+  // posture comes from that model's realized margin. Generic mean reversion
+  // would otherwise undo the margin floor at the next healthy review. Pivots
+  // and market domination remain explicit reasons to change posture.
+  const hasModelBooks =
+    rivalRules.modelMarginPricingEnabled &&
+    input.evidence?.models !== undefined;
+  if (
+    input.strategy === 'cheap' &&
+    hasModelBooks &&
+    !pivoted &&
+    !undercutting
+  ) {
+    return undefined;
+  }
   if (!pivoted && !settled && !undercutting) {
     return undefined;
   }
@@ -270,8 +298,9 @@ function _priceReanchorAction(
 function _reanchorResponse(
   input: RivalServiceResponseInput,
   evidenceDay: number,
+  rivalRules: RivalRules,
 ): RivalServiceResponse | undefined {
-  const reanchor = _priceReanchorAction(input);
+  const reanchor = _priceReanchorAction(input, rivalRules);
   if (!reanchor) {
     return undefined;
   }
@@ -280,6 +309,45 @@ function _reanchorResponse(
     ruleId: reanchor.ruleId,
     evidenceDay,
     rationale: _reanchorRationale(input.strategy, reanchor.ruleId),
+  };
+}
+
+function _profitableMarginResponse(
+  input: RivalServiceResponseInput,
+  evidence: RivalServiceEvidence,
+): RivalServiceResponse | undefined {
+  if (
+    input.strategy !== 'cheap' ||
+    !input.servingModel ||
+    input.doctrinePrice === undefined
+  ) {
+    return undefined;
+  }
+  const modelEvidence = evidence.models?.find(
+    (model) => model.modelId === input.servingModel?.id,
+  );
+  if (!modelEvidence) {
+    return undefined;
+  }
+  const price = cheapMarginPriceTarget(
+    input.servingModel.price,
+    input.doctrinePrice,
+    {
+      revenue: modelEvidence.revenue,
+      cost: modelEvidence.cost,
+    },
+  );
+  if (price === undefined) {
+    return undefined;
+  }
+  return {
+    actions: [
+      { type: 'setPrice', modelId: input.servingModel.id, price },
+    ],
+    ruleId: 'profitable-margin-cut',
+    evidenceDay: evidence.day,
+    rationale:
+      'cheap lowers price by one bounded step because its settled operating margin can fund the cut.',
   };
 }
 
@@ -321,6 +389,7 @@ function efficiencyFocusAction(
  */
 export function selectRivalServiceResponse(
   input: RivalServiceResponseInput,
+  rivalRules: RivalRules = CURRENT_BASE_RULESET.rivals,
 ): RivalServiceResponse {
   const evidence = input.evidence;
   if (!evidence || evidence.day >= input.day) {
@@ -333,7 +402,10 @@ export function selectRivalServiceResponse(
   const degradation = finiteNonNegative(evidence.degradation);
   if (degradation < SERVICE_OUTAGE_THRESHOLD) {
     return (
-      _reanchorResponse(input, evidence.day) ??
+      (rivalRules.modelMarginPricingEnabled
+        ? _profitableMarginResponse(input, evidence)
+        : undefined) ??
+      _reanchorResponse(input, evidence.day, rivalRules) ??
       noActions(
         'healthy-service',
         'Service degradation remains below the operating response threshold.',
@@ -345,7 +417,7 @@ export function selectRivalServiceResponse(
   if (!isSaturated(evidence)) {
     // Capacity is not the problem, so a pivot's price posture still lands.
     return (
-      _reanchorResponse(input, evidence.day) ??
+      _reanchorResponse(input, evidence.day, rivalRules) ??
       noActions(
         'outage-not-saturated',
         'The service issue is not caused by saturated inference capacity.',

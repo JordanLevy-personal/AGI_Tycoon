@@ -18,6 +18,15 @@ type PricedModel = Pick<ModelEntity, 'paramsB'> & {
   stats: Pick<ModelEntity['stats'], 'capability'>;
 };
 
+export interface MarginPriceEvidence {
+  revenue: number;
+  cost: number;
+}
+
+const CHEAP_MARGIN_FLOOR = 1.2;
+const CHEAP_MARGIN_TARGET = 0.2;
+const CHEAP_MARGIN_MAX_CUT_FRACTION = 0.15;
+
 /**
  * One source of truth for what a strategy charges.
  *
@@ -167,6 +176,54 @@ export function isOffAnchor(
   return Math.abs(price - doctrinePrice) / doctrinePrice > tolerance;
 }
 
+/**
+ * Select one sustainable CheapMind price step from a settled operating book.
+ *
+ * The target keeps a 20% operating margin, never crosses the strategy floor,
+ * and moves at most 15% per review. Returning a value is only a decision; the
+ * canonical action executor remains the sole mutation boundary.
+ */
+export function cheapMarginPriceTarget(
+  currentPrice: number,
+  doctrinePrice: number,
+  evidence: MarginPriceEvidence,
+): number | undefined {
+  if (
+    !Number.isFinite(currentPrice) ||
+    currentPrice <= 0 ||
+    !Number.isFinite(doctrinePrice) ||
+    doctrinePrice <= 0 ||
+    !Number.isFinite(evidence.revenue) ||
+    evidence.revenue <= 0 ||
+    !Number.isFinite(evidence.cost) ||
+    evidence.cost < 0
+  ) {
+    return undefined;
+  }
+
+  const realizedMargin = (evidence.revenue - evidence.cost) / evidence.revenue;
+  if (realizedMargin <= CHEAP_MARGIN_TARGET) {
+    return undefined;
+  }
+
+  const sustainablePrice =
+    (currentPrice * evidence.cost) /
+    evidence.revenue /
+    (1 - CHEAP_MARGIN_TARGET);
+  const commercialAnchor = Math.max(
+    CHEAP_MARGIN_FLOOR,
+    Math.min(currentPrice, doctrinePrice, sustainablePrice),
+  );
+  const boundedStep = Math.max(
+    commercialAnchor,
+    currentPrice * (1 - CHEAP_MARGIN_MAX_CUT_FRACTION),
+  );
+  // Round upward to cents. Flooring here can make a nominal 15% bound larger
+  // than 15% after currency quantization (for example, $2.89 -> $2.45).
+  const price = _ceilCents(boundedStep);
+  return price < currentPrice ? price : undefined;
+}
+
 function _cheapPrice(model: PricedModel): number {
   if (model.paramsB < REFERENCE_PARAMS_B) {
     // A sub-reference model is cheap to serve, so the value doctrine prices it
@@ -194,4 +251,8 @@ function _round(value: number): number {
 
 function _cents(value: number): number {
   return Math.max(0.01, Math.floor(value * 100) / 100);
+}
+
+function _ceilCents(value: number): number {
+  return Math.max(0.01, Math.ceil(value * 100 - 1e-9) / 100);
 }

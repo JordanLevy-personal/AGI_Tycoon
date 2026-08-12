@@ -10,6 +10,15 @@ import {
   TAM_GROWTH_PER_QUARTER,
   TAM_START,
 } from './constants';
+import {
+  CURRENT_RULESET_ID,
+  DEFAULT_DIFFICULTY_ID,
+  resolveRuleset,
+  type ComputeRules,
+  type DifficultyId,
+  type RivalRules,
+  type RulesetId,
+} from './core/rules';
 import { emptyQuarterFinanceLedger } from './_funding';
 import {
   hyperscalerExpansionOrder,
@@ -172,7 +181,11 @@ function rivalModel(
   };
 }
 
-function createRival(id: string, strategy: RivalStrategy): Rival {
+function createRival(
+  id: string,
+  strategy: RivalStrategy,
+  rules: RivalRules,
+): Rival {
   const setup = RIVAL_SETUPS[strategy];
   const modelVersion = 1;
   const modelName = `${setup.modelPrefix}-${modelVersion}`;
@@ -199,7 +212,10 @@ function createRival(id: string, strategy: RivalStrategy): Rival {
     solvency: { status: 'active', distressedRaises: 0 },
     decision: {
       policyId: `${strategy}-policy-v2`,
-      cadenceDays: setup.cadenceDays,
+      cadenceDays: Math.max(
+        1,
+        Math.round(setup.cadenceDays * rules.decisionCadenceMultiplier),
+      ),
       nextDecisionDay: setup.firstDecisionDay,
       modelCounter: modelVersion,
       activeProgram: strategy,
@@ -321,6 +337,8 @@ export function normalizeRival(
       ? {
           ...rival.lastDayStats,
           segmentDemand: { ...rival.lastDayStats.segmentDemand },
+          segmentServed: { ...rival.lastDayStats.segmentServed },
+          models: rival.lastDayStats.models?.map((model) => ({ ...model })),
         }
       : undefined,
     decision: {
@@ -356,9 +374,16 @@ export function normalizeRival(
  * behind it. Without this the fabs opened idle and every quote a player ever
  * saw was their own build time, which is what made compute feel abundant.
  */
-function _freshComputeMarket(): Pick<GameState, 'hyperscalers' | 'gpuMarket'> {
-  const hyperscalers = initialHyperscalers();
+function _freshComputeMarket(
+  rules: ComputeRules = {
+    openingOwnedGpus: 100,
+    producerCapacityMultiplier: 1,
+    hyperscalerFleetMultiplier: 1,
+  },
+): Pick<GameState, 'hyperscalers' | 'gpuMarket'> {
+  const hyperscalers = initialHyperscalers(rules.hyperscalerFleetMultiplier);
   const gpuMarket = initialGpuMarket(hyperscalers);
+  gpuMarket.producer = initialGpuProducer(rules.producerCapacityMultiplier);
   _seedOpeningOrderBook(gpuMarket, hyperscalers);
   return { hyperscalers, gpuMarket };
 }
@@ -475,6 +500,10 @@ export interface InitialGameOptions {
   experimentalEvents?: boolean;
   /** Player-chosen lab name; trimmed, falls back to "You" when empty. */
   labName?: string;
+  /** Difficulty is a durable engine identity, not a presentation preference. */
+  difficultyId?: DifficultyId;
+  /** Tests and save-replay adapters can explicitly request a registered law. */
+  rulesetId?: RulesetId;
 }
 
 export const DEFAULT_LAB_NAME = 'You';
@@ -504,14 +533,19 @@ export function createInitialState(
   seed: number,
   options: InitialGameOptions = {},
 ): GameState {
+  const rulesetId = options.rulesetId ?? CURRENT_RULESET_ID;
+  const difficultyId = options.difficultyId ?? DEFAULT_DIFFICULTY_ID;
+  const rules = resolveRuleset(rulesetId, difficultyId);
   return {
+    rulesetId,
+    difficultyId,
     quarter: 1,
     dayOfQuarter: 1,
     seed,
     company: {
       name: _normalizeLabName(options.labName),
-      cash: 25_000_000,
-      gpus: 100,
+      cash: rules.finance.openingCash,
+      gpus: rules.compute.openingOwnedGpus,
       rentedGpus: 0,
       rentals: {},
       autoRentedGpus: 0,
@@ -559,10 +593,10 @@ export function createInitialState(
       },
     },
     rivals: [
-      createRival('frontiermax', 'frontier'),
-      createRival('cheapmind', 'cheap'),
-      createRival('openforge', 'open'),
-      createRival('enterpriseai', 'enterprise'),
+      createRival('frontiermax', 'frontier', rules.rivals),
+      createRival('cheapmind', 'cheap', rules.rivals),
+      createRival('openforge', 'open', rules.rivals),
+      createRival('enterpriseai', 'enterprise', rules.rivals),
     ],
     market: {
       benchmarkCeiling: BENCHMARK_CEILING_START,
@@ -570,7 +604,7 @@ export function createInitialState(
       tamTokens: TAM_START,
       tamGrowthPerQuarter: TAM_GROWTH_PER_QUARTER,
     },
-    ..._freshComputeMarket(),
+    ..._freshComputeMarket(rules.compute),
     pendingGpuDeliveries: [],
     dataSources: [],
     eventsEnabled: options.experimentalEvents ?? false,

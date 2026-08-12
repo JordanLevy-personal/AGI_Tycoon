@@ -879,3 +879,40 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   (305/305), 768 (753/753), 1280 (1265/1265), and 1920 (1905/1905). The Market
   table scrolled only inside its panel at narrow widths.
 - Recorded the repeatable flow in `docs/testing/v0.3.1-browser-smoke.md`.
+
+## v0.4 economic laws and difficulty complete — 2026-08-12
+
+- Added immutable current and legacy rulesets plus Founder, Challenger, and
+  Frontier presets. New games, saves, telemetry, SQLite, and autoplay all carry
+  the exact ruleset and difficulty identity.
+- Removed the unreachable scalar rival-growth path. Player and rivals now
+  improve published capability only through real compute-backed training and
+  accepted deploy actions.
+- Raised the current parameter exponent to 0.9 through one injected training
+  law. Small models keep a throughput/value role; large models earn a material
+  capability role. Legacy v0.3.1 saves retain exponent 0.5.
+- Replaced benchmark and trust step halos with smooth public functions shared
+  by player and rival offers. Difficulty injects contest sharpness into the one
+  contested pool.
+- CheapMind now uses the deployed model's settled revenue and serving cost to
+  issue bounded canonical price cuts. The model book is deep-cloned in state,
+  exported in telemetry, and stored in the migrated SQLite actor-day row. The
+  rival rules keep this v0.4 behavior disabled in migrated v0.3.1 replays.
+- Corrected the Frontier scripted successor rental request from the measured
+  serving shortfall. The earlier provisional opening cap was removed because it
+  hid the idle-rack cause and still failed 3 of 20 seeds.
+- Final balance evidence: 300 maintained runs and 120 controls, all present,
+  with zero attribution anomalies. All 20 active Frontier seeds survived,
+  took the lead at Q4, lost it during Q5-Q8, and regained it at Q9. The four
+  active Challenger strategies retained plausible success paths; mediocre
+  remained the failure gradient. Tracked evidence is in
+  `docs/testing/evidence/v0.4.0-alpha.1-autoplay.md`.
+- Complete automated gate: 135/135 files and 1,206/1,206 tests passed. Build,
+  lint, catalog v10 parse, `git diff --check`, and CLI help passed.
+- Bundled in-app browser: verified all three openings, modal pause/Space/focus/
+  Escape behavior, portrait and landscape internal scrolling, the complete
+  Challenger training/deploy/save/reload path, and Market containment at 320,
+  768, 1280, and 1920 CSS pixels. Console warnings/errors: 0. Details are in
+  `docs/testing/v0.4-browser-smoke.md`.
+- The next milestone is the v0.5 model laboratory. Its contract work remains
+  outside this exact v0.4 checkpoint. No merge or push to `main` was performed.

@@ -1,0 +1,266 @@
+import { createRequire } from 'node:module';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createTelemetryStore,
+  type TelemetryDatabase,
+  type TelemetrySession,
+} from '../../telemetry/plugin';
+import {
+  LEGACY_V031_RULESET_ID,
+  type DifficultyId,
+} from '../../src/engine/core/rules';
+import {
+  buildTelemetryDelta,
+  type TelemetrySessionInput,
+} from '../../src/telemetry/payload';
+import {
+  createTelemetryEnvelope,
+  decodeTelemetryEnvelope,
+} from '../../src/telemetry/envelope';
+import { TELEMETRY_SCHEMA_VERSION } from '../../src/version';
+
+type Row = Record<string, unknown>;
+
+interface TestStatement {
+  run(...params: unknown[]): void;
+  get(...params: unknown[]): Row | undefined;
+}
+
+interface TestDatabase extends TelemetryDatabase {
+  prepare(sql: string): TestStatement;
+}
+
+class MemoryStorage implements Storage {
+  readonly #values = new Map<string, string>();
+
+  get length(): number {
+    return this.#values.size;
+  }
+
+  clear(): void {
+    this.#values.clear();
+  }
+
+  getItem(key: string): string | null {
+    return this.#values.get(key) ?? null;
+  }
+
+  key(index: number): string | null {
+    return [...this.#values.keys()][index] ?? null;
+  }
+
+  removeItem(key: string): void {
+    this.#values.delete(key);
+  }
+
+  setItem(key: string, value: string): void {
+    this.#values.set(key, value);
+  }
+}
+
+const require = createRequire(import.meta.url);
+const Database = require('better-sqlite3') as new (
+  filename: string,
+) => TestDatabase;
+
+function makeSession(
+  runId: string,
+  rulesetId = 'ruleset-v0.4-test',
+  difficultyId: DifficultyId = 'challenger',
+): TelemetrySession & TelemetrySessionInput {
+  return {
+    runId,
+    startedAt: '2026-08-12T08:00:00.000Z',
+    seed: 4040,
+    rulesetId,
+    difficultyId,
+    eventMode: 'off',
+    guidanceFocusHistory: [],
+    days: [],
+    actions: [],
+    events: [],
+    reports: [],
+    rivalDecisions: [],
+  };
+}
+
+function openStore(): { db: TestDatabase; store: ReturnType<typeof createTelemetryStore> } {
+  const db = new Database(':memory:');
+  return { db, store: createTelemetryStore(db) };
+}
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.stubGlobal('localStorage', new MemoryStorage());
+  vi.stubGlobal('sessionStorage', new MemoryStorage());
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(undefined, { status: 204 })),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('telemetry schema 2 ruleset identity', () => {
+  it('keeps ruleset and difficulty identity in every delta', () => {
+    expect(TELEMETRY_SCHEMA_VERSION).toBe(2);
+    const session = makeSession('delta-identity', 'ruleset-v0.4-frontier', 'frontier');
+    const snapshot = structuredClone(session);
+
+    const delta = buildTelemetryDelta(session, {
+      days: 0,
+      actions: 0,
+      events: 0,
+      reports: 0,
+      rivalDecisions: 0,
+    });
+
+    expect(session).toEqual(snapshot);
+    expect(delta.payload).toMatchObject({
+      runId: session.runId,
+      rulesetId: 'ruleset-v0.4-frontier',
+      difficultyId: 'frontier',
+    });
+  });
+
+  it('exports and persists the selected identity from a browser run', async () => {
+    const { useGame } = await import('../../src/ui/store');
+    useGame.getState().newGame({ difficultyId: 'frontier' });
+
+    const exported = JSON.parse(useGame.getState().exportTelemetry());
+    const stored = JSON.parse(
+      sessionStorage.getItem('agi-tycoon-telemetry-v1') ?? 'null',
+    );
+
+    expect(exported.schemaVersion).toBe(2);
+    expect(exported.payload.rulesetId).toEqual(expect.any(String));
+    expect(exported.payload.difficultyId).toBe('frontier');
+    expect(exported.rulesetId).toBe(exported.payload.rulesetId);
+    expect(exported.difficultyId).toBe('frontier');
+    expect(stored.payload).toMatchObject({
+      rulesetId: exported.payload.rulesetId,
+      difficultyId: 'frontier',
+    });
+  });
+
+  it('stores both identities on the SQLite run row', () => {
+    const { db, store } = openStore();
+    store.writeSession(
+      createTelemetryEnvelope(
+        makeSession('sqlite-identity', 'ruleset-v0.4-frontier', 'frontier'),
+      ),
+    );
+
+    expect(
+      db.prepare('SELECT * FROM runs WHERE id = ?').get('sqlite-identity'),
+    ).toMatchObject({
+      telemetry_schema_version: 2,
+      ruleset_id: 'ruleset-v0.4-frontier',
+      difficulty_id: 'frontier',
+    });
+  });
+
+  it('refuses to create schema 2 from a payload without explicit identity', () => {
+    const current = makeSession('missing-created-identity');
+    const { rulesetId: _rulesetId, difficultyId: _difficultyId, ...missing } = current;
+
+    expect(() =>
+      createTelemetryEnvelope(missing as ReturnType<typeof makeSession>),
+    ).toThrow(/ruleset|difficulty|identity/i);
+  });
+
+  it('requires identity in both the schema 2 envelope and its payload', () => {
+    const current = makeSession('missing-decoded-identity');
+    const { rulesetId, difficultyId, ...missing } = current;
+
+    expect(() =>
+      decodeTelemetryEnvelope({
+        schemaVersion: 2,
+        gameVersion: '0.4.0-alpha.1',
+        runId: current.runId,
+        payload: current,
+      }),
+    ).toThrow(/ruleset|difficulty|identity/i);
+    expect(() =>
+      decodeTelemetryEnvelope({
+        schemaVersion: 2,
+        gameVersion: '0.4.0-alpha.1',
+        runId: current.runId,
+        rulesetId,
+        difficultyId,
+        payload: missing,
+      }),
+    ).toThrow(/ruleset|difficulty|identity/i);
+  });
+
+  it('rejects mismatched explicit schema 2 identity', () => {
+    const current = makeSession('mismatched-decoded-identity');
+
+    expect(() =>
+      decodeTelemetryEnvelope({
+        ...createTelemetryEnvelope(current),
+        difficultyId: 'frontier',
+      }),
+    ).toThrow(/ruleset|difficulty|identity/i);
+  });
+
+  it('ingests schema 1 explicitly as the legacy v0.3.1 Challenger ruleset', () => {
+    const { db, store } = openStore();
+    const current = makeSession('legacy-schema-one');
+    const { rulesetId: _rulesetId, difficultyId: _difficultyId, ...legacy } = current;
+
+    store.writeSession({
+      schemaVersion: 1,
+      gameVersion: '0.3.1-alpha.1',
+      runId: legacy.runId,
+      payload: legacy,
+    });
+
+    expect(
+      db.prepare('SELECT * FROM runs WHERE id = ?').get(legacy.runId),
+    ).toMatchObject({
+      telemetry_schema_version: 1,
+      game_version: '0.3.1-alpha.1',
+      ruleset_id: LEGACY_V031_RULESET_ID,
+      difficulty_id: 'challenger',
+    });
+  });
+
+  it.each([
+    {
+      label: 'ruleset',
+      replacementRuleset: 'ruleset-v0.4-other',
+      replacementDifficulty: 'challenger' as const,
+    },
+    {
+      label: 'difficulty',
+      replacementRuleset: 'ruleset-v0.4-challenger',
+      replacementDifficulty: 'frontier' as const,
+    },
+  ])('rejects a $label change for the same run id', ({
+    replacementRuleset,
+    replacementDifficulty,
+  }) => {
+    const { db, store } = openStore();
+    const runId = 'immutable-run-identity';
+    store.writeSession(
+      createTelemetryEnvelope(
+        makeSession(runId, 'ruleset-v0.4-challenger', 'challenger'),
+      ),
+    );
+
+    expect(() =>
+      store.writeSession(
+        createTelemetryEnvelope(
+          makeSession(runId, replacementRuleset, replacementDifficulty),
+        ),
+      ),
+    ).toThrow(/run identity mismatch|ruleset|difficulty/i);
+    expect(db.prepare('SELECT * FROM runs WHERE id = ?').get(runId)).toMatchObject({
+      ruleset_id: 'ruleset-v0.4-challenger',
+      difficulty_id: 'challenger',
+    });
+  });
+});

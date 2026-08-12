@@ -43,9 +43,10 @@ import type { GpuOrder, GpuProducerState } from './types';
 // ---------------------------------------------------------------------------
 
 /** A fresh producer: empty book, fabs at their opening rate. */
-export function initialGpuProducer(): GpuProducerState {
+export function initialGpuProducer(capacityMultiplier = 1): GpuProducerState {
   return {
-    productionPerQuarter: GPU_PRODUCTION_BASE_PER_QUARTER,
+    productionPerQuarter:
+      GPU_PRODUCTION_BASE_PER_QUARTER * Math.max(0, capacityMultiplier),
     buildProgress: 0,
     queue: [],
     orderedByQuarter: {},

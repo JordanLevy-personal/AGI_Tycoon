@@ -29,13 +29,13 @@ differently. The next depth comes from:
    not block the first complete AGI arc. The detailed architecture, milestone
    gates, backlog map, and parallel-worktree rules are in
    `docs/design/finish-game-program.md`. The paste-ready persistent goal is in
-   `docs/goals/finish-game-goal.md`. **The v0.3.1 stability floor is complete
-   on the experiment branch.** It added the save and telemetry boundaries,
-   rules and kernel contracts, invariant helpers, the first extracted daily
-   system, and the browser smoke path without changing balance. Next is the
-   v0.4 economic-laws and difficulty slice: remove free rival capability,
-   retune the scaling law with evidence, make CheapMind change real margins,
-   smooth market halos, and ship the three measured preset openings.
+   `docs/goals/finish-game-goal.md`. **The v0.3.1 stability floor and v0.4
+   economic-law checkpoint are complete on the experiment branch.** v0.4
+   removed the dead scalar rival path, steepened the parameter law, made
+   CheapMind use real model margins, smoothed market halos, and validated three
+   measured difficulty openings across 420 final autoplay runs. **v0.5 model
+   laboratory is next.** Its contract work starts after the v0.4 tag so this
+   checkpoint remains an exact, independently testable boundary.
 
 0. **Adaptive rival agency** (Jordan 2026-07-07; Codex worktree
    `codex/agi-autonomous-rivals`, 2026-07-26) — competitors become autonomous
@@ -137,7 +137,7 @@ differently. The next depth comes from:
      price hikes after deployment hurt, price cuts help, effective serving
      helps, bad price-to-performance at release hurts, open releases help.
      Sentiment feeds demand growth and momentum.
-3. **Training-run depth + teach the scaling laws**
+3. **Training-run depth + teach the scaling laws — next v0.5 milestone.**
    - **Training allocation sliders** (Jordan 2026-07-27): a training sub-tab
      showing every active run with a per-run percentage slider over idle
      GPUs, constrained to sum to 100% (raising one lowers the others
@@ -152,57 +152,10 @@ differently. The next depth comes from:
    - Dataset selection per pretrain (which owned data sources feed this run,
      affecting capability mix and segment bias).
    - Later: live loss curves during training runs.
-4. **Difficulty overhaul** — compute constrained EARLY (fewer starting GPUs,
-   tighter supply, pricier), scaling law steepened so frontier costs real
-   compute, rival rubber-banding / reactive releases and price wars,
-   archetype-specific pressures. Evidence: "I just always go frontier."
-   *Compute supply is done (2026-07-28):* the pools build continuously and
-   were already in the producer's queue before the player's lab existed, the
-   fabs opened smaller (200 -> 110/quarter), and a lab may hold only one queue
-   position at a time — a hundred units is quoted 86-171 days in the opening
-   year against 55 flat before. Still open here: fewer starting GPUs, the
-   scaling law, and the archetype pressures.
-   *Rivals buying is done (2026-07-28):* every doctrine now makes a
-   rent-versus-own decision gated on cash flow, and 138 rival orders across the
-   21-run sweep (median 24 units, first on D92) keep somebody standing in the
-   producer's queue 60-99% of the days in Q7-Q12, against 0-50% before. The
-   queue no longer empties after Q2.
-   *Deliberately NOT done, on Jordan's instruction 2026-07-28:* reactive rival
-   releases, price wars keyed to share erosion, and the scaling-law steepening.
-   He wants a playthrough with the new rent/compute mechanics before choosing a
-   difficulty direction. The baseline is now measured rather than felt — the
-   frontier identity spends a median **8 quarters at benchmark rank 1, first
-   reached in Q5**, and there have been **three lead changes across all 21
-   runs**, every one of them the player taking it and none of them a rival
-   taking it back. The three levers evidence would pick, with the reasoning,
-   are written up in docs/design/deeper-replayable-plan.md ("Difficulty: the
-   baseline, and what was deliberately not done"). The most damning of them:
-   `TrainingProfile.playerLead` is negative for all four doctrines, so
-   FrontierMax explicitly targets two capability points *below* the player and
-   stops. The leader is unopposed by construction, not by economics.
-   *Also new (2026-07-28):* rivals now serve ~100% of their books, so rival
-   outages have effectively stopped. A market where every competitor is
-   flawless has no failure to exploit; `autoRentFleetMultiple` is the dial, and
-   it belongs to the difficulty pass rather than to the compute one.
-5. **Claude playtest** — Fable plays a full run and files mechanical/UI
+4. **Claude playtest** — Fable plays a full run and files mechanical/UI
    findings before the next balance pass.
 
 ## Queued
-- **Difficulty levels** (Jordan 2026-07-28) — selectable presets at new
-  game that tune the numbers driving gameplay and AI decisions: rival
-  ambition (playerLead targets), rival decision quality/cadence, market
-  contest sharpness, compute scarcity, starting cash/fleet. "The mode I
-  want to play" = rivals that fully use their resources and punish idle
-  play; easier modes keep today's politer rivals. Implement as a preset →
-  constants-overlay so the balance harness can gate each preset.
-  **Overlay shape is now prepared** (balance pass 2, 2026-07-29): everything
-  that pass moved lives inside a marked `=== BALANCE PASS 2 ===` block in
-  `src/engine/constants.ts`, and the rival-ambition axis is four fields on
-  `TrainingProfile` (`playerLead`, `capabilityStep`, `maximumBaseCapability`,
-  `minimumTrainingDays`). A preset is a partial record merged over the defaults
-  at `createInitialState`. The current numbers ARE "the mode Jordan wants" —
-  easier presets restore the politer values, which are recorded old→new in the
-  plan doc and in the constants' own comments.
 - **~~Balance pass 2 evidence (Jordan playtest 2026-07-28)~~ — ADDRESSED
   2026-07-29.** All six observations answered in one cycle; full before/after
   in docs/design/deeper-replayable-plan.md, "Balance pass 2". Headlines:
@@ -240,27 +193,6 @@ differently. The next depth comes from:
   `minimumGpuDays` floor applied in reference-size days (applied after, the
   floor became free capability). Measured distribution and the re-pinned
   snapshots are in the plan doc.
-- **Small models are too good: `PARAMS_CAPABILITY_EXPONENT`** (Fable
-  2026-07-29, surfaced by balance pass 2 — the highest-value balance follow-up)
-  — at 0.5, shrinking a model 4x costs only ~6 capability points while
-  quadrupling serving throughput, so the scripted cheap identity trains a 2.5B
-  model to capability 83.5, sells it at $2.10, and is genuinely Pareto-dominant:
-  it holds 59% of delivered tokens and wins the two segments that now buy on
-  capability. The elasticity rebalance could not fix this because it is not an
-  elasticity problem. Raising the exponent (0.8-1.0) makes small mean *small*
-  and gives big models a reason to exist; it is a player-facing law, so it needs
-  its own cycle and its own before/after.
-- **The cheap doctrine never cuts margins** (Fable 2026-07-29) —
-  `CHEAP_RIVAL_PRICE_CUT` (0.95/quarter) still only moves the vestigial
-  `rival.price` scalar, not the model prices customers see, and CheapMind is
-  rarely *dominated* (it is the cheapest thing on sale) so balance pass 2's
-  dominance cut never fires for it. Jordan's "cut margins harder" is only half
-  answered.
-- **`advanceRivalsDaily` still hands out free capability** (Fable 2026-07-29) —
-  `RIVAL_GROWTH[strategy]/90` is added to `rival.capability` every single day on
-  top of everything the lab's real training earns. Last piece of the
-  pre-autonomous scalar model; it makes each doctrine's `capabilityStep` read
-  wrong (frontier's 3 realizes as ~7/quarter).
 - **Model identity beyond three numbers** (Jordan 2026-07-28, deserves a
   deep dive) — more benchmarks, plus qualitative "vibes": accumulated user
   perceptions like personality, steerability, reliability-under-pressure —
@@ -348,14 +280,6 @@ differently. The next depth comes from:
   models once stood vs. today's line. Needs release history retention for
   models that leave state (the event spine has release day + launch price;
   final stats may need a tombstone record).
-- **Ease the halo step functions** (Fable 2026-07-27, market truth follow-up)
-  — benchmarkLeaderHalo (1.75x) and trustedLabHalo (1.35x) are step functions
-  on continuously drifting variables: a lab creeping across trust 70 or the
-  bench lead flipping re-divides every lab's book in one tick with nobody
-  acting. The anomaly detector has to accept these crossings as
-  "explanations", which is the instrument conceding a design wart. Ease the
-  halos in over days (or make them smooth functions of the gap) with a
-  contract test; re-baseline the harness after.
 - ~~**Pareto frontier chart**~~ **SHIPPED 2026-07-28** as `THE FRONTIER —
   WHAT YOU CAN BUY TODAY`, Market tab, under capability-per-dollar. Every
   purchasable model (the engine's own `isBoardEligible` /

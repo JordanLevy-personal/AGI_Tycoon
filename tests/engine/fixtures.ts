@@ -8,6 +8,10 @@ import {
 } from '../../src/engine/constants';
 import { initialHyperscalers } from '../../src/engine/_hyperscalers';
 import { initialGpuMarket } from '../../src/engine/_market';
+import {
+  CURRENT_RULESET_ID,
+  DEFAULT_DIFFICULTY_ID,
+} from '../../src/engine/core/rules';
 import type {
   Company,
   GameState,
@@ -77,6 +81,8 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
     trailingUtilization: 0,
   }));
   return {
+    rulesetId: CURRENT_RULESET_ID,
+    difficultyId: DEFAULT_DIFFICULTY_ID,
     quarter: 1,
     dayOfQuarter: 1,
     seed: 42,
@@ -255,6 +261,9 @@ export function makeRival(
           dataLicenses: 0,
         },
       },
+    // Operating-response tests supply settled causal evidence through this
+    // field. The fixture must not silently discard a valid Rival override.
+    lastDayStats: overrides.lastDayStats,
     decision:
       overrides.decision ?? {
         policyId: `${strategy}-policy-v1`,

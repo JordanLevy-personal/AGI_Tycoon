@@ -1,13 +1,10 @@
 import {
   DAYS_PER_QUARTER,
-  MARKET_CONTEST_SHARPNESS,
-  MARKET_LEADER_SHARE_MULTIPLIER,
   SEGMENTS,
   SEGMENT_ADOPTION_HALF_QUALITY,
   SEGMENT_ADOPTION_RELEASE_PER_DAY,
-  TRUSTED_LAB_SHARE_MULTIPLIER,
-  TRUST_WIN_THRESHOLD,
 } from './constants';
+import { CURRENT_BASE_RULESET, type MarketRules } from './core/rules';
 import type { Segment } from './types';
 
 /**
@@ -81,14 +78,44 @@ export interface ContestedMarketOutcome {
   allocations: MarketOfferAllocation[];
 }
 
-/** Holding the public frontier ranking. Real demand, for whoever holds it. */
-export function benchmarkLeaderHalo(isBenchmarkLeader: boolean): number {
-  return isBenchmarkLeader ? MARKET_LEADER_SHARE_MULTIPLIER : 1;
+/**
+ * Preference from public capability distance to the benchmark leader.
+ *
+ * The boolean input remains as a compatibility adapter for callers that have
+ * not yet supplied a public capability gap. New rule-aware paths use the
+ * numeric form, which is continuous and bounded between one and the published
+ * maximum.
+ */
+export function benchmarkLeaderHalo(
+  capabilityGap: number | boolean,
+  marketRules: MarketRules = CURRENT_BASE_RULESET.market,
+): number {
+  if (typeof capabilityGap === 'boolean') {
+    return capabilityGap ? marketRules.benchmarkHaloMax : 1;
+  }
+  if (marketRules.benchmarkHaloRange <= 0) {
+    return capabilityGap >= 0 ? marketRules.benchmarkHaloMax : 1;
+  }
+  const progress = _smoothstep(
+    (capabilityGap + marketRules.benchmarkHaloRange) /
+      marketRules.benchmarkHaloRange,
+  );
+  return 1 + (marketRules.benchmarkHaloMax - 1) * progress;
 }
 
-/** Clearing the trust bar. Real demand, for whoever clears it. */
-export function trustedLabHalo(trust: number): number {
-  return trust >= TRUST_WIN_THRESHOLD ? TRUSTED_LAB_SHARE_MULTIPLIER : 1;
+/** Reliability preference across the configured public trust band. */
+export function trustedLabHalo(
+  trust: number,
+  marketRules: MarketRules = CURRENT_BASE_RULESET.market,
+): number {
+  if (marketRules.trustHaloRange <= 0) {
+    return trust >= marketRules.trustHaloCenter
+      ? marketRules.trustHaloMax
+      : 1;
+  }
+  const lower = marketRules.trustHaloCenter - marketRules.trustHaloRange / 2;
+  const progress = _smoothstep((trust - lower) / marketRules.trustHaloRange);
+  return 1 + (marketRules.trustHaloMax - 1) * progress;
 }
 
 /**
@@ -96,10 +123,17 @@ export function trustedLabHalo(trust: number): number {
  * both call this; there is no display-only variant.
  */
 export function competitiveHaloMultiplier(input: {
-  benchmarkLeader: boolean;
+  benchmarkLeader?: boolean;
+  capabilityGap?: number;
   trust: number;
+  marketRules?: MarketRules;
 }): number {
-  return benchmarkLeaderHalo(input.benchmarkLeader) * trustedLabHalo(input.trust);
+  const marketRules = input.marketRules ?? CURRENT_BASE_RULESET.market;
+  const benchmark =
+    input.capabilityGap !== undefined
+      ? benchmarkLeaderHalo(input.capabilityGap, marketRules)
+      : benchmarkLeaderHalo(input.benchmarkLeader ?? false, marketRules);
+  return benchmark * trustedLabHalo(input.trust, marketRules);
 }
 
 /** Addressable fraction of a segment's TAM at a given frontier quality. */
@@ -122,6 +156,7 @@ export function advanceSegmentAdoption(current: number, target: number): number 
 
 export function resolveContestedMarket(
   input: ContestedMarketInput,
+  marketRules: MarketRules = CURRENT_BASE_RULESET.market,
 ): ContestedMarketOutcome {
   const poolBySegment = emptySegmentRecord();
   const adoption = emptySegmentRecord();
@@ -157,7 +192,10 @@ export function resolveContestedMarket(
     let weightTotal = 0;
     const actorWeight = new Map<string, number>();
     for (const [actorId, appeal] of actorAppeal) {
-      const weight = _contestWeight(appeal * (actorHalo.get(actorId) ?? 1));
+      const weight = _contestWeight(
+        appeal * (actorHalo.get(actorId) ?? 1),
+        marketRules.contestSharpness,
+      );
       actorWeight.set(actorId, weight);
       weightTotal += weight;
     }
@@ -211,9 +249,14 @@ function _segmentPool(
   return Math.min(requested, addressable);
 }
 
-function _contestWeight(appeal: number): number {
+function _contestWeight(appeal: number, sharpness: number): number {
   const bounded = Math.max(0, appeal);
-  return bounded === 0 ? 0 : bounded ** MARKET_CONTEST_SHARPNESS;
+  return bounded === 0 ? 0 : bounded ** Math.max(0, sharpness);
+}
+
+function _smoothstep(value: number): number {
+  const bounded = Math.max(0, Math.min(1, value));
+  return bounded * bounded * (3 - 2 * bounded);
 }
 
 export function emptySegmentRecord(): Record<Segment, number> {

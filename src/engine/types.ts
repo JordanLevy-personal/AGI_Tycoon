@@ -120,16 +120,20 @@ export interface DemandFactors {
   momentum: number;
 }
 
-/** Per-model slice of a day's serving, for live margin displays. */
-export interface DayModelStats {
+/** The realized serving economics for one model on one settled actor-day. */
+export interface ActorModelDayStats {
   modelId: string;
+  revenue: number;
+  /** GPU opex attributable to the compute that served this model. */
+  cost: number;
+}
+
+/** Per-model slice of a player's day, including live demand diagnostics. */
+export interface DayModelStats extends ActorModelDayStats {
   demandTokens: number;
   servedTokens: number;
-  revenue: number;
   /** GPUs consumed serving this model today (at its params/efficiency). */
   gpusUsed: number;
-  /** Share of GPU opex attributable to serving this model today. */
-  cost: number;
   demandFactors: DemandFactors;
   /** Today's demand tokens split by segment. */
   demandBySegment: Record<Segment, number>;
@@ -159,6 +163,9 @@ export interface ActorDayStats {
   revenueToday: number;
   costToday: number;
   netToday: number;
+  /** Realized contribution economics by serving model. Optional for saves and
+   * telemetry written before model-level actor books existed. */
+  models?: ActorModelDayStats[];
   /** 0 = all requested demand served; 1 = none served. */
   degradation: number;
   ownedGpus: number;
@@ -727,6 +734,10 @@ export interface GpuDelivery {
 }
 
 export interface GameState {
+  /** Economic-law identity. Saves keep this so a release cannot change a run. */
+  rulesetId: import('./core/rules.js').RulesetId;
+  /** Selected difficulty overlay. */
+  difficultyId: import('./core/rules.js').DifficultyId;
   quarter: number;
   /** Day within the current quarter, 1..DAYS_PER_QUARTER. */
   dayOfQuarter: number;

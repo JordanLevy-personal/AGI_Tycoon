@@ -14,6 +14,10 @@ import {
 } from '../constants';
 import { benchmarkLeaderHalo, trustedLabHalo } from '../_contest';
 import {
+  CURRENT_BASE_RULESET,
+  type MarketRules,
+} from '../core/rules';
+import {
   emptySegments,
   modelSegmentDemandUtility,
 } from '../_demand';
@@ -34,7 +38,16 @@ const REFERENCE_CAPABILITY = 50;
 export interface RivalMarketContext {
   market: MarketState;
   benchmarkLeaderLab?: string;
+  /** Public capability held by the current leader. When supplied, the rival
+   * receives the same smooth capability-gap halo as the player. */
+  benchmarkLeaderCapability?: number;
+  marketRules?: MarketRules;
 }
+
+export type RivalMarketLawContext = Pick<
+  RivalMarketContext,
+  'benchmarkLeaderCapability' | 'marketRules'
+>;
 
 export interface RivalMarketFactors {
   portfolio: number;
@@ -171,6 +184,7 @@ export const portfolioRivalMarketEstimator: RivalMarketEstimator = {
       (sum, segment) => sum + rawSegmentUtility[segment],
       0,
     );
+    const marketRules = context.marketRules ?? CURRENT_BASE_RULESET.market;
     const factors: RivalMarketFactors = {
       // A neutral capability-50, price-$10 portfolio evaluates to exactly 1.
       portfolio: totalUtility,
@@ -188,8 +202,17 @@ export const portfolioRivalMarketEstimator: RivalMarketEstimator = {
         1 + rival.company.momentum * MOMENTUM_RIVAL_SHARE_WEIGHT,
       ),
       // The same two halo helpers the player's appeal goes through.
-      benchmark: benchmarkLeaderHalo(context.benchmarkLeaderLab === rival.name),
-      reliability: trustedLabHalo(rival.company.trust),
+      benchmark:
+        context.benchmarkLeaderCapability !== undefined
+          ? benchmarkLeaderHalo(
+              rival.capability - context.benchmarkLeaderCapability,
+              marketRules,
+            )
+          : benchmarkLeaderHalo(
+              context.benchmarkLeaderLab === rival.name,
+              marketRules,
+            ),
+      reliability: trustedLabHalo(rival.company.trust, marketRules),
       tam: context.market.tamTokens / TAM_START,
     };
     // Halos are excluded here on purpose — see `RivalMarketEstimate.halo`.
@@ -257,9 +280,11 @@ export function estimateRivalDemand(
   rival: Rival,
   market: MarketState,
   benchmarkLeaderLab?: string,
+  lawContext: RivalMarketLawContext = {},
 ): RivalMarketEstimate {
   return portfolioRivalMarketEstimator.estimate(rival, {
     market,
     benchmarkLeaderLab,
+    ...lawContext,
   });
 }

@@ -18,6 +18,10 @@ import { ComputeTab } from './ui/tabs/ComputeTab';
 import { EventsTab } from './ui/tabs/EventsTab';
 import { MarketTab } from './ui/tabs/MarketTab';
 import { FinanceTab } from './ui/tabs/FinanceTab';
+import {
+  DIFFICULTY_PRESETS,
+  type DifficultyId,
+} from './engine/core/rules';
 
 /** `events` is a UI-only destination: the guidance engine never navigates to
  * the record, so it stays out of the engine's `GuidanceTab` union. */
@@ -109,6 +113,7 @@ function ActionDock({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('[aria-modal="true"]')) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       const intent = spacebarIntent({
         key: event.key,
@@ -146,6 +151,10 @@ function ActionDock({
     pause();
     setSavesOpen(true);
   };
+  const onOpenNewGame = () => {
+    pause();
+    onRequestNewGame();
+  };
 
   return (
     <>
@@ -156,6 +165,12 @@ function ActionDock({
               Q{calendarQuarter} {year} &middot; D{state.dayOfQuarter}
             </span>
             <span className={`chip service-chip ${healthClass}`}>{healthLabel}</span>
+            <span
+              className="chip difficulty-chip"
+              title={DIFFICULTY_PRESETS[state.difficultyId].description}
+            >
+              {DIFFICULTY_PRESETS[state.difficultyId].label.toUpperCase()}
+            </span>
             {state.eventsEnabled ? (
               <span
                 className="chip warn"
@@ -223,7 +238,7 @@ function ActionDock({
               className="btn btn-danger"
               type="button"
               data-timecontrol="1"
-              onClick={onRequestNewGame}
+              onClick={onOpenNewGame}
             >
               NEW GAME
             </button>
@@ -557,33 +572,76 @@ function EndingOverlay({
 function NewGameDialog({
   open,
   onClose,
+  onStarted,
 }: {
   open: boolean;
   onClose: () => void;
+  onStarted: () => void;
 }) {
   const [experimentalEvents, setExperimentalEvents] = useState(false);
   const [labName, setLabName] = useState('');
+  const [difficultyId, setDifficultyId] =
+    useState<DifficultyId>('challenger');
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const labNameInputRef = useRef<HTMLInputElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const newGame = useGame((store) => store.newGame);
 
   useEffect(() => {
-    if (open) {
-      setExperimentalEvents(false);
-      setLabName('');
-    }
-  }, [open]);
+    if (!open) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setExperimentalEvents(false);
+    setLabName('');
+    setDifficultyId('challenger');
+    const focusFrame = window.requestAnimationFrame(() => {
+      labNameInputRef.current?.focus();
+    });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const controls = dialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled])',
+      );
+      if (!controls || controls.length === 0) return;
+      const first = controls[0]!;
+      const last = controls[controls.length - 1]!;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(focusFrame);
+      document.removeEventListener('keydown', onKeyDown);
+      previousFocusRef.current?.focus();
+      previousFocusRef.current = null;
+    };
+  }, [open, onClose]);
 
   if (!open) return null;
 
   return (
     <div className="new-game-backdrop">
       <section
+        ref={dialogRef}
         className="panel new-game-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Start new game"
+        aria-labelledby="new-game-title"
       >
         <span className="panel-title">NEW RUN</span>
-        <h2>Choose the simulation mode</h2>
+        <h2 id="new-game-title">Choose the simulation mode</h2>
         <p>
           The core simulation emphasizes decisions, competitors, and operating
           consequences. Advisory focuses can be switched at any time.
@@ -591,6 +649,7 @@ function NewGameDialog({
         <label>
           <div className="dim">Lab name</div>
           <input
+            ref={labNameInputRef}
             type="text"
             value={labName}
             maxLength={24}
@@ -598,6 +657,28 @@ function NewGameDialog({
             onChange={(event) => setLabName(event.target.value)}
           />
         </label>
+        <fieldset className="new-game-difficulty-options">
+          <legend>Difficulty</legend>
+          {Object.values(DIFFICULTY_PRESETS).map((preset) => (
+            <label
+              className="new-game-difficulty-option"
+              key={preset.id}
+            >
+              <input
+                type="radio"
+                name="difficulty"
+                value={preset.id}
+                checked={difficultyId === preset.id}
+                onChange={() => setDifficultyId(preset.id)}
+              />
+              <span>
+                <strong>{preset.label}</strong>
+                <small>{preset.description}</small>
+                <small className="dim">{preset.summary}</small>
+              </span>
+            </label>
+          ))}
+        </fieldset>
         <label className="new-game-mode-option">
           <input
             type="checkbox"
@@ -623,8 +704,8 @@ function NewGameDialog({
             className="btn btn-primary"
             type="button"
             onClick={() => {
-              newGame({ experimentalEvents, labName });
-              onClose();
+              newGame({ experimentalEvents, labName, difficultyId });
+              onStarted();
             }}
           >
             START {experimentalEvents ? 'EXPERIMENTAL' : 'CORE'} RUN
@@ -675,6 +756,10 @@ function App() {
         destination.focus({ preventScroll: true });
       }
     }, 0);
+  };
+  const completeNewGame = () => {
+    setActiveTab('dashboard');
+    setNewGameOpen(false);
   };
   const reservedGpus =
     lastDay?.reservedGpus ?? state.trainingRuns.reduce((total, run) => total + Math.max(0, run.reservedGpus), 0);
@@ -858,6 +943,7 @@ function App() {
       <NewGameDialog
         open={newGameOpen}
         onClose={() => setNewGameOpen(false)}
+        onStarted={completeNewGame}
       />
     </main>
   );

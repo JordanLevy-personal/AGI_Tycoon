@@ -14,6 +14,12 @@ import {
 import { resolveEndingForDayResult } from '../engine/endings';
 import { runwayQuartersFromDailyNet } from '../engine/_funding';
 import { DISTRESSED_RUNWAY_QUARTERS } from '../engine/ai/RivalFundingResponse';
+import {
+  CURRENT_RULESET_ID,
+  DEFAULT_DIFFICULTY_ID,
+  type DifficultyId,
+  type RulesetId,
+} from '../engine/core/rules';
 import { runDay } from '../engine/simulation';
 import { createInitialState } from '../engine/state';
 import type {
@@ -45,6 +51,10 @@ export const DEFAULT_AUTOPLAY_DAYS = GAME_LENGTH_QUARTERS * DAYS_PER_QUARTER;
 export interface AutoplayOptions {
   seed: number;
   policyId: string;
+  /** Economic opening and pressure preset for this matrix cell. */
+  difficultyId?: DifficultyId;
+  /** Frozen economic-law version. New probes use the current ruleset. */
+  rulesetId?: RulesetId;
   /** Hard cap on simulated days; the engine usually ends the run first. */
   days?: number;
   /** Deal in the experimental event deck. Off by default: it is the only
@@ -56,6 +66,8 @@ export interface AutoplayOptions {
 export interface AutoplayConfig {
   days: number;
   eventsEnabled: boolean;
+  rulesetId: RulesetId;
+  difficultyId: DifficultyId;
 }
 
 export interface AutoplayQuarterSample {
@@ -259,9 +271,15 @@ export interface AutoplayRun {
 export function runAutoplay(options: AutoplayOptions): AutoplayRun {
   const days = options.days ?? DEFAULT_AUTOPLAY_DAYS;
   const eventsEnabled = options.eventsEnabled ?? false;
+  const rulesetId = options.rulesetId ?? CURRENT_RULESET_ID;
+  const difficultyId = options.difficultyId ?? DEFAULT_DIFFICULTY_ID;
   const policy = policyById(options.policyId);
   let state: GameState = {
-    ...createInitialState(options.seed, { experimentalEvents: eventsEnabled }),
+    ...createInitialState(options.seed, {
+      experimentalEvents: eventsEnabled,
+      rulesetId,
+      difficultyId,
+    }),
     eventsEnabled,
   };
 
@@ -352,7 +370,7 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
   compute.scarcityByQuarter = _summariseScarcity(scarcity);
 
   return {
-    config: { days, eventsEnabled },
+    config: { days, eventsEnabled, rulesetId, difficultyId },
     seed: options.seed,
     policy: options.policyId,
     ending,
@@ -804,30 +822,50 @@ export function renderAutoplayReport(
   runs: AutoplayRun[],
   meta: AutoplayReportMeta,
 ): string {
-  const policies = _policyOrder(runs);
+  const difficulties = [
+    ...new Set(runs.map((run) => run.config.difficultyId)),
+  ];
+  const sourcePolicies = _policyOrder(runs);
+  const groupedRuns =
+    difficulties.length > 1
+      ? runs.map((run) => ({
+          ...run,
+          policy: `${run.config.difficultyId}/${run.policy}`,
+          rivalOperations: run.rivalOperations.map((operation) => ({
+            ...operation,
+            lab: `${run.config.difficultyId}/${operation.lab}`,
+          })),
+        }))
+      : runs;
+  const policies = _policyOrder(groupedRuns);
+  const seedCount = _seedCount(runs);
+  const dimensions =
+    difficulties.length > 1
+      ? `${difficulties.length} difficulties x ${sourcePolicies.length} ${_plural(sourcePolicies.length, 'policy', 'policies')} x ${seedCount} ${_plural(seedCount, 'seed', 'seeds')}`
+      : `${policies.length} ${_plural(policies.length, 'policy', 'policies')} x ${seedCount} ${_plural(seedCount, 'seed', 'seeds')}`;
   const lines: string[] = [
     '# Autoplay report',
     '',
     `- runstamp: ${meta.runstamp}`,
     ...(meta.label ? [`- label: ${meta.label}`] : []),
-    `- runs: ${runs.length} (${policies.length} policies x ${_seedCount(runs)} seeds)`,
+    `- runs: ${runs.length} (${dimensions})`,
     `- seeds: ${_seeds(runs).join(', ')}`,
     `- horizon: ${runs[0]?.config.days ?? DEFAULT_AUTOPLAY_DAYS} days, event cards ${
       runs.some((run) => run.config.eventsEnabled) ? 'on' : 'off'
     }`,
     '',
   ];
-  lines.push(..._anomaliesSection(runs, policies));
-  lines.push(..._endingsSection(runs, policies));
-  lines.push(..._outcomesSection(runs, policies));
-  lines.push(..._segmentShareSection(runs, policies));
-  lines.push(..._seedSpreadSection(runs, policies));
-  lines.push(..._computeSection(runs, policies));
-  lines.push(..._rivalOrdersSection(runs, policies));
-  lines.push(..._rivalOperationsSection(runs));
-  lines.push(..._exitsSection(runs));
-  lines.push(..._trajectorySection(runs, policies));
-  lines.push(..._benchLeadSection(runs, policies));
+  lines.push(..._anomaliesSection(groupedRuns, policies));
+  lines.push(..._endingsSection(groupedRuns, policies));
+  lines.push(..._outcomesSection(groupedRuns, policies));
+  lines.push(..._segmentShareSection(groupedRuns, policies));
+  lines.push(..._seedSpreadSection(groupedRuns, policies));
+  lines.push(..._computeSection(groupedRuns, policies));
+  lines.push(..._rivalOrdersSection(groupedRuns, policies));
+  lines.push(..._rivalOperationsSection(groupedRuns));
+  lines.push(..._exitsSection(groupedRuns));
+  lines.push(..._trajectorySection(groupedRuns, policies));
+  lines.push(..._benchLeadSection(groupedRuns, policies));
   return `${lines.join('\n')}\n`;
 }
 
@@ -1479,13 +1517,31 @@ function _trajectorySection(runs: AutoplayRun[], policies: string[]): string[] {
 function _policyOrder(runs: AutoplayRun[]): string[] {
   const seen = [...new Set(runs.map((run) => run.policy))];
   return seen.sort((a, b) => {
-    const left = POLICY_IDS.indexOf(a);
-    const right = POLICY_IDS.indexOf(b);
+    const [leftDifficulty, leftPolicy = a] = a.includes('/')
+      ? a.split('/', 2)
+      : ['', a];
+    const [rightDifficulty, rightPolicy = b] = b.includes('/')
+      ? b.split('/', 2)
+      : ['', b];
+    const difficultyOrder = ['founder', 'challenger', 'frontier'];
+    const leftDifficultyIndex = difficultyOrder.indexOf(leftDifficulty ?? '');
+    const rightDifficultyIndex = difficultyOrder.indexOf(rightDifficulty ?? '');
+    if (leftDifficultyIndex !== rightDifficultyIndex) {
+      if (leftDifficultyIndex < 0) return 1;
+      if (rightDifficultyIndex < 0) return -1;
+      return leftDifficultyIndex - rightDifficultyIndex;
+    }
+    const left = POLICY_IDS.indexOf(leftPolicy);
+    const right = POLICY_IDS.indexOf(rightPolicy);
     if (left === right) return a.localeCompare(b);
     if (left < 0) return 1;
     if (right < 0) return -1;
     return left - right;
   });
+}
+
+function _plural(count: number, singular: string, plural: string): string {
+  return count === 1 ? singular : plural;
 }
 
 function _seeds(runs: AutoplayRun[]): number[] {

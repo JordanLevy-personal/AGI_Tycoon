@@ -1,6 +1,6 @@
 {
-  "version": 8,
-  "updatedAt": "2026-08-11",
+  "version": 10,
+  "updatedAt": "2026-08-12",
   "purpose": "Canonical catalog of current AGI Tycoon playtest telemetry and planned records for comparing evidence-backed autonomous rival decisions, human-equivalent actions, run configuration, and emergent outcomes.",
   "reviewPolicy": {
     "requiredForFeatureTypes": [
@@ -44,6 +44,20 @@
           "source": "GameState.seed -> TelemetrySession.seed -> runs.seed",
           "implemented": true,
           "rationale": "Supports deterministic comparisons between human and autonomous-agent runs."
+        },
+        {
+          "name": "rulesetId",
+          "type": "string",
+          "source": "GameState.rulesetId -> TelemetrySession.rulesetId -> runs.ruleset_id",
+          "implemented": true,
+          "rationale": "Identifies the immutable economic-law registry used by the run so analysis never mixes legacy v0.3.1 behavior with current v0.4 behavior."
+        },
+        {
+          "name": "difficultyId",
+          "type": "enum:founder|challenger|frontier",
+          "source": "GameState.difficultyId -> TelemetrySession.difficultyId -> runs.difficulty_id",
+          "implemented": true,
+          "rationale": "Identifies the selected preset so opening resources, rival pressure, compute supply, and contest results remain comparable."
         },
         {
           "name": "eventMode",
@@ -179,6 +193,13 @@
           "source": "ActorDayStats.netToday -> actor_days.net",
           "implemented": true,
           "rationale": "Daily operating profit or burn, reconciled as revenue minus cost."
+        },
+        {
+          "name": "modelMargins",
+          "type": "array<{modelId:string,revenue:number,cost:number}>",
+          "source": "ActorDayStats.models -> TelemetryDayRecord.actorStats.models -> actor_days.model_margins",
+          "implemented": true,
+          "rationale": "Preserves the settled per-model serving book that CheapMind uses for margin-aware canonical price actions, so analysts can distinguish a profitable model from a loss-making company-wide book."
         },
         {
           "name": "degradation",

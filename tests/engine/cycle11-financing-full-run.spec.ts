@@ -134,7 +134,7 @@ describe('Cycle 11: full-run financing comparison', () => {
     }
   });
 
-  it('preserves the Cycle 10 seed-seven market outcome before any accepted capital', () => {
+  it('pins the v0.4 seed-seven market outcome before any accepted capital', () => {
     const shares = Object.fromEntries(
       run.final.dayStats.shares.map((entry) => [
         entry.actorId,
@@ -224,10 +224,26 @@ describe('Cycle 11: full-run financing comparison', () => {
     // and for the reason it always does — everyone else answered and it did
     // not. That is the elasticity rebalance doing exactly what ranked problem
     // #10 asked for, read on the one seed in this repo where nobody is playing.
-    expect(shares.player).toBeCloseTo(0.00189, 4);
-    expect(shares.frontiermax).toBeCloseTo(0.1553, 3);
-    expect(shares.cheapmind).toBeCloseTo(0.4402, 3);
-    expect(shares.openforge).toBeCloseTo(0.3157, 3);
-    expect(shares.enterpriseai).toBeCloseTo(0.0870, 3);
+    // v0.4: the 0.9 parameter exponent removes FrontierMax's old small-model
+    // advantage, the smooth halos let close challengers retain preference,
+    // and CheapMind now spends profitable margin through canonical repricing.
+    // The passive player still loses; the important result is the explained
+    // redistribution, not preserving a v0.3.1 balance snapshot.
+    // Re-pinned a ninth time after the final model-margin Green. The prior
+    // v0.4 draft still read actor-wide net, so CheapMind did not spend a
+    // profitable model's contribution margin while fixed lab costs kept the
+    // company book negative. It now follows the settled serving-model row to
+    // the $1.20 commercial floor through accepted price actions. On this
+    // passive seed that raises CheapMind from 40.7% to 55.4%; OpenForge gives
+    // back most of the zero-sum pool, while the more capable FrontierMax takes
+    // some of it back through the smoother benchmark halo. The final 20-seed
+    // by three-difficulty release matrix and controls have zero attribution
+    // anomalies, so this is the intended economic law, not an unexplained
+    // drift in the financing system under test.
+    expect(shares.player).toBeCloseTo(0.001139, 4);
+    expect(shares.frontiermax).toBeCloseTo(0.10539, 3);
+    expect(shares.cheapmind).toBeCloseTo(0.55380, 3);
+    expect(shares.openforge).toBeCloseTo(0.25641, 3);
+    expect(shares.enterpriseai).toBeCloseTo(0.08327, 3);
   });
 });

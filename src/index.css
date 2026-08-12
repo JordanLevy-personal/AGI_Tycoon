@@ -74,6 +74,7 @@ button:disabled {
   background: rgba(16, 22, 35, 0.94);
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  min-width: 0;
   padding: 14px;
 }
 
@@ -640,6 +641,7 @@ button:disabled {
 
 .content-area {
   min-height: 520px;
+  min-width: 0;
 }
 
 .dashboard-grid {
@@ -1608,6 +1610,16 @@ button:disabled {
   color: var(--text-bright);
   border-color: var(--green-dim);
   background: rgba(61, 220, 132, 0.08);
+}
+
+.market-board-scroll {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.market-board {
+  min-width: 920px;
 }
 
 .market-board td:first-child {

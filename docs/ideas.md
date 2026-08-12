@@ -29,8 +29,13 @@ differently. The next depth comes from:
    not block the first complete AGI arc. The detailed architecture, milestone
    gates, backlog map, and parallel-worktree rules are in
    `docs/design/finish-game-program.md`. The paste-ready persistent goal is in
-   `docs/goals/finish-game-goal.md`. Status: PLAN ONLY; no feature code has
-   started on this branch.
+   `docs/goals/finish-game-goal.md`. **The v0.3.1 stability floor is complete
+   on the experiment branch.** It added the save and telemetry boundaries,
+   rules and kernel contracts, invariant helpers, the first extracted daily
+   system, and the browser smoke path without changing balance. Next is the
+   v0.4 economic-laws and difficulty slice: remove free rival capability,
+   retune the scaling law with evidence, make CheapMind change real margins,
+   smooth market halos, and ship the three measured preset openings.
 
 0. **Adaptive rival agency** (Jordan 2026-07-07; Codex worktree
    `codex/agi-autonomous-rivals`, 2026-07-26) — competitors become autonomous

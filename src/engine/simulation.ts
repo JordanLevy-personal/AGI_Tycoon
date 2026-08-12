@@ -21,7 +21,6 @@ import {
   MOMENTUM_SENTIMENT_DRIFT,
   OPEN_WEIGHTS_RAMP_DAYS,
   REFERENCE_PARAMS_B,
-  RESEARCH_DOLLARS_PER_POINT,
   RIVAL_FIRE_SALE_FRACTION,
   RIVAL_TRAINING_HOLD_FLOOR_FRACTION,
   RIVAL_WIND_DOWN_DAYS,
@@ -88,7 +87,7 @@ import {
   placeGpuOrder,
 } from './_producer';
 import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
-import { advanceResearchBy, canFocus } from './_research';
+import { canFocus } from './_research';
 import {
   compactRivalMarketMemory,
   recordRivalMarketEvidence,
@@ -123,6 +122,10 @@ import {
   rivalTrainingCompute,
   segmentDemandWobble,
 } from './rng';
+import type { EngineContext, TraceBooker } from './core/contracts';
+import { EngineKernel } from './core/EngineKernel';
+import { BASE_RULESET } from './core/rules';
+import { dailyResearchSystem } from './research/DailyResearchSystem';
 import { findDataSource } from './data/dataSources';
 import { currentDay, normalizeRival, playerLabName } from './state';
 import type {
@@ -233,7 +236,7 @@ export function applyRivalActions(
 }
 
 export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): DayResult {
-  const next = _cloneState(state);
+  let next = _cloneState(state);
   next.accrual = _cloneAccrual(state.accrual);
   const day = currentDay(state);
   const events: GameEvent[] = [];
@@ -263,7 +266,9 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     _servingHeadroomGpus(next, contest.playerRequests),
   );
   const momentumKick = _advanceTraining(next, reservations, events);
-  const researchSpend = _advanceResearch(next, events);
+  const researchResult = _runDailyResearch(next, events);
+  next = researchResult.state;
+  const researchSpend = researchResult.spend;
   const servingGpus = _servingGpusAfterTraining(next, reservations);
   const serving = _serveDaily(
     next,
@@ -1295,7 +1300,7 @@ function _advanceRivalAgents(
       state.quarter,
       state.dayOfQuarter,
     );
-    const shell = _rivalShell(state, rival);
+    let shell = _rivalShell(state, rival);
     const trustBefore = rival.company.trust;
     const solvency = _advanceRivalLifecycle(rival, shell, state, day, events);
     let decision = { ...rival.decision };
@@ -1489,7 +1494,9 @@ function _advanceRivalAgents(
       rivalEvents,
       rivalTrainingCompute(state.seed, rival.id, day),
     );
-    const researchSpend = _advanceResearch(shell, rivalEvents);
+    const researchResult = _runDailyResearch(shell, rivalEvents);
+    shell = researchResult.state;
+    const researchSpend = researchResult.spend;
     // A rival's routine training noise stays off the player's wire, but a
     // completed post-train is market news for the same reason a release is:
     // it moved a competitor's benchmark, and the player can see benchmarks.
@@ -2069,44 +2076,35 @@ function _chainPosttrain(
   state.accrual.headlines.push(`${model.name} moved to post-training`);
 }
 
-function _advanceResearch(state: GameState, events: GameEvent[]): number {
-  if (!state.research.focusNodeId && state.research.budgetPerQuarter > 0) {
-    const eligibleId = state.research.queue.find(
-      (nodeId) => canFocus(nodeId, state.research.unlocked).ok,
-    );
-    if (eligibleId) {
-      state.research.focusNodeId = eligibleId;
-      state.research.queue = state.research.queue.filter((nodeId) => nodeId !== eligibleId);
-    }
-  }
+const RESEARCH_TRACE_BOOKER: TraceBooker = {
+  // DailyResearchSystem writes the canonical accrual entry into state. This
+  // composition adapter therefore needs no second trace sink.
+  book() {},
+};
 
-  if (!state.research.focusNodeId) {
-    const idleWarning = 'Research budget idle: no research focus selected';
-    if (state.research.budgetPerQuarter > 0 && !state.accrual.warnings.includes(idleWarning)) {
-      _warn(state, idleWarning);
-    }
-    return 0;
-  }
+const DAILY_RESEARCH_KERNEL = new EngineKernel([dailyResearchSystem]);
 
-  const dailyCost = state.research.budgetPerQuarter / DAYS_PER_QUARTER;
-  if (dailyCost > 0) {
-    _mutateCash(state, 'research', 'Research budget', -dailyCost);
-  }
+function _researchContext(state: Readonly<GameState>): EngineContext {
+  return {
+    rules: BASE_RULESET,
+    rng: createRng(state.seed),
+    trace: RESEARCH_TRACE_BOOKER,
+  };
+}
 
-  const points =
-    state.research.budgetPerQuarter / RESEARCH_DOLLARS_PER_POINT / DAYS_PER_QUARTER;
-  const result = advanceResearchBy(state.research, points);
-  state.research = result.research;
-  if (result.completedNode) {
-    state.accrual.headlines.push(
-      `${result.completedNode.name} research complete: ${result.completedNode.description}`,
-    );
-    events.push({
-      kind: 'researchComplete',
-      message: `${result.completedNode.name} research complete`,
-    });
-  }
-  return dailyCost;
+function _runDailyResearch(
+  state: Readonly<GameState>,
+  events: GameEvent[],
+): { state: GameState; spend: number } {
+  const result = DAILY_RESEARCH_KERNEL.advance(state, _researchContext(state));
+  events.push(...result.events);
+  const spend = result.contributions.length
+    ? -result.contributions.reduce(
+        (total, contribution) => total + contribution.amount,
+        0,
+      )
+    : 0;
+  return { state: result.state, spend };
 }
 
 /** Today's contested market, sliced the way each actor's serving code wants. */

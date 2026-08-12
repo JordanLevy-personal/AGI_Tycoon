@@ -16,7 +16,7 @@ import {
   REVENUE_MULTIPLE,
 } from '../../src/engine/constants';
 import { runQuarter } from '../../src/engine/simulation';
-import { makeModel, makeState } from './fixtures';
+import { makeState } from './fixtures';
 
 // Phase 4: the strategy systems. Research reshapes the economy through real
 // techniques, distillation powers the price/perf path, trust drives demand

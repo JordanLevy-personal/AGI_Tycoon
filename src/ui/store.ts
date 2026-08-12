@@ -32,7 +32,19 @@ import {
   type TelemetryRivalDecisionRecord,
   type TelemetrySessionInput,
 } from '../telemetry/payload';
+import {
+  createTelemetryEnvelope,
+  decodeTelemetryEnvelope,
+} from '../telemetry/envelope';
 import { buildTelemetryRequest } from '../telemetry/transport';
+import {
+  GAME_VERSION,
+  TELEMETRY_SCHEMA_VERSION,
+} from '../version';
+import {
+  createSaveEnvelope,
+  migrateSave,
+} from '../persistence/saveEnvelope';
 import type {
   ActorActionOutcome,
   DayResult,
@@ -58,6 +70,7 @@ import { playerQuarterFinancials } from './quarterFinance';
 import { advanceTickBatch } from './tickBatch';
 import { todayVitals, type TodayVitals } from './todayVitals';
 import { randomRunId } from './uuid';
+import { reconcileModelReadyAttention } from './modelReadyAttention';
 
 export interface HistoryPoint {
   quarter: number;
@@ -320,7 +333,14 @@ function _persistTelemetry(
   try {
     _telemetryStorage().setItem(
       TELEMETRY_KEY,
-      JSON.stringify({ ...telemetrySession, reports, ending, terminalState }),
+      JSON.stringify(
+        createTelemetryEnvelope({
+          ...telemetrySession,
+          reports,
+          ending,
+          terminalState,
+        }),
+      ),
     );
   } catch {
     // Telemetry persistence is best-effort; export still works from memory.
@@ -375,7 +395,9 @@ function _syncTelemetry(
       }
       const response = await fetch(
         '/__telemetry',
-        buildTelemetryRequest(JSON.stringify(delta.payload)),
+        buildTelemetryRequest(
+          JSON.stringify(createTelemetryEnvelope(delta.payload)),
+        ),
       );
       if (response.ok && telemetrySession.runId === syncRunId) {
         telemetryCursor = delta.cursor;
@@ -387,13 +409,42 @@ function _syncTelemetry(
     });
 }
 
+function _replaceStoredTelemetry(
+  state: GameState,
+  archived: unknown,
+): TelemetrySession {
+  const replacement = _createTelemetrySession(state);
+  try {
+    const storage = _telemetryStorage();
+    storage.setItem(PREV_TELEMETRY_KEY, JSON.stringify(archived));
+    storage.setItem(
+      TELEMETRY_KEY,
+      JSON.stringify(createTelemetryEnvelope(replacement)),
+    );
+    storage.removeItem(TELEMETRY_CURSOR_KEY);
+  } catch {
+    // Rotation is best-effort; the in-memory run still has a new identity.
+  }
+  return replacement;
+}
+
 function _loadTelemetry(state: GameState): TelemetrySession {
+  let archived: unknown;
   try {
     const raw = _telemetryStorage().getItem(TELEMETRY_KEY);
     if (!raw) return _createTelemetrySession(state);
-    const saved = JSON.parse(raw) as Partial<TelemetrySession>;
+    archived = JSON.parse(raw) as unknown;
+    const decoded = decodeTelemetryEnvelope<TelemetrySession>(archived);
+    archived = decoded;
+    if (
+      decoded.schemaVersion !== TELEMETRY_SCHEMA_VERSION ||
+      decoded.gameVersion !== GAME_VERSION
+    ) {
+      return _replaceStoredTelemetry(state, decoded);
+    }
+    const saved = decoded.payload as Partial<TelemetrySession>;
     if (saved.seed !== state.seed || !Array.isArray(saved.days) || !Array.isArray(saved.actions)) {
-      return _createTelemetrySession(state);
+      return _replaceStoredTelemetry(state, decoded);
     }
     const actions = saved.actions.map((savedAction) => {
       const legacy = savedAction as TelemetryActionOutcome & {
@@ -445,7 +496,7 @@ function _loadTelemetry(state: GameState): TelemetrySession {
         : [],
     };
   } catch {
-    return _createTelemetrySession(state);
+    return _replaceStoredTelemetry(state, archived);
   }
 }
 
@@ -536,16 +587,19 @@ function _load(): ReturnType<typeof _freshGame> {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return fresh;
-    const saved = JSON.parse(raw) as Partial<ReturnType<typeof _freshGame>> & {
+    const envelope = migrateSave(JSON.parse(raw));
+    const saved = envelope.presentation as Partial<ReturnType<typeof _freshGame>> & {
       /** Compatibility with Cycle 3 experimental saves. */
       runIntent?: GuidanceFocus;
     };
-    if (!saved.state?.gpuMarket) return fresh;
-    _migrateSave(saved.state);
+    const state = envelope.state;
+    _validateSaveState(state);
+    _migrateSave(state);
     return {
       ...fresh,
       ...saved,
-      preview: saved.lastDay ? undefined : _preview(saved.state),
+      state,
+      preview: saved.lastDay ? undefined : _preview(state),
       guidanceFocus: saved.guidanceFocus ?? saved.runIntent,
       speed: 0,
       checkinOpen: false,
@@ -555,10 +609,24 @@ function _load(): ReturnType<typeof _freshGame> {
       labEvents: saved.labEvents?.slice(-LAB_EVENT_CAP) ?? [],
       notices: saved.notices?.slice(-NOTICE_CAP) ?? [],
       feed: saved.feed?.slice(-FEED_CAP) ?? [],
-      attention: saved.attention,
+      attention: reconcileModelReadyAttention(state, saved.attention),
     };
-  } catch {
-    return fresh;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      ...fresh,
+      notices: [`Save could not be loaded: ${detail}`],
+    };
+  }
+}
+
+function _validateSaveState(state: GameState): void {
+  const candidate = state as Partial<GameState>;
+  if (!candidate.gpuMarket) {
+    throw new Error('save state is missing gpuMarket');
+  }
+  if (!candidate.company) {
+    throw new Error('save state is missing company');
   }
 }
 
@@ -578,6 +646,8 @@ type PersistedGame = Pick<
   | 'attention'
 >;
 
+type PersistedPresentation = Omit<PersistedGame, 'state'>;
+
 /** A save written before the drill-down pass carries no derived series; start
  * one rather than refusing to load the run. */
 function _restoreMarketSeries(saved?: Partial<DailyMarketSeries>): DailyMarketSeries {
@@ -587,9 +657,8 @@ function _restoreMarketSeries(saved?: Partial<DailyMarketSeries>): DailyMarketSe
   };
 }
 
-function _snapshotPayload(store: PersistedGame): PersistedGame {
+function _snapshotPresentation(store: PersistedGame): PersistedPresentation {
   return {
-    state: store.state,
     guidanceFocus: store.guidanceFocus,
     reports: store.reports,
     history: store.history,
@@ -604,9 +673,22 @@ function _snapshotPayload(store: PersistedGame): PersistedGame {
   };
 }
 
+function _serializedSave(
+  store: PersistedGame,
+  createdAtIso = new Date().toISOString(),
+): string {
+  return JSON.stringify(
+    createSaveEnvelope(
+      store.state,
+      _snapshotPresentation(store),
+      createdAtIso,
+    ),
+  );
+}
+
 function _persist(store: PersistedGame) {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(_snapshotPayload(store)));
+    localStorage.setItem(SAVE_KEY, _serializedSave(store));
   } catch {
     // Saving is best-effort; the game continues in memory.
   }
@@ -658,7 +740,7 @@ function _saveReservedSlot(id: string, name: string, store: PersistedGame): Save
     cash: store.state.company.cash,
   };
   try {
-    localStorage.setItem(_slotKey(id), JSON.stringify(_snapshotPayload(store)));
+    localStorage.setItem(_slotKey(id), _serializedSave(store, meta.savedAt));
   } catch {
     // Slot snapshot persistence is best-effort.
   }
@@ -884,7 +966,10 @@ function _tick(get: () => GameStore): void {
     speed: nextSpeed,
     notices: store.notices,
     feed,
-    attention: attention ?? store.attention,
+    attention: reconcileModelReadyAttention(
+      result.state,
+      attention ?? store.attention,
+    ),
   };
 
   useGame.setState(next);
@@ -949,13 +1034,24 @@ export const useGame = create<GameStore>((set, get) => ({
         },
       ]),
     ].slice(-LAB_EVENT_CAP);
+    const attention = reconcileModelReadyAttention(
+      result.state,
+      get().attention,
+    );
     set({
       state: result.state,
       notices,
       labEvents,
       lastReceipt: receipt ?? get().lastReceipt,
+      attention,
     });
-    _persist({ ...get(), state: result.state, notices, labEvents });
+    _persist({
+      ...get(),
+      state: result.state,
+      notices,
+      labEvents,
+      attention,
+    });
     _persistTelemetry(get().reports);
     return result.warnings;
   },
@@ -976,6 +1072,7 @@ export const useGame = create<GameStore>((set, get) => ({
 
   clearAttention: () => {
     set({ attention: undefined });
+    _persist({ ...get(), attention: undefined });
   },
 
   clearFeed: () => {
@@ -1005,7 +1102,12 @@ export const useGame = create<GameStore>((set, get) => ({
           }
         : {},
     );
-    return JSON.stringify(full.payload);
+    const envelope = createTelemetryEnvelope(full.payload);
+    // Keep the v0.3.0 top-level fields for one compatibility window so local
+    // analysis scripts can read a v0.3.1 export while they adopt `payload`.
+    // The versioned envelope remains canonical, and network ingest sends only
+    // that envelope.
+    return JSON.stringify({ ...full.payload, ...envelope });
   },
 
   pause: () => {
@@ -1046,7 +1148,15 @@ export const useGame = create<GameStore>((set, get) => ({
 
   newGame: (options = {}) => {
     try {
-      _telemetryStorage().setItem(PREV_TELEMETRY_KEY, JSON.stringify({ ...telemetrySession, reports: get().reports }));
+      _telemetryStorage().setItem(
+        PREV_TELEMETRY_KEY,
+        JSON.stringify(
+          createTelemetryEnvelope({
+            ...telemetrySession,
+            reports: get().reports,
+          }),
+        ),
+      );
     } catch {
       // Telemetry archival is best-effort.
     }
@@ -1076,7 +1186,7 @@ export const useGame = create<GameStore>((set, get) => ({
     };
     const slots = _upsertSlot(store.slots, meta);
     try {
-      localStorage.setItem(_slotKey(id), JSON.stringify(_snapshotPayload(store)));
+      localStorage.setItem(_slotKey(id), _serializedSave(store, meta.savedAt));
     } catch {
       // Slot snapshot persistence is best-effort.
     }
@@ -1098,41 +1208,58 @@ export const useGame = create<GameStore>((set, get) => ({
     set({ speed: 0 });
     _stopTickLoop();
     let saved:
-      | (Partial<PersistedGame> & { runIntent?: GuidanceFocus })
+      | {
+          state: GameState;
+          presentation: Partial<PersistedPresentation> & {
+            runIntent?: GuidanceFocus;
+          };
+      }
       | undefined;
+    let loadError: string | undefined;
     try {
       const raw = localStorage.getItem(_slotKey(id));
-      saved = raw
-        ? (JSON.parse(raw) as Partial<PersistedGame> & {
-            runIntent?: GuidanceFocus;
-          })
-        : undefined;
-    } catch {
+      if (!raw) {
+        throw new Error('slot is empty');
+      }
+      const envelope = migrateSave(JSON.parse(raw));
+      _validateSaveState(envelope.state);
+      _migrateSave(envelope.state);
+      saved = {
+        state: envelope.state,
+        presentation: envelope.presentation as Partial<PersistedPresentation> & {
+          runIntent?: GuidanceFocus;
+        },
+      };
+    } catch (error) {
+      loadError = error instanceof Error ? error.message : String(error);
       saved = undefined;
     }
-    if (!saved?.state?.gpuMarket) {
-      const notices = _notice(get(), 'Save slot could not be loaded.');
+    if (!saved) {
+      const notices = _notice(
+        get(),
+        `Save slot could not be loaded${loadError ? `: ${loadError}` : '.'}`,
+      );
       set({ notices });
       _persist({ ...get(), notices });
       return;
     }
-    _migrateSave(saved.state);
-    const guidanceFocus = saved.guidanceFocus ?? saved.runIntent;
+    const presentation = saved.presentation;
+    const guidanceFocus = presentation.guidanceFocus ?? presentation.runIntent;
     const loaded: PersistedGame &
       Pick<GameStore, 'speed' | 'checkinOpen' | 'lastReceipt' | 'preview'> = {
       state: saved.state,
       guidanceFocus,
-      reports: saved.reports ?? [],
-      history: saved.history ?? [],
-      lastDay: saved.lastDay,
-      preview: saved.lastDay ? undefined : _preview(saved.state),
-      dailySeries: saved.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
-      marketSeries: _restoreMarketSeries(saved.marketSeries),
-      labEvents: saved.labEvents?.slice(-LAB_EVENT_CAP) ?? [],
-      ending: saved.ending,
-      notices: saved.notices?.slice(-NOTICE_CAP) ?? [],
+      reports: presentation.reports ?? [],
+      history: presentation.history ?? [],
+      lastDay: presentation.lastDay,
+      preview: presentation.lastDay ? undefined : _preview(saved.state),
+      dailySeries: presentation.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
+      marketSeries: _restoreMarketSeries(presentation.marketSeries),
+      labEvents: presentation.labEvents?.slice(-LAB_EVENT_CAP) ?? [],
+      ending: presentation.ending,
+      notices: presentation.notices?.slice(-NOTICE_CAP) ?? [],
       feed: [],
-      attention: undefined,
+      attention: reconcileModelReadyAttention(saved.state, presentation.attention),
       speed: 0,
       checkinOpen: false,
       lastReceipt: undefined,

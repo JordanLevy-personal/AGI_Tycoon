@@ -9,9 +9,14 @@ import type {
   MarketShareEntry,
   RivalStrategy,
 } from '../src/engine/types.js';
+import {
+  decodeTelemetryEnvelope,
+  type TelemetryEnvelope,
+} from '../src/telemetry/envelope.js';
 
 export interface TelemetryStatement {
   run(...params: unknown[]): void;
+  get(...params: unknown[]): unknown;
 }
 
 /** The slice of a better-sqlite3 handle the sink actually uses. */
@@ -159,7 +164,9 @@ function send(res: ServerResponse, statusCode: number): void {
 
 export interface TelemetryStore {
   /** Ingest one session delta. Idempotent for replayed days and quarters. */
-  writeSession(session: TelemetrySession): void;
+  writeSession(
+    input: TelemetrySession | TelemetryEnvelope<TelemetrySession>,
+  ): void;
 }
 
 /**
@@ -172,16 +179,27 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
 
   const upsertRun = db.prepare(`
     INSERT INTO runs(
-      id, started_at, seed, event_mode, guidance_focus_history,
+      id, started_at, seed, telemetry_schema_version, game_version,
+      event_mode, guidance_focus_history,
       last_day, ending, terminal_state, updated_at
     )
     VALUES (
-      @id, @started_at, @seed, @event_mode, @guidance_focus_history,
+      @id, @started_at, @seed, @telemetry_schema_version, @game_version,
+      @event_mode, @guidance_focus_history,
       @last_day, @ending, @terminal_state, @updated_at
     )
     ON CONFLICT(id) DO UPDATE SET
       started_at = excluded.started_at,
       seed = excluded.seed,
+      telemetry_schema_version = MAX(
+        runs.telemetry_schema_version,
+        excluded.telemetry_schema_version
+      ),
+      game_version = CASE
+        WHEN excluded.telemetry_schema_version >= runs.telemetry_schema_version
+          THEN excluded.game_version
+        ELSE runs.game_version
+      END,
       event_mode = COALESCE(excluded.event_mode, runs.event_mode),
       guidance_focus_history = COALESCE(
         excluded.guidance_focus_history,
@@ -191,6 +209,11 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       ending = COALESCE(excluded.ending, runs.ending),
       terminal_state = COALESCE(excluded.terminal_state, runs.terminal_state),
       updated_at = excluded.updated_at
+  `);
+  const selectRunVersion = db.prepare(`
+    SELECT telemetry_schema_version, game_version
+    FROM runs
+    WHERE id = ?
   `);
   const upsertDay = db.prepare(`
     INSERT OR REPLACE INTO days(
@@ -274,7 +297,11 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
     )
   `);
 
-  const writeSession = db.transaction((session: TelemetrySession) => {
+  const writeDecodedSession = db.transaction((
+    session: TelemetrySession,
+    telemetrySchemaVersion: number,
+    gameVersion: string,
+  ) => {
     const lastDay = Math.max(
       session.terminalState?.day ?? 0,
       session.days.reduce((max, day) => Math.max(max, day.day), 0),
@@ -283,6 +310,8 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       id: session.runId,
       started_at: session.startedAt,
       seed: session.seed,
+      telemetry_schema_version: telemetrySchemaVersion,
+      game_version: gameVersion,
       event_mode: session.eventMode ?? null,
       guidance_focus_history: session.guidanceFocusHistory
         ? JSON.stringify(session.guidanceFocusHistory)
@@ -429,7 +458,33 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
     }
   });
 
-  return { writeSession };
+  return {
+    writeSession(input) {
+      const decoded = decodeTelemetryEnvelope<TelemetrySession>(input);
+      const existing = selectRunVersion.get(decoded.runId) as
+        | {
+            telemetry_schema_version: number;
+            game_version: string;
+          }
+        | undefined;
+      if (
+        existing &&
+        (existing.telemetry_schema_version !== decoded.schemaVersion ||
+          existing.game_version !== decoded.gameVersion)
+      ) {
+        throw new Error(
+          `Telemetry run version mismatch for ${decoded.runId}: ` +
+            `stored schema ${existing.telemetry_schema_version} / ${existing.game_version}, ` +
+            `received schema ${decoded.schemaVersion} / ${decoded.gameVersion}.`,
+        );
+      }
+      writeDecodedSession(
+        decoded.payload,
+        decoded.schemaVersion,
+        decoded.gameVersion,
+      );
+    },
+  };
 }
 
 function _createSchema(db: TelemetryDatabase): void {
@@ -438,6 +493,8 @@ function _createSchema(db: TelemetryDatabase): void {
       id TEXT PRIMARY KEY,
       started_at TEXT,
       seed INTEGER,
+      telemetry_schema_version INTEGER NOT NULL DEFAULT 0,
+      game_version TEXT NOT NULL DEFAULT 'legacy-unversioned',
       strategy_intent TEXT,
       event_mode TEXT,
       guidance_focus_history TEXT,
@@ -572,6 +629,8 @@ function _migrateSchema(db: TelemetryDatabase): void {
     'ALTER TABLE runs ADD COLUMN strategy_intent TEXT',
     'ALTER TABLE runs ADD COLUMN event_mode TEXT',
     'ALTER TABLE runs ADD COLUMN guidance_focus_history TEXT',
+    'ALTER TABLE runs ADD COLUMN telemetry_schema_version INTEGER NOT NULL DEFAULT 0',
+    "ALTER TABLE runs ADD COLUMN game_version TEXT NOT NULL DEFAULT 'legacy-unversioned'",
     'ALTER TABLE actions ADD COLUMN actor_id TEXT',
     'ALTER TABLE actions ADD COLUMN origin TEXT',
     'ALTER TABLE actions ADD COLUMN status TEXT',
@@ -611,8 +670,10 @@ export function telemetrySink(): Plugin {
           return;
         }
         try {
-          const session = JSON.parse(await readBody(req)) as TelemetrySession;
-          store.writeSession(session);
+          const input: unknown = JSON.parse(await readBody(req));
+          store.writeSession(
+            input as TelemetrySession | TelemetryEnvelope<TelemetrySession>,
+          );
           send(res, 204);
         } catch (error) {
           if (!loggedError) {

@@ -265,7 +265,7 @@ function RivalCard({
   return (
     <section className="panel" style={CARD_STYLE}>
       <div style={CARD_HEADER_STYLE}>
-        <div>
+        <div style={{ minWidth: 0 }}>
           <div className="panel-title">
             <LabLink actorId={rival.id} label={rival.name} />
           </div>

@@ -808,3 +808,74 @@ only where their ownership can be split cleanly.
 - Added `docs/goals/finish-game-goal.md` as a paste-ready persistent objective.
   No goal was started and no feature implementation was performed in this
   planning checkpoint.
+
+## v0.3.1 stability start — 2026-08-11
+
+Original goal for this workstream: complete the attached finish-game objective
+through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
+`main` stable, and do not merge or push without Jordan's approval.
+
+- Read the complete finish-game program, live backlog, and prior progress.
+- Verified `codex/finish-game-experiment` is clean at `a53d52a`, one planning
+  commit above annotated `v0.3.0` (`42ce5ac`).
+- Verified `main` has protected user-owned `.claude/launch.json` changes and
+  nested worktree entries. No file on `main` will be edited.
+- Installed lockfile dependencies inside this worktree under Node 26.4.0 so
+  native modules and `tsx` do not depend on the shared `main` install.
+- Untouched baseline: 117/117 test files and 1,106/1,106 tests passed; build,
+  catalog parse, and diff checks passed. Lint had only the known unused
+  `makeModel` warning.
+- The documented `npm run autoplay -- --help` command exposed that the CLI has
+  no help branch and ran the default 35-run matrix. It completed with the four
+  intended crowns and the expected mediocre, starvation, and passive failure
+  gradients. Artifacts are ignored under `telemetry/autoplay/`.
+- Added `docs/design/v0.3.1-stability.md` with acceptance examples and the
+  focused module, interface, data, SOLID, and polymorphism boundaries.
+- Next: add the contract tests and preserve their intended Red result before
+  implementation.
+
+## v0.3.1 stability complete — 2026-08-11
+
+- Preserved the intended Red result across ten contract files before Green.
+- Added schema-one saves, an immutable migration registry, a checked-in raw
+  `v0.3.0` fixture, useful future-schema errors, and a deterministic replay
+  hash. Live saves and named slots now use the envelope. Legacy raw saves still
+  load and normalize.
+- Added game and telemetry schema identifiers. Telemetry export and transport
+  now use an envelope. SQLite stores both versions and still accepts explicit
+  legacy schema-zero payloads. The data catalog is version 8.
+- Added typed base rules and immutable difficulty overlays with unchanged
+  values. Added the small kernel, system, action-handler, trace, and invariant
+  contracts. Daily player and rival research now run through one registered
+  `DailyResearchSystem` at the old daily positions.
+- Added finite-number, ownership, allocation, non-negative-count, and trace
+  reconciliation helpers.
+- Fixed model-ready attention after deploy, dismissal, and reload. Fixed the
+  wide Market board with internal scrolling, shrink containment, and wrapping
+  operating-card headers. Removed the unused test import.
+- Complete automated gate under Node 26.4.0: 127/127 files and 1,149/1,149
+  tests passed. Build, lint, catalog parse, and `git diff --check` passed. The
+  existing large-bundle build note remains.
+- The explicit one-seed, seven-policy autoplay gate completed in 2.9 seconds.
+  All seven output JSON files matched the `v0.3.0` baseline exactly.
+- The full identity sweep recorded in
+  `docs/testing/evidence/v0.3.1-alpha.1-autoplay.md` completed all 140 expected
+  JSON runs plus its local report. Its artifact write window was 63.3 seconds. It had zero
+  missing or extra run files and zero attribution anomalies. Every policy was
+  stable across all 20 seeds:
+  frontier won `frontierLab`, cheap won `efficientUtility`, open won
+  `openEcosystem`, enterprise won `trustedEnterprise`, mediocre ended
+  `alsoRan`, starve-inference ended `operatingCollapse`, and do-nothing ended
+  `marketIrrelevance`. All 20 starve-inference runs ended on day 540; the
+  other 120 runs reached the 1,080-day horizon.
+- Scope boundary: this is 20 seeds × seven scripted policy identities on the
+  single unchanged `v0.3.0` ruleset. It is not a three-difficulty matrix.
+  Founder, Challenger, and Frontier are typed identity-only overlays in
+  v0.3.1 and retain identical numerical rules; the harness does not select
+  them. Distinct preset behavior and its first full matrix remain v0.4 work.
+- Bundled in-app browser: trained and deployed `Smoke-Ready`, verified the
+  readiness banner cleared, saved and reloaded on day 2, and inspected Market.
+  Console warnings/errors: 0. Document client/scroll widths matched at 320
+  (305/305), 768 (753/753), 1280 (1265/1265), and 1920 (1905/1905). The Market
+  table scrolled only inside its panel at narrow widths.
+- Recorded the repeatable flow in `docs/testing/v0.3.1-browser-smoke.md`.

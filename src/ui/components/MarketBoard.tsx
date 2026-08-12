@@ -24,49 +24,51 @@ export function MarketBoard() {
   const rows = buildMarketBoard(state, lastDay, dailySeries);
 
   return (
-    <table className="data-table market-board">
-      <thead>
-        <tr>
-          <th>LAB</th>
-          <th>FLAGSHIP</th>
-          <th className="num">CAP</th>
-          <th className="num">PRICE</th>
-          <th className="num">CAP/$</th>
-          <th className="num">SERVED</th>
-          <th className="num">SHARE</th>
-          <th className="num">REV/DAY</th>
-          <th className="num">GPUS</th>
-          <th className="num">TRUST</th>
-          <th className="num">UPTIME</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row) => (
-          <tr
-            key={row.actorId}
-            className={row.isPlayer ? 'market-board-you' : undefined}
-          >
-            <td>
-              <span className="lab-swatch" style={{ background: row.color }} aria-hidden="true" />
-              <LabLink actorId={row.actorId} label={row.lab} />
-              {row.isPlayer ? <span className="chip pos">YOU</span> : null}
-              {STATUS_LABEL[row.status] ? (
-                <span className="chip warn">{STATUS_LABEL[row.status]}</span>
-              ) : null}
-            </td>
-            <td className="dim">{row.model}</td>
-            <td className="num">{row.capability.toFixed(1)}</td>
-            <td className="num">{price(row.price)}</td>
-            <td className="num">{row.capabilityPerDollar.toFixed(2)}</td>
-            <td className="num">{tokens(row.servedTokens)}</td>
-            <td className="num">{(row.share * 100).toFixed(1)}%</td>
-            <td className="num">{money(row.revenuePerDay)}</td>
-            <td className="num">{num(row.gpus)}</td>
-            <td className="num">{num(row.trust)}</td>
-            <td className={`num ${_uptimeTone(row.uptime)}`}>{pct(row.uptime)}</td>
+    <div className="market-board-scroll">
+      <table className="data-table market-board">
+        <thead>
+          <tr>
+            <th>LAB</th>
+            <th>FLAGSHIP</th>
+            <th className="num">CAP</th>
+            <th className="num">PRICE</th>
+            <th className="num">CAP/$</th>
+            <th className="num">SERVED</th>
+            <th className="num">SHARE</th>
+            <th className="num">REV/DAY</th>
+            <th className="num">GPUS</th>
+            <th className="num">TRUST</th>
+            <th className="num">UPTIME</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr
+              key={row.actorId}
+              className={row.isPlayer ? 'market-board-you' : undefined}
+            >
+              <td>
+                <span className="lab-swatch" style={{ background: row.color }} aria-hidden="true" />
+                <LabLink actorId={row.actorId} label={row.lab} />
+                {row.isPlayer ? <span className="chip pos">YOU</span> : null}
+                {STATUS_LABEL[row.status] ? (
+                  <span className="chip warn">{STATUS_LABEL[row.status]}</span>
+                ) : null}
+              </td>
+              <td className="dim">{row.model}</td>
+              <td className="num">{row.capability.toFixed(1)}</td>
+              <td className="num">{price(row.price)}</td>
+              <td className="num">{row.capabilityPerDollar.toFixed(2)}</td>
+              <td className="num">{tokens(row.servedTokens)}</td>
+              <td className="num">{(row.share * 100).toFixed(1)}%</td>
+              <td className="num">{money(row.revenuePerDay)}</td>
+              <td className="num">{num(row.gpus)}</td>
+              <td className="num">{num(row.trust)}</td>
+              <td className={`num ${_uptimeTone(row.uptime)}`}>{pct(row.uptime)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

@@ -1,6 +1,6 @@
 {
-  "version": 7,
-  "updatedAt": "2026-07-26",
+  "version": 8,
+  "updatedAt": "2026-08-11",
   "purpose": "Canonical catalog of current AGI Tycoon playtest telemetry and planned records for comparing evidence-backed autonomous rival decisions, human-equivalent actions, run configuration, and emergent outcomes.",
   "reviewPolicy": {
     "requiredForFeatureTypes": [
@@ -75,17 +75,17 @@
           "rationale": "Shows when the local SQLite snapshot was last refreshed."
         },
         {
-          "name": "buildId",
-          "type": "string",
-          "source": "planned build metadata captured when a telemetry session starts",
-          "implemented": false,
+          "name": "gameVersion",
+          "type": "semver string",
+          "source": "src/version.ts GAME_VERSION -> TelemetryEnvelope.gameVersion -> runs.game_version",
+          "implemented": true,
           "rationale": "Prevents balance comparisons from mixing runs produced by different source builds."
         },
         {
-          "name": "telemetryVersion",
-          "type": "string",
-          "source": "planned telemetry schema constant",
-          "implemented": false,
+          "name": "telemetrySchemaVersion",
+          "type": "integer",
+          "source": "src/version.ts TELEMETRY_SCHEMA_VERSION -> TelemetryEnvelope.schemaVersion -> runs.telemetry_schema_version",
+          "implemented": true,
           "rationale": "Allows analysis code to interpret records safely as the actor-aware schema evolves."
         }
       ]

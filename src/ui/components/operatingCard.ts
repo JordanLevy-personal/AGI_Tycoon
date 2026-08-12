@@ -27,6 +27,8 @@ export const CARD_HEADER_STYLE: CSSProperties = {
   justifyContent: 'space-between',
   gap: 8,
   alignItems: 'start',
+  flexWrap: 'wrap',
+  minWidth: 0,
 };
 
 export const CARD_CHIPS_STYLE: CSSProperties = {
@@ -34,6 +36,7 @@ export const CARD_CHIPS_STYLE: CSSProperties = {
   gridTemplateColumns: 'auto auto',
   gap: '4px 12px',
   alignItems: 'center',
+  minWidth: 0,
 };
 
 export const CARD_VITALS_STYLE: CSSProperties = {

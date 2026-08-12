@@ -1,10 +1,24 @@
-import { findTechNode } from './data/techTree';
+import { findTechNode, isTechNodeEnabled } from './data/techTree';
+import {
+  DISTILLATION_DISABLED_REASON,
+  isFeatureEnabled,
+} from './featureFlags';
 import type { EconomyMultipliers, ResearchState, TechNode } from './types';
 
 export function canFocus(nodeId: string, unlocked: string[]): { ok: boolean; reason?: string } {
   const node = findTechNode(nodeId);
   if (!node) {
     return { ok: false, reason: `Unknown research node: ${nodeId}` };
+  }
+
+  // A parked mechanic's node is refused to the player and to every rival off
+  // the same call, which is the only reason rival research needs no gate of
+  // its own: both roadmap readers already filter through `canFocus`.
+  if (!isTechNodeEnabled(nodeId)) {
+    return {
+      ok: false,
+      reason: `Research node ${nodeId} is unavailable: ${DISTILLATION_DISABLED_REASON}`,
+    };
   }
 
   if (unlocked.includes(nodeId)) {
@@ -48,6 +62,12 @@ export function advanceResearchBy(
   }
 
   const multipliers: EconomyMultipliers = { ...research.multipliers };
+  // Unlock effects for parked mechanics are inert. A save written before the
+  // flag can still carry `focusNodeId: 'distillation'` with the points nearly
+  // paid; completing it must not hand back a feature this build has disabled.
+  const inert = node.effects.every(
+    (effect) => effect.kind === 'unlock' && !isFeatureEnabled(effect.feature),
+  );
   for (const effect of node.effects) {
     if (effect.kind === 'multiply') {
       multipliers[effect.target] *= effect.factor;
@@ -56,14 +76,17 @@ export function advanceResearchBy(
     }
   }
 
+  const unlocked =
+    inert || research.unlocked.includes(node.id)
+      ? [...research.unlocked]
+      : [...research.unlocked, node.id];
+
   return {
     research: {
       ...research,
       focusNodeId: undefined,
       progress,
-      unlocked: research.unlocked.includes(node.id)
-        ? [...research.unlocked]
-        : [...research.unlocked, node.id],
+      unlocked,
       multipliers,
     },
     completedNode: node,

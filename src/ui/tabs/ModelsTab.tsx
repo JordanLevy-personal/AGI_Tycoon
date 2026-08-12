@@ -16,7 +16,12 @@ import { capabilityFromCompute, posttrainCeiling } from '../../engine/_scaling';
 import { DATA_SOURCES } from '../../engine/data/dataSources';
 import type { DayStats, ModelEntity, ModelStatus, Segment } from '../../engine/types';
 import { money, num, tokens } from '../format';
+import { ModelDemandPopup } from '../components/ModelDemandPopup';
+import { getPortfolioPrefs, rememberPortfolioPrefs } from '../chartPrefs';
+import { distillPanelView } from '../distillPanel';
+import { portfolioView } from '../modelPortfolio';
 import { useGame } from '../store';
+import { trainingEta } from '../trainingEta';
 
 const STATUS_CLASS: Record<ModelStatus, string> = {
   training: 'warn',
@@ -90,7 +95,21 @@ export function ModelsTab() {
   const { state, lastDay } = useGame();
   const visibleModels = state.models;
   const [selectedId, setSelectedId] = useState<string | undefined>();
+  const [expanded, setExpandedState] = useState(() => getPortfolioPrefs().expanded);
+  // The row selects (repricing, post-training); the NAME opens the curve. Two
+  // affordances, because reading a model and operating one are different jobs.
+  const [demandModelId, setDemandModelId] = useState<string | undefined>();
   const selected = visibleModels.find((model) => model.id === selectedId);
+  const portfolio = portfolioView({
+    models: visibleModels,
+    trainingRuns: state.trainingRuns,
+    selectedId,
+    expanded,
+  });
+  const setExpanded = (value: boolean) => {
+    rememberPortfolioPrefs({ expanded: value });
+    setExpandedState(value);
+  };
   const nextName = `Model-${state.models.length + state.trainingRuns.length + 1}`;
   const fallbackReserved = state.trainingRuns.reduce((sum, run) => sum + run.reservedGpus, 0);
   const idleNow = lastDay
@@ -102,7 +121,7 @@ export function ModelsTab() {
     <div style={{ display: 'grid', gap: 16 }}>
       <section className="panel">
         <div className="panel-title">PORTFOLIO</div>
-        {visibleModels.length === 0 ? (
+        {portfolio.empty ? (
           <div className="dim num">no models</div>
         ) : (
           <table className="data-table">
@@ -125,7 +144,7 @@ export function ModelsTab() {
               </tr>
             </thead>
             <tbody>
-              {visibleModels.map((model) => {
+              {portfolio.rows.map((model) => {
                 const daily = dailyByModel.get(model.id);
                 const trainingRun = state.trainingRuns.find((run) => run.modelId === model.id);
                 const postTraining = state.trainingRuns.some(
@@ -138,8 +157,32 @@ export function ModelsTab() {
                     : { cursor: 'pointer' };
 
                 return (
-                  <tr key={model.id} onClick={() => setSelectedId(model.id)} style={selectedStyle}>
-                    <td>{model.name}</td>
+                  <tr
+                    key={model.id}
+                    onClick={() => setSelectedId(model.id)}
+                    style={selectedStyle}
+                    tabIndex={0}
+                    data-guidance-control={model.id}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        setSelectedId(model.id);
+                      }
+                    }}
+                  >
+                    <td>
+                      <button
+                        className="lab-link"
+                        type="button"
+                        data-timecontrol="1"
+                        title={`Open ${model.name}'s demand chart`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setDemandModelId(model.id);
+                        }}
+                      >
+                        {model.name}
+                      </button>
+                    </td>
                     <td>
                       <span className={`chip ${STATUS_CLASS[model.status]}`}>{model.status}</span>
                       {postTraining ? (
@@ -155,9 +198,18 @@ export function ModelsTab() {
                     <td className="num">{model.status === 'training' ? '--' : num(model.stats.efficiency)}</td>
                     <td className="num">{model.status === 'training' ? '--' : money(model.price)}</td>
                     <td className="num">
-                      {model.status === 'training' && trainingRun
-                        ? `${Math.round(trainingRun.investedGpuDays).toLocaleString()} / ${trainingRun.targetGpuDays.toLocaleString()} GPU-days`
-                        : `${tokens(daily?.demandTokens ?? model.demandBase / DAYS_PER_QUARTER)}/day`}
+                      {model.status === 'training' && trainingRun ? (
+                        <>
+                          {`${Math.round(trainingRun.investedGpuDays).toLocaleString()} / ${trainingRun.targetGpuDays.toLocaleString()} GPU-days`}
+                          <span
+                            className={`dim training-eta ${trainingEta(trainingRun).stalled ? 'warn' : ''}`}
+                          >
+                            {trainingEta(trainingRun).label}
+                          </span>
+                        </>
+                      ) : (
+                        `${tokens(daily?.demandTokens ?? model.demandBase / DAYS_PER_QUARTER)}/day`
+                      )}
                     </td>
                     <td className="num">{model.status === 'training' ? '--' : daily ? money(daily.revenue) : '--'}</td>
                     <td className="num">{model.status === 'training' ? '--' : daily ? money(daily.cost) : '--'}</td>
@@ -176,13 +228,30 @@ export function ModelsTab() {
             </tbody>
           </table>
         )}
+        {portfolio.canExpand ? (
+          <div style={{ marginTop: 8 }}>
+            <button className="btn" type="button" onClick={() => setExpanded(!portfolio.expanded)}>
+              {portfolio.toggleLabel}
+            </button>
+            {portfolio.hiddenCount > 0 ? (
+              <span className="dim" style={{ marginLeft: 8 }}>
+                {portfolio.hiddenCount} more not shown
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </section>
+
+      <ModelDemandPopup
+        modelId={demandModelId}
+        onClose={() => setDemandModelId(undefined)}
+      />
 
       <ModelControls model={selected} />
 
       <TrainNewModel defaultName={nextName} idleNow={idleNow} />
 
-      {state.research.unlocked.includes('distillation') ? <DistillPanel /> : null}
+      <DistillPanel />
     </div>
   );
 }
@@ -276,7 +345,10 @@ function ModelControls({ model }: { model?: ModelEntity }) {
           <ServingFootprint model={model} lastDay={lastDay} inferenceThroughput={state.research.multipliers.inferenceThroughput} />
         ) : null}
 
-        {model?.status === 'serving' ? (
+        {/* Open weights are still a paid API: publishing the weights gives up
+            exclusivity, not the listing. The engine's setPrice has always
+            accepted both statuses; only this control disagreed. */}
+        {model && (model.status === 'serving' || model.status === 'openWeights') ? (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
             <label>
               <div className="dim">Price</div>
@@ -296,6 +368,7 @@ function ModelControls({ model }: { model?: ModelEntity }) {
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <button
               className="btn"
+              data-guidance-control="release-open-weights"
               onClick={() => {
                 const daily = lastDay?.models.find((m) => m.modelId === model.id);
                 const revLoss = daily
@@ -341,13 +414,8 @@ function ModelControls({ model }: { model?: ModelEntity }) {
             </div>
             <div className="num dim">
               {Math.round(postTrainRun.investedGpuDays).toLocaleString()} / {postTrainRun.targetGpuDays.toLocaleString()} GPU-days ·{' '}
-              {postTrainRun.autoReserve
-                ? 'AUTO — soaking idle GPUs'
-                : `≈${
-                    postTrainRun.reservedGpus > 0
-                      ? Math.ceil((postTrainRun.targetGpuDays - postTrainRun.investedGpuDays) / postTrainRun.reservedGpus)
-                      : '∞'
-                  }d left at ${num(postTrainRun.reservedGpus)} GPUs`}
+              {postTrainRun.autoReserve ? 'AUTO · ' : ''}
+              {trainingEta(postTrainRun).label}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
               <button
@@ -466,7 +534,10 @@ function ModelControls({ model }: { model?: ModelEntity }) {
               <div className="bar-fill" style={{ width: `${Math.min(100, Math.max(0, trainingProgress) * 100)}%` }} />
             </div>
             <div className="num dim">
-              {num(trainingRun.investedGpuDays)} / {num(trainingRun.targetGpuDays)} GPU-days
+              {num(trainingRun.investedGpuDays)} / {num(trainingRun.targetGpuDays)} GPU-days ·{' '}
+              <span className={trainingEta(trainingRun).stalled ? 'warn' : ''}>
+                {trainingEta(trainingRun).label}
+              </span>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
               <button
@@ -705,7 +776,7 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
   };
 
   return (
-    <section className="panel">
+    <section className="panel" data-guidance-section="train-new-model" tabIndex={-1}>
       <div className="panel-title">TRAIN NEW MODEL</div>
       <div style={{ display: 'grid', gap: 12 }}>
         <div className="params-slider-wrap">
@@ -775,6 +846,7 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
           ) : null}
           <button
             className="btn-primary"
+            data-guidance-control="start-pretrain"
             disabled={
               !name.trim() ||
               !Number.isFinite(target) ||
@@ -820,17 +892,31 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
 
 function DistillPanel() {
   const { state, act } = useGame();
-  const sources = state.models.filter((model) => ['serving', 'openWeights', 'ready'].includes(model.status));
+  const view = distillPanelView({ models: state.models, unlocked: state.research.unlocked });
+  const sources = view.sources;
   const [sourceId, setSourceId] = useState(sources[0]?.id ?? '');
   const [name, setName] = useState('Distill-1');
   const source = sources.find((model) => model.id === sourceId);
   const projectedCapability = (source?.stats.capability ?? 0) * DISTILL_CAPABILITY_FACTOR;
   const targetGpuDays = (source?.investedPretrainCompute ?? 0) * DISTILL_COMPUTE_FRACTION;
 
+  if (view.mode === 'hidden') return null;
+
+  // Parked, not gone: the panel says so in one line and renders nothing the
+  // player can operate. See constants.ts DISTILLATION_ENABLED.
+  if (view.mode === 'disabled') {
+    return (
+      <section className="panel">
+        <div className="panel-title">DISTILL</div>
+        <div className="dim">{view.note}</div>
+      </section>
+    );
+  }
+
   return (
     <section className="panel">
       <div className="panel-title">DISTILL</div>
-      {sources.length === 0 ? (
+      {view.empty ? (
         <div className="dim num">no source models available</div>
       ) : (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
@@ -851,7 +937,12 @@ function DistillPanel() {
           <div className="num">cap {num(projectedCapability)}</div>
           <div className="num dim">target {num(targetGpuDays)} GPU-days</div>
           <div className="dim">student keeps 75% capability at ¼ the parameters — ¼ the serving cost</div>
-          <button className="btn-primary" disabled={!source || !name.trim()} onClick={() => source && act({ type: 'distill', sourceModelId: source.id, name: name.trim() })}>
+          <button
+            className="btn-primary"
+            data-guidance-control="distill"
+            disabled={!source || !name.trim()}
+            onClick={() => source && act({ type: 'distill', sourceModelId: source.id, name: name.trim() })}
+          >
             Distill
           </button>
         </div>

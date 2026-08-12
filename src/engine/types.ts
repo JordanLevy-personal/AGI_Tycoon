@@ -53,6 +53,16 @@ export interface ModelEntity {
    * sources (codeArchive -> developers, publisherDeal -> enterprise, ...). */
   segmentBias?: Partial<Record<Segment, number>>;
   releasedQuarter?: number;
+  /** Absolute day index (same numbering as `DayStats.day`) the model was first
+   * deployed. Undefined on anything that predates the record — including every
+   * lab's opening model, which was already on sale when the run began. */
+  releasedDay?: number;
+  /** The price the model launched at, kept frozen while `price` moves. What a
+   * lab charged on day one is the only baseline a repricing can be read against. */
+  launchPrice?: number;
+  /** Absolute day index the weights were opened; distinct from `releasedDay`,
+   * because opening a model that has been selling for a quarter is its own event. */
+  openWeightsDay?: number;
   /** In-flight gradual demand change (launch ramp-in / open-weights ramp-out):
    * `remaining` (can be negative) transfers into demandBase over `days` with
    * a slow-fast-slow schedule; `day` counts days elapsed. */
@@ -77,6 +87,10 @@ export interface TrainingRun {
   /** Runs complete when investedGpuDays >= targetGpuDays. */
   targetGpuDays: number;
   investedGpuDays: number;
+  /** GPUs the run actually absorbed on the most recently settled day.
+   * `reservedGpus` is a request — and for an auto run not even that — so this
+   * is the only honest basis for an estimated finish date. */
+  lastInvestedGpus?: number;
   /** Distill runs: capability the student inherits, fixed at distill time. */
   distillCapability?: number;
   /** Distill runs: the split benches the student inherits, fixed alongside
@@ -121,6 +135,67 @@ export interface DayModelStats {
   demandBySegment: Record<Segment, number>;
 }
 
+/**
+ * One lab's realized operating result for a simulation day. Player and rival
+ * rows deliberately share this shape so telemetry and UI can compare the same
+ * capacity, service-quality, and cash consequences without strategy-specific
+ * scoring.
+ */
+export interface ActorDayStats {
+  day: number;
+  actorId: string;
+  actorKind: 'player' | 'rival';
+  labName: string;
+  strategyId?: RivalStrategy;
+  /** Cash after today's books closed. */
+  cash: number;
+  /** Requested and actually fulfilled competitive demand, in M tokens/day. */
+  demandTokens: number;
+  servedTokens: number;
+  /** Requested demand split by customer segment; sums to demandTokens. */
+  segmentDemand: Record<Segment, number>;
+  /** Delivered tokens split by customer segment; sums to servedTokens. */
+  segmentServed: Record<Segment, number>;
+  revenueToday: number;
+  costToday: number;
+  netToday: number;
+  /** 0 = all requested demand served; 1 = none served. */
+  degradation: number;
+  ownedGpus: number;
+  rentedGpus: number;
+  reservedGpus: number;
+  freeGpus: number;
+  gpusServing: number;
+  /** GPUs the day's REQUESTED book would have needed at full service.
+   *
+   * `gpusServing / (1 - degradation)` is the same number only while a lab
+   * served something; on a day it served nothing that arithmetic reads zero,
+   * which is how a rival's whole cluster ended up on a training run with a
+   * paying book going unserved. Optional so a save written before it exists
+   * still loads. */
+  gpusRequested?: number;
+  trust: number;
+  trustDelta: number;
+  sentiment: number;
+  momentum: number;
+}
+
+/**
+ * Today's operating expense, itemized. Every stream is named — including the
+ * ones a lab is not using, which report 0 rather than going missing — and the
+ * four sum exactly to `DayStats.costToday`.
+ */
+export interface DayCostBreakdown {
+  /** Base opex plus GPU opex on the OWNED fleet (rented GPUs carry rent, not opex). */
+  opex: number;
+  /** Hyperscaler rent on the rented fleet, at today's quoted rate. */
+  rent: number;
+  /** R&D budget actually spent today (an idle budget spends nothing). */
+  research: number;
+  /** Ongoing licence fees on acquired data sources. */
+  dataLicenses: number;
+}
+
 /** Live per-day serving snapshot for the real-time UI. */
 export interface DayStats {
   /** Absolute day index since game start (1-based). */
@@ -139,6 +214,14 @@ export interface DayStats {
   costToday: number;
   /** revenueToday - costToday (capex and funding excluded). */
   netToday: number;
+  /** What `costToday` was spent on; the parts sum to the whole exactly. */
+  costBreakdown: DayCostBreakdown;
+  /** Serving revenue booked since the quarter opened — the valuation basis. */
+  revenueQuarterToDate: number;
+  /** Live mark to market: `markValuationDaily` over the quarter's revenue run
+   * rate and today's hype. `company.valuation` stays the last realized close;
+   * this is what the company would be marked at right now. */
+  valuation: number;
   /** GPUs actually busy serving demand today (sum of per-model gpusUsed). */
   gpusServing: number;
   /** GPUs rented from hyperscalers at end of day. */
@@ -151,18 +234,33 @@ export interface DayStats {
   momentum: number;
   /** TAM in M tokens/quarter after today's growth. */
   tam: number;
-  /** Player share of today's estimated market demand, 0..1. */
+  /** Canonical market share: player served tokens over all served tokens,
+   * 0..1. Standings, endings, telemetry and the UI all read this one number. */
   marketShare: number;
   /** Full share-of-market breakdown across labs (sums to 1). */
   shares: MarketShareEntry[];
   /** Today's total player demand tokens per segment (sums to demandTokens). */
   segmentDemand: Record<Segment, number>;
   models: DayModelStats[];
+  /** Comparable realized operating books for the player and every rival. */
+  actorStats: ActorDayStats[];
 }
 
 export interface MarketShareEntry {
+  /** Stable telemetry/controller identity (`player` or rival id). */
+  actorId: string;
   lab: string;
+  strategy?: RivalStrategy;
+  /** Canonical market share: this lab's served tokens over every lab's. */
   share: number;
+  /** Tokens this lab actually delivered today — what `share` is measured on. */
+  servedTokens: number;
+  /** Tokens this lab was *asked* for today. Diagnostic only: demand a lab
+   * cannot serve is not market share. */
+  demandTokens: number;
+  /** Share of served tokens captured within each customer segment; each
+   * segment sums to one across all entries in the same DayStats snapshot. */
+  segmentShares: Record<Segment, number>;
   isPlayer: boolean;
 }
 
@@ -172,13 +270,27 @@ export type GameEventKind =
   | 'modelReady'
   | 'gpusOnline'
   | 'researchComplete'
+  | 'posttrainComplete'
   | 'offerReceived'
-  | 'rivalRelease';
+  | 'rivalRelease'
+  | 'rivalWindDown'
+  | 'rivalExit';
 
 export interface GameEvent {
   kind: GameEventKind;
   message: string;
   modelId?: string;
+  /**
+   * The lab the event is ABOUT: `player` or a rival id.
+   *
+   * Load-bearing rather than decorative. Model ids are numbered per lab, so a
+   * rival's `model-2` and the player's `model-2` are different models with the
+   * same name, and anything that resolves an event to a lab through its model
+   * id will get it wrong. The engine knows whose event it is at the moment it
+   * pushes one; this is that knowledge, written down. Optional only because a
+   * save from before it exists must still load.
+   */
+  actorId?: string;
 }
 
 export interface EconomyMultipliers {
@@ -222,6 +334,8 @@ export interface DataSource {
   dataQualityFactor: number;
   /** Appeal multipliers for models trained AFTER acquisition. */
   segmentBias?: Partial<Record<Segment, number>>;
+  /** Immediate trust delta booked through the canonical acquisition trace. */
+  trustOnAcquire?: number;
   description: string;
 }
 
@@ -251,13 +365,28 @@ export interface FundingOffer {
 }
 
 export interface Company {
+  /** Player-chosen lab name; absent on legacy saves (read via playerLabName). */
+  name?: string;
   cash: number;
   /** GPUs owned (H100-equivalents). Training reserves them; the rest auto-serve. */
   gpus: number;
   /** GPUs rented from hyperscalers: zero capex, online instantly, billed at
-   * GPU_RENT_PER_QUARTER. They join owned GPUs in one fleet for training and
-   * serving; only capex/opex/deliveries stay owned-only. */
+   * each lending pool's live quote. They join owned GPUs in one fleet for
+   * training and serving; only capex/opex/deliveries stay owned-only.
+   * Always equal to the sum of `rentals`. */
   rentedGpus: number;
+  /** Which hyperscaler each rented unit came from, `hyperscalerId -> units`.
+   * Compute market v2: rent draws down a *specific* pool at that pool's quote,
+   * so releasing has to know where to put the racks back. Absent on saves
+   * written before v2; the normalize path rebuilds it from `rentedGpus`. */
+  rentals?: Record<string, number>;
+  /** Of `rentedGpus`, how many the auto-renter added and may release again.
+   * Rentals a player or policy took deliberately are never auto-released. */
+  autoRentedGpus?: number;
+  /** Compute market v2: rent automatically to meet the serving book, bounded
+   * by a rate cap the controller sets. Player toggle and rival service-recovery
+   * rule are the same mechanism. */
+  autoRent?: AutoRentSettings;
   /** Public interest, 0-100, decays each quarter without wins. */
   hype: number;
   /** 0-100. Outages and incidents burn it; safety work rebuilds it. */
@@ -277,18 +406,194 @@ export interface Company {
 
 export type RivalStrategy = 'frontier' | 'cheap' | 'open' | 'enterprise';
 
+/** One post-decision market observation retained by an autonomous rival. */
+export interface RivalMarketEvidence {
+  day: number;
+  quarter: number;
+  marketShare: number;
+  rank?: number;
+  segmentShares?: Record<Segment, number>;
+  playerShare?: number;
+  leaderActorId?: string;
+  leaderShare?: number;
+}
+
+export type RivalMarketMemory = readonly RivalMarketEvidence[];
+
+export interface RivalMarketResponse {
+  summary: string;
+  evidence: string;
+  evidenceDay: number;
+}
+
+/** Most recent effectful response to the rival's own settled service book. */
+export interface RivalOperatingResponse {
+  ruleId: string;
+  summary: string;
+  evidence: string;
+  evidenceDay: number;
+}
+
+/** Latest visible financing judgment made by an autonomous rival. Capital is
+ * an operating resource, not a strategy grade or an ending requirement. */
+export interface RivalCapitalResponse {
+  ruleId: string;
+  outcome: 'accepted' | 'held';
+  summary: string;
+  evidence: string;
+  evidenceDay?: number;
+  evidenceQuarter?: number;
+  /** `null` means the settled quarter was non-burning. */
+  runwayQuarters: number | null;
+}
+
+/** Exact recurring operating books for one quarter. Capex, acquisitions, and
+ * funding are deliberately excluded because they are not runway burn. */
+export interface QuarterFinanceBook {
+  quarter: number;
+  revenue: number;
+  opex: number;
+  research: number;
+  rent: number;
+  dataLicenses: number;
+}
+
+/** In-progress rival book. A legacy save loaded after D1 is intentionally
+ * incomplete and cannot become causal funding evidence at its first close. */
+export interface QuarterFinanceLedger extends QuarterFinanceBook {
+  complete: boolean;
+}
+
+/** Persisted, replay-safe evidence available only after the quarter closes. */
+export interface QuarterFinanceSummary extends QuarterFinanceBook {
+  closedDay: number;
+  recurringCostsTotal: number;
+  realizedNet: number;
+  netBurn: number;
+  /** `null` is the JSON-safe representation of unbounded runway. */
+  runwayQuarters: number | null;
+  valuation: number;
+  cash: number;
+  ownershipFraction: number;
+  lastRoundValuation?: number;
+  offer?: FundingOffer;
+}
+
+export interface RivalFinanceState {
+  current: QuarterFinanceLedger;
+  lastClosed?: QuarterFinanceSummary;
+}
+
+/** Where a lab is in its life. `windingDown` is a going concern that has
+ * already announced the end; `exited` no longer acts, serves, or competes. */
+export type RivalLifecycleStatus = 'active' | 'windingDown' | 'exited';
+
+/** What an exiting lab does with the only asset it has left. */
+export type RivalExitLegacy = 'openWeights' | 'shelved';
+
+/** Solvency is a state a lab is in, not a number on its balance sheet: it
+ * records how much investor patience has burned and, once that runs out, the
+ * announced path off the board. */
+export interface RivalSolvencyState {
+  status: RivalLifecycleStatus;
+  /** Distressed rounds accepted so far. Investor patience burns down. */
+  distressedRaises: number;
+  windDownStartedDay?: number;
+  /** Day the lab stops trading. Set when the wind-down is announced. */
+  exitDay?: number;
+  legacy?: RivalExitLegacy;
+}
+
+/** One normalized quarter-finance telemetry row for either the human or an
+ * autonomous rival. */
+export interface ActorQuarterFinanceStats extends QuarterFinanceSummary {
+  actorId: string;
+  actorKind: 'player' | 'rival';
+  labName: string;
+  strategyId?: RivalStrategy;
+}
+
+/** Persisted scheduler state for an autonomous rival controller. The policy is
+ * pure; this small record is the only memory it needs between daily ticks. */
+export interface RivalDecisionState {
+  policyId: string;
+  cadenceDays: number;
+  nextDecisionDay: number;
+  modelCounter: number;
+  /** Temporary strategic program selected from causal market evidence. */
+  activeProgram: RivalStrategy;
+  lastPivotDay?: number;
+  lastResponseRuleId?: string;
+  lastResponseEvidenceDay?: number;
+  marketMemory: RivalMarketMemory;
+  /** Consecutive settled days served without a material outage. The evidence
+   * a lab needs before it walks an emergency price repair back. */
+  healthyServiceDays?: number;
+  marketResponse?: RivalMarketResponse;
+  operatingResponse?: RivalOperatingResponse;
+  capitalResponse?: RivalCapitalResponse;
+  /** Player-facing explanation of the most recent decision opportunity. */
+  lastRationale?: string;
+}
+
+/** Factual controller output, separate from the canonical actions it caused. */
+export interface RivalDecisionTelemetry {
+  day: number;
+  actorId: string;
+  coreStrategy: RivalStrategy;
+  previousProgram: RivalStrategy;
+  activeProgram: RivalStrategy;
+  responseRuleId: string;
+  evidenceDay?: number;
+  operatingRuleId?: string;
+  operatingEvidenceDay?: number;
+  operatingRationale?: string;
+  fundingRuleId?: string;
+  fundingEvidenceDay?: number;
+  fundingEvidenceQuarter?: number;
+  fundingRunwayQuarters?: number;
+  fundingRationale?: string;
+  /** The rent-versus-own decision: which rule answered it, and what it
+   * committed. Rivals buying compute is a market event, so it is on the record
+   * beside the financing and service decisions rather than inferred from the
+   * producer's queue. */
+  computeRuleId?: string;
+  computeOrderedUnits?: number;
+  computeRationale?: string;
+  rationale: string;
+}
+
 export interface Rival {
   id: string;
   name: string;
   strategy: RivalStrategy;
+  /** Compatibility summary used by leaderboards and existing UI. These values
+   * are projections of the rival's real portfolio and change only through
+   * accepted model actions. */
   modelName: string;
-  /** Version number encoded in the served model name, bumped on releases. */
+  /** Version number encoded in the served model name, bumped on accepted deploys. */
   modelVersion: number;
   capability: number;
   price: number;
   hype: number;
   momentum: number;
   lastReleaseQuarter: number;
+  /** The same operating resources the human lab acts against. */
+  company: Company;
+  models: ModelEntity[];
+  trainingRuns: TrainingRun[];
+  research: ResearchState;
+  // No `gpuMarket`: since Cycle 3 there is one shared compute market on
+  // GameState, and a rival buys and rents off the same shelf as the player.
+  pendingGpuDeliveries: GpuDelivery[];
+  dataSources: string[];
+  pendingOffer?: FundingOffer;
+  lastRoundValuation?: number;
+  finance: RivalFinanceState;
+  solvency: RivalSolvencyState;
+  decision: RivalDecisionState;
+  /** Most recently settled daily operating result, for policy and save/load. */
+  lastDayStats?: ActorDayStats;
 }
 
 export interface MarketState {
@@ -301,15 +606,114 @@ export interface MarketState {
   tamTokens: number;
   /** Quarterly TAM growth rate (0.08 = +8%/quarter), compounded daily. */
   tamGrowthPerQuarter: number;
+  /** Fraction of each segment's TAM the market has actually adopted. Rises
+   * with the best product anyone ships and ratchets down only slowly.
+   * Optional so pre-Cycle-1 saves and fixtures start from a cold market and
+   * pick up today's frontier on their first tick. */
+  segmentAdoption?: Record<Segment, number>;
 }
 
-/** The compute market: GPUs are scarce, competitively priced, and slow to
- * arrive — you plan capacity ahead instead of conjuring it. */
+/**
+ * The compute market. Exactly ONE of these, on `GameState`, contested by the
+ * player, every rival and every hyperscaler.
+ *
+ * Compute market v2 moved the substance into `producer` (the order queue that
+ * decides purchase price and every ETA) and `GameState.hyperscalers` (the
+ * pools that decide rent). The three scalar fields survive as the *headline*
+ * quotes — the numbers a Compute tab puts at the top — re-derived once a day.
+ */
 export interface GpuMarketState {
-  /** Current market $ per GPU; drifts up with the race and with scarcity. */
+  /** Live spot $ per GPU. Eases toward a backlog-depth target day over day. */
   pricePerGpu: number;
-  /** GPUs still purchasable this quarter; supply resets and grows quarterly. */
-  availableThisQuarter: number;
+  /** Units the market could rent you today: free capacity across every
+   * hyperscaler pool. (Before v2 this was a shelf of *purchasable* stock; there
+   * is no such thing now — you order against future production instead.) */
+  availableSupply: number;
+  /** Queue wait a new order would be quoted right now, in whole days:
+   * backlog ÷ production rate + the shipping floor. Derived, never dialled;
+   * a *specific* order's live ETA is on the order itself. */
+  leadTimeDays: number;
+  /** Cheapest live hyperscaler quote, $ per rented GPU per quarter. */
+  rentPerQuarter: number;
+  /** The order book. Optional so a Cycle 3 save normalizes rather than throws. */
+  producer: GpuProducerState;
+}
+
+/**
+ * One committed purchase standing in the producer's FIFO queue.
+ *
+ * The cash left the buyer the day this was created — that is what "committed
+ * to purchase" means, and cancellation/deposits/resale are explicitly out of
+ * scope for v2. `etaDays` is re-derived every day from the order's position,
+ * so it moves after you sign: production ramping pulls it in, an order placed
+ * behind you never touches it.
+ */
+export interface GpuOrder {
+  id: string;
+  /** `player`, a rival id, or a hyperscaler id. */
+  buyerId: string;
+  buyerKind: 'lab' | 'hyperscaler';
+  units: number;
+  orderedOnDay: number;
+  /** Spot price paid per unit, at order time. */
+  pricePerUnit: number;
+  /** Today's derived estimate: (units ahead + own units) ÷ rate + floor. */
+  etaDays: number;
+  estimatedArrivalDay: number;
+}
+
+/** The producer: one manufacturer, one shared FIFO order book, no stock. */
+export interface GpuProducerState {
+  /** Units the fabs make per quarter. Chases trailing ordered demand with a
+   * two-quarter lag; never a dial the player can see, let alone touch. */
+  productionPerQuarter: number;
+  /** Units built toward the *head* order. Orders ship atomically, so this
+   * accumulates until it covers the whole head order and then resets. */
+  buildProgress: number;
+  /** FIFO. Position in here is the only thing that decides a lead time. */
+  queue: GpuOrder[];
+  /** Units ordered in each quarter, keyed by quarter — the demand signal the
+   * lagged production chase reads. */
+  orderedByQuarter: Record<number, number>;
+  nextOrderId: number;
+}
+
+/**
+ * A hyperscaler: a compute pool that owns racks and rents them out.
+ *
+ * Deliberately a state machine, not an agent. It quotes off its own
+ * utilization, and when it runs hot it places producer orders — in the same
+ * queue as the labs, which is how a datacentre build-out lengthens your ETA.
+ * Unkillable in v2: a pool with no customers just gets cheap.
+ */
+export interface Hyperscaler {
+  id: string;
+  name: string;
+  /** One line of posture, for a card that has room for it. */
+  flavor: string;
+  /** Racks owned, rented-out ones included. */
+  fleet: number;
+  /** Racks currently out on rent to labs. */
+  rentedOut: number;
+  /** List rate before the utilization curve, $/GPU/quarter. */
+  baseRatePerQuarter: number;
+  /** Smoothed utilization the expansion rule reads (~a month of memory). */
+  trailingUtilization: number;
+  /** Units this pool has in the producer's queue right now. */
+  standingOrders: number;
+  /** Shipped producer orders still in transit to this pool. */
+  pendingDeliveries: GpuDelivery[];
+  /** Today's quote, re-derived daily from utilization. */
+  quotePerQuarter: number;
+}
+
+/** Compute market v2: rent to meet the book, never above a rate you named. */
+export interface AutoRentSettings {
+  enabled: boolean;
+  /** Never rent from a pool quoting above this, $/GPU/quarter. */
+  maxRatePerQuarter: number;
+  /** Never hold more than this many auto-rented GPUs. */
+  maxGpus: number;
 }
 
 /** A paid GPU order in transit; lands at the start of `arrivesOnDay`. */
@@ -317,6 +721,9 @@ export interface GpuDelivery {
   count: number;
   /** Absolute day index (same numbering as DayStats.day). */
   arrivesOnDay: number;
+  /** Absolute day the order was placed. Undefined on orders placed before the
+   * record existed, which is why an ETA renders from `arrivesOnDay` alone. */
+  orderedOnDay?: number;
 }
 
 export interface GameState {
@@ -331,6 +738,8 @@ export interface GameState {
   rivals: Rival[];
   market: MarketState;
   gpuMarket: GpuMarketState;
+  /** Compute market v2: the rental pools, shared by every lab. */
+  hyperscalers: Hyperscaler[];
   pendingGpuDeliveries: GpuDelivery[];
   /** Ids of acquired data sources. */
   dataSources: string[];
@@ -338,6 +747,10 @@ export interface GameState {
   pendingOffer?: FundingOffer;
   /** Valuation of the last accepted round, for down-round detection. */
   lastRoundValuation?: number;
+  /** The player's most recently settled quarter book — the same evidence a
+   * rival's `finance.lastClosed` gives its controller. Undefined before the
+   * first quarter closes. */
+  lastClosedFinance?: QuarterFinanceSummary;
   /** Random event cards fire only when enabled (on in real games, off in most tests). */
   eventsEnabled: boolean;
   /** Bookkeeping for the quarter in progress. */
@@ -392,12 +805,34 @@ export type PlayerAction =
   | { type: 'releaseOpenWeights'; modelId: string }
   | { type: 'buyGpus'; count: number }
   | { type: 'setRentedGpus'; count: number }
+  | {
+      /** Compute market v2: hand the daily rental decision to the engine.
+       * The same action the player's toggle emits and a rival's
+       * service-recovery rule emits — parity is the point. */
+      type: 'setAutoRent';
+      enabled: boolean;
+      /** Never rent above this quote; defaults to AUTO_RENT_DEFAULT_MAX_RATE. */
+      maxRatePerQuarter?: number;
+      /** Never hold more than this many auto-rented GPUs. */
+      maxGpus?: number;
+    }
   | { type: 'setResearchFocus'; nodeId: string }
   | { type: 'setResearchQueue'; nodeIds: string[] }
   | { type: 'acquireDataSource'; sourceId: string }
   | { type: 'setResearchBudget'; dollarsPerQuarter: number }
   | { type: 'distill'; sourceModelId: string; name: string; reservedGpus?: number; autoReserve?: boolean }
   | { type: 'acceptFunding' };
+
+/** One attempt through the canonical action executor. Player and autonomous
+ * rivals deliberately share this vocabulary and outcome shape. */
+export interface ActorActionOutcome {
+  actorId: string;
+  origin: 'player' | 'rival';
+  action: PlayerAction;
+  outcome: 'accepted' | 'rejected';
+  warnings: string[];
+  reason?: string;
+}
 
 // ---------------------------------------------------------------------------
 // Attribution traces: the legibility contract. For every traced metric,
@@ -431,6 +866,8 @@ export interface QuarterReport {
   benchmarkRank: number;
   /** 1-based rank of the player's best model on capability-per-dollar. */
   pricePerfRank: number;
+  /** Exact shared quarter books for the player and every rival. */
+  actorFinance: ActorQuarterFinanceStats[];
 }
 
 export interface QuarterResult {
@@ -443,6 +880,10 @@ export interface DayResult {
   dayStats: DayStats;
   /** Notable happenings this day, for the real-time notification feed. */
   events: GameEvent[];
+  /** Every player and rival command attempted during this tick. */
+  actorActions: ActorActionOutcome[];
+  /** Every autonomous program decision made during this tick. */
+  rivalDecisions: RivalDecisionTelemetry[];
   /** Present only when this day closed a quarter. */
   quarterReport?: QuarterReport;
 }
@@ -458,17 +899,30 @@ export interface QuarterAccrual {
   warnings: string[];
 }
 
-export type EndingId =
-  | 'bankrupt'
+export type CrownEndingId =
   | 'frontierLab'
   | 'efficientUtility'
   | 'openEcosystem'
-  | 'trustedEnterprise'
+  | 'trustedEnterprise';
+
+export type FailureEndingId =
+  | 'bankrupt'
+  | 'operatingCollapse'
+  | 'marketIrrelevance';
+
+export type EndingId =
+  | FailureEndingId
+  | CrownEndingId
   | 'alsoRan';
 
+export interface EndingContext {
+  /** Player share of the active market, 0..1, at evaluation time. */
+  marketShare: number;
+}
+
 export interface EndingEvaluation {
-  /** The headline ending (bankrupt beats wins; among wins, the strongest claim). */
+  /** The headline ending (hard failures beat wins; among wins, the strongest claim). */
   primary: EndingId;
   /** Every victory condition met — a run can earn several crowns. */
-  achieved: EndingId[];
+  achieved: CrownEndingId[];
 }

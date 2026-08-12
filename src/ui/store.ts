@@ -1,16 +1,63 @@
 import { create } from 'zustand';
-import { GAME_LENGTH_QUARTERS } from '../engine/constants';
-import { evaluateEnding } from '../engine/endings';
-import { applyActions, runDay } from '../engine/simulation';
-import { createInitialState } from '../engine/state';
+import {
+  gpuLeadTimeDays,
+  gpuMarketScarcity,
+  gpuRentPerQuarter,
+  playerBenchmarkRank,
+  playerPricePerfRank,
+} from '../engine/_market';
+import { DAYS_PER_QUARTER, GPU_MARKET_SUPPLY_BASE } from '../engine/constants';
+import { applyActions, previewDay } from '../engine/simulation';
+import {
+  createInitialState,
+  currentDay,
+  normalizeComputeMarket,
+  normalizeRival,
+  type InitialGameOptions,
+} from '../engine/state';
+import { buildActionReceipt } from '../engine/guidance/actionReceipt';
 import type {
+  ActionReceipt,
+  GuidanceFocus,
+} from '../engine/guidance/types';
+import {
+  buildTelemetryDelta,
+  createTelemetryCheckpoint,
+  restoreTelemetryCursor,
+  type EventMode,
+  type GuidanceFocusChange,
+  type TelemetryActionOutcome,
+  type TelemetryCursor,
+  type TelemetryDayRecord,
+  type TelemetryRivalDecisionRecord,
+  type TelemetrySessionInput,
+} from '../telemetry/payload';
+import { buildTelemetryRequest } from '../telemetry/transport';
+import type {
+  ActorActionOutcome,
+  DayResult,
   DayStats,
   EndingEvaluation,
   GameEvent,
   GameState,
+  GpuMarketState,
   PlayerAction,
   QuarterReport,
 } from '../engine/types';
+import {
+  appendDailyMarketSeries,
+  emptyDailyMarketSeries,
+  type DailyMarketSeries,
+} from './dailyMarketSeries';
+import {
+  collectLabEvents,
+  type LabEvent,
+  type LabEventStep,
+} from './labEvents';
+import { playerQuarterFinancials } from './quarterFinance';
+import { advanceTickBatch } from './tickBatch';
+import { todayVitals, type TodayVitals } from './todayVitals';
+import { randomRunId } from './uuid';
 
 export interface HistoryPoint {
   quarter: number;
@@ -30,6 +77,8 @@ export interface FeedItem {
   kind: GameEvent['kind'];
   message: string;
   modelId?: string;
+  /** The lab the row is about, straight off the engine event. */
+  actorId?: string;
 }
 
 export interface SaveSlotMeta {
@@ -44,33 +93,34 @@ interface TelemetrySession {
   runId: string;
   startedAt: string;
   seed: number;
-  days: Array<{
-    day: number;
-    cash: number;
-    revenueToday: number;
-    costToday: number;
-    netToday: number;
-    degradation: number;
-    gpusServing: number;
-    freeGpus: number;
-    reservedGpus: number;
-    rentedGpus: number;
-    hype: number;
-    trust: number;
-    marketShare: number;
-    tam: number;
-  }>;
-  actions: Array<{ day: number; action: PlayerAction; warnings: string[] }>;
+  eventMode: EventMode;
+  guidanceFocusHistory: GuidanceFocusChange[];
+  days: TelemetryDayRecord[];
+  actions: TelemetryActionOutcome[];
   events: FeedItem[];
   reports: QuarterReport[];
+  rivalDecisions: TelemetryRivalDecisionRecord[];
 }
 
 export interface GameStore {
   state: GameState;
+  guidanceFocus?: GuidanceFocus;
+  lastReceipt?: ActionReceipt;
   reports: QuarterReport[];
   history: HistoryPoint[];
   lastDay?: DayStats;
+  /** The day the sim WOULD run next, projected without running it. Present
+   * only while `lastDay` is absent — a fresh run and a save loaded at day one
+   * open on a populated dashboard instead of a grid of dashes. */
+  preview?: DayStats;
   dailySeries: DayStats[];
+  /** Derived daily histories the engine does not keep: the live price/perf
+   * board and the shared GPU shelf. Capped like `dailySeries`. */
+  marketSeries: DailyMarketSeries;
+  /** Market timeline collected as it happens. Releases and exits are also
+   * recoverable from state, but a price move exists only in the moment it is
+   * made — state keeps the new price and forgets the old one. */
+  labEvents: LabEvent[];
   speed: 0 | 1 | 2 | 4;
   checkinOpen: boolean;
   ending?: EndingEvaluation;
@@ -79,9 +129,18 @@ export interface GameStore {
   feed: FeedItem[];
   attention?: FeedItem;
   slots: SaveSlotMeta[];
+  /** The lab whose profile is open, if any. Pure UI state: never persisted,
+   * because which lab you were reading is not part of the run. */
+  labProfileActorId?: string;
+  /** A model to highlight in the open profile's catalogue — set when the door
+   * the player came through was a model name rather than a lab name. */
+  labProfileModelId?: string;
+  openLabProfile: (actorId: string, modelId?: string) => void;
+  closeLabProfile: () => void;
   /** Apply an action INSTANTLY via engine applyActions; returns its warnings. */
   act: (action: PlayerAction) => string[];
   dismissNotice: (index: number) => void;
+  dismissReceipt: () => void;
   clearAttention: () => void;
   clearFeed: () => void;
   exportTelemetry: () => string;
@@ -89,7 +148,8 @@ export interface GameStore {
   resume: () => void;
   setSpeed: (s: 0 | 1 | 2 | 4) => void;
   setCheckinOpen: (open: boolean) => void;
-  newGame: () => void;
+  setGuidanceFocus: (focus: GuidanceFocus) => void;
+  newGame: (options?: InitialGameOptions) => void;
   saveSlot: (name: string) => void;
   quickSave: () => void;
   loadSlot: (id: string) => void;
@@ -101,32 +161,58 @@ const SLOT_INDEX_KEY = 'agi-tycoon-slots-v1';
 const SLOT_KEY_PREFIX = 'agi-tycoon-slot-';
 const TELEMETRY_KEY = 'agi-tycoon-telemetry-v1';
 const PREV_TELEMETRY_KEY = 'agi-tycoon-telemetry-v1-prev';
+const TELEMETRY_CURSOR_KEY = 'agi-tycoon-telemetry-cursor-v1';
 const DAILY_SERIES_CAP = 180;
+const LAB_EVENT_CAP = 400;
 const NOTICE_CAP = 20;
 const FEED_CAP = 30;
 const SLOT_CAP = 8;
 const QUICK_SAVE_ID = 'quicksave';
 const AUTO_SAVE_IDS = ['auto-1', 'auto-2', 'auto-3'] as const;
 const RESERVED_SLOT_IDS = new Set<string>([QUICK_SAVE_ID, ...AUTO_SAVE_IDS]);
-const SPEED_MS: Record<Exclude<GameStore['speed'], 0>, number> = {
-  1: 300,
-  2: 150,
-  4: 75,
-};
+const TICK_INTERVAL_MS = 300;
 
 let tickInterval: ReturnType<typeof setInterval> | undefined;
 let rememberedSpeed: Exclude<GameStore['speed'], 0> = 1;
 let telemetrySession: TelemetrySession;
+let telemetryCursor: TelemetryCursor = {
+  days: 0,
+  actions: 0,
+  events: 0,
+  reports: 0,
+  rivalDecisions: 0,
+};
+let telemetrySyncQueue: Promise<void> = Promise.resolve();
 
-function _createTelemetrySession(state: GameState): TelemetrySession {
+/**
+ * A game save is intentionally shared across tabs, but an active telemetry run
+ * belongs to the tab that is playing it. sessionStorage survives reloads while
+ * preventing two open simulations from overwriting one another's run/cursor.
+ * The fallback keeps non-browser test environments working.
+ */
+function _telemetryStorage(): Storage {
+  return typeof sessionStorage === 'undefined' ? localStorage : sessionStorage;
+}
+
+function _createTelemetrySession(
+  state: GameState,
+  guidanceFocus?: GuidanceFocus,
+): TelemetrySession {
+  const currentDay =
+    (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
   return {
-    runId: crypto.randomUUID(),
+    runId: randomRunId(),
     startedAt: new Date().toISOString(),
     seed: state.seed,
+    eventMode: state.eventsEnabled ? 'experimental' : 'off',
+    guidanceFocusHistory: guidanceFocus
+      ? [{ day: currentDay, focus: guidanceFocus }]
+      : [],
     days: [],
     actions: [],
     events: [],
     reports: [],
+    rivalDecisions: [],
   };
 }
 
@@ -146,42 +232,217 @@ function _dayTelemetry(dayStats: DayStats): TelemetrySession['days'][number] {
     trust: dayStats.trust,
     marketShare: dayStats.marketShare,
     tam: dayStats.tam,
+    shares: dayStats.shares.map((entry) => ({ ...entry })),
+    actorStats: (dayStats.actorStats ?? []).map((entry) => ({
+      ...entry,
+      segmentDemand: { ...entry.segmentDemand },
+      segmentServed: { ...entry.segmentServed },
+    })),
   };
 }
 
-function _persistTelemetry(reports: QuarterReport[]): void {
+function _actionTelemetry(
+  day: number,
+  outcome: ActorActionOutcome,
+): TelemetryActionOutcome {
+  return {
+    day,
+    actorId: outcome.actorId,
+    origin: outcome.origin === 'player' ? 'human' : 'ai',
+    action: outcome.action,
+    status: outcome.outcome,
+    reason: outcome.reason,
+    warnings: outcome.warnings,
+  };
+}
+
+function _telemetryInput(reports: QuarterReport[]): TelemetrySessionInput {
+  return {
+    ...telemetrySession,
+    reports: reports as unknown as TelemetrySessionInput['reports'],
+  };
+}
+
+function _terminalState(
+  state: GameState,
+  dayStats?: DayStats,
+  report?: QuarterReport,
+  ending?: EndingEvaluation,
+) {
+  const completedQuarter = report?.quarter ?? Math.max(0, state.quarter - 1);
+  return {
+    day: dayStats?.day ?? completedQuarter * 90,
+    quarter: completedQuarter,
+    cash: state.company.cash,
+    valuation: state.company.valuation,
+    marketShare: dayStats?.marketShare ?? 0,
+    benchmarkRank: report?.benchmarkRank ?? playerBenchmarkRank(state),
+    pricePerfRank: report?.pricePerfRank ?? playerPricePerfRank(state),
+    trust: state.company.trust,
+    ecosystem: state.company.ecosystem,
+    ownershipFraction: state.company.ownershipFraction,
+    achievedEndings: ending?.achieved ?? [],
+    player: {
+      cash: state.company.cash,
+      valuation: state.company.valuation,
+      gpus: state.company.gpus,
+      trust: state.company.trust,
+      hype: state.company.hype,
+      ecosystem: state.company.ecosystem,
+      marketShare: dayStats?.marketShare ?? 0,
+      ownershipFraction: state.company.ownershipFraction,
+    },
+    rivals: state.rivals.map((rival) => ({
+      actorId: rival.id,
+      name: rival.name,
+      strategy: rival.strategy,
+      cash: rival.company.cash,
+      gpus: rival.company.gpus,
+      rentedGpus: rival.company.rentedGpus,
+      model: rival.modelName,
+      capability: rival.capability,
+      price: rival.price,
+      trust: rival.company.trust,
+      ecosystem: rival.company.ecosystem,
+      marketShare:
+        dayStats?.shares.find((entry) => entry.actorId === rival.id)?.share ?? 0,
+      dataSources: [...rival.dataSources],
+      researchUnlocked: [...rival.research.unlocked],
+    })),
+  };
+}
+
+function _persistTelemetry(
+  reports: QuarterReport[],
+  ending?: EndingEvaluation,
+  terminalState?: ReturnType<typeof _terminalState>,
+): void {
   try {
-    localStorage.setItem(TELEMETRY_KEY, JSON.stringify({ ...telemetrySession, reports }));
+    _telemetryStorage().setItem(
+      TELEMETRY_KEY,
+      JSON.stringify({ ...telemetrySession, reports, ending, terminalState }),
+    );
   } catch {
     // Telemetry persistence is best-effort; export still works from memory.
   }
 }
 
-function _syncTelemetry(reports: QuarterReport[], ending?: EndingEvaluation): void {
-  void fetch('/__telemetry', {
-    method: 'POST',
-    body: JSON.stringify({ ...telemetrySession, reports, ending }),
-    headers: { 'content-type': 'application/json' },
-    keepalive: true,
-  }).catch(() => {});
+function _persistTelemetryCheckpoint(): void {
+  try {
+    _telemetryStorage().setItem(
+      TELEMETRY_CURSOR_KEY,
+      JSON.stringify(createTelemetryCheckpoint(telemetrySession.runId, telemetryCursor)),
+    );
+  } catch {
+    // Checkpoint persistence is best-effort; a failed write retries from zero.
+  }
+}
+
+function _loadTelemetryCheckpoint(session: TelemetrySession): TelemetryCursor {
+  try {
+    const raw = _telemetryStorage().getItem(TELEMETRY_CURSOR_KEY);
+    const checkpoint: unknown = raw ? JSON.parse(raw) : undefined;
+    return restoreTelemetryCursor(session, checkpoint);
+  } catch {
+    return restoreTelemetryCursor(session, undefined);
+  }
+}
+
+function _syncTelemetry(
+  reports: QuarterReport[],
+  ending?: EndingEvaluation,
+  terminalState?: ReturnType<typeof _terminalState>,
+): void {
+  const syncSession = _telemetryInput(reports);
+  const syncRunId = syncSession.runId;
+  telemetrySyncQueue = telemetrySyncQueue
+    .then(async () => {
+      if (telemetrySession.runId !== syncRunId) {
+        return;
+      }
+      const delta = buildTelemetryDelta(syncSession, telemetryCursor, {
+        ending,
+        terminalState,
+      });
+      const hasRecords =
+        delta.payload.days.length > 0 ||
+        delta.payload.actions.length > 0 ||
+        delta.payload.events.length > 0 ||
+        delta.payload.reports.length > 0 ||
+        delta.payload.rivalDecisions.length > 0;
+      if (!hasRecords && !ending) {
+        return;
+      }
+      const response = await fetch(
+        '/__telemetry',
+        buildTelemetryRequest(JSON.stringify(delta.payload)),
+      );
+      if (response.ok && telemetrySession.runId === syncRunId) {
+        telemetryCursor = delta.cursor;
+        _persistTelemetryCheckpoint();
+      }
+    })
+    .catch(() => {
+      // The cursor advances only on success, so the next checkpoint retries.
+    });
 }
 
 function _loadTelemetry(state: GameState): TelemetrySession {
   try {
-    const raw = localStorage.getItem(TELEMETRY_KEY);
+    const raw = _telemetryStorage().getItem(TELEMETRY_KEY);
     if (!raw) return _createTelemetrySession(state);
     const saved = JSON.parse(raw) as Partial<TelemetrySession>;
     if (saved.seed !== state.seed || !Array.isArray(saved.days) || !Array.isArray(saved.actions)) {
       return _createTelemetrySession(state);
     }
+    const actions = saved.actions.map((savedAction) => {
+      const legacy = savedAction as TelemetryActionOutcome & {
+        actorId?: string;
+        origin?: TelemetryActionOutcome['origin'];
+        status?: TelemetryActionOutcome['status'];
+      };
+      return {
+        ...legacy,
+        actorId: legacy.actorId ?? 'player',
+        origin: legacy.origin ?? 'human',
+        status:
+          legacy.status ??
+          (legacy.warnings.some((warning) => warning.includes('rejected'))
+            ? 'rejected'
+            : 'accepted'),
+      };
+    });
     return {
-      runId: saved.runId ?? crypto.randomUUID(),
+      runId: saved.runId ?? randomRunId(),
       startedAt: saved.startedAt ?? new Date().toISOString(),
       seed: state.seed,
-      days: saved.days ?? [],
-      actions: saved.actions ?? [],
+      eventMode:
+        saved.eventMode === 'experimental' || saved.eventMode === 'off'
+          ? saved.eventMode
+          : state.eventsEnabled
+            ? 'experimental'
+            : 'off',
+      guidanceFocusHistory: Array.isArray(saved.guidanceFocusHistory)
+        ? saved.guidanceFocusHistory
+        : [],
+      days: (saved.days ?? []).map((day) => ({
+        ...day,
+        shares: Array.isArray(day.shares)
+          ? day.shares.map((entry) => ({ ...entry }))
+          : [],
+        actorStats: Array.isArray(day.actorStats)
+          ? day.actorStats.map((entry) => ({
+              ...entry,
+              segmentDemand: { ...entry.segmentDemand },
+            }))
+          : [],
+      })),
+      actions,
       events: saved.events ?? [],
       reports: saved.reports ?? [],
+      rivalDecisions: Array.isArray(saved.rivalDecisions)
+        ? saved.rivalDecisions.map((decision) => ({ ...decision }))
+        : [],
     };
   } catch {
     return _createTelemetrySession(state);
@@ -189,21 +450,13 @@ function _loadTelemetry(state: GameState): TelemetrySession {
 }
 
 function _historyPoint(state: GameState, report: QuarterReport): HistoryPoint {
-  const cash = report.traces.find((trace) => trace.metric === 'cash');
-  const revenue =
-    cash?.contributions
-      .filter((contribution) => contribution.source.startsWith('serving:') || contribution.source === 'funding')
-      .reduce((total, contribution) => total + contribution.amount, 0) ?? 0;
-  const burn =
-    cash?.contributions
-      .filter((contribution) => contribution.amount < 0)
-      .reduce((total, contribution) => total - contribution.amount, 0) ?? 0;
+  const financials = playerQuarterFinancials(report);
 
   return {
     quarter: report.quarter,
     cash: state.company.cash,
-    revenue,
-    burn,
+    revenue: financials.revenue,
+    burn: financials.recurringCostsTotal,
     trust: state.company.trust,
     hype: state.company.hype,
     ecosystem: state.company.ecosystem,
@@ -213,13 +466,33 @@ function _historyPoint(state: GameState, report: QuarterReport): HistoryPoint {
   };
 }
 
-function _freshGame(): Pick<
+/**
+ * Projecting the opening day is a whole simulated day's arithmetic, so it runs
+ * once per game start rather than per render — and never at all once a real day
+ * exists. A save too broken to project is a save that still has to load.
+ */
+function _preview(state: GameState): DayStats | undefined {
+  try {
+    return previewDay(state);
+  } catch {
+    return undefined;
+  }
+}
+
+function _freshGame(
+  options: InitialGameOptions = {},
+): Pick<
   GameStore,
   | 'state'
+  | 'guidanceFocus'
+  | 'lastReceipt'
   | 'reports'
   | 'history'
   | 'lastDay'
+  | 'preview'
   | 'dailySeries'
+  | 'marketSeries'
+  | 'labEvents'
   | 'speed'
   | 'checkinOpen'
   | 'ending'
@@ -228,14 +501,27 @@ function _freshGame(): Pick<
   | 'attention'
 > {
   rememberedSpeed = 1;
-  const state = createInitialState(Date.now() % 100_000);
+  const state = createInitialState(Date.now() % 100_000, options);
   telemetrySession = _createTelemetrySession(state);
+  telemetryCursor = {
+    days: 0,
+    actions: 0,
+    events: 0,
+    reports: 0,
+    rivalDecisions: 0,
+  };
+  telemetrySyncQueue = Promise.resolve();
   return {
     state,
+    guidanceFocus: undefined,
+    lastReceipt: undefined,
     reports: [],
     history: [],
     lastDay: undefined,
+    preview: _preview(state),
     dailySeries: [],
+    marketSeries: emptyDailyMarketSeries(),
+    labEvents: [],
     speed: 0,
     checkinOpen: false,
     ending: undefined,
@@ -250,16 +536,23 @@ function _load(): ReturnType<typeof _freshGame> {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return fresh;
-    const saved = JSON.parse(raw) as Partial<ReturnType<typeof _freshGame>>;
+    const saved = JSON.parse(raw) as Partial<ReturnType<typeof _freshGame>> & {
+      /** Compatibility with Cycle 3 experimental saves. */
+      runIntent?: GuidanceFocus;
+    };
     if (!saved.state?.gpuMarket) return fresh;
     _migrateSave(saved.state);
     return {
       ...fresh,
       ...saved,
+      preview: saved.lastDay ? undefined : _preview(saved.state),
+      guidanceFocus: saved.guidanceFocus ?? saved.runIntent,
       speed: 0,
       checkinOpen: false,
       ending: saved.ending,
       dailySeries: saved.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
+      marketSeries: _restoreMarketSeries(saved.marketSeries),
+      labEvents: saved.labEvents?.slice(-LAB_EVENT_CAP) ?? [],
       notices: saved.notices?.slice(-NOTICE_CAP) ?? [],
       feed: saved.feed?.slice(-FEED_CAP) ?? [],
       attention: saved.attention,
@@ -271,16 +564,39 @@ function _load(): ReturnType<typeof _freshGame> {
 
 type PersistedGame = Pick<
   GameStore,
-  'state' | 'reports' | 'history' | 'lastDay' | 'dailySeries' | 'ending' | 'notices' | 'feed' | 'attention'
+  | 'state'
+  | 'guidanceFocus'
+  | 'reports'
+  | 'history'
+  | 'lastDay'
+  | 'dailySeries'
+  | 'marketSeries'
+  | 'labEvents'
+  | 'ending'
+  | 'notices'
+  | 'feed'
+  | 'attention'
 >;
+
+/** A save written before the drill-down pass carries no derived series; start
+ * one rather than refusing to load the run. */
+function _restoreMarketSeries(saved?: Partial<DailyMarketSeries>): DailyMarketSeries {
+  return {
+    pricePerf: saved?.pricePerf?.slice(-DAILY_SERIES_CAP) ?? [],
+    gpuMarket: saved?.gpuMarket?.slice(-DAILY_SERIES_CAP) ?? [],
+  };
+}
 
 function _snapshotPayload(store: PersistedGame): PersistedGame {
   return {
     state: store.state,
+    guidanceFocus: store.guidanceFocus,
     reports: store.reports,
     history: store.history,
     lastDay: store.lastDay,
     dailySeries: store.dailySeries.slice(-DAILY_SERIES_CAP),
+    marketSeries: store.marketSeries,
+    labEvents: store.labEvents.slice(-LAB_EVENT_CAP),
     ending: store.ending,
     notices: store.notices.slice(-NOTICE_CAP),
     feed: store.feed.slice(-FEED_CAP),
@@ -288,10 +604,7 @@ function _snapshotPayload(store: PersistedGame): PersistedGame {
   };
 }
 
-function _persist(store: Pick<
-    GameStore,
-    'state' | 'reports' | 'history' | 'lastDay' | 'dailySeries' | 'ending' | 'notices' | 'feed' | 'attention'
-  >) {
+function _persist(store: PersistedGame) {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(_snapshotPayload(store)));
   } catch {
@@ -403,12 +716,36 @@ function _notice(store: GameStore, message: string): string[] {
 
 /** Patch saves from older builds in place (e.g. a Safari profile whose save
  * predates the bench split) instead of crashing the render or wiping runs. */
+/** Cycle 3 folded five private compute markets into one shared shelf. A
+ * pre-Cycle-3 save carries a per-quarter allowance and no terms; adopt the
+ * allowance as the opening shelf, quote today's terms off it, and drop the
+ * rivals' private copies. */
+function _migrateComputeMarket(state: GameState): void {
+  const legacy = state.gpuMarket as GpuMarketState & {
+    availableThisQuarter?: number;
+  };
+  if (legacy.availableSupply === undefined) {
+    legacy.availableSupply = legacy.availableThisQuarter ?? GPU_MARKET_SUPPLY_BASE;
+  }
+  delete legacy.availableThisQuarter;
+  const scarcity = gpuMarketScarcity(legacy.availableSupply, state.quarter);
+  legacy.leadTimeDays = legacy.leadTimeDays ?? gpuLeadTimeDays(scarcity);
+  legacy.rentPerQuarter = legacy.rentPerQuarter ?? gpuRentPerQuarter(scarcity);
+  for (const rival of state.rivals ?? []) {
+    delete (rival as { gpuMarket?: unknown }).gpuMarket;
+  }
+}
+
 function _migrateSave(state: GameState): void {
+  if (typeof state.eventsEnabled !== 'boolean') {
+    state.eventsEnabled = false;
+  }
   state.company.rentedGpus = state.company.rentedGpus ?? 0;
   state.company.sentiment = state.company.sentiment ?? 50;
   state.company.momentum = state.company.momentum ?? 0;
   state.dataSources = state.dataSources ?? [];
   state.pendingGpuDeliveries = state.pendingGpuDeliveries ?? [];
+  _migrateComputeMarket(state);
   state.research.queue = state.research.queue ?? [];
   if (state.market.tamTokens === undefined) {
     state.market.tamTokens = 1_000_000;
@@ -421,9 +758,19 @@ function _migrateSave(state: GameState): void {
     }
     model.demandMix = model.demandMix ?? { developers: 0.3, enterprise: 0.3, massMarket: 0.4 };
   }
-  for (const rival of state.rivals) {
-    rival.momentum = rival.momentum ?? 0;
-  }
+  state.rivals = state.rivals.map((rival) =>
+    normalizeRival(
+      { ...rival, momentum: rival.momentum ?? 0 },
+      state.quarter,
+      state.dayOfQuarter,
+    ),
+  );
+  // Last, because it re-books every lab's rentals onto real pools and the
+  // rivals have only just been brought up to shape. A pre-v2 save carries no
+  // producer and no hyperscalers at all, and the first tick of such a save
+  // walks straight into an undefined order book — this is the migration the
+  // engine already owned and the front door was not running.
+  normalizeComputeMarket(state);
 }
 
 function _stopTickLoop(): void {
@@ -437,7 +784,31 @@ function _rescheduleTickLoop(get: () => GameStore): void {
   _stopTickLoop();
   const { speed, ending } = get();
   if (speed === 0 || ending) return;
-  tickInterval = setInterval(() => _tick(get), SPEED_MS[speed]);
+  tickInterval = setInterval(() => _tick(get), TICK_INTERVAL_MS);
+}
+
+/**
+ * A tick can advance several days; an event has to know which one it happened
+ * on and what the world looked like the moment before. `before` walks forward
+ * with the batch so a price move is read against yesterday's price rather than
+ * against the price it was just changed to.
+ */
+function _labEventSteps(
+  initial: GameState,
+  results: readonly DayResult[],
+): LabEventStep[] {
+  let before = initial;
+  return results.map((result) => {
+    const step: LabEventStep = {
+      day: result.dayStats.day,
+      before,
+      after: result.state,
+      actorActions: result.actorActions,
+      events: result.events,
+    };
+    before = result.state;
+    return step;
+  });
 }
 
 function _tick(get: () => GameStore): void {
@@ -447,28 +818,68 @@ function _tick(get: () => GameStore): void {
     return;
   }
 
-  const result = runDay(store.state, []);
-  const feedItems = result.events.map((event) => ({ day: result.dayStats.day, ...event }));
+  const batch = advanceTickBatch(store.state, store.speed);
+  const result = batch.final;
+  const feedItems = batch.results.flatMap((day) =>
+    day.events.map((event) => ({ day: day.dayStats.day, ...event })),
+  );
   const attention = feedItems.find((event) => event.kind === 'modelReady');
-  telemetrySession.days.push(_dayTelemetry(result.dayStats));
+  telemetrySession.days.push(
+    ...batch.results.map((day) => _dayTelemetry(day.dayStats)),
+  );
+  telemetrySession.actions.push(
+    ...batch.results.flatMap((day) =>
+      day.actorActions.map((outcome) =>
+        _actionTelemetry(day.dayStats.day, outcome),
+      ),
+    ),
+  );
+  telemetrySession.rivalDecisions.push(
+    ...batch.results.flatMap((day) =>
+      (day.rivalDecisions ?? []).map((decision) => ({ ...decision })),
+    ),
+  );
   telemetrySession.events.push(...feedItems);
-  const dailySeries = [...store.dailySeries, result.dayStats].slice(-DAILY_SERIES_CAP);
+  const dailySeries = [
+    ...store.dailySeries,
+    ...batch.results.map((day) => day.dayStats),
+  ].slice(-DAILY_SERIES_CAP);
+  const marketSeries = appendDailyMarketSeries(
+    store.marketSeries,
+    batch.results,
+    DAILY_SERIES_CAP,
+  );
+  const labEvents = [
+    ...store.labEvents,
+    ...collectLabEvents(_labEventSteps(store.state, batch.results)),
+  ].slice(-LAB_EVENT_CAP);
   const feed = [...store.feed, ...feedItems].slice(-FEED_CAP);
   const nextReports = result.quarterReport ? [...store.reports, result.quarterReport] : store.reports;
   const nextHistory = result.quarterReport
     ? [...store.history, _historyPoint(result.state, result.quarterReport)]
     : store.history;
-  const gameOver = result.state.company.cash < 0 || result.state.quarter > GAME_LENGTH_QUARTERS;
-  const ending = gameOver ? evaluateEnding(result.state) : undefined;
+  const ending = batch.ending;
+  const terminalState = ending
+    ? _terminalState(
+        result.state,
+        result.dayStats,
+        result.quarterReport ?? nextReports.at(-1),
+        ending,
+      )
+    : undefined;
   if (attention) rememberedSpeed = store.speed;
   const nextSpeed: GameStore['speed'] = attention || result.quarterReport || ending ? 0 : store.speed;
   const next = {
     state: result.state,
+    guidanceFocus: store.guidanceFocus,
     reports: nextReports,
     history: nextHistory,
     lastDay: result.dayStats,
+    preview: undefined,
     dailySeries,
-    checkinOpen: result.quarterReport ? true : store.checkinOpen,
+    marketSeries,
+    labEvents,
+    checkinOpen: ending ? false : result.quarterReport ? true : store.checkinOpen,
     ending,
     speed: nextSpeed,
     notices: store.notices,
@@ -480,8 +891,8 @@ function _tick(get: () => GameStore): void {
 
   if (result.quarterReport || ending) {
     _persist(next);
-    _persistTelemetry(nextReports);
-    _syncTelemetry(nextReports, ending);
+    _persistTelemetry(nextReports, ending, terminalState);
+    _syncTelemetry(nextReports, ending, terminalState);
     if (result.quarterReport) {
       const slots = _writeQuarterAutosave(next, store.slots);
       _persistSlots(slots);
@@ -494,26 +905,74 @@ function _tick(get: () => GameStore): void {
   }
 }
 
+/**
+ * The day the dashboard should read, and whether it happened.
+ *
+ * One hook so every surface agrees: before the first unpause they all show the
+ * projection of the day about to run, and they all say that is what it is.
+ */
+export function useToday(): TodayVitals {
+  const lastDay = useGame((store) => store.lastDay);
+  const preview = useGame((store) => store.preview);
+  return todayVitals(lastDay, preview);
+}
+
 export const useGame = create<GameStore>((set, get) => ({
   ..._load(),
   slots: _loadSlots(),
 
   act: (action) => {
-    const actionDay = (get().state.quarter - 1) * 90 + get().state.dayOfQuarter;
-    const result = applyActions(get().state, [action]);
+    const before = get().state;
+    const actionDay = currentDay(before);
+    const result = applyActions(before, [action]);
+    const receipt = result.actorActions[0]
+      ? buildActionReceipt({
+          before: get().state,
+          after: result.state,
+          outcome: result.actorActions[0],
+        })
+      : undefined;
     const notices = [...get().notices, ...result.warnings].slice(-NOTICE_CAP);
-    telemetrySession.actions.push({ day: actionDay, action, warnings: result.warnings });
-    set({ state: result.state, notices });
-    _persist({ ...get(), state: result.state, notices });
+    telemetrySession.actions.push(
+      ...result.actorActions.map((outcome) => _actionTelemetry(actionDay, outcome)),
+    );
+    // Player commands land outside the tick loop, so the timeline has to be
+    // written here too or the player's own releases never reach it.
+    const labEvents = [
+      ...get().labEvents,
+      ...collectLabEvents([
+        {
+          day: actionDay,
+          before,
+          after: result.state,
+          actorActions: result.actorActions,
+        },
+      ]),
+    ].slice(-LAB_EVENT_CAP);
+    set({
+      state: result.state,
+      notices,
+      labEvents,
+      lastReceipt: receipt ?? get().lastReceipt,
+    });
+    _persist({ ...get(), state: result.state, notices, labEvents });
     _persistTelemetry(get().reports);
     return result.warnings;
   },
+
+  openLabProfile: (actorId, modelId) =>
+    set({ labProfileActorId: actorId, labProfileModelId: modelId }),
+
+  closeLabProfile: () =>
+    set({ labProfileActorId: undefined, labProfileModelId: undefined }),
 
   dismissNotice: (index) => {
     const notices = get().notices.filter((_, itemIndex) => itemIndex !== index);
     set({ notices });
     _persist({ ...get(), notices });
   },
+
+  dismissReceipt: () => set({ lastReceipt: undefined }),
 
   clearAttention: () => {
     set({ attention: undefined });
@@ -523,7 +982,31 @@ export const useGame = create<GameStore>((set, get) => ({
     set({ feed: [] });
   },
 
-  exportTelemetry: () => JSON.stringify({ ...telemetrySession, reports: get().reports }),
+  exportTelemetry: () => {
+    const store = get();
+    const full = buildTelemetryDelta(
+      _telemetryInput(store.reports),
+      {
+        days: 0,
+        actions: 0,
+        events: 0,
+        reports: 0,
+        rivalDecisions: 0,
+      },
+      store.ending
+        ? {
+            ending: store.ending,
+            terminalState: _terminalState(
+              store.state,
+              store.lastDay,
+              store.reports.at(-1),
+              store.ending,
+            ),
+          }
+        : {},
+    );
+    return JSON.stringify(full.payload);
+  },
 
   pause: () => {
     const speed = get().speed;
@@ -547,13 +1030,28 @@ export const useGame = create<GameStore>((set, get) => ({
 
   setCheckinOpen: (open) => set({ checkinOpen: open }),
 
-  newGame: () => {
+  setGuidanceFocus: (guidanceFocus) => {
+    if (get().guidanceFocus === guidanceFocus) return;
+    const state = get().state;
+    telemetrySession.guidanceFocusHistory.push({
+      day:
+        (state.quarter - 1) * DAYS_PER_QUARTER +
+        state.dayOfQuarter,
+      focus: guidanceFocus,
+    });
+    set({ guidanceFocus });
+    _persist({ ...get(), guidanceFocus });
+    _persistTelemetry(get().reports);
+  },
+
+  newGame: (options = {}) => {
     try {
-      localStorage.setItem(PREV_TELEMETRY_KEY, JSON.stringify({ ...telemetrySession, reports: get().reports }));
+      _telemetryStorage().setItem(PREV_TELEMETRY_KEY, JSON.stringify({ ...telemetrySession, reports: get().reports }));
     } catch {
       // Telemetry archival is best-effort.
     }
-    const fresh = _freshGame();
+    const fresh = _freshGame(options);
+    _persistTelemetryCheckpoint();
     set(fresh);
     _stopTickLoop();
     _persist(fresh);
@@ -599,10 +1097,16 @@ export const useGame = create<GameStore>((set, get) => ({
   loadSlot: (id) => {
     set({ speed: 0 });
     _stopTickLoop();
-    let saved: Partial<PersistedGame> | undefined;
+    let saved:
+      | (Partial<PersistedGame> & { runIntent?: GuidanceFocus })
+      | undefined;
     try {
       const raw = localStorage.getItem(_slotKey(id));
-      saved = raw ? (JSON.parse(raw) as Partial<PersistedGame>) : undefined;
+      saved = raw
+        ? (JSON.parse(raw) as Partial<PersistedGame> & {
+            runIntent?: GuidanceFocus;
+          })
+        : undefined;
     } catch {
       saved = undefined;
     }
@@ -612,21 +1116,41 @@ export const useGame = create<GameStore>((set, get) => ({
       _persist({ ...get(), notices });
       return;
     }
-    const loaded: PersistedGame & Pick<GameStore, 'speed' | 'checkinOpen'> = {
+    _migrateSave(saved.state);
+    const guidanceFocus = saved.guidanceFocus ?? saved.runIntent;
+    const loaded: PersistedGame &
+      Pick<GameStore, 'speed' | 'checkinOpen' | 'lastReceipt' | 'preview'> = {
       state: saved.state,
+      guidanceFocus,
       reports: saved.reports ?? [],
       history: saved.history ?? [],
       lastDay: saved.lastDay,
+      preview: saved.lastDay ? undefined : _preview(saved.state),
       dailySeries: saved.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
+      marketSeries: _restoreMarketSeries(saved.marketSeries),
+      labEvents: saved.labEvents?.slice(-LAB_EVENT_CAP) ?? [],
       ending: saved.ending,
       notices: saved.notices?.slice(-NOTICE_CAP) ?? [],
       feed: [],
       attention: undefined,
       speed: 0,
       checkinOpen: false,
+      lastReceipt: undefined,
     };
     rememberedSpeed = 1;
-    telemetrySession = _createTelemetrySession(loaded.state);
+    telemetrySession = _createTelemetrySession(
+      loaded.state,
+      loaded.guidanceFocus,
+    );
+    telemetryCursor = {
+      days: 0,
+      actions: 0,
+      events: 0,
+      reports: 0,
+      rivalDecisions: 0,
+    };
+    telemetrySyncQueue = Promise.resolve();
+    _persistTelemetryCheckpoint();
     set(loaded);
     _persist(loaded);
     _persistTelemetry(loaded.reports);
@@ -645,3 +1169,4 @@ export const useGame = create<GameStore>((set, get) => ({
 }));
 
 telemetrySession = _loadTelemetry(useGame.getState().state);
+telemetryCursor = _loadTelemetryCheckpoint(telemetrySession);

@@ -18,8 +18,12 @@ import { TECH_TREE } from '../../engine/data/techTree';
 import type { DayStats, MetricTrace, Segment } from '../../engine/types';
 import { money, num, pct, quarterLabel, signed, tokens } from '../format';
 import { useGame } from '../store';
-import { MarketShareChart } from '../components/MarketShareChart';
+import { MarketShareStack } from '../components/MarketShareChart';
+import { VitalDrilldown } from '../components/VitalDrilldown';
 import { WhyPopover } from '../components/WhyPopover';
+import { VITAL_FOR_FIGURE, type VitalId } from '../vitalsDrilldown';
+import { buildUptime } from '../uptime';
+import { todayVitals } from '../todayVitals';
 
 const COLORS = {
   line: '#1d2635',
@@ -52,15 +56,65 @@ function _valueClass(amount: number): string {
 }
 
 function EmptyChart() {
-  return <div className="empty-state num">awaiting first quarter -- allocate compute and run</div>;
+  return <div className="empty-state num">No quarter history yet — close Q1 to establish a trend.</div>;
+}
+
+/** A vitals cell that opens its own books. Every cell now has somewhere to go:
+ * the ones that are not vitals of their own (Served, Degradation) open the
+ * breakdown that already answers them rather than a second copy of it. */
+function Vital({
+  label,
+  value,
+  valueClass,
+  vital,
+  active,
+  projected,
+  onOpen,
+}: {
+  label: string;
+  value: string;
+  valueClass?: string;
+  vital?: VitalId;
+  active?: boolean;
+  projected?: boolean;
+  onOpen?: (vital: VitalId) => void;
+}) {
+  const body = (
+    <>
+      <span className="kpi-label">{label}</span>
+      <strong className={`num ${valueClass ?? ''}`}>{value}</strong>
+      {projected ? <span className="vital-projected">projected</span> : null}
+    </>
+  );
+
+  if (!vital || !onOpen) return <div>{body}</div>;
+
+  return (
+    <button
+      className={`vital-cell ${active ? 'vital-cell-active' : ''}`}
+      type="button"
+      data-timecontrol="1"
+      aria-expanded={active}
+      onClick={() => onOpen(vital)}
+    >
+      {body}
+      <span className="vital-cue" aria-hidden="true">
+        {active ? '▴' : '▾'}
+      </span>
+    </button>
+  );
 }
 
 export function DashboardTab() {
   const history = useGame((store) => store.history);
   const reports = useGame((store) => store.reports);
   const state = useGame((store) => store.state);
-  const lastDay = useGame((store) => store.lastDay);
+  const settled = useGame((store) => store.lastDay);
+  const preview = useGame((store) => store.preview);
   const dailySeries = useGame((store) => store.dailySeries);
+  // Before the first unpause there is no settled day; show the projection of
+  // the one about to run, clearly labelled, rather than a grid of dashes.
+  const { day: lastDay, projected } = todayVitals(settled, preview);
   const latestReport = reports.at(-1);
   const benchmark = benchmarkLeaderboard(state).slice(0, 5);
   const focusedNode = TECH_TREE.find((node) => node.id === state.research.focusNodeId);
@@ -70,6 +124,9 @@ export function DashboardTab() {
   const researchIdleWithBudget =
     state.research.budgetPerQuarter > 0 && !state.research.focusNodeId && state.research.queue.length === 0;
   const [whyTrace, setWhyTrace] = useState<MetricTrace | undefined>();
+  const [openVital, setOpenVital] = useState<VitalId | undefined>();
+  const toggleVital = (vital: VitalId) =>
+    setOpenVital((current) => (current === vital ? undefined : vital));
   const degradationClass = (lastDay?.degradation ?? 0) > 0.3 ? 'neg' : (lastDay?.degradation ?? 0) > 0 ? 'warn' : 'pos';
   const momentum = lastDay?.momentum;
   const sentiment = lastDay?.sentiment;
@@ -80,55 +137,112 @@ export function DashboardTab() {
       .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount))
       .slice(0, 4) ?? [];
   const vitalsSeries = dailySeries.filter((day) => day.hype !== undefined);
+  // Trust is whether the market likes you; uptime is whether you served it.
+  const uptime = buildUptime(dailySeries).player;
 
   return (
     <div className="dashboard-grid">
       <div className="dashboard-column">
-        <section className="panel today-panel">
+        <section className="panel today-panel" data-guidance-section="today" tabIndex={-1}>
           <div className="today-header">
             <h2 className="panel-title">Today</h2>
             <span className={`chip ${degradationClass}`}>
               {lastDay ? `${pct(lastDay.degradation)} degraded` : 'awaiting tick'}
             </span>
+            {projected ? (
+              <span className="chip warn" title="The day the simulation is about to run, not one it has run">
+                PROJECTED D{lastDay?.day ?? 1}
+              </span>
+            ) : null}
           </div>
           <div className="today-grid">
-            <div>
-              <span className="kpi-label">Demand</span>
-              <strong className="num">{lastDay ? tokens(lastDay.demandTokens) : '--'}</strong>
-            </div>
-            <div>
-              <span className="kpi-label">Served</span>
-              <strong className="num pos">{lastDay ? tokens(lastDay.servedTokens) : '--'}</strong>
-            </div>
-            <div>
-              <span className="kpi-label">Degradation</span>
-              <strong className={`num ${degradationClass}`}>{lastDay ? pct(lastDay.degradation) : '--'}</strong>
-            </div>
-            <div>
-              <span className="kpi-label">GPUs</span>
-              <strong className="num">
-                {lastDay ? `${num(lastDay.gpusServing)} serving / ${num(Math.max(0, lastDay.freeGpus - lastDay.gpusServing))} idle / ${num(state.company.gpus + state.company.rentedGpus)}` : '--'}
-              </strong>
-            </div>
-            <div>
-              <span className="kpi-label">Rev</span>
-              <strong className="num pos">{lastDay ? money(lastDay.revenueToday) : '--'}</strong>
-            </div>
-            <div>
-              <span className="kpi-label">Cost</span>
-              <strong className="num neg">{lastDay ? money(lastDay.costToday) : '--'}</strong>
-            </div>
-            <div>
-              <span className="kpi-label">Net</span>
-              <strong className={`num ${lastDay ? (lastDay.netToday >= 0 ? 'pos' : 'neg') : ''}`}>
-                {lastDay ? money(lastDay.netToday) : '--'}
-              </strong>
-            </div>
-            <div>
-              <span className="kpi-label">Share</span>
-              <strong className="num">{lastDay?.marketShare === undefined ? '--' : `${(lastDay.marketShare * 100).toFixed(1)}%`}</strong>
-            </div>
+            <Vital
+              label="Demand"
+              value={lastDay ? tokens(lastDay.demandTokens) : '--'}
+              vital="demand"
+              active={openVital === 'demand'}
+              projected={projected}
+              onOpen={toggleVital}
+            />
+            <Vital
+              label="Served"
+              value={lastDay ? tokens(lastDay.servedTokens) : '--'}
+              valueClass="pos"
+              vital={VITAL_FOR_FIGURE.served}
+              active={openVital === VITAL_FOR_FIGURE.served}
+              projected={projected}
+              onOpen={toggleVital}
+            />
+            <Vital
+              label="Degradation"
+              value={lastDay ? pct(lastDay.degradation) : '--'}
+              valueClass={degradationClass}
+              vital={VITAL_FOR_FIGURE.degradation}
+              active={openVital === VITAL_FOR_FIGURE.degradation}
+              projected={projected}
+              onOpen={toggleVital}
+            />
+            <Vital
+              label="GPUs"
+              value={
+                lastDay
+                  ? `${num(lastDay.gpusServing)} serving / ${num(Math.max(0, lastDay.freeGpus - lastDay.gpusServing))} idle / ${num(state.company.gpus + state.company.rentedGpus)}`
+                  : '--'
+              }
+              vital="gpus"
+              active={openVital === 'gpus'}
+              projected={projected}
+              onOpen={toggleVital}
+            />
+            <Vital
+              label="Rev"
+              value={lastDay ? money(lastDay.revenueToday) : '--'}
+              valueClass="pos"
+              vital="revenue"
+              active={openVital === 'revenue'}
+              projected={projected}
+              onOpen={toggleVital}
+            />
+            <Vital
+              label="Cost"
+              value={lastDay ? money(lastDay.costToday) : '--'}
+              valueClass="neg"
+              vital="cost"
+              active={openVital === 'cost'}
+              projected={projected}
+              onOpen={toggleVital}
+            />
+            <Vital
+              label="Net"
+              value={lastDay ? money(lastDay.netToday) : '--'}
+              valueClass={lastDay ? (lastDay.netToday >= 0 ? 'pos' : 'neg') : ''}
+              vital="net"
+              active={openVital === 'net'}
+              projected={projected}
+              onOpen={toggleVital}
+            />
+            <Vital
+              label="Share"
+              value={lastDay?.marketShare === undefined ? '--' : `${(lastDay.marketShare * 100).toFixed(1)}%`}
+              vital="share"
+              active={openVital === 'share'}
+              projected={projected}
+              onOpen={toggleVital}
+            />
+            <Vital
+              label="Valuation"
+              // A day saved by an older build has no live mark; fall back to
+              // the last close rather than rendering $NaN.
+              value={money(lastDay?.valuation ?? state.company.valuation)}
+              vital="valuation"
+              active={openVital === 'valuation'}
+              projected={projected}
+              onOpen={toggleVital}
+            />
           </div>
+          {openVital ? (
+            <VitalDrilldown vital={openVital} onClose={() => setOpenVital(undefined)} />
+          ) : null}
           <TodaySegmentBar lastDay={lastDay} />
           <div className="chart-wrap today-chart">
             {dailySeries.length === 0 ? (
@@ -197,7 +311,15 @@ export function DashboardTab() {
           ) : (
             <div style={{ display: 'grid', gap: 10 }}>
               <VitalSparkline label="HYPE" dataKey="hype" color={COLORS.magenta} data={vitalsSeries} value={lastDay?.hype} />
-              <VitalSparkline label="TRUST" dataKey="trust" color={COLORS.cyan} data={vitalsSeries} value={lastDay?.trust} />
+              <VitalSparkline
+                label="TRUST"
+                dataKey="trust"
+                color={COLORS.cyan}
+                data={vitalsSeries}
+                value={lastDay?.trust}
+                sub={uptime === undefined ? undefined : `${pct(uptime)} uptime`}
+                subClass={uptime === undefined ? 'dim' : uptime < 0.9 ? 'neg' : uptime < 0.99 ? 'warn' : 'pos'}
+              />
               <VitalSparkline label="SENTIMENT" dataKey="sentiment" color="#ffb454" data={vitalsSeries} value={lastDay?.sentiment} />
             </div>
           )}
@@ -312,11 +434,11 @@ export function DashboardTab() {
         <section className="panel">
           <h2 className="panel-title">The Terminal Wire</h2>
           {!latestReport ? (
-            <div className="empty-state num">awaiting first quarter -- allocate compute and run</div>
+            <div className="empty-state num">No quarter report yet — close Q1 to populate the wire.</div>
           ) : (
             <ul className="wire-list">
-              {latestReport.headlines.map((headline) => (
-                <li className="wire-row" key={headline}>
+              {latestReport.headlines.map((headline, index) => (
+                <li className="wire-row" key={`${latestReport.quarter}-${index}-${headline}`}>
                   <span className="wire-stamp">{quarterLabel(latestReport.quarter)}</span>
                   <span className="wire-copy">{headline}</span>
                 </li>
@@ -329,8 +451,8 @@ export function DashboardTab() {
           <section className="panel">
             <h2 className="panel-title">Warnings</h2>
             <ul className="warning-list">
-              {latestReport.warnings.map((warning) => (
-                <li className="warning-row warn" key={warning}>
+              {latestReport.warnings.map((warning, index) => (
+                <li className="warning-row warn" key={`${latestReport.quarter}-${index}-${warning}`}>
                   <span>{warning}</span>
                 </li>
               ))}
@@ -345,7 +467,7 @@ export function DashboardTab() {
               {lastDay?.marketShare === undefined ? '--' : `${(lastDay.marketShare * 100).toFixed(1)}%`}
             </span>
           </div>
-          <MarketShareChart dailySeries={dailySeries} height={200} showLegend={false} />
+          <MarketShareStack dailySeries={dailySeries} height={200} />
         </section>
 
         {benchmark.length > 0 ? (
@@ -384,7 +506,7 @@ export function DashboardTab() {
             )}
           </div>
           {topCashContributions.length === 0 ? (
-            <div className="empty-state num">awaiting first quarter -- allocate compute and run</div>
+            <div className="empty-state num">No quarter report yet — close Q1 to reconcile the books.</div>
           ) : (
             <ul className="attribution-list">
               {topCashContributions.map((contribution) => (
@@ -444,12 +566,16 @@ function VitalSparkline({
   color,
   data,
   value,
+  sub,
+  subClass,
 }: {
   label: string;
   dataKey: 'hype' | 'trust' | 'sentiment';
   color: string;
   data: Array<{ day: number; hype?: number; trust?: number; sentiment?: number }>;
   value?: number;
+  sub?: string;
+  subClass?: string;
 }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '72px 1fr', gap: 10, alignItems: 'center' }}>
@@ -458,6 +584,7 @@ function VitalSparkline({
         <div className="num" style={{ color }}>
           {value === undefined ? '--' : num(value)}
         </div>
+        {sub ? <span className={`chip ${subClass ?? 'dim'}`}>{sub}</span> : null}
       </div>
       <div style={{ height: 60 }}>
         <ResponsiveContainer width="100%" height="100%">

@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  __resetFeatureFlags,
+  __setDistillationEnabled,
+} from '../../src/engine/featureFlags';
 import {
   DAYS_PER_QUARTER,
   DISTILL_PARAMS_FACTOR,
@@ -44,6 +48,11 @@ describe('serving throughput: params tax', () => {
 });
 
 describe('pretrain and distill park params on the model', () => {
+  // Distillation is parked in this build (constants.ts DISTILLATION_ENABLED).
+  // The two distill cases below opt the flag back on: the params law they pin
+  // is what the espionage rework will inherit, so it stays under test.
+  afterEach(() => __resetFeatureFlags());
+
   it('startPretrain records paramsB and applies it to final capability', () => {
     let result = runDay(makeState(), [
       { type: 'startPretrain', name: 'Big', targetGpuDays: 90, reservedGpus: 30, paramsB: 40 },
@@ -64,6 +73,7 @@ describe('pretrain and distill park params on the model', () => {
   });
 
   it('distills default to AUTO instead of swallowing the fleet', () => {
+    __setDistillationEnabled(true);
     // Frontier teacher: 30k GPU-days invested => 3k GPU-day distill used to
     // reserve one GPU per GPU-day (the whole fleet). Now: auto-reserve —
     // soak idle GPUs, serving protected.
@@ -81,6 +91,7 @@ describe('pretrain and distill park params on the model', () => {
   });
 
   it('distilled students shrink to the params factor of their teacher', () => {
+    __setDistillationEnabled(true);
     const state = makeState({
       models: [makeModel({ paramsB: 40, investedPretrainCompute: 300 })],
     });

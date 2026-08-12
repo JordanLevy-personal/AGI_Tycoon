@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runDay, runQuarter } from '../../src/engine/simulation';
 import { makeModel, makeRival, makeState } from './fixtures';
-import { RIVAL_CATCHUP_WEIGHT, RIVAL_GROWTH } from '../../src/engine/constants';
 import type { GameState } from '../../src/engine/types';
 
 // V2.7 stage 3: demand is a market, not a savings account. Every day a
@@ -71,19 +70,22 @@ describe('demand switching', () => {
 });
 
 describe('rival rubber-banding', () => {
-  it('rivals race harder the further they trail the player', () => {
+  it('never turns a player capability gap into free rival capability growth', () => {
+    const idleDecision = {
+      policyId: 'frontier-policy-v1',
+      cadenceDays: 7,
+      nextDecisionDay: 999,
+      modelCounter: 1,
+    };
     const behind = makeState({
       models: [makeModel({ stats: { capability: 85, knowledge: 90, alignment: 80, efficiency: 50, safety: 50 } })],
-      rivals: [makeRival({ capability: 45 })],
+      rivals: [makeRival({ capability: 45, decision: idleDecision })],
     });
     const even = makeState({
       models: [makeModel({ stats: { capability: 45, knowledge: 45, alignment: 45, efficiency: 50, safety: 50 } })],
-      rivals: [makeRival({ capability: 45 })],
+      rivals: [makeRival({ capability: 45, decision: idleDecision })],
     });
-    const behindGrowth = runQuarter(behind, []).state.rivals[0].capability - 45;
-    const evenGrowth = runQuarter(even, []).state.rivals[0].capability - 45;
-    const expectedBoost = 1 + (RIVAL_CATCHUP_WEIGHT * (85 - 45)) / 50;
-    expect(behindGrowth / evenGrowth).toBeCloseTo(expectedBoost, 2);
-    expect(evenGrowth).toBeCloseTo(RIVAL_GROWTH.frontier, 2);
+    expect(runQuarter(behind, []).state.rivals[0].capability).toBe(45);
+    expect(runQuarter(even, []).state.rivals[0].capability).toBe(45);
   });
 });

@@ -173,8 +173,11 @@ describe('GPUs and research budget', () => {
   it('buyGpus pays now, delivers later, and books capex into the quarter report', () => {
     const state = makeState();
     const day = runDay(state, [{ type: 'buyGpus', count: 10 }]);
-    expect(day.state.company.gpus).toBe(100); // in transit for GPU_LEAD_TIME_DAYS
-    expect(day.state.pendingGpuDeliveries).toHaveLength(1);
+    // Compute market v2 retune: the order is committed and paid for, but it is
+    // in the producer's queue rather than in transit — it goes into transit
+    // only when the fabs finish it, whole.
+    expect(day.state.company.gpus).toBe(100);
+    expect(day.state.gpuMarket.producer.queue).toHaveLength(1);
     const { report } = runQuarter(makeState(), [{ type: 'buyGpus', count: 10 }]);
     const cash = report.traces.find((t) => t.metric === 'cash');
     expect(cash?.contributions.find((c) => c.source === 'capex')?.amount).toBeCloseTo(

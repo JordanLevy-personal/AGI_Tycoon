@@ -7,14 +7,13 @@ import {
 import {
   BENCHMARK_CEILING_START,
   BENCHMARK_CEILING_STEP,
-  CHEAP_RIVAL_PRICE_CUT,
+  DAYS_PER_QUARTER,
   HYPE_DECAY,
   HYPE_ON_MODEL_COMPLETE,
   HYPE_RANK_BONUS,
-  RIVAL_GROWTH,
-  RIVAL_RELEASE_INTERVAL,
+  REFERENCE_PRICE,
 } from '../../src/engine/constants';
-import { runQuarter } from '../../src/engine/simulation';
+import { runDay, runQuarter } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import { makeModel, makeRival, makeState } from './fixtures';
 
@@ -22,61 +21,100 @@ import { makeModel, makeRival, makeState } from './fixtures';
 // is what feeds hype, and benchmarks that saturate get replaced by harder ones.
 
 describe('initial state market', () => {
-  it('starts with three rival archetypes and the first benchmark generation', () => {
+  it('starts with four rival archetypes and the first benchmark generation', () => {
     const state = createInitialState(1);
-    expect(state.rivals).toHaveLength(3);
+    expect(state.rivals).toHaveLength(4);
     const strategies = state.rivals.map((r) => r.strategy).sort();
-    expect(strategies).toEqual(['cheap', 'frontier', 'open']);
+    expect(strategies).toEqual(['cheap', 'enterprise', 'frontier', 'open']);
     expect(state.market.benchmarkCeiling).toBe(BENCHMARK_CEILING_START);
     expect(state.market.benchmarkGeneration).toBe(1);
   });
 });
 
 describe('rival progression', () => {
-  it('grows each rival by its archetype rate every quarter', () => {
-    // No player models: rubber-banding (v2.7) is inert, so the raw
-    // archetype rates are observable. Catch-up math is pinned in
-    // switching.spec.ts.
+  it('does not grant capability, price cuts, or versions merely because a quarter elapsed', () => {
     const state = makeState({
       models: [],
       rivals: [
-        makeRival({ id: 'r1', strategy: 'frontier', capability: 50 }),
-        makeRival({ id: 'r2', name: 'CheapMind', strategy: 'cheap', capability: 30 }),
+        makeRival({
+          id: 'r1',
+          strategy: 'frontier',
+          capability: 50,
+          decision: {
+            policyId: 'frontier-policy-v1',
+            cadenceDays: 7,
+            nextDecisionDay: 999,
+            modelCounter: 1,
+            activeProgram: 'frontier',
+            marketMemory: [],
+          },
+        }),
+        makeRival({
+          id: 'r2',
+          name: 'CheapMind',
+          strategy: 'cheap',
+          capability: 30,
+          price: 10,
+          decision: {
+            policyId: 'cheap-policy-v1',
+            cadenceDays: 5,
+            nextDecisionDay: 999,
+            modelCounter: 1,
+            activeProgram: 'cheap',
+            marketMemory: [],
+          },
+        }),
       ],
     });
     const { state: next } = runQuarter(state, []);
-    expect(next.rivals[0].capability).toBeCloseTo(50 + RIVAL_GROWTH.frontier, 6);
-    expect(next.rivals[1].capability).toBeCloseTo(30 + RIVAL_GROWTH.cheap, 6);
+    expect(next.rivals[0].capability).toBe(50);
+    expect(next.rivals[0].modelVersion).toBe(1);
+    expect(next.rivals[1].capability).toBe(30);
+    expect(next.rivals[1].price).toBe(10);
+    expect(next.rivals[1].modelVersion).toBe(1);
   });
 
-  it('cheap rivals cut prices multiplicatively each quarter', () => {
+  it('does not create a quarter-boundary release without an accepted deploy action', () => {
     const state = makeState({
-      rivals: [makeRival({ strategy: 'cheap', price: 10 })],
+      dayOfQuarter: DAYS_PER_QUARTER,
+      rivals: [
+        makeRival({
+          name: 'FrontierMax',
+          modelVersion: 1,
+          lastReleaseQuarter: 0,
+          decision: {
+            policyId: 'frontier-policy-v1',
+            cadenceDays: 7,
+            nextDecisionDay: 999,
+            modelCounter: 1,
+            activeProgram: 'frontier',
+            marketMemory: [],
+          },
+        }),
+      ],
     });
-    const { state: next } = runQuarter(state, []);
-    expect(next.rivals[0].price).toBeCloseTo(10 * CHEAP_RIVAL_PRICE_CUT, 6);
-  });
-
-  it('rivals release a new model version on their release cadence, with a headline', () => {
-    const state = makeState({
-      quarter: RIVAL_RELEASE_INTERVAL + 1,
-      rivals: [makeRival({ name: 'FrontierMax', modelVersion: 1, lastReleaseQuarter: 1 })],
-    });
-    const { state: next, report } = runQuarter(state, []);
-    expect(next.rivals[0].modelVersion).toBe(2);
-    expect(next.rivals[0].lastReleaseQuarter).toBe(RIVAL_RELEASE_INTERVAL + 1);
-    expect(report.headlines.some((h) => h.includes('FrontierMax'))).toBe(true);
-  });
-
-  it('never double-releases within the same quarter', () => {
-    // Interval 1 (v2.7): rivals ship every quarter, but a lab that already
-    // released this quarter does not release again at its close.
-    const state = makeState({
-      quarter: 2,
-      rivals: [makeRival({ modelVersion: 2, lastReleaseQuarter: 2 })],
-    });
-    const { state: next } = runQuarter(state, []);
-    expect(next.rivals[0].modelVersion).toBe(2);
+    const result = runDay(state, []);
+    const rivalDeploys = (
+      result as typeof result & {
+        actorActions?: Array<{
+          actorId: string;
+          origin: 'player' | 'rival';
+          outcome: 'accepted' | 'rejected';
+          action: { type: string };
+        }>;
+      }
+    ).actorActions?.filter(
+      (entry) =>
+        entry.actorId === 'r1' &&
+        entry.origin === 'rival' &&
+        entry.outcome === 'accepted' &&
+        entry.action.type === 'deploy',
+    );
+    expect(rivalDeploys ?? []).toHaveLength(0);
+    expect(result.state.rivals[0].modelVersion).toBe(1);
+    expect(result.state.rivals[0].lastReleaseQuarter).toBe(0);
+    expect(result.events.some((event) => event.kind === 'rivalRelease')).toBe(false);
+    expect(result.quarterReport?.headlines.some((headline) => headline.includes('FrontierMax'))).toBe(false);
   });
 });
 
@@ -110,6 +148,12 @@ describe('rank-driven hype', () => {
   it('grants the rank bonus only when the player rank improves', () => {
     // Start: player best 30 vs cheap rival 32 => rank 2. The pretrain completes
     // this quarter at ~35.6 while the rival only reaches 33.5 => rank 1.
+    //
+    // The successor is DEPLOYED the day it lands: since the capability board
+    // ranks only what customers can buy (see bench-eligibility.spec.ts), a
+    // model left sitting `ready` never moves rank and so never earns the rank
+    // bonus. Deploying is what a player chasing the rank would do anyway; the
+    // contract under test is still "bonus only on an improvement".
     const state = makeState({
       models: [
         makeModel({
@@ -119,9 +163,20 @@ describe('rank-driven hype', () => {
       ],
       rivals: [makeRival({ strategy: 'cheap', capability: 32 })],
     });
-    const { state: next, report } = runQuarter(state, [
+    let result = runDay(state, [
       { type: 'startPretrain', name: 'Nova-2', targetGpuDays: 60, reservedGpus: 60 },
     ]);
+    while (!result.quarterReport) {
+      const landed = result.state.models.find(
+        (model) => model.name === 'Nova-2' && model.status === 'ready',
+      );
+      result = runDay(
+        result.state,
+        landed ? [{ type: 'deploy', modelId: landed.id, price: REFERENCE_PRICE }] : [],
+      );
+    }
+    const next = result.state;
+    const report = result.quarterReport;
     expect(report.benchmarkRank).toBe(1);
     expect(next.company.hype).toBeGreaterThan(
       (HYPE_ON_MODEL_COMPLETE + HYPE_RANK_BONUS[0]) * 0.75,
@@ -145,10 +200,22 @@ describe('rank-driven hype', () => {
 describe('benchmark saturation', () => {
   it('replaces a saturated benchmark with a harder generation and a headline', () => {
     const state = makeState({
-      rivals: [makeRival({ strategy: 'frontier', capability: BENCHMARK_CEILING_START - 1 })],
+      rivals: [
+        makeRival({
+          strategy: 'frontier',
+          capability: BENCHMARK_CEILING_START,
+          decision: {
+            policyId: 'frontier-policy-v1',
+            cadenceDays: 7,
+            nextDecisionDay: 999,
+            modelCounter: 1,
+            activeProgram: 'frontier',
+            marketMemory: [],
+          },
+        }),
+      ],
     });
     const { state: next, report } = runQuarter(state, []);
-    // frontier growth pushes the leader past the ceiling
     expect(next.market.benchmarkGeneration).toBe(2);
     expect(next.market.benchmarkCeiling).toBe(BENCHMARK_CEILING_START + BENCHMARK_CEILING_STEP);
     expect(report.headlines.some((h) => h.toLowerCase().includes('benchmark'))).toBe(true);

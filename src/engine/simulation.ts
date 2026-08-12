@@ -1,16 +1,15 @@
 import {
+  AUTO_RENT_DEFAULT_MAX_GPUS,
+  AUTO_RENT_DEFAULT_MAX_RATE,
+  AUTO_RENT_HEADROOM,
+  AUTO_RENT_RELEASE_SLACK,
   DAYS_PER_QUARTER,
   DISTILL_CAPABILITY_FACTOR,
   DISTILL_COMPUTE_FRACTION,
   DISTILL_EFFICIENCY,
   DISTILL_PARAMS_FACTOR,
-  GPU_LEAD_TIME_DAYS,
-  GPU_PRICE_DRIFT,
-  GPU_PRICE_SCARCITY,
-  GPU_RENT_PER_QUARTER,
-  GPU_SUPPLY_GROWTH,
+  GPU_SHIPPING_FLOOR_DAYS,
   HYPE_DECAY,
-  HYPE_DEMAND_WEIGHT,
   HYPE_ON_MODEL_COMPLETE,
   HYPE_RANK_BONUS,
   LAUNCH_DEMAND_BASE,
@@ -19,14 +18,13 @@ import {
   MOMENTUM_ON_DEGRADED_DAY,
   MOMENTUM_ON_RANK_GAIN,
   MOMENTUM_ON_RELEASE,
-  MOMENTUM_RIVAL_SHARE_WEIGHT,
   MOMENTUM_SENTIMENT_DRIFT,
   OPEN_WEIGHTS_RAMP_DAYS,
-  PRICE_ELASTICITY,
-  REFERENCE_PRICE,
   REFERENCE_PARAMS_B,
   RESEARCH_DOLLARS_PER_POINT,
-  RIVAL_DEMAND_SCALE,
+  RIVAL_FIRE_SALE_FRACTION,
+  RIVAL_TRAINING_HOLD_FLOOR_FRACTION,
+  RIVAL_WIND_DOWN_DAYS,
   SEGMENTS,
   SENTIMENT_BAD_VALUE_RELEASE,
   SENTIMENT_DEGRADATION_DAY,
@@ -34,48 +32,124 @@ import {
   SENTIMENT_OPEN_RELEASE,
   SENTIMENT_PRICE_CUT,
   SENTIMENT_PRICE_HIKE,
-  TAM_START,
   TRUST_PENALTY_UNSERVED,
   TRUST_RECOVERY_MIN_CAPABILITY,
   TRUST_RECOVERY_NO_OUTAGE,
 } from './constants';
 import {
+  addSegmentsInto,
   computeDailyServing,
+  dailyDemandBySegment,
   dailyDemandTokens,
   demandSwitchingDeltas,
   defaultDemandMix,
   emptySegments,
+  modelSegmentDemandUtility,
   normalizeFromTotals,
   perGpuDailyThroughput,
   segmentScore,
+  sumSegments,
 } from './_demand';
+import {
+  competitiveHaloMultiplier,
+  resolveContestedMarket,
+  type MarketOffer,
+} from './_contest';
 import { quarterlyOpex } from './_economy';
-import { drawEvent } from './_events';
-import { computeValuation, maybeGenerateOffer } from './_funding';
-import { advanceRivalsDaily, applyRivalReleases, checkSaturation, playerBenchmarkRank, playerPricePerfRank } from './_market';
+import { drawEvent, resolveEvent } from './_events';
+import {
+  accrueQuarterFinance,
+  emptyQuarterFinanceLedger,
+  investorsAreDone,
+  markValuationDaily,
+  settleQuarterFinance,
+} from './_funding';
+import {
+  advanceGpuMarketDaily,
+  benchmarkEligibleRivals,
+  benchmarkLeaderboard,
+  checkSaturation,
+  isBoardEligible,
+  playerBenchmarkRank,
+  playerPricePerfRank,
+  pricePerfEligibleRivals,
+} from './_market';
+import {
+  advanceHyperscalerUtilization,
+  hyperscalerExpansionOrder,
+  refreshHyperscalerQuotes,
+  releaseToPools,
+  rentFromPools,
+} from './_hyperscalers';
+import {
+  advanceProducerDaily,
+  advanceProducerQuarter,
+  openOrderFor,
+  placeGpuOrder,
+} from './_producer';
 import { deprecationOutcome, openReleaseOutcome } from './_portfolio';
 import { advanceResearchBy, canFocus } from './_research';
-import { findTechNode } from './data/techTree';
+import {
+  compactRivalMarketMemory,
+  recordRivalMarketEvidence,
+} from './ai/RivalMarketMemory';
+import { planRivalDecision } from './ai/RivalPolicy';
+import type { MarketPriceOffer } from './ai/RivalPricing';
+import { SERVICE_OUTAGE_THRESHOLD } from './ai/RivalServiceResponse';
+import {
+  estimateRivalDemand,
+  type RivalMarketEstimate,
+  type RivalModelDemandAllocation,
+} from './ai/RivalMarket';
+import {
+  computeRivalServing,
+  type RivalDemandRequest,
+} from './ai/RivalOperations';
+import { findTechNode, isTechNodeEnabled } from './data/techTree';
+import {
+  DISTILLATION_DISABLED_REASON,
+  isDistillationEnabled,
+} from './featureFlags';
+import { SCALING_K } from './constants';
 import {
   capabilityFromCompute,
   posttrainBenchGains,
   posttrainCapability,
   pretrainBenchSplit,
 } from './_scaling';
-import { createRng } from './rng';
+import {
+  createRng,
+  rivalCadenceJitterDays,
+  rivalTrainingCompute,
+  segmentDemandWobble,
+} from './rng';
 import { findDataSource } from './data/dataSources';
+import { currentDay, normalizeRival, playerLabName } from './state';
 import type {
+  ActorActionOutcome,
+  ActorDayStats,
+  ActorQuarterFinanceStats,
+  AutoRentSettings,
   Contribution,
   DayResult,
+  DayCostBreakdown,
   DayStats,
   GameEvent,
   GameState,
+  GpuDelivery,
+  Hyperscaler,
   MetricTrace,
   ModelEntity,
   PlayerAction,
   QuarterAccrual,
+  QuarterFinanceSummary,
   QuarterReport,
   QuarterResult,
+  Rival,
+  RivalDecisionTelemetry,
+  RivalExitLegacy,
+  RivalSolvencyState,
+  RivalStrategy,
   Rng,
   Segment,
   TrainingRun,
@@ -89,37 +163,114 @@ interface ReservationPlan {
 
 interface ActionContext {
   deprecationToday: number;
+  actorActions: ActorActionOutcome[];
 }
 
 export function applyActions(
   state: GameState,
   actions: PlayerAction[],
-): { state: GameState; warnings: string[] } {
+): { state: GameState; warnings: string[]; actorActions: ActorActionOutcome[] } {
   const next = _cloneState(state);
   next.accrual = _cloneAccrual(state.accrual);
   _snapshotQuarterStart(next);
   const warningStart = next.accrual.warnings.length;
-  _applyActions(next, actions);
-  return { state: next, warnings: next.accrual.warnings.slice(warningStart) };
+  const context = _applyActions(next, actions, 'player', 'player');
+  return {
+    state: next,
+    warnings: next.accrual.warnings.slice(warningStart),
+    actorActions: context.actorActions,
+  };
+}
+
+/**
+ * Execute canonical commands against one embedded rival lab without advancing
+ * the clock. This is the public adapter counterpart to `applyActions`: both
+ * controllers share `_applyActions`, while this seam owns only rival lookup,
+ * resource adaptation, and the compatibility projection used by leaderboards.
+ */
+export function applyRivalActions(
+  state: GameState,
+  rivalId: string,
+  actions: PlayerAction[],
+): { state: GameState; warnings: string[]; actorActions: ActorActionOutcome[] } {
+  const next = _cloneState(state);
+  const rivalIndex = next.rivals.findIndex((candidate) => candidate.id === rivalId);
+  if (rivalIndex < 0) {
+    return {
+      state: next,
+      warnings: [`rival actions rejected: unknown actor ${rivalId}`],
+      actorActions: actions.map((action) => ({
+        actorId: rivalId,
+        origin: 'rival',
+        action: { ...action },
+        outcome: 'rejected',
+        warnings: [`rival actions rejected: unknown actor ${rivalId}`],
+        reason: `rival actions rejected: unknown actor ${rivalId}`,
+      })),
+    };
+  }
+
+  const rival = normalizeRival(
+    next.rivals[rivalIndex],
+    next.quarter,
+    next.dayOfQuarter,
+  );
+  const shell = _rivalShell(next, rival);
+  _snapshotQuarterStart(shell);
+  const warningStart = shell.accrual.warnings.length;
+  const context = _applyActions(shell, actions, rival.id, 'rival');
+  next.rivals[rivalIndex] = _projectRivalActions(
+    _syncRivalResources(rival, shell, rival.decision),
+    context.actorActions,
+    next.quarter,
+  );
+
+  return {
+    state: next,
+    warnings: shell.accrual.warnings.slice(warningStart),
+    actorActions: context.actorActions,
+  };
 }
 
 export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): DayResult {
   const next = _cloneState(state);
   next.accrual = _cloneAccrual(state.accrual);
-  const day = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
+  const day = currentDay(state);
   const events: GameEvent[] = [];
+  const playerTrustBefore = next.company.trust;
 
   _snapshotQuarterStart(next);
-  const actionContext = _applyActions(next, actions);
+  const actionContext = _applyActions(next, actions, 'player', 'player');
   _receiveDeliveries(next, day, events);
+  // The production line runs after the day's orders are in, so an order placed
+  // today is in the queue the line is working through today. That ordering is
+  // load-bearing rather than cosmetic: `applyActions(s, a)` then `runDay(_, [])`
+  // has to equal `runDay(s, a)` — the instant-actions contract — and a producer
+  // that ran first would give the two paths different queues to build against.
+  _advanceProducerDay(next, day);
+  _advanceHyperscalerDay(next, day);
+  _applyAutoRent(next);
   _growTamDaily(next);
-  _advanceRivalsDaily(next);
-  const reservations = _planReservations(next);
-  const momentumKick = _advanceTraining(next, reservations, events);
-  const researchSpend = _advanceResearch(next, events);
+  // Adoption ramps and switching settle the player's book *before* the market
+  // is contested, so every actor brings the same day's portfolio to the pool.
   const rampingModelIds = _advanceDemandRamps(next);
   _switchDemandDaily(next);
-  const serving = _serveDaily(next, reservations.freeGpus, rampingModelIds);
+  const rivalAdvance = _advanceRivalAgents(next, day, events);
+  const contest = _resolveMarketDay(next, rivalAdvance, day);
+  _settleRivalDay(next, day, rivalAdvance, contest, events);
+  const reservations = _planReservations(
+    next,
+    _servingHeadroomGpus(next, contest.playerRequests),
+  );
+  const momentumKick = _advanceTraining(next, reservations, events);
+  const researchSpend = _advanceResearch(next, events);
+  const servingGpus = _servingGpusAfterTraining(next, reservations);
+  const serving = _serveDaily(
+    next,
+    servingGpus,
+    rampingModelIds,
+    contest.playerRequests,
+  );
   _updateTrust(next, serving.degradation, actionContext.deprecationToday);
   _updateSentimentForServing(next, serving.degradation);
   _updateMomentum(next, serving.degradation, momentumKick);
@@ -127,18 +278,65 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   const opex = _bookOpex(next);
   const rent = _bookRent(next);
   const dataLicenses = _bookDataLicenses(next);
+  const costBreakdown: DayCostBreakdown = {
+    opex,
+    rent,
+    research: researchSpend,
+    dataLicenses,
+  };
+  const costToday = opex + rent + researchSpend + dataLicenses;
+  const revenueQuarterToDate = _quarterRevenueToDate(next);
+  const playerActorStats: ActorDayStats = {
+    day,
+    actorId: 'player',
+    actorKind: 'player',
+    labName: playerLabName(next),
+    cash: next.company.cash,
+    demandTokens: serving.demandTokens,
+    servedTokens: serving.servedTokens,
+    segmentDemand: { ...serving.segmentDemand },
+    segmentServed: { ...serving.segmentServed },
+    revenueToday: serving.revenueToday,
+    costToday,
+    netToday: serving.revenueToday - costToday,
+    degradation: serving.degradation,
+    ownedGpus: next.company.gpus,
+    rentedGpus: next.company.rentedGpus,
+    reservedGpus: reservations.totalEffectiveReserved,
+    freeGpus: servingGpus,
+    gpusServing: serving.gpusServing,
+    gpusRequested: serving.gpusRequested,
+    trust: next.company.trust,
+    trustDelta: next.company.trust - playerTrustBefore,
+    sentiment: next.company.sentiment,
+    momentum: next.company.momentum,
+  };
+  const actorStats = [
+    playerActorStats,
+    ...next.rivals.flatMap((rival) =>
+      rival.lastDayStats?.day === day ? [{ ...rival.lastDayStats }] : [],
+    ),
+  ];
+  const marketStats = _marketShareStats(next, actorStats);
 
   const dayStats: DayStats = {
     day,
     demandTokens: serving.demandTokens,
     servedTokens: serving.servedTokens,
     degradation: serving.degradation,
-    freeGpus: reservations.freeGpus,
+    freeGpus: servingGpus,
     reservedGpus: reservations.totalEffectiveReserved,
     cash: next.company.cash,
     revenueToday: serving.revenueToday,
-    costToday: opex + rent + researchSpend + dataLicenses,
-    netToday: serving.revenueToday - opex - rent - researchSpend - dataLicenses,
+    costToday,
+    netToday: serving.revenueToday - costToday,
+    costBreakdown,
+    revenueQuarterToDate,
+    valuation: markValuationDaily({
+      revenueToDate: revenueQuarterToDate,
+      daysElapsed: state.dayOfQuarter,
+      hype: next.company.hype,
+    }),
     gpusServing: serving.gpusServing,
     rentedGpus: next.company.rentedGpus,
     hype: next.company.hype,
@@ -147,18 +345,65 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     sentiment: next.company.sentiment,
     momentum: next.company.momentum,
     tam: next.market.tamTokens,
-    ..._marketShareStats(next, serving.demandTokens),
+    ...marketStats,
     segmentDemand: serving.segmentDemand,
     models: serving.models,
+    actorStats,
   };
+  // Everything a rival did was attributed as it was pushed; everything left in
+  // the player's feed came off the player's own state. Naming that here rather
+  // than at each push site keeps the shared training/research/delivery code
+  // free of an identity it does not have (it also runs inside rival shells).
+  for (const event of events) {
+    event.actorId = event.actorId ?? 'player';
+  }
+  _recordRivalMarketEvidence(next, dayStats);
+  // Last thing in the tick: everyone transacted today on the terms quoted at
+  // yesterday's close, so no lab gets a better price for acting earlier.
+  advanceHyperscalerUtilization(next.hyperscalers);
+  refreshHyperscalerQuotes(next.hyperscalers);
+  advanceGpuMarketDaily(next.gpuMarket, next.hyperscalers, next.quarter);
 
   if (state.dayOfQuarter === DAYS_PER_QUARTER) {
     const quarterReport = _closeQuarter(next, rng ?? createRng(state.seed + state.quarter), events);
-    return { state: next, dayStats, events, quarterReport };
+    return {
+      state: next,
+      dayStats,
+      events,
+      actorActions: [
+        ...actionContext.actorActions,
+        ...rivalAdvance.actorActions,
+      ],
+      rivalDecisions: rivalAdvance.rivalDecisions,
+      quarterReport,
+    };
   }
 
   next.dayOfQuarter += 1;
-  return { state: next, dayStats, events };
+  return {
+    state: next,
+    dayStats,
+    events,
+    actorActions: [
+      ...actionContext.actorActions,
+      ...rivalAdvance.actorActions,
+    ],
+    rivalDecisions: rivalAdvance.rivalDecisions,
+  };
+}
+
+/**
+ * What the next day looks like if nothing changes — a projection, not a tick.
+ *
+ * The dashboard opens paused, so before the first unpause there is no settled
+ * day and every vital reads `--`: the opening decision, which the whole run
+ * branches from, is made against a blank screen. This runs the real pipeline
+ * and keeps only the numbers, discarding the state it produced. `runDay` clones
+ * before it touches anything, so the state passed in is never written to; the
+ * contract test pins that rather than trusting the comment.
+ */
+export function previewDay(state: GameState, rng?: Rng): DayStats {
+  return runDay(state, [], rng).dayStats;
 }
 
 export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng): QuarterResult {
@@ -181,7 +426,6 @@ function _snapshotQuarterStart(state: GameState): void {
     ecosystem: state.company.ecosystem,
     sentiment: state.company.sentiment,
     gpus: state.company.gpus,
-    gpuSupply: state.gpuMarket.availableThisQuarter,
     valuation: state.company.valuation,
     benchmarkRank: playerBenchmarkRank(state),
   };
@@ -191,45 +435,89 @@ function _snapshotQuarterStart(state: GameState): void {
   }
 }
 
-function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext {
+function _applyActions(
+  state: GameState,
+  actions: PlayerAction[],
+  actorId: string,
+  origin: ActorActionOutcome['origin'],
+): ActionContext {
   let deprecationToday = 0;
+  const actorActions: ActorActionOutcome[] = [];
 
   for (const action of actions) {
+    const warningStart = state.accrual.warnings.length;
     switch (action.type) {
       case 'buyGpus':
-        if (action.count <= 0) {
+        if (Number.isInteger(action.count) && action.count <= 0) {
           _warn(state, 'buyGpus rejected: count must be positive');
           break;
         }
-        const currentAbsoluteDay = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
-        const filled = Math.min(action.count, Math.floor(state.gpuMarket.availableThisQuarter));
-        if (filled < action.count) {
-          _warn(state, `buyGpus clamped: only ${filled} GPUs left in this quarter's supply`);
-        }
-        if (filled === 0) {
+        if (!_isFiniteNonNegativeInteger(action.count)) {
+          _warn(state, 'buyGpus rejected: count must be a finite positive integer');
           break;
         }
-        _mutateCash(state, 'capex', 'GPU purchase', -filled * state.gpuMarket.pricePerGpu);
-        state.gpuMarket.availableThisQuarter -= filled;
-        state.pendingGpuDeliveries.push({
-          count: filled,
-          arrivesOnDay: currentAbsoluteDay + GPU_LEAD_TIME_DAYS,
-        });
+        // Compute market v2: no size is clamped and no size is refused. You
+        // join the back of the producer's FIFO queue against production that
+        // has not happened yet — a backorder — and the cash leaves today,
+        // which is what "committed to purchase" means. What you buy with the
+        // wait is a position: an order placed behind you never touches your
+        // ETA, and one placed before you already has.
+        //
+        // One position per lab, though. While your order is unfulfilled you
+        // are out of the market and everybody else keeps ordering into the
+        // queue you are standing in, which is what makes "how many" a
+        // commitment rather than a habit.
+        if (_rejectSecondGpuOrder(state, actorId)) {
+          break;
+        }
+        _placeLabGpuOrder(state, actorId, action.count);
         break;
 
-      case 'setRentedGpus':
-        if (action.count < 0) {
+      case 'setAutoRent': {
+        const settings = _normalizedAutoRent(state, action);
+        if (!settings) {
+          break;
+        }
+        state.company.autoRent = settings;
+        break;
+      }
+
+      case 'setRentedGpus': {
+        if (Number.isInteger(action.count) && action.count < 0) {
           _warn(state, 'setRentedGpus rejected: count must be non-negative');
           break;
         }
+        if (!_isFiniteNonNegativeInteger(action.count)) {
+          _warn(state, 'setRentedGpus rejected: count must be a finite non-negative integer');
+          break;
+        }
         // The whole point of renting: the fleet changes the moment you click.
-        state.company.rentedGpus = action.count;
+        // What you cannot do is rent a rack nobody owns — a rental draws down
+        // a *specific* hyperscaler's pool, cheapest quote first, until that
+        // pool is out and the next one takes over.
+        const wanted = action.count - state.company.rentedGpus;
+        if (wanted > 0) {
+          const rented = _rentGpus(state, wanted);
+          if (rented < wanted) {
+            _warn(
+              state,
+              `setRentedGpus clamped: the hyperscalers had only ${rented} more GPUs free`,
+            );
+          }
+        } else if (wanted < 0) {
+          _releaseGpus(state, -wanted);
+        }
         break;
+      }
 
       case 'setPrice': {
         const model = _findModel(state, action.modelId);
         if (!model || (model.status !== 'serving' && model.status !== 'openWeights')) {
           _warn(state, `setPrice rejected: unknown model ${action.modelId}`);
+          break;
+        }
+        if (!Number.isFinite(action.price) || action.price <= 0) {
+          _warn(state, 'setPrice rejected: price must be a finite positive number');
           break;
         }
         const oldPrice = model.price;
@@ -284,6 +572,15 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
             _warn(state, `setResearchQueue dropped already unlocked node: ${nodeId}`);
             continue;
           }
+          // Dropped rather than kept-and-skipped: a queue whose head can never
+          // clear is a queue that never advances.
+          if (!isTechNodeEnabled(nodeId)) {
+            _warn(
+              state,
+              `setResearchQueue dropped ${nodeId}: ${DISTILLATION_DISABLED_REASON}`,
+            );
+            continue;
+          }
           queue.push(node.id);
         }
         state.research.queue = queue;
@@ -303,6 +600,14 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         state.dataSources.push(source.id);
         _mutateCash(state, 'dataAcquisition', `Acquired ${source.name}`, -source.cost);
         state.research.multipliers.dataQuality *= source.dataQualityFactor;
+        if (source.trustOnAcquire) {
+          _mutateTrust(
+            state,
+            `dataProvenance:${source.id}`,
+            `${source.name} licensed provenance`,
+            source.trustOnAcquire,
+          );
+        }
         break;
       }
 
@@ -357,6 +662,13 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
       }
 
       case 'distill': {
+        // The parked-mechanic gate, ahead of the unlock check: the player and
+        // every rival execute this same case, so one line is the whole parity
+        // story. See constants.ts DISTILLATION_ENABLED for why.
+        if (!isDistillationEnabled()) {
+          _warn(state, `distill rejected: ${DISTILLATION_DISABLED_REASON}`);
+          break;
+        }
         if (!state.research.unlocked.includes('distillation')) {
           _warn(state, 'distill rejected: distillation research is not unlocked');
           break;
@@ -400,6 +712,13 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
           _warn(state, `setTrainingReservation rejected: unknown run ${action.runId}`);
           break;
         }
+        if (!_isFiniteNonNegativeInteger(action.reservedGpus)) {
+          _warn(
+            state,
+            'setTrainingReservation rejected: reservation must be a finite non-negative integer',
+          );
+          break;
+        }
         run.reservedGpus = _clampReservation(state, action.reservedGpus, action.type);
         run.autoReserve = false;
         break;
@@ -424,6 +743,10 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         model.status = 'serving';
         model.price = action.price;
         model.releasedQuarter = state.quarter;
+        // Provenance, written once: the day it went on sale and what it cost
+        // that day. A relaunch of the same entity keeps the original launch.
+        model.releasedDay = model.releasedDay ?? currentDay(state);
+        model.launchPrice = model.launchPrice ?? action.price;
         const seeds = emptySegments();
         for (const segment of _segmentKeys()) {
           const score = segmentScore(model, segment);
@@ -503,6 +826,7 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         const previousDemandBase = model.demandBase;
         const outcome = openReleaseOutcome(model);
         model.status = 'openWeights';
+        model.openWeightsDay = model.openWeightsDay ?? currentDay(state);
         model.demandMix = normalizeFromTotals(model.demandMix);
         model.demandRamp = _foldRamp(
           model.demandRamp,
@@ -538,19 +862,94 @@ function _applyActions(state: GameState, actions: PlayerAction[]): ActionContext
         break;
       }
     }
+
+    const warnings = state.accrual.warnings.slice(warningStart);
+    const reason = warnings.find((warning) => warning.includes('rejected'));
+    actorActions.push({
+      actorId,
+      origin,
+      action: { ...action },
+      outcome: reason ? 'rejected' : 'accepted',
+      warnings,
+      ...(reason ? { reason } : {}),
+    });
   }
 
-  return { deprecationToday };
+  return { deprecationToday, actorActions };
 }
 
-function _planReservations(state: GameState): ReservationPlan {
+/**
+ * Split today's fleet between training reservations and serving headroom.
+ *
+ * `demandGpus` is the fleet the day's serving book is going to ask for, and
+ * every caller has to say what it is, because *where* that number comes from
+ * differs by actor and getting it wrong is not a rounding error — it is the
+ * difference between an auto run taking the idle tail of a cluster and taking
+ * the cluster. The player's comes from the contested allocation
+ * `_serveDaily` is about to settle against; a rival's comes from its own last
+ * settled book, because a rival plans one pass before the contest exists.
+ */
+function _planReservations(
+  state: GameState,
+  demandGpus: number,
+): ReservationPlan {
   const fleet = _fleetGpus(state);
   const autoRuns = state.trainingRuns.filter((run) => run.autoReserve);
   const manualReserved = state.trainingRuns.reduce(
-    (sum, run) => sum + (run.autoReserve ? 0 : Math.max(0, run.reservedGpus)),
+    (sum, run) => sum + (run.autoReserve ? 0 : _plannedManualHold(run)),
     0,
   );
-  const demandGpus = _servableModels(state).reduce((sum, model) => {
+  const idle = Math.max(0, fleet - manualReserved - Math.max(0, demandGpus));
+  const autoByRunId = _shareIdleAcrossAutoRuns(autoRuns, idle);
+  const totalReserved =
+    manualReserved +
+    autoRuns.reduce((sum, run) => sum + (autoByRunId.get(run.id) ?? 0), 0);
+  const scale = totalReserved > fleet && totalReserved > 0 ? fleet / totalReserved : 1;
+  const effectiveByRunId = new Map<string, number>();
+  let totalEffectiveReserved = 0;
+
+  for (const run of state.trainingRuns) {
+    const planned = run.autoReserve
+      ? (autoByRunId.get(run.id) ?? 0)
+      : _plannedManualHold(run);
+    const effective = planned * scale;
+    effectiveByRunId.set(run.id, effective);
+    totalEffectiveReserved += effective;
+  }
+
+  _warnOnStarvedAutoRuns(state, autoRuns, idle);
+
+  return {
+    effectiveByRunId,
+    totalEffectiveReserved,
+    freeGpus: Math.max(0, fleet - totalEffectiveReserved),
+  };
+}
+
+/** Compute a run can still absorb. A 271 GPU-day run at 90 GPUs/day needs 1
+ * on its fourth day, and `_advanceTraining` will only invest 1 — so the day's
+ * plan must withhold 1, not 90. The other 89 belong to serving and auto runs
+ * *today*, not tomorrow. */
+function _remainingGpuDays(run: TrainingRun): number {
+  return Math.max(0, run.targetGpuDays - run.investedGpuDays);
+}
+
+function _plannedManualHold(run: TrainingRun): number {
+  return Math.min(Math.max(0, run.reservedGpus), _remainingGpuDays(run));
+}
+
+/**
+ * GPUs the serving book will ask for today.
+ *
+ * With `requested` present this is the contested allocation, matched to how
+ * `computeDailyServing` reads the same map: a servable model missing from it
+ * was allocated nothing.
+ */
+function _servingHeadroomGpus(
+  state: GameState,
+  requested?: ReadonlyMap<string, Record<Segment, number>>,
+): number {
+  return _servableModels(state).reduce((sum, model) => {
     const throughput = perGpuDailyThroughput(
       model,
       state.research.multipliers.inferenceThroughput,
@@ -558,30 +957,84 @@ function _planReservations(state: GameState): ReservationPlan {
     if (throughput <= 0) {
       return sum;
     }
-    return (
-      sum +
-      dailyDemandTokens(model, state.company.hype, state.company.ecosystem) / throughput
-    );
+    const tokens = requested
+      ? sumSegments(requested.get(model.id) ?? emptySegments())
+      : dailyDemandTokens(model, state.company.hype, state.company.ecosystem);
+    return sum + tokens / throughput;
   }, 0);
-  const idle = Math.max(0, fleet - manualReserved - demandGpus);
-  const autoReserved = autoRuns.length > 0 ? idle / autoRuns.length : 0;
-  const totalReserved = manualReserved + autoReserved * autoRuns.length;
-  const scale = totalReserved > fleet && totalReserved > 0 ? fleet / totalReserved : 1;
-  const effectiveByRunId = new Map<string, number>();
-  let totalEffectiveReserved = 0;
+}
 
-  for (const run of state.trainingRuns) {
-    const planned = run.autoReserve ? autoReserved : Math.max(0, run.reservedGpus);
-    const effective = planned * scale;
-    effectiveByRunId.set(run.id, effective);
-    totalEffectiveReserved += effective;
+/**
+ * Hand the idle pool to the auto runs, evenly, capping each at the compute it
+ * can still absorb and re-sharing whatever that frees. Without the re-share, a
+ * run one GPU-day from done would sit on an equal slice it cannot spend.
+ */
+function _shareIdleAcrossAutoRuns(
+  autoRuns: readonly TrainingRun[],
+  idle: number,
+): Map<string, number> {
+  const shares = new Map<string, number>(autoRuns.map((run) => [run.id, 0]));
+  let pool = Math.max(0, idle);
+  let open = autoRuns.filter((run) => _remainingGpuDays(run) > 0);
+
+  while (open.length > 0 && pool > 1e-12) {
+    const share = pool / open.length;
+    const capped = open.filter((run) => _remainingGpuDays(run) <= share);
+    if (capped.length === 0) {
+      for (const run of open) {
+        shares.set(run.id, share);
+      }
+      break;
+    }
+    for (const run of capped) {
+      const remaining = _remainingGpuDays(run);
+      shares.set(run.id, remaining);
+      pool -= remaining;
+    }
+    const settled = new Set(capped.map((run) => run.id));
+    open = open.filter((run) => !settled.has(run.id));
   }
 
-  return {
-    effectiveByRunId,
-    totalEffectiveReserved,
-    freeGpus: Math.max(0, fleet - totalEffectiveReserved),
-  };
+  return shares;
+}
+
+/** An auto run pinned at zero is a legitimate outcome — manual reservations
+ * and customers both outrank it — but a run that makes no progress for days
+ * with nothing in the log reads as a broken simulation rather than a full one. */
+function _warnOnStarvedAutoRuns(
+  state: GameState,
+  autoRuns: readonly TrainingRun[],
+  idle: number,
+): void {
+  if (idle > 1e-12 || !autoRuns.some((run) => _remainingGpuDays(run) > 0)) {
+    return;
+  }
+  const warning =
+    'auto-reserve training is getting 0 GPUs: manual reservations and serving demand already claim the whole fleet';
+  if (!state.accrual.warnings.includes(warning)) {
+    _warn(state, warning);
+  }
+}
+
+/**
+ * Serving headroom, re-checked against the fleet still on the floor.
+ *
+ * A run that completes hands its rentals back inside `_advanceTraining` —
+ * after the day's plan fixed `freeGpus` from the pre-handback fleet. Serving
+ * must not run on GPUs the lab has already returned to the shared shelf.
+ */
+function _servingGpusAfterTraining(
+  state: GameState,
+  reservations: ReservationPlan,
+): number {
+  const stillHeld = state.trainingRuns.reduce(
+    (sum, run) => sum + (reservations.effectiveByRunId.get(run.id) ?? 0),
+    0,
+  );
+  return Math.min(
+    reservations.freeGpus,
+    Math.max(0, _fleetGpus(state) - stillHeld),
+  );
 }
 
 function _receiveDeliveries(
@@ -615,18 +1068,852 @@ function _growTamDaily(state: GameState): void {
   state.market.tamTokens *= (1 + state.market.tamGrowthPerQuarter) ** (1 / DAYS_PER_QUARTER);
 }
 
-function _advanceRivalsDaily(state: GameState): void {
-  state.rivals = advanceRivalsDaily(
-    state.rivals,
-    _bestPlayerCapability(state),
-    state.dayOfQuarter - 1,
+/** Everything one rival carries from "it has acted" to "it has been paid".
+ * The market is contested in between, so acting and settling are two passes. */
+interface RivalDayContext {
+  operatingRival: Rival;
+  shell: GameState;
+  decision: Rival['decision'];
+  todayActions: ActorActionOutcome[];
+  reservations: ReservationPlan;
+  momentumKick: number;
+  researchSpend: number;
+  trustBefore: number;
+  deprecationToday: number;
+  /** Absent once the lab has left: an exited lab makes no offers. */
+  appeal?: RivalMarketEstimate;
+  solvency: RivalSolvencyState;
+  /** False once the lab has exited — it no longer acts, serves, or books. */
+  trading: boolean;
+}
+
+interface RivalDayPlan {
+  actorActions: ActorActionOutcome[];
+  rivalDecisions: RivalDecisionTelemetry[];
+  contexts: RivalDayContext[];
+  /** The lab holding the benchmark at the opening of the day. */
+  benchmarkLeaderLab?: string;
+  playerIsBenchmarkLeader: boolean;
+}
+
+/** What each strategy does with its weights when the lights go out.
+ *
+ * An open lab's entire thesis is the commons, and a cheap lab never kept its
+ * advantage in the weights anyway — both dump them on the way out. A frontier
+ * lab's weights are the last asset its creditors can price (and the one thing
+ * its safety story will not let it hand over), and an enterprise lab's
+ * customer contracts forbid it — both shelve them. */
+const RIVAL_EXIT_LEGACY: Readonly<Record<RivalStrategy, RivalExitLegacy>> = {
+  frontier: 'shelved',
+  enterprise: 'shelved',
+  open: 'openWeights',
+  cheap: 'openWeights',
+};
+
+function _isDistressRaise(ruleId: string): boolean {
+  return (
+    ruleId === 'cash-distress-accept' || ruleId === 'runway-distress-accept'
   );
 }
 
+/** Insolvent, with no round on the table and no investor left to ask. */
+function _isTerminallyInsolvent(
+  rival: Rival,
+  solvency: RivalSolvencyState,
+): boolean {
+  return (
+    rival.company.cash < 0 &&
+    !rival.pendingOffer &&
+    investorsAreDone(
+      solvency.distressedRaises,
+      rival.finance.lastClosed?.netBurn ?? 0,
+    )
+  );
+}
+
+/**
+ * One day of a rival's lifecycle: solvent, winding down, or gone.
+ *
+ * A lab that runs out of both cash and investors announces its wind-down and
+ * keeps trading for a month — long enough for the player to read The Wire and
+ * position for the share that is about to come loose — and then leaves, fleet
+ * fire-sold and portfolio closed. This is also the late-game release valve:
+ * consolidation hands contested demand back to whoever is still standing.
+ */
+function _advanceRivalLifecycle(
+  rival: Rival,
+  shell: GameState,
+  state: GameState,
+  day: number,
+  events: GameEvent[],
+): RivalSolvencyState {
+  const solvency: RivalSolvencyState = { ...rival.solvency };
+  if (solvency.status === 'exited') {
+    return solvency;
+  }
+
+  if (solvency.status === 'active') {
+    if (!_isTerminallyInsolvent(rival, solvency)) {
+      return solvency;
+    }
+    solvency.status = 'windingDown';
+    solvency.windDownStartedDay = day;
+    solvency.exitDay = day + RIVAL_WIND_DOWN_DAYS;
+    _announceRival(
+      state,
+      events,
+      'rivalWindDown',
+      `${rival.name} is insolvent and has begun winding down — its investors declined another round.`,
+      rival.id,
+    );
+    return solvency;
+  }
+
+  if (day < (solvency.exitDay ?? Number.POSITIVE_INFINITY)) {
+    return solvency;
+  }
+
+  solvency.status = 'exited';
+  solvency.legacy = RIVAL_EXIT_LEGACY[rival.strategy];
+  _fireSaleFleet(shell, rival.name);
+  _closeRivalPortfolio(shell);
+  _announceRival(
+    state,
+    events,
+    'rivalExit',
+    solvency.legacy === 'openWeights'
+      ? `${rival.name} has shut down and released ${rival.modelName}'s weights on the way out.`
+      : `${rival.name} has shut down; ${rival.modelName} was shelved with the company.`,
+    rival.id,
+  );
+  return solvency;
+}
+
+/** Everyone knows why the fleet is for sale, so it does not fetch book value.
+ * The racks themselves do not evaporate: somebody bought them, and in a market
+ * with three hyperscalers in it, somebody is one of the hyperscalers. They
+ * come back as rentable capacity, which is what makes fleet conservation an
+ * invariant the whole simulation can be checked against. */
+function _fireSaleFleet(shell: GameState, labName: string): void {
+  const proceeds =
+    shell.company.gpus * shell.gpuMarket.pricePerGpu * RIVAL_FIRE_SALE_FRACTION;
+  if (proceeds > 0) {
+    _mutateCash(shell, 'fireSale', `Fire sale of ${labName}'s GPU fleet`, proceeds);
+  }
+  _absorbFleetIntoPools(shell.hyperscalers, shell.company.gpus);
+  shell.company.gpus = 0;
+  // The rented half of a dead lab's fleet goes straight back to the pools it
+  // came from — those racks are somebody else's property and always were.
+  _releaseGpus(shell, shell.company.rentedGpus);
+  shell.company.rentedGpus = 0;
+  shell.company.rentals = {};
+  shell.company.autoRentedGpus = 0;
+  shell.company.autoRent = undefined;
+  shell.trainingRuns = [];
+  shell.pendingGpuDeliveries = [];
+}
+
+/** Nothing an exited lab shipped is still on sale, whatever happened to the
+ * weights: the legacy decides what the benchmark board remembers, not what
+ * the market can buy. */
+function _closeRivalPortfolio(shell: GameState): void {
+  for (const model of shell.models) {
+    if (model.status === 'deprecated') {
+      continue;
+    }
+    model.status = 'deprecated';
+    model.demandBase = 0;
+    model.demandRamp = undefined;
+  }
+}
+
+function _announceRival(
+  state: GameState,
+  events: GameEvent[],
+  kind: GameEvent['kind'],
+  message: string,
+  actorId: string,
+): void {
+  state.accrual.headlines.push(message);
+  events.push({ kind, message, actorId });
+}
+
+/** Autonomous rivals decide through canonical PlayerAction commands and then
+ * advance on the same resource/training machinery as the player. The adapter
+ * keeps policy, action execution, and compatibility projections separate.
+ *
+ * Pass one only: decide, act, train, research, and price an appeal. Nobody is
+ * served until `_resolveMarketDay` has divided the contested pool. */
+/**
+ * Everything a customer could put on a purchase order today, as capability
+ * against price.
+ *
+ * Eligibility is the leaderboards' own — `isBoardEligible` for what is on sale,
+ * `pricePerfEligibleRivals` for whose catalogue still trades — so a lab's idea
+ * of the market is exactly the board the player reads on the Models tab.
+ */
+function _marketPriceOffers(state: GameState): MarketPriceOffer[] {
+  const offers: MarketPriceOffer[] = [];
+  const collect = (actorId: string, models: readonly ModelEntity[]): void => {
+    for (const model of models) {
+      if (!isBoardEligible(model) || model.price <= 0) continue;
+      offers.push({
+        actorId,
+        capability: model.stats.capability,
+        price: model.price,
+      });
+    }
+  };
+  collect('player', state.models);
+  for (const rival of pricePerfEligibleRivals(state.rivals)) {
+    collect(rival.id, rival.models ?? []);
+  }
+  return offers;
+}
+
+function _advanceRivalAgents(
+  state: GameState,
+  day: number,
+  events: GameEvent[],
+): RivalDayPlan {
+  const actorActions: ActorActionOutcome[] = [];
+  const rivalDecisions: RivalDecisionTelemetry[] = [];
+  const playerBestCapability = _bestPlayerCapability(state) ?? 0;
+  // Customer demand is priced against the benchmark leader known at the
+  // opening of the day. A release earns the leader multiplier on the next
+  // tick, avoiding actor-order advantages inside this map.
+  const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
+  const playerIsBenchmarkLeader = playerBenchmarkRank(state) === 1;
+  // Balance pass 2: the price/capability cross-section every lab can see —
+  // read once, at the opening of the day, so no rival prices against a move a
+  // rival earlier in the loop made this morning.
+  const marketOffers = _marketPriceOffers(state);
+
+  const contexts = state.rivals.map((rawRival) => {
+    const rival = normalizeRival(
+      rawRival,
+      state.quarter,
+      state.dayOfQuarter,
+    );
+    const shell = _rivalShell(state, rival);
+    const trustBefore = rival.company.trust;
+    const solvency = _advanceRivalLifecycle(rival, shell, state, day, events);
+    let decision = { ...rival.decision };
+    let todayActions: ActorActionOutcome[] = [];
+    let deprecationToday = 0;
+
+    if (solvency.status === 'exited') {
+      // A lab that has left the market keeps its history and nothing else.
+      return {
+        operatingRival: _syncRivalResources(rival, shell, decision),
+        shell,
+        decision,
+        todayActions,
+        reservations: _planReservations(shell, 0),
+        momentumKick: 0,
+        researchSpend: 0,
+        trustBefore,
+        deprecationToday,
+        solvency,
+        trading: false,
+      };
+    }
+
+    // The fleet yesterday's book asked for. Every capacity decision below —
+    // what to rent, what to buy, what training may hold, what is left to serve
+    // with — is made against this one number, so it is computed once, before
+    // the board meeting, rather than three times with three blind spots.
+    const servingForecastGpus = _rivalServingForecastGpus(shell, rival);
+
+    // A lab in wind-down is a going concern that has stopped making plans.
+    if (solvency.status === 'active' && day >= decision.nextDecisionDay) {
+      const fundingOffer = rival.pendingOffer
+        ? { ...rival.pendingOffer }
+        : undefined;
+      const plan = planRivalDecision({
+        day,
+        quarter: state.quarter,
+        playerBestCapability,
+        benchmarkCeiling: state.market.benchmarkCeiling,
+        rival,
+        rentPerQuarter: state.gpuMarket.rentPerQuarter,
+        gpuSpotPrice: state.gpuMarket.pricePerGpu,
+        openGpuOrderUnits:
+          openOrderFor(state.gpuMarket.producer, rival.id)?.order.units ?? 0,
+        servingForecastGpus,
+        marketOffers,
+      });
+      const context = _applyActions(shell, plan.actions, rival.id, 'rival');
+      deprecationToday = context.deprecationToday;
+      todayActions = context.actorActions;
+      actorActions.push(...todayActions);
+      const evidenceDay =
+        plan.response.evidenceDay !== undefined &&
+        plan.response.evidenceDay < day
+          ? plan.response.evidenceDay
+          : undefined;
+      const operatingEvidenceDay =
+        plan.operating.evidenceDay !== undefined &&
+        plan.operating.evidenceDay < day
+          ? plan.operating.evidenceDay
+          : undefined;
+      const fundingEvidenceDay =
+        plan.funding.evidenceDay !== undefined &&
+        plan.funding.evidenceDay < day
+          ? plan.funding.evidenceDay
+          : undefined;
+      const fundingAccepted = todayActions.some(
+        (entry) =>
+          entry.outcome === 'accepted' &&
+          entry.action.type === 'acceptFunding',
+      );
+      if (fundingAccepted && _isDistressRaise(plan.funding.ruleId)) {
+        solvency.distressedRaises += 1;
+      }
+      rivalDecisions.push({
+        day,
+        actorId: rival.id,
+        coreStrategy: rival.strategy,
+        previousProgram: plan.response.previousProgram,
+        activeProgram: plan.response.activeProgram,
+        responseRuleId: plan.response.ruleId,
+        ...(evidenceDay !== undefined ? { evidenceDay } : {}),
+        operatingRuleId: plan.operating.ruleId,
+        ...(operatingEvidenceDay !== undefined
+          ? { operatingEvidenceDay }
+          : {}),
+        operatingRationale: plan.operating.rationale,
+        fundingRuleId: plan.funding.ruleId,
+        ...(fundingEvidenceDay !== undefined
+          ? { fundingEvidenceDay }
+          : {}),
+        ...(plan.funding.evidenceQuarter !== undefined
+          ? { fundingEvidenceQuarter: plan.funding.evidenceQuarter }
+          : {}),
+        ...(typeof plan.funding.runwayQuarters === 'number' &&
+        Number.isFinite(plan.funding.runwayQuarters)
+          ? { fundingRunwayQuarters: plan.funding.runwayQuarters }
+          : {}),
+        fundingRationale: plan.funding.rationale,
+        computeRuleId: plan.compute.ruleId,
+        ...(plan.compute.orderedUnits > 0
+          ? { computeOrderedUnits: plan.compute.orderedUnits }
+          : {}),
+        computeRationale: plan.compute.rationale,
+        rationale: plan.response.rationale,
+      });
+      const operatingBook =
+        plan.operating.acted &&
+        operatingEvidenceDay !== undefined &&
+        rival.lastDayStats?.day === operatingEvidenceDay
+          ? rival.lastDayStats
+          : undefined;
+      decision = {
+        ...decision,
+        // A competitor's board meeting does not run on a metronome, and a
+        // player should not be able to time one to the day.
+        nextDecisionDay:
+          day +
+          Math.max(
+            1,
+            decision.cadenceDays +
+              rivalCadenceJitterDays(state.seed, rival.id, day),
+          ),
+        activeProgram: plan.response.activeProgram,
+        lastPivotDay: plan.response.lastPivotDay,
+        lastResponseRuleId: plan.response.ruleId,
+        lastResponseEvidenceDay:
+          plan.response.lastResponseEvidenceDay,
+        marketResponse: plan.response.marketResponse,
+        operatingResponse: operatingBook
+          ? {
+              ruleId: plan.operating.ruleId,
+              summary: plan.operating.rationale,
+              evidence:
+                `${((1 - operatingBook.degradation) * 100).toFixed(0)}% served · ` +
+                `$${Math.round(operatingBook.revenueToday).toLocaleString('en-US')} revenue · ` +
+                `${operatingBook.netToday >= 0 ? '+' : '-'}$${Math.round(Math.abs(operatingBook.netToday)).toLocaleString('en-US')} net/day`,
+              evidenceDay: operatingBook.day,
+            }
+          : decision.operatingResponse,
+        capitalResponse: fundingOffer
+          ? {
+              ruleId: plan.funding.ruleId,
+              outcome: fundingAccepted ? 'accepted' : 'held',
+              summary: plan.funding.rationale,
+              evidence:
+                `${fundingAccepted ? 'Raised' : 'Held'} ` +
+                `$${Math.round(fundingOffer.amount).toLocaleString('en-US')} ` +
+                `for ${(fundingOffer.equityFraction * 100).toFixed(0)}% at ` +
+                `$${Math.round(fundingOffer.valuation).toLocaleString('en-US')} valuation · ` +
+                `${(shell.company.ownershipFraction * 100).toFixed(1)}% founder ownership`,
+              ...(fundingEvidenceDay !== undefined
+                ? { evidenceDay: fundingEvidenceDay }
+                : {}),
+              ...(plan.funding.evidenceQuarter !== undefined
+                ? { evidenceQuarter: plan.funding.evidenceQuarter }
+                : {}),
+              runwayQuarters:
+                plan.funding.runwayQuarters ??
+                rival.finance.lastClosed?.runwayQuarters ??
+                null,
+            }
+          : decision.capitalResponse,
+        lastRationale: plan.rationale,
+      };
+      if (
+        todayActions.some(
+          (entry) => entry.outcome === 'accepted' && entry.action.type === 'startPretrain',
+        )
+      ) {
+        decision.modelCounter += 1;
+      }
+    }
+
+    const rivalEvents: GameEvent[] = [];
+    _receiveDeliveries(shell, day, rivalEvents);
+    // The same auto-rent pass the player gets, off the same kind of forecast:
+    // one mechanism, honoured daily, for every lab in the market.
+    _applyAutoRentFor(shell, servingForecastGpus);
+    // Serve-first: training yields to a paying book, down to a floor. See
+    // `_enforceRivalServeFirst`.
+    _enforceRivalServeFirst(shell, servingForecastGpus);
+    // Pass one runs before `_resolveMarketDay`, so a rival cannot plan against
+    // today's contest. Its forecast is yesterday's settled book — the same
+    // discipline every other rival response uses, and, unlike the uncontested
+    // demand curve, a number that actually exists for a rival.
+    const reservations = _planReservations(shell, servingForecastGpus);
+    const momentumKick = _advanceTraining(
+      shell,
+      reservations,
+      rivalEvents,
+      rivalTrainingCompute(state.seed, rival.id, day),
+    );
+    const researchSpend = _advanceResearch(shell, rivalEvents);
+    // A rival's routine training noise stays off the player's wire, but a
+    // completed post-train is market news for the same reason a release is:
+    // it moved a competitor's benchmark, and the player can see benchmarks.
+    for (const rivalEvent of rivalEvents) {
+      if (rivalEvent.kind === 'posttrainComplete') {
+        events.push({ ...rivalEvent, actorId: rival.id });
+      }
+    }
+    const operatingRival = _projectRivalActions(
+      _syncRivalResources(rival, shell, decision),
+      todayActions,
+      state.quarter,
+    );
+    const appeal = estimateRivalDemand(
+      operatingRival,
+      state.market,
+      benchmarkLeaderLab,
+    );
+
+    return {
+      operatingRival,
+      shell,
+      decision,
+      todayActions,
+      reservations,
+      momentumKick,
+      researchSpend,
+      trustBefore,
+      deprecationToday,
+      appeal,
+      solvency,
+      trading: true,
+    };
+  });
+
+  return {
+    actorActions,
+    rivalDecisions,
+    contexts,
+    benchmarkLeaderLab,
+    playerIsBenchmarkLeader,
+  };
+}
+
+/**
+ * Pass two: hand each rival the tokens the contested market actually gave it,
+ * then close its operating books exactly as the player's are closed.
+ */
+function _settleRivalDay(
+  state: GameState,
+  day: number,
+  plan: RivalDayPlan,
+  contest: ContestedMarketDay,
+  events: GameEvent[],
+): void {
+  state.rivals = plan.contexts.map((context) => {
+    const {
+      operatingRival,
+      shell,
+      decision,
+      todayActions,
+      reservations,
+      momentumKick,
+      researchSpend,
+      trustBefore,
+      deprecationToday,
+      solvency,
+    } = context;
+    if (!context.trading) {
+      // Exited: no serving, no books, no new operating record. The market
+      // redistributes its demand simply because it stopped bidding.
+      return { ...operatingRival, solvency };
+    }
+    const servingGpus = _servingGpusAfterTraining(shell, reservations);
+    const serving = computeRivalServing(
+      operatingRival,
+      contest.rivalRequests.get(operatingRival.id) ?? _emptyRivalRequest(),
+      servingGpus,
+    );
+    for (const modelOutcome of serving.models) {
+      const model = shell.models.find(
+        (candidate) => candidate.id === modelOutcome.modelId,
+      );
+      if (!model) {
+        continue;
+      }
+      _mutateCash(
+        shell,
+        `serving:${model.id}`,
+        `Revenue from ${model.name}`,
+        modelOutcome.revenue,
+      );
+      model.lifetime.revenue += modelOutcome.revenue;
+      model.lifetime.cost += modelOutcome.cost;
+    }
+    _updateTrust(shell, serving.degradation, deprecationToday);
+    _updateSentimentForServing(shell, serving.degradation);
+    _updateMomentum(shell, serving.degradation, momentumKick);
+    _decayHype(shell);
+    const opex = _bookOpex(shell);
+    const rent = _bookRent(shell);
+    const dataLicenses = _bookDataLicenses(shell);
+    const costToday = opex + rent + researchSpend + dataLicenses;
+    const revenueToday = serving.models.reduce(
+      (sum, model) => sum + model.revenue,
+      0,
+    );
+
+    let rival = _syncRivalResources(operatingRival, shell, {
+      ...decision,
+      // A sustained run of clean days is the evidence a lab needs before it
+      // walks an emergency price repair back toward its doctrine.
+      healthyServiceDays:
+        serving.degradation < SERVICE_OUTAGE_THRESHOLD
+          ? (decision.healthyServiceDays ?? 0) + 1
+          : 0,
+    });
+    rival.solvency = solvency;
+    rival.finance = {
+      ...rival.finance,
+      current: accrueQuarterFinance(rival.finance.current, {
+        revenue: revenueToday,
+        opex,
+        research: researchSpend,
+        rent,
+        dataLicenses,
+      }),
+    };
+    rival.lastDayStats = {
+      day,
+      actorId: rival.id,
+      actorKind: 'rival',
+      labName: rival.name,
+      strategyId: rival.strategy,
+      cash: rival.company.cash,
+      demandTokens: serving.demandTokens,
+      servedTokens: serving.servedTokens,
+      segmentDemand: { ...serving.segmentDemand },
+      segmentServed: { ...serving.segmentServed },
+      revenueToday,
+      costToday,
+      netToday: revenueToday - costToday,
+      degradation: serving.degradation,
+      ownedGpus: rival.company.gpus,
+      rentedGpus: rival.company.rentedGpus,
+      reservedGpus: reservations.totalEffectiveReserved,
+      freeGpus: servingGpus,
+      gpusServing: serving.models.reduce(
+        (sum, model) => sum + model.gpusUsed,
+        0,
+      ),
+      gpusRequested: serving.gpusRequested,
+      trust: rival.company.trust,
+      trustDelta: rival.company.trust - trustBefore,
+      sentiment: rival.company.sentiment,
+      momentum: rival.company.momentum,
+    };
+    if (state.dayOfQuarter === DAYS_PER_QUARTER) {
+      rival = _closeRivalQuarterFinance(
+        rival,
+        state.quarter,
+        day,
+      );
+    }
+
+    for (const entry of todayActions) {
+      const action = entry.action;
+      if (entry.outcome !== 'accepted' || action.type !== 'deploy') {
+        continue;
+      }
+      const model = rival.models.find((candidate) => candidate.id === action.modelId);
+      if (!model) {
+        continue;
+      }
+      const message = `${rival.name} deployed ${model.name} — capability ${model.stats.capability.toFixed(0)}`;
+      state.accrual.headlines.push(message);
+      events.push({
+        kind: 'rivalRelease',
+        message,
+        modelId: model.id,
+        actorId: rival.id,
+      });
+    }
+
+    return {
+      ...rival,
+      hype: rival.company.hype,
+      momentum: rival.company.momentum,
+    };
+  });
+}
+
+/** Close only the rival's finance books. Market, benchmark, events, and player
+ * quarter lifecycle remain owned by `_closeQuarter`. */
+function _closeRivalQuarterFinance(
+  rival: Rival,
+  quarter: number,
+  closedDay: number,
+): Rival {
+  const ledger =
+    rival.finance.current.quarter === quarter
+      ? rival.finance.current
+      : emptyQuarterFinanceLedger(quarter, false);
+  if (!ledger.complete) {
+    return {
+      ...rival,
+      finance: {
+        current: emptyQuarterFinanceLedger(quarter + 1),
+        lastClosed: rival.finance.lastClosed,
+      },
+    };
+  }
+  const settlement = settleQuarterFinance({
+    quarterRevenue: ledger.revenue,
+    recurringCosts: {
+      opex: ledger.opex,
+      research: ledger.research,
+      rent: ledger.rent,
+      dataLicenses: ledger.dataLicenses,
+    },
+    hype: rival.company.hype,
+    cash: rival.company.cash,
+    lastRoundValuation: rival.lastRoundValuation,
+    patience: { distressedRaises: rival.solvency.distressedRaises },
+  });
+  const book = {
+    quarter: ledger.quarter,
+    revenue: ledger.revenue,
+    opex: ledger.opex,
+    research: ledger.research,
+    rent: ledger.rent,
+    dataLicenses: ledger.dataLicenses,
+  };
+  const summary: QuarterFinanceSummary = {
+    ...book,
+    closedDay,
+    recurringCostsTotal: settlement.recurringCostsTotal,
+    realizedNet: settlement.realizedNet,
+    netBurn: settlement.netBurn,
+    runwayQuarters: settlement.runwayQuarters,
+    valuation: settlement.valuation,
+    cash: rival.company.cash,
+    ownershipFraction: rival.company.ownershipFraction,
+    lastRoundValuation: rival.lastRoundValuation,
+    offer: settlement.offer ? { ...settlement.offer } : undefined,
+  };
+
+  return {
+    ...rival,
+    company: {
+      ...rival.company,
+      valuation: settlement.valuation,
+    },
+    pendingOffer: settlement.offer
+      ? { ...settlement.offer }
+      : undefined,
+    finance: {
+      current: emptyQuarterFinanceLedger(quarter + 1),
+      lastClosed: summary,
+    },
+  };
+}
+
+/**
+ * Record today's market outcome only after every rival has decided and acted.
+ * A Dn policy therefore sees memory through Dn-1, while the returned state is
+ * ready to expose Dn as causal evidence on the next tick.
+ */
+function _recordRivalMarketEvidence(
+  state: GameState,
+  dayStats: DayStats,
+): void {
+  const ranked = [...dayStats.shares].sort(
+    (left, right) =>
+      right.share - left.share ||
+      left.actorId.localeCompare(right.actorId),
+  );
+  const rankByActor = new Map(
+    ranked.map((entry, index) => [entry.actorId, index + 1] as const),
+  );
+  const leader = ranked[0];
+
+  state.rivals = state.rivals.map((rival) => {
+    const share = dayStats.shares.find(
+      (entry) => entry.actorId === rival.id,
+    );
+    if (!share) {
+      return rival;
+    }
+
+    return {
+      ...rival,
+      decision: {
+        ...rival.decision,
+        marketMemory: compactRivalMarketMemory(
+          recordRivalMarketEvidence(rival.decision.marketMemory, {
+            day: dayStats.day,
+            quarter:
+              Math.floor((dayStats.day - 1) / DAYS_PER_QUARTER) + 1,
+            marketShare: share.share,
+            rank: rankByActor.get(rival.id),
+            segmentShares: { ...share.segmentShares },
+            playerShare: dayStats.marketShare,
+            leaderActorId: leader?.actorId,
+            leaderShare: leader?.share,
+          }),
+        ),
+      },
+    };
+  });
+}
+
+function _rivalShell(state: GameState, rival: Rival): GameState {
+  return {
+    quarter: state.quarter,
+    dayOfQuarter: state.dayOfQuarter,
+    seed: state.seed,
+    company: _cloneCompany(rival.company),
+    models: rival.models.map((model) => ({
+      ...model,
+      stats: { ...model.stats },
+      demandMix: { ...model.demandMix },
+      demandRamp: model.demandRamp ? { ...model.demandRamp } : undefined,
+      segmentBias: model.segmentBias ? { ...model.segmentBias } : undefined,
+      lifetime: { ...model.lifetime },
+    })),
+    trainingRuns: rival.trainingRuns.map((run) => ({ ...run })),
+    research: {
+      ...rival.research,
+      queue: [...rival.research.queue],
+      progress: { ...rival.research.progress },
+      unlocked: [...rival.research.unlocked],
+      multipliers: { ...rival.research.multipliers },
+    },
+    rivals: [],
+    market: { ...state.market },
+    // Shared by reference on purpose: this is THE compute market, and a rival
+    // acting through `_applyActions` has to stand in the same producer queue
+    // and draw down the same hyperscaler pools the player does.
+    gpuMarket: state.gpuMarket,
+    hyperscalers: state.hyperscalers,
+    pendingGpuDeliveries: rival.pendingGpuDeliveries.map((delivery) => ({
+      ...delivery,
+    })),
+    dataSources: [...rival.dataSources],
+    pendingOffer: rival.pendingOffer ? { ...rival.pendingOffer } : undefined,
+    lastRoundValuation: rival.lastRoundValuation,
+    eventsEnabled: false,
+    accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
+  };
+}
+
+function _syncRivalResources(
+  rival: Rival,
+  shell: GameState,
+  decision: Rival['decision'],
+): Rival {
+  return {
+    ...rival,
+    company: shell.company,
+    models: shell.models,
+    trainingRuns: shell.trainingRuns,
+    research: shell.research,
+    pendingGpuDeliveries: shell.pendingGpuDeliveries,
+    dataSources: shell.dataSources,
+    pendingOffer: shell.pendingOffer,
+    lastRoundValuation: shell.lastRoundValuation,
+    decision,
+  };
+}
+
+function _projectRivalActions(
+  rival: Rival,
+  actorActions: readonly ActorActionOutcome[],
+  quarter: number,
+): Rival {
+  let projected = rival;
+
+  for (const entry of actorActions) {
+    if (entry.outcome !== 'accepted') {
+      continue;
+    }
+    const action = entry.action;
+    if (action.type === 'deploy') {
+      const model = projected.models.find((candidate) => candidate.id === action.modelId);
+      if (!model) {
+        continue;
+      }
+      projected = {
+        ...projected,
+        modelName: model.name,
+        modelVersion: projected.modelVersion + 1,
+        capability: model.stats.capability,
+        price: model.price,
+        lastReleaseQuarter: quarter,
+        momentum: projected.company.momentum,
+      };
+    } else if (action.type === 'setPrice') {
+      const model = projected.models.find((candidate) => candidate.id === action.modelId);
+      if (model?.name === projected.modelName) {
+        projected = { ...projected, price: model.price };
+      }
+    }
+  }
+
+  return projected;
+}
+
+/**
+ * `computeNoise` is the seeded, bounded multiplier on how much a completed run
+ * *effectively* got out of its cluster. Rivals pass one; the player always
+ * passes 1, so the player's own training stays a promise the UI can keep.
+ *
+ * It multiplies compute, not capability, because the scaling law is
+ * logarithmic: +/-5% of effective compute is +/-0.4 capability points, which
+ * is a real edge over a run without being a coin flip on a close benchmark
+ * race. The same +/-5% applied to capability directly would be +/-3 points at
+ * the frontier — a quarter and a half of growth, decided by a dice roll.
+ */
 function _advanceTraining(
   state: GameState,
   reservations: ReservationPlan,
   events: GameEvent[],
+  computeNoise = 1,
 ): number {
   const remaining: TrainingRun[] = [];
   let momentumKick = 0;
@@ -634,12 +1921,15 @@ function _advanceTraining(
   for (const run of state.trainingRuns) {
     const investedToday = reservations.effectiveByRunId.get(run.id) ?? 0;
     // The final day invests only what the run still needs — no overshoot.
+    const absorbed = run.autoReserve
+      ? investedToday
+      : Math.min(run.reservedGpus, investedToday);
     const advanced = {
       ...run,
+      lastInvestedGpus: absorbed,
       investedGpuDays: Math.min(
         run.targetGpuDays,
-        run.investedGpuDays +
-          (run.autoReserve ? investedToday : Math.min(run.reservedGpus, investedToday)),
+        run.investedGpuDays + absorbed,
       ),
     };
 
@@ -657,7 +1947,7 @@ function _advanceTraining(
 
     if (advanced.kind === 'pretrain') {
       const capability = capabilityFromCompute(
-        advanced.investedGpuDays,
+        advanced.investedGpuDays * computeNoise,
         model.algoEfficiency,
         model.dataQuality,
         model.paramsB,
@@ -685,10 +1975,11 @@ function _advanceTraining(
       _chainPosttrain(state, remaining, advanced, model);
     } else if (advanced.kind === 'posttrain') {
       const previousCapability = model.stats.capability;
+      const previousAlignment = model.stats.alignment;
       model.stats.capability = posttrainCapability(
         model.baseCapability,
         state.research.multipliers.postTrainHeadroom,
-        model.investedPosttrainCompute + advanced.investedGpuDays,
+        model.investedPosttrainCompute + advanced.investedGpuDays * computeNoise,
       );
       const gains = posttrainBenchGains(model.stats.capability - previousCapability);
       model.stats.knowledge += gains.knowledge;
@@ -696,19 +1987,39 @@ function _advanceTraining(
       model.stats.capability = (model.stats.knowledge + model.stats.alignment) / 2;
       model.investedPosttrainCompute += advanced.investedGpuDays;
       state.accrual.headlines.push(`${model.name} completed post-training`);
+      // Its own kind, not `modelReady`: a post-train on a model that is already
+      // serving has nothing to deploy, and stopping the clock to say so is an
+      // interruption that asks the player for a decision they cannot make.
       events.push({
-        kind: 'modelReady',
-        message: `${model.name} post-training complete`,
+        kind: 'posttrainComplete',
+        message: `${model.name} post-training complete — alignment ${previousAlignment.toFixed(
+          0,
+        )} → ${model.stats.alignment.toFixed(0)}, capability ${previousCapability.toFixed(
+          0,
+        )} → ${model.stats.capability.toFixed(0)}`,
         modelId: model.id,
       });
     } else {
-      const capability = advanced.distillCapability ?? model.stats.capability;
+      // Distillation has no compute law of its own, so the same compute draw
+      // is converted to the capability points it would have been worth:
+      // SCALING_K points per 10x of effective compute.
+      const noiseShift = SCALING_K * Math.log10(computeNoise);
+      const capability =
+        (advanced.distillCapability ?? model.stats.capability) + noiseShift;
       const split = pretrainBenchSplit(capability);
       model.status = 'ready';
       model.baseCapability = capability;
       model.stats.capability = capability;
-      model.stats.knowledge = advanced.distillKnowledge ?? split.knowledge;
-      model.stats.alignment = advanced.distillAlignment ?? split.alignment;
+      // The bench split rides the same draw as the aggregate, so
+      // capability === (knowledge + alignment) / 2 stays true.
+      model.stats.knowledge =
+        advanced.distillKnowledge !== undefined
+          ? advanced.distillKnowledge + noiseShift
+          : split.knowledge;
+      model.stats.alignment =
+        advanced.distillAlignment !== undefined
+          ? advanced.distillAlignment + noiseShift
+          : split.alignment;
       model.stats.efficiency = DISTILL_EFFICIENCY;
       model.investedPretrainCompute = advanced.investedGpuDays;
       state.accrual.headlines.push(`${model.name} completed distillation`);
@@ -742,7 +2053,15 @@ function _chainPosttrain(
     id: _nextRunId(state, remaining),
     kind: 'posttrain',
     modelId: model.id,
-    reservedGpus: completedPretrain.reservedGpus,
+    // The chain inherits the pretrain's reservation — that is the point of
+    // pre-allocating — but `_releaseRunRentals` has already run, so a pretrain
+    // that rented its own cluster leaves a number the fleet can no longer
+    // honour. `startPosttrain` clamps an explicit reservation to the fleet;
+    // chaining is the same claim and gets the same clamp.
+    reservedGpus: Math.min(
+      Math.max(0, completedPretrain.reservedGpus),
+      _fleetGpus(state),
+    ),
     autoReserve: completedPretrain.autoReserve,
     targetGpuDays: budget,
     investedGpuDays: 0,
@@ -790,18 +2109,131 @@ function _advanceResearch(state: GameState, events: GameEvent[]): number {
   return dailyCost;
 }
 
+/** Today's contested market, sliced the way each actor's serving code wants. */
+interface ContestedMarketDay {
+  /** Player model id -> tokens the market asked that model for, by segment. */
+  playerRequests: Map<string, Record<Segment, number>>;
+  /** Rival id -> its whole slice of the pool. */
+  rivalRequests: Map<string, RivalDemandRequest>;
+}
+
+/**
+ * Divide one contested pool per segment across every serving actor-model.
+ *
+ * This is the single place demand becomes tokens. The player and every rival
+ * bring the same two numbers — organic appeal and product quality — through
+ * the same helpers, so nobody has a private demand curve any more.
+ */
+function _resolveMarketDay(
+  state: GameState,
+  plan: RivalDayPlan,
+  day: number,
+): ContestedMarketDay {
+  const playerHalo = competitiveHaloMultiplier({
+    benchmarkLeader: plan.playerIsBenchmarkLeader,
+    trust: state.company.trust,
+  });
+  const offers: MarketOffer[] = [
+    ..._servableModels(state).map((model) => ({
+      actorId: 'player',
+      modelId: model.id,
+      appealBySegment: dailyDemandBySegment(
+        model,
+        state.company.hype,
+        state.company.ecosystem,
+      ),
+      qualityBySegment: _modelQualityBySegment(model),
+      halo: playerHalo,
+    })),
+    ...plan.contexts.flatMap((context) =>
+      context.appeal ? _rivalMarketOffers(context, context.appeal) : [],
+    ),
+  ];
+  const outcome = resolveContestedMarket({
+    offers,
+    tamTokens: state.market.tamTokens,
+    adoption: state.market.segmentAdoption,
+    // Customers arrive lumpy. Mean-preserving, so the long-run pool is the
+    // deterministic pool and Cycle 1's conservation contract is untouched.
+    demandWobble: (segment) => segmentDemandWobble(state.seed, day, segment),
+  });
+  state.market.segmentAdoption = outcome.adoption;
+
+  const playerRequests = new Map<string, Record<Segment, number>>();
+  const rivalRequests = new Map<string, MutableRivalRequest>();
+  for (const allocation of outcome.allocations) {
+    if (allocation.actorId === 'player') {
+      playerRequests.set(allocation.modelId, allocation.tokensBySegment);
+      continue;
+    }
+
+    const bucket =
+      rivalRequests.get(allocation.actorId) ?? _emptyRivalRequest();
+    bucket.modelDemand.push({
+      modelId: allocation.modelId,
+      demandTokens: allocation.tokens,
+      demandBySegment: allocation.tokensBySegment,
+    });
+    addSegmentsInto(bucket.tokensBySegment, allocation.tokensBySegment);
+    rivalRequests.set(allocation.actorId, bucket);
+  }
+
+  return { playerRequests, rivalRequests };
+}
+
+interface MutableRivalRequest {
+  tokensBySegment: Record<Segment, number>;
+  modelDemand: RivalModelDemandAllocation[];
+}
+
+function _emptyRivalRequest(): MutableRivalRequest {
+  return { tokensBySegment: emptySegments(), modelDemand: [] };
+}
+
+function _rivalMarketOffers(
+  context: RivalDayContext,
+  appeal: RivalMarketEstimate,
+): MarketOffer[] {
+  return appeal.modelDemand.map((allocation) => {
+    const model = context.operatingRival.models.find(
+      (candidate) => candidate.id === allocation.modelId,
+    );
+    return {
+      actorId: context.operatingRival.id,
+      modelId: allocation.modelId,
+      appealBySegment: { ...allocation.demandBySegment },
+      qualityBySegment: model
+        ? _modelQualityBySegment(model)
+        : emptySegments(),
+      halo: appeal.halo,
+    };
+  });
+}
+
+function _modelQualityBySegment(model: ModelEntity): Record<Segment, number> {
+  return Object.fromEntries(
+    _segmentKeys().map((segment) => [
+      segment,
+      modelSegmentDemandUtility(model, segment),
+    ]),
+  ) as Record<Segment, number>;
+}
+
 function _serveDaily(
   state: GameState,
   freeGpus: number,
   suppressDemandEvolutionIds = new Set<string>(),
+  requestedBySegment?: ReadonlyMap<string, Record<Segment, number>>,
 ): {
   demandTokens: number;
   servedTokens: number;
   degradation: number;
   revenueToday: number;
   gpusServing: number;
+  gpusRequested: number;
   models: DayStats['models'];
   segmentDemand: DayStats['segmentDemand'];
+  segmentServed: DayStats['segmentDemand'];
 } {
   const models = _servableModels(state);
   const outcome = computeDailyServing({
@@ -815,6 +2247,7 @@ function _serveDaily(
     inferenceThroughput: state.research.multipliers.inferenceThroughput,
     tamGrowthPerQuarter: state.market.tamGrowthPerQuarter,
     suppressDemandEvolutionIds,
+    requestedBySegment,
   });
 
   for (const modelOutcome of outcome.models) {
@@ -846,10 +2279,10 @@ function _serveDaily(
   }
 
   const segmentDemand = emptySegments();
+  const segmentServed = emptySegments();
   for (const model of outcome.models) {
-    for (const segment of _segmentKeys()) {
-      segmentDemand[segment] += model.demandBySegment[segment];
-    }
+    addSegmentsInto(segmentDemand, model.demandBySegment);
+    addSegmentsInto(segmentServed, model.servedBySegment);
   }
 
   return {
@@ -859,7 +2292,9 @@ function _serveDaily(
     degradation: outcome.degradation,
     revenueToday: outcome.models.reduce((sum, model) => sum + model.revenue, 0),
     gpusServing: outcome.models.reduce((sum, model) => sum + model.gpusUsed, 0),
+    gpusRequested: outcome.gpusRequested,
     segmentDemand,
+    segmentServed,
     models: outcome.models.map((model) => ({
       modelId: model.modelId,
       demandTokens: model.demandTokens,
@@ -873,40 +2308,56 @@ function _serveDaily(
   };
 }
 
+/**
+ * The one canonical market share, measured on tokens actually delivered.
+ *
+ * Requested demand a lab cannot serve is not market share: it is a queue of
+ * disappointed customers, and it already costs that lab trust, sentiment and
+ * momentum. Standings, endings, telemetry and the UI all read this number;
+ * `demandTokens` rides along as a clearly separate diagnostic.
+ */
 function _marketShareStats(
   state: GameState,
-  playerTokens: number,
+  actorStats: readonly ActorDayStats[],
 ): Pick<DayStats, 'marketShare' | 'shares'> {
-  // Rival demand rides the same adoption wave the player does — otherwise
-  // TAM growth hands the player free market share (v2.6 balance pass).
-  const tamFactor = state.market.tamTokens / TAM_START;
-  const rivalEntries = state.rivals.map((rival) => {
-    const tokens =
-      RIVAL_DEMAND_SCALE *
-      tamFactor *
-      (rival.capability / 50) *
-      (REFERENCE_PRICE / Math.max(rival.price, 0.01)) ** PRICE_ELASTICITY *
-      (1 + (rival.hype / 100) * HYPE_DEMAND_WEIGHT) *
-      (1 + rival.momentum * MOMENTUM_RIVAL_SHARE_WEIGHT);
+  const labels = new Map(
+    state.rivals.map(
+      (rival) => [rival.id, { lab: rival.name, strategy: rival.strategy }] as const,
+    ),
+  );
+  const totalServed = actorStats.reduce(
+    (sum, row) => sum + Math.max(0, row.servedTokens),
+    0,
+  );
+  const segmentTotals = emptySegments();
+  for (const row of actorStats) {
+    addSegmentsInto(segmentTotals, row.segmentServed);
+  }
+
+  const shares = actorStats.map((row) => {
+    const label = labels.get(row.actorId);
     return {
-      lab: rival.name,
-      tokens,
-      isPlayer: false,
+      actorId: row.actorId,
+      lab: label?.lab ?? row.labName,
+      ...(label?.strategy ? { strategy: label.strategy } : {}),
+      share: totalServed > 0 ? Math.max(0, row.servedTokens) / totalServed : 0,
+      servedTokens: row.servedTokens,
+      demandTokens: row.demandTokens,
+      segmentShares: Object.fromEntries(
+        _segmentKeys().map((segment) => [
+          segment,
+          segmentTotals[segment] > 0
+            ? row.segmentServed[segment] / segmentTotals[segment]
+            : 0,
+        ]),
+      ) as Record<Segment, number>,
+      isPlayer: row.actorKind === 'player',
     };
   });
-  const totalTokens = playerTokens + rivalEntries.reduce((sum, entry) => sum + entry.tokens, 0);
-  const playerShare = totalTokens > 0 ? playerTokens / totalTokens : 1;
-  const shares = [
-    { lab: 'You', share: playerShare, isPlayer: true },
-    ...rivalEntries.map((entry) => ({
-      lab: entry.lab,
-      share: totalTokens > 0 ? entry.tokens / totalTokens : 0,
-      isPlayer: entry.isPlayer,
-    })),
-  ];
 
   return {
-    marketShare: playerShare,
+    // A market with nobody serving belongs to nobody, not to the player.
+    marketShare: shares.find((entry) => entry.isPlayer)?.share ?? 0,
     shares,
   };
 }
@@ -1053,11 +2504,35 @@ function _bookOpex(state: GameState): number {
   return dailyOpex;
 }
 
+/**
+ * Rent, billed pool by pool.
+ *
+ * Compute market v2 has no single market rate: a lab that filled up on cheap
+ * Nimbus racks and then had to top up on Stratus pays both bills, at both
+ * pools' live quotes. `gpuMarket.rentPerQuarter` is the cheapest *quote*, not
+ * what anybody is actually paying.
+ */
 function _bookRent(state: GameState): number {
   if (state.company.rentedGpus <= 0) {
     return 0;
   }
-  const dailyRent = (state.company.rentedGpus * GPU_RENT_PER_QUARTER) / DAYS_PER_QUARTER;
+  const rentals = state.company.rentals ?? {};
+  let attributed = 0;
+  let quarterly = 0;
+  for (const host of state.hyperscalers) {
+    const units = rentals[host.id] ?? 0;
+    attributed += units;
+    quarterly += units * host.quotePerQuarter;
+  }
+  // Units the lab holds but no pool claims — a fixture, or a save migrated
+  // before rentals were attributed — bill at the headline quote rather than
+  // riding free. Rent is a cost the books must always see.
+  quarterly +=
+    Math.max(0, state.company.rentedGpus - attributed) * state.gpuMarket.rentPerQuarter;
+  if (quarterly <= 0) {
+    return 0;
+  }
+  const dailyRent = quarterly / DAYS_PER_QUARTER;
   _mutateCash(state, 'rent', 'Hyperscaler rent', -dailyRent);
   return dailyRent;
 }
@@ -1079,22 +2554,6 @@ function _bookDataLicenses(state: GameState): number {
 function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): QuarterReport {
   const quarter = state.quarter;
   const startRank = state.accrual.startValues.benchmarkRank ?? playerBenchmarkRank(state);
-  const rivalResult = applyRivalReleases(state.rivals, quarter);
-  const releasedNames = new Set(
-    state.rivals
-      .filter((rival, index) => rivalResult.rivals[index].modelVersion !== rival.modelVersion)
-      .map((rival) => rival.id),
-  );
-  state.rivals = rivalResult.rivals;
-  state.accrual.headlines.push(...rivalResult.headlines);
-  for (const rival of rivalResult.rivals) {
-    if (releasedNames.has(rival.id)) {
-      events.push({
-        kind: 'rivalRelease',
-        message: `${rival.name} released ${rival.modelName} — capability ${rival.capability.toFixed(0)}`,
-      });
-    }
-  }
 
   const saturation = checkSaturation(state.market, _maxBenchmarkCapability(state));
   state.market = saturation.market;
@@ -1110,31 +2569,38 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
   }
 
   _applyEvent(state, rng);
-  _advanceGpuMarket(state);
+  // The fabs re-tool for the quarter about to begin, against the order book
+  // they saw two quarters ago. Daily production and the price/ETA/rent
+  // re-quote already happened in `runDay`, before this close.
+  advanceProducerQuarter(state.gpuMarket.producer, quarter + 1, state.seed);
 
-  const quarterRevenue = _sumContributions(
-    state.accrual.contributions.cash?.filter((contribution) =>
-      contribution.source.startsWith('serving:'),
-    ) ?? [],
-  );
-  const newValuation = computeValuation(quarterRevenue, state.company.hype);
+  const quarterRevenue = _quarterRevenueToDate(state);
+  const recurringCosts = {
+    opex: Math.max(0, -_sourceTotal(state, 'cash', 'opex')),
+    research: Math.max(0, -_sourceTotal(state, 'cash', 'research')),
+    rent: Math.max(0, -_sourceTotal(state, 'cash', 'rent')),
+    dataLicenses: Math.max(
+      0,
+      -_sourceTotal(state, 'cash', 'dataLicenses'),
+    ),
+  };
+  const settlement = settleQuarterFinance({
+    quarterRevenue,
+    recurringCosts,
+    hype: state.company.hype,
+    cash: state.company.cash,
+    lastRoundValuation: state.lastRoundValuation,
+  });
   _mutateValuation(
     state,
     'valuationUpdate',
     'Valuation marked to revenue and hype',
-    newValuation - state.company.valuation,
+    settlement.valuation - state.company.valuation,
   );
 
-  const opex = _sourceTotal(state, 'cash', 'opex');
-  const research = _sourceTotal(state, 'cash', 'research');
-  const netBurn = Math.max(0, -opex + -research - quarterRevenue);
-  state.pendingOffer = maybeGenerateOffer(
-    state.company.valuation,
-    state.company.hype,
-    state.company.cash,
-    netBurn,
-    state.lastRoundValuation,
-  );
+  state.pendingOffer = settlement.offer
+    ? { ...settlement.offer }
+    : undefined;
   if (state.pendingOffer) {
     events.push({
       kind: 'offerReceived',
@@ -1142,6 +2608,43 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
     });
   }
 
+  const playerFinance: ActorQuarterFinanceStats = {
+    actorId: 'player',
+    actorKind: 'player',
+    labName: playerLabName(state),
+    quarter,
+    closedDay: quarter * DAYS_PER_QUARTER,
+    revenue: quarterRevenue,
+    ...recurringCosts,
+    recurringCostsTotal: settlement.recurringCostsTotal,
+    realizedNet: settlement.realizedNet,
+    netBurn: settlement.netBurn,
+    runwayQuarters: settlement.runwayQuarters,
+    valuation: settlement.valuation,
+    cash: state.company.cash,
+    ownershipFraction: state.company.ownershipFraction,
+    lastRoundValuation: state.lastRoundValuation,
+    offer: settlement.offer ? { ...settlement.offer } : undefined,
+  };
+  state.lastClosedFinance = { ...playerFinance };
+  const rivalFinance = state.rivals.flatMap(
+    (rival): ActorQuarterFinanceStats[] => {
+      const summary = rival.finance.lastClosed;
+      if (!summary || summary.quarter !== quarter) {
+        return [];
+      }
+      return [
+        {
+          ...summary,
+          actorId: rival.id,
+          actorKind: 'rival',
+          labName: rival.name,
+          strategyId: rival.strategy,
+          offer: summary.offer ? { ...summary.offer } : undefined,
+        },
+      ];
+    },
+  );
   const report: QuarterReport = {
     quarter,
     traces: _buildTraces(state),
@@ -1149,6 +2652,7 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
     warnings: [...state.accrual.warnings],
     benchmarkRank: endRank,
     pricePerfRank: playerPricePerfRank(state),
+    actorFinance: [playerFinance, ...rivalFinance],
   };
 
   state.quarter += 1;
@@ -1162,31 +2666,23 @@ function _applyEvent(state: GameState, rng: Rng): void {
     return;
   }
   const card = drawEvent(rng);
+  const resolved = resolveEvent(card, state.dataSources);
   const source = `event:${card.id}`;
-  state.accrual.headlines.push(card.headline);
-  if (card.effects.cash) {
-    _mutateCash(state, source, card.headline, card.effects.cash);
+  state.accrual.headlines.push(resolved.headline);
+  if (resolved.effects.cash) {
+    _mutateCash(state, source, resolved.headline, resolved.effects.cash);
   }
-  if (card.effects.hype) {
-    _mutateHype(state, source, card.headline, card.effects.hype);
+  if (resolved.effects.hype) {
+    _mutateHype(state, source, resolved.headline, resolved.effects.hype);
   }
-  if (card.effects.trust) {
-    _mutateTrust(state, source, card.headline, card.effects.trust);
+  if (resolved.effects.trust) {
+    _mutateTrust(state, source, resolved.headline, resolved.effects.trust);
   }
-}
-
-function _advanceGpuMarket(state: GameState): void {
-  const supplyStart = state.accrual.startValues.gpuSupply ?? state.gpuMarket.availableThisQuarter;
-  const bought = supplyStart - state.gpuMarket.availableThisQuarter;
-  const fraction = supplyStart > 0 ? bought / supplyStart : 0;
-
-  state.gpuMarket.pricePerGpu *= GPU_PRICE_DRIFT * (1 + GPU_PRICE_SCARCITY * fraction);
-  state.gpuMarket.availableThisQuarter = Math.round(supplyStart * GPU_SUPPLY_GROWTH);
 }
 
 function _buildTraces(state: GameState): MetricTrace[] {
   return Object.entries(state.accrual.startValues)
-    .filter(([metric]) => metric !== 'benchmarkRank' && metric !== 'gpuSupply')
+    .filter(([metric]) => metric !== 'benchmarkRank')
     .map(([metric, before]) => ({
       metric,
       before,
@@ -1291,6 +2787,10 @@ function _warn(state: GameState, warning: string): void {
   state.accrual.warnings.push(warning);
 }
 
+function _isFiniteNonNegativeInteger(value: number): boolean {
+  return Number.isFinite(value) && Number.isInteger(value) && value >= 0;
+}
+
 function _clampReservation(state: GameState, requested: number, action: string): number {
   const normalized = Math.max(0, requested);
   const clamped = Math.min(normalized, _fleetGpus(state));
@@ -1320,16 +2820,358 @@ function _rentForRun(
     _warn(state, `${action} rentGpusForRun ignored: must be non-negative`);
     return undefined;
   }
-  state.company.rentedGpus += requested;
-  return requested;
+  const rented = _rentGpus(state, requested);
+  if (rented < requested) {
+    _warn(
+      state,
+      `${action} rented only ${rented} of ${requested} GPUs: the hyperscalers are short`,
+    );
+  }
+  return rented === 0 ? undefined : rented;
+}
+
+// ---------------------------------------------------------------------------
+// Compute market v2 — the producer's queue and the hyperscalers' pools
+// ---------------------------------------------------------------------------
+
+/**
+ * Draw racks out of the hyperscaler pools, cheapest quote first, and book them
+ * against this lab. Returns what the pools could actually give: a market can be
+ * out of *racks* even though it is never out of *orders*.
+ */
+function _rentGpus(
+  state: GameState,
+  wanted: number,
+  maxRatePerQuarter = Number.POSITIVE_INFINITY,
+): number {
+  const moves = rentFromPools(state.hyperscalers, wanted, maxRatePerQuarter);
+  const rentals = _labRentals(state);
+  let total = 0;
+  for (const move of moves) {
+    rentals[move.hostId] = (rentals[move.hostId] ?? 0) + move.units;
+    total += move.units;
+  }
+  state.company.rentedGpus += total;
+  return total;
+}
+
+/** Hand racks back to the pools they came from, priciest first. */
+function _releaseGpus(state: GameState, wanted: number): number {
+  const rentals = _labRentals(state);
+  const moves = releaseToPools(state.hyperscalers, rentals, wanted);
+  let total = 0;
+  for (const move of moves) {
+    rentals[move.hostId] = Math.max(0, (rentals[move.hostId] ?? 0) + move.units);
+    total -= move.units;
+  }
+  state.company.rentedGpus = Math.max(0, state.company.rentedGpus - total);
+  state.company.autoRentedGpus = Math.max(
+    0,
+    Math.min(state.company.autoRentedGpus ?? 0, state.company.rentedGpus),
+  );
+  return total;
+}
+
+function _labRentals(state: GameState): Record<string, number> {
+  if (!state.company.rentals) {
+    state.company.rentals = {};
+  }
+  return state.company.rentals;
+}
+
+/**
+ * True when this lab already has an unfulfilled order, in which case it says so
+ * — naming the order in the way and how long it still has to run, because
+ * "rejected" without a date is not a decision anybody can act on.
+ */
+function _rejectSecondGpuOrder(state: GameState, buyerId: string): boolean {
+  const open = openOrderFor(state.gpuMarket.producer, buyerId);
+  if (!open) {
+    return false;
+  }
+  _warn(
+    state,
+    `buyGpus rejected: one open order per lab — ${open.order.id} for ` +
+      `${open.order.units} GPUs is still in the producer's queue ` +
+      `(ETA ${open.order.etaDays} days, position ${open.index + 1} of ` +
+      `${state.gpuMarket.producer.queue.length})`,
+  );
+  return true;
+}
+
+/** Place one lab's committed backorder and take the cash for it today. */
+function _placeLabGpuOrder(state: GameState, buyerId: string, units: number): void {
+  const price = state.gpuMarket.pricePerGpu;
+  placeGpuOrder(state.gpuMarket.producer, {
+    buyerId,
+    buyerKind: 'lab',
+    units,
+    orderedOnDay: currentDay(state),
+    pricePerUnit: price,
+    quarter: state.quarter,
+  });
+  _mutateCash(state, 'capex', 'GPU purchase', -units * price);
+}
+
+/**
+ * One day on the production line, for the whole market.
+ *
+ * Output accrues against the head of the queue and orders ship *whole* — the
+ * atomicity rule lives in `advanceProducerDaily`; this is where a shipped
+ * order becomes a delivery on its buyer's books, after the shipping floor.
+ */
+function _advanceProducerDay(state: GameState, day: number): void {
+  const shipped = advanceProducerDaily(state.gpuMarket.producer, day);
+  for (const order of shipped) {
+    const delivery: GpuDelivery = {
+      count: order.units,
+      orderedOnDay: order.orderedOnDay,
+      arrivesOnDay: day + GPU_SHIPPING_FLOOR_DAYS,
+    };
+    if (order.buyerKind === 'hyperscaler') {
+      const host = state.hyperscalers.find((candidate) => candidate.id === order.buyerId);
+      if (host) {
+        host.standingOrders = Math.max(0, host.standingOrders - order.units);
+        host.pendingDeliveries.push(delivery);
+      }
+      continue;
+    }
+    if (order.buyerId === 'player') {
+      state.pendingGpuDeliveries.push(delivery);
+      continue;
+    }
+    const rival = state.rivals.find((candidate) => candidate.id === order.buyerId);
+    // A lab that exited while its order was in the queue does not come back
+    // for the racks; the units are simply never claimed.
+    rival?.pendingGpuDeliveries.push(delivery);
+  }
+}
+
+/** Split a wound-down lab's racks across the pools, in proportion to how big
+ * each already is — the buyers with the most datacentre space take the most. */
+function _absorbFleetIntoPools(hyperscalers: Hyperscaler[], units: number): void {
+  const whole = Math.max(0, Math.round(units));
+  if (whole <= 0 || hyperscalers.length === 0) {
+    return;
+  }
+  const totalFleet = hyperscalers.reduce((sum, host) => sum + host.fleet, 0);
+  let placed = 0;
+  for (const host of hyperscalers.slice(0, -1)) {
+    const share =
+      totalFleet > 0 ? Math.floor((whole * host.fleet) / totalFleet) : 0;
+    host.fleet += share;
+    placed += share;
+  }
+  hyperscalers[hyperscalers.length - 1]!.fleet += whole - placed;
+}
+
+/** The hyperscalers' own day: racks land, and a pool running hot on trailing
+ * utilization joins the same queue the labs are standing in. */
+function _advanceHyperscalerDay(state: GameState, day: number): void {
+  for (const host of state.hyperscalers) {
+    const landed = host.pendingDeliveries.filter(
+      (delivery) => delivery.arrivesOnDay <= day,
+    );
+    if (landed.length > 0) {
+      host.fleet += landed.reduce((sum, delivery) => sum + delivery.count, 0);
+      host.pendingDeliveries = host.pendingDeliveries.filter(
+        (delivery) => delivery.arrivesOnDay > day,
+      );
+    }
+
+    const units = hyperscalerExpansionOrder(host);
+    if (units <= 0) {
+      continue;
+    }
+    placeGpuOrder(state.gpuMarket.producer, {
+      buyerId: host.id,
+      buyerKind: 'hyperscaler',
+      units,
+      orderedOnDay: day,
+      pricePerUnit: state.gpuMarket.pricePerGpu,
+      quarter: state.quarter,
+    });
+    host.standingOrders += units;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Auto-rent — one mechanism, honoured daily, for the player and every rival
+// ---------------------------------------------------------------------------
+
+function _normalizedAutoRent(
+  state: GameState,
+  action: Extract<PlayerAction, { type: 'setAutoRent' }>,
+): AutoRentSettings | undefined {
+  const existing = state.company.autoRent;
+  const maxRatePerQuarter = action.maxRatePerQuarter ?? existing?.maxRatePerQuarter ?? AUTO_RENT_DEFAULT_MAX_RATE;
+  const maxGpus = action.maxGpus ?? existing?.maxGpus ?? AUTO_RENT_DEFAULT_MAX_GPUS;
+  if (!Number.isFinite(maxRatePerQuarter) || maxRatePerQuarter < 0) {
+    _warn(state, 'setAutoRent rejected: maxRatePerQuarter must be a non-negative number');
+    return undefined;
+  }
+  if (!Number.isFinite(maxGpus) || maxGpus < 0) {
+    _warn(state, 'setAutoRent rejected: maxGpus must be a non-negative number');
+    return undefined;
+  }
+  return { enabled: action.enabled === true, maxRatePerQuarter, maxGpus };
+}
+
+/**
+ * The GPUs this lab needs on the floor today: what its serving book will ask
+ * for, with a day of slack, plus whatever its manual training reservations are
+ * holding. Sized off the lab's own demand curve rather than the contested
+ * book, because that is the forecast every actor has at this point in the tick
+ * — which is precisely what makes the player toggle and the rival rule the
+ * same mechanism rather than two mechanisms with the same name.
+ */
+function _autoRentTargetFleet(state: GameState, servingGpus: number): number {
+  const serving = Math.max(0, servingGpus) * AUTO_RENT_HEADROOM;
+  const training = state.trainingRuns.reduce(
+    (sum, run) => sum + (run.autoReserve ? 0 : _plannedManualHold(run)),
+    0,
+  );
+  return serving + training;
+}
+
+/** Honour the auto-rent flag for one lab. Rents only what the fleet is short,
+ * never from a pool quoting above the cap, never past the unit cap; releases
+ * only what auto-rent itself added, and only once the fleet has real slack. */
+function _applyAutoRentFor(state: GameState, servingGpus: number): void {
+  const settings = state.company.autoRent;
+  if (!settings?.enabled) {
+    return;
+  }
+  const fleet = _fleetGpus(state);
+  const target = _autoRentTargetFleet(state, servingGpus);
+  const autoHeld = state.company.autoRentedGpus ?? 0;
+
+  if (target > fleet) {
+    const room = Math.max(0, settings.maxGpus - autoHeld);
+    const wanted = Math.min(Math.ceil(target - fleet), room);
+    if (wanted <= 0) {
+      return;
+    }
+    const rented = _rentGpus(state, wanted, settings.maxRatePerQuarter);
+    state.company.autoRentedGpus = autoHeld + rented;
+    return;
+  }
+
+  if (autoHeld > 0 && fleet > target * AUTO_RENT_RELEASE_SLACK) {
+    const excess = Math.min(autoHeld, Math.floor(fleet - target));
+    if (excess > 0) {
+      const released = _releaseGpus(state, excess);
+      state.company.autoRentedGpus = Math.max(0, autoHeld - released);
+    }
+  }
+}
+
+/** The player's own auto-rent pass. Rivals run the identical function against
+ * their shell inside `_advanceRivalAgents`. */
+function _applyAutoRent(state: GameState): void {
+  _applyAutoRentFor(state, _servingHeadroomGpus(state));
+}
+
+// ---------------------------------------------------------------------------
+// Rival GPU allocation sanity
+// ---------------------------------------------------------------------------
+
+/**
+ * The fleet a rival's serving book asked for yesterday.
+ *
+ * A rival's models carry no `demandBase` — its book is estimated by
+ * `estimateRivalDemand` and divided by the contest, never written back onto the
+ * model — so `_servingHeadroomGpus` reads zero for every rival on every day,
+ * and any allocator handed that number believes the whole cluster is idle. The
+ * settled book is the only honest forecast a rival has at its point in the
+ * tick, and `gpusRequested` is the half of it that survives a day the lab
+ * served nothing.
+ */
+function _rivalServingForecastGpus(shell: GameState, rival: Rival): number {
+  // The larger of what its own curve claims and what the market actually asked
+  // it for. A lab carrying the competitive halo is asked for well over its own
+  // curve; a rival's curve is usually silent altogether. Sizing off the bigger
+  // of the two is what a competent operator does, and it keeps the player's
+  // toggle and the rival rule the same mechanism reading the same kind of
+  // number rather than two rules with the same name.
+  return Math.max(
+    _servingHeadroomGpus(shell),
+    _settledRequestedGpus(rival.lastDayStats),
+  );
+}
+
+function _settledRequestedGpus(evidence: ActorDayStats | undefined): number {
+  if (!evidence) {
+    return 0;
+  }
+  const requested = evidence.gpusRequested;
+  if (typeof requested === 'number' && Number.isFinite(requested)) {
+    return Math.max(0, requested);
+  }
+  // A save written before `gpusRequested` existed. Fall back to the old
+  // arithmetic, which is right whenever the lab served anything at all.
+  const serviceLevel = Math.max(
+    0.01,
+    1 - Math.min(1, Math.max(0, evidence.degradation)),
+  );
+  return Math.max(0, evidence.gpusServing) / serviceLevel;
+}
+
+/**
+ * Serve-first: stop a rival parking its cluster on a training run while paying
+ * customers walk.
+ *
+ * A rival policy sizes its reservation as a fraction of the fleet at the moment
+ * it opens a run (`reserveFraction`, up to 0.78 for the frontier doctrine) and
+ * never revisits it, so a lab whose book grew afterwards drops requests with
+ * GPUs sitting on a reservation the run finishes no sooner for holding. Bug
+ * report, Jordan 2026-07-27, and again 2026-07-28: "cheapmind will spend all
+ * their compute on training and just not serve anyone."
+ *
+ * The first fix covered manual holds only, and missed the case that was
+ * actually happening: `selectRivalServiceResponse` turns runs AUTO-reserved
+ * when serving is unprofitable — meaning "take only idle capacity", which is
+ * protective — but the idle estimate was the broken one, so the protective act
+ * handed the run the entire cluster. That half is fixed where it broke, in the
+ * forecast `_planReservations` divides the fleet with; an auto run needs no
+ * valve once "idle" means idle. This valve stays on manual holds, which are the
+ * ones `_planReservations` is obliged to honour in full.
+ *
+ * The floor matters as much as the yield: a lab that stops training entirely to
+ * chase today's tokens has lost the game on a longer clock, so
+ * `RIVAL_TRAINING_HOLD_FLOOR_FRACTION` of the fleet is never taken away. Holds
+ * only ever move *down* here — a safety valve on the policy's decision, not a
+ * second policy quietly outbidding the first.
+ */
+function _enforceRivalServeFirst(
+  shell: GameState,
+  servingForecastGpus: number,
+): void {
+  const runs = shell.trainingRuns.filter((run) => !run.autoReserve);
+  if (runs.length === 0 || servingForecastGpus <= 0) {
+    return;
+  }
+  const fleet = _fleetGpus(shell);
+  const allowed = Math.max(
+    fleet * RIVAL_TRAINING_HOLD_FLOOR_FRACTION,
+    fleet - servingForecastGpus,
+  );
+  const held = runs.reduce((sum, run) => sum + Math.max(0, run.reservedGpus), 0);
+  if (held <= allowed + 1e-9) {
+    return;
+  }
+  const scale = allowed / held;
+  for (const run of runs) {
+    run.reservedGpus = Math.max(0, Math.floor(run.reservedGpus * scale));
+  }
 }
 
 function _releaseRunRentals(state: GameState, run: TrainingRun, modelName: string): void {
   if (!run.rentedForRun) {
     return;
   }
-  state.company.rentedGpus = Math.max(0, state.company.rentedGpus - run.rentedForRun);
-  state.accrual.headlines.push(`Released ${run.rentedForRun} rented GPUs after ${modelName}`);
+  const released = _releaseGpus(state, run.rentedForRun);
+  state.accrual.headlines.push(`Released ${released} rented GPUs after ${modelName}`);
 }
 
 function _createTrainingModel(state: GameState, name: string, paramsB: number): ModelEntity {
@@ -1414,15 +3256,19 @@ function _servableModels(state: GameState): ModelEntity[] {
   );
 }
 
+/** The player's side of the public boards. Delegates to `isBoardEligible` so
+ * benchmark saturation and rival catch-up measure the same published frontier
+ * the leaderboards do — and so a rival, whose own `capability` only moves when
+ * it deploys, is racing the player on identical terms. */
 function _benchmarkEligibleModels(state: GameState): ModelEntity[] {
-  return state.models.filter(
-    (model) =>
-      model.status === 'serving' || model.status === 'openWeights' || model.status === 'ready',
-  );
+  return state.models.filter(isBoardEligible);
 }
 
 function _maxBenchmarkCapability(state: GameState): number {
-  const rivalMax = Math.max(0, ...state.rivals.map((rival) => rival.capability));
+  const rivalMax = Math.max(
+    0,
+    ...benchmarkEligibleRivals(state.rivals).map((rival) => rival.capability),
+  );
   const playerMax = Math.max(
     0,
     ..._benchmarkEligibleModels(state).map((model) => model.stats.capability),
@@ -1462,11 +3308,23 @@ function _foldRamp(
 }
 
 function _isBadValueRelease(state: GameState, model: ModelEntity): boolean {
-  if (state.rivals.length === 0 || model.price <= 0) {
+  const rivals = pricePerfEligibleRivals(state.rivals);
+  if (rivals.length === 0 || model.price <= 0) {
     return false;
   }
   const value = model.stats.capability / model.price;
-  return state.rivals.every((rival) => rival.capability / Math.max(rival.price, 0.01) > value);
+  return rivals.every((rival) => rival.capability / Math.max(rival.price, 0.01) > value);
+}
+
+/** The player's serving revenue booked since the quarter opened. The daily
+ * mark and the quarter settlement read this one function, so the live
+ * valuation cannot drift from the number the close settles on. */
+function _quarterRevenueToDate(state: GameState): number {
+  return _sumContributions(
+    state.accrual.contributions.cash?.filter((contribution) =>
+      contribution.source.startsWith('serving:'),
+    ) ?? [],
+  );
 }
 
 function _sourceTotal(state: GameState, metric: string, source: string): number {
@@ -1490,7 +3348,7 @@ function _segmentKeys(): Segment[] {
 function _cloneState(state: GameState): GameState {
   return {
     ...state,
-    company: { ...state.company },
+    company: _cloneCompany(state.company),
     models: state.models.map((model) => ({
       ...model,
       stats: { ...model.stats },
@@ -1507,13 +3365,41 @@ function _cloneState(state: GameState): GameState {
       unlocked: [...state.research.unlocked],
       multipliers: { ...state.research.multipliers },
     },
-    rivals: state.rivals.map((rival) => ({ ...rival })),
+    rivals: state.rivals.map((rival) =>
+      normalizeRival(
+        rival,
+        state.quarter,
+        state.dayOfQuarter,
+      ),
+    ),
     market: { ...state.market },
-    gpuMarket: { ...state.gpuMarket },
+    gpuMarket: {
+      ...state.gpuMarket,
+      producer: {
+        ...state.gpuMarket.producer,
+        queue: state.gpuMarket.producer.queue.map((order) => ({ ...order })),
+        orderedByQuarter: { ...state.gpuMarket.producer.orderedByQuarter },
+      },
+    },
+    hyperscalers: state.hyperscalers.map((host) => ({
+      ...host,
+      pendingDeliveries: host.pendingDeliveries.map((delivery) => ({ ...delivery })),
+    })),
     pendingGpuDeliveries: state.pendingGpuDeliveries.map((delivery) => ({ ...delivery })),
     dataSources: [...state.dataSources],
     pendingOffer: state.pendingOffer ? { ...state.pendingOffer } : undefined,
     accrual: _cloneAccrual(state.accrual),
+  };
+}
+
+/** `rentals` names which pool every rented rack came from, so it has to be
+ * copied rather than shared: a rival shell writing into the player's map would
+ * hand racks back to the wrong hyperscaler. */
+function _cloneCompany(company: GameState['company']): GameState['company'] {
+  return {
+    ...company,
+    rentals: company.rentals ? { ...company.rentals } : undefined,
+    autoRent: company.autoRent ? { ...company.autoRent } : undefined,
   };
 }
 

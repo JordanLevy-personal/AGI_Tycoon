@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  __resetFeatureFlags,
+  __setDistillationEnabled,
+} from '../../src/engine/featureFlags';
 import {
   alignmentLeaderboard,
   knowledgeLeaderboard,
@@ -87,7 +91,15 @@ describe('bench split: posttrain completion', () => {
   });
 });
 
+// Distillation is parked in this build (constants.ts DISTILLATION_ENABLED),
+// so reaching the mechanic at all now takes the flag. The bench-inheritance
+// law is unchanged and still pinned — that is the point of parking a mechanic
+// rather than deleting it: when the espionage rework lands, these are the
+// contracts it has to keep.
 describe('bench split: distillation', () => {
+  beforeEach(() => __setDistillationEnabled(true));
+  afterEach(() => __resetFeatureFlags());
+
   function distilledState(): ModelEntity {
     const state = makeState();
     state.research.unlocked = ['distillation'];

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { OPERATING_COLLAPSE_TRUST_THRESHOLD } from '../../src/engine/constants';
 import { evaluateEnding } from '../../src/engine/endings';
 import {
   cheapPolicy,
@@ -16,6 +17,12 @@ import {
 
 const DEBUG = process.env.DEBUG_BALANCE === '1';
 
+function endingFor(run: ReturnType<typeof playGame>) {
+  return evaluateEnding(run.state, {
+    marketShare: run.log.at(-1)?.marketShare ?? 0,
+  });
+}
+
 function report(name: string, run: ReturnType<typeof playGame>) {
   if (!DEBUG) return;
   console.log(`\n=== ${name} ===`);
@@ -23,10 +30,10 @@ function report(name: string, run: ReturnType<typeof playGame>) {
     console.log(
       `Q${q.quarter}: cash=${(q.cash / 1e6).toFixed(1)}M rev=${(q.revenue / 1e6).toFixed(2)}M ` +
         `trust=${q.trust.toFixed(0)} hype=${q.hype.toFixed(0)} eco=${q.ecosystem.toFixed(0)} ` +
-        `bench#${q.benchmarkRank} perf#${q.pricePerfRank}`,
+        `share=${(q.marketShare * 100).toFixed(1)}% bench#${q.benchmarkRank} perf#${q.pricePerfRank}`,
     );
   }
-  console.log('ending:', JSON.stringify(evaluateEnding(run.state)));
+  console.log('ending:', JSON.stringify(endingFor(run)));
 }
 
 describe('all four strategies are viable', () => {
@@ -34,14 +41,14 @@ describe('all four strategies are viable', () => {
     const run = playGame(frontierPolicy);
     report('frontier', run);
     expect(run.state.company.cash).toBeGreaterThan(0);
-    expect(evaluateEnding(run.state).achieved).toContain('frontierLab');
+    expect(endingFor(run).achieved).toContain('frontierLab');
   });
 
   it('cheap: ends at price/performance rank 1 without being SOTA', () => {
     const run = playGame(cheapPolicy);
     report('cheap', run);
     expect(run.state.company.cash).toBeGreaterThan(0);
-    const evaluation = evaluateEnding(run.state);
+    const evaluation = endingFor(run);
     expect(evaluation.achieved).toContain('efficientUtility');
     expect(evaluation.achieved).not.toContain('frontierLab');
   });
@@ -50,14 +57,14 @@ describe('all four strategies are viable', () => {
     const run = playGame(openPolicy);
     report('open', run);
     expect(run.state.company.cash).toBeGreaterThan(0);
-    expect(evaluateEnding(run.state).achieved).toContain('openEcosystem');
+    expect(endingFor(run).achieved).toContain('openEcosystem');
   });
 
   it('enterprise: high trust and a profitable run rate', () => {
     const run = playGame(enterprisePolicy);
     report('enterprise', run);
     expect(run.state.company.cash).toBeGreaterThan(0);
-    expect(evaluateEnding(run.state).achieved).toContain('trustedEnterprise');
+    expect(endingFor(run).achieved).toContain('trustedEnterprise');
   });
 });
 
@@ -65,15 +72,20 @@ describe('degenerate strategies lose', () => {
   it('starving inference collapses trust and demand', () => {
     const run = playGame(starveInferencePolicy);
     report('starve', run);
-    expect(run.state.company.trust).toBeLessThan(30);
-    expect(evaluateEnding(run.state).achieved).toEqual([]);
+    // Trust has to end up under the collapse bar, not at some historical
+    // number: Cycle 1 lets the market walk away before the outage can push
+    // trust into the twenties, and the bar moved with it.
+    expect(run.state.company.trust).toBeLessThan(
+      OPERATING_COLLAPSE_TRUST_THRESHOLD,
+    );
+    expect(endingFor(run).achieved).toEqual([]);
   });
 
-  it('doing nothing ends as an also-ran at the bottom of the leaderboard', () => {
+  it('doing nothing ends market-irrelevant at the bottom of the leaderboard', () => {
     const run = playGame(doNothingPolicy);
     report('nothing', run);
-    const evaluation = evaluateEnding(run.state);
-    expect(evaluation.primary).toBe('alsoRan');
-    expect(run.log.at(-1)!.benchmarkRank).toBe(4); // behind all three rivals
+    const evaluation = endingFor(run);
+    expect(evaluation.primary).toBe('marketIrrelevance');
+    expect(run.log.at(-1)!.benchmarkRank).toBe(5); // behind all four rivals
   });
 });

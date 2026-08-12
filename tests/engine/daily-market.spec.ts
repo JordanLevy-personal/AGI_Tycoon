@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { benchmarkLeaderboard } from '../../src/engine/_market';
+import { estimateRivalDemand } from '../../src/engine/ai/RivalMarket';
 import {
-  CHEAP_RIVAL_PRICE_CUT,
   DAYS_PER_QUARTER,
   DEMAND_GROWTH_PER_TRUST,
-  HYPE_DEMAND_WEIGHT,
-  PRICE_ELASTICITY,
-  REFERENCE_PRICE,
-  RIVAL_DEMAND_SCALE,
-  RIVAL_GROWTH,
   TAM_GROWTH_PER_QUARTER,
   TAM_START,
 } from '../../src/engine/constants';
@@ -16,7 +12,7 @@ import { createInitialState } from '../../src/engine/state';
 import { makeRival, makeState } from './fixtures';
 
 // V2.4: the market moves every single day. TAM compounds daily as AI
-// adoption spreads, rivals improve daily (releases stay quarterly events),
+// adoption spreads, rival agents decide daily through canonical actions,
 // trust feeds demand live instead of from a quarter-start snapshot, and
 // DayStats carries everything a daily chart needs — vitals, TAM, and a
 // share-of-market breakdown across labs.
@@ -54,17 +50,47 @@ describe('TAM: the growing market', () => {
 });
 
 describe('rivals move daily', () => {
-  it('grows capability by the daily share of the quarterly rate', () => {
-    const state = makeState({ rivals: [makeRival({ strategy: 'frontier', capability: 50 })] });
+  it('does not grow capability without completing training and accepting deploy', () => {
+    const state = makeState({
+      rivals: [
+        makeRival({
+          strategy: 'frontier',
+          capability: 50,
+          decision: {
+            policyId: 'frontier-policy-v1',
+            cadenceDays: 7,
+            nextDecisionDay: 999,
+            modelCounter: 1,
+            activeProgram: 'frontier',
+            marketMemory: [],
+          },
+        }),
+      ],
+    });
     const { state: next } = runDay(state, []);
-    expect(next.rivals[0].capability).toBeCloseTo(50 + RIVAL_GROWTH.frontier / DAYS_PER_QUARTER, 8);
-    expect(next.rivals[0].modelVersion).toBe(1); // releases stay quarterly
+    expect(next.rivals[0].capability).toBe(50);
+    expect(next.rivals[0].modelVersion).toBe(1);
   });
 
-  it('cheap rivals cut price a little every day', () => {
-    const state = makeState({ rivals: [makeRival({ strategy: 'cheap', price: 10 })] });
+  it('does not cut a cheap rival price without an accepted setPrice action', () => {
+    const state = makeState({
+      rivals: [
+        makeRival({
+          strategy: 'cheap',
+          price: 10,
+          decision: {
+            policyId: 'cheap-policy-v1',
+            cadenceDays: 5,
+            nextDecisionDay: 999,
+            modelCounter: 1,
+            activeProgram: 'cheap',
+            marketMemory: [],
+          },
+        }),
+      ],
+    });
     const { state: next } = runDay(state, []);
-    expect(next.rivals[0].price).toBeCloseTo(10 * CHEAP_RIVAL_PRICE_CUT ** (1 / DAYS_PER_QUARTER), 8);
+    expect(next.rivals[0].price).toBe(10);
   });
 });
 
@@ -97,20 +123,41 @@ describe('DayStats: daily vitals and market share', () => {
     expect(dayStats.shares[0].isPlayer).toBe(true);
   });
 
-  it('splits share against rival demand estimated from capability, price, and hype', () => {
+  it('contests one pool with the rival portfolio and shares it on served tokens', () => {
     const rival = makeRival({ capability: 55, price: 25, hype: 50 });
     const state = makeState({ rivals: [rival] });
+    // Cycle 1: the estimator produces an *appeal weight*, halo excluded. The
+    // tokens either lab is asked for come out of the contested pool.
+    const benchmarkLeaderLab = benchmarkLeaderboard(state)[0]?.lab;
+    const rivalEstimate = estimateRivalDemand(
+      state.rivals[0],
+      state.market,
+      benchmarkLeaderLab,
+    );
     const { dayStats } = runDay(state, []);
-    // Rival weight uses the pinned formula at END-OF-DAY rival stats.
-    const cap = 55 + RIVAL_GROWTH.frontier / DAYS_PER_QUARTER;
-    const rivalTokens =
-      RIVAL_DEMAND_SCALE *
-      (cap / 50) *
-      (REFERENCE_PRICE / 25) ** PRICE_ELASTICITY *
-      (1 + (50 / 100) * HYPE_DEMAND_WEIGHT);
-    const playerTokens = dayStats.demandTokens;
-    const expectedShare = playerTokens / (playerTokens + rivalTokens);
-    expect(dayStats.marketShare).toBeCloseTo(expectedShare, 6);
+    const rivalOperations = dayStats.actorStats.find(
+      (entry) => entry.actorId === rival.id,
+    );
+    const playerOperations = dayStats.actorStats.find(
+      (entry) => entry.actorId === 'player',
+    );
+
+    // FrontierMax holds the benchmark here, and that halo is real demand now:
+    // it wins more of the pool than its bare appeal would buy.
+    expect(benchmarkLeaderLab).toBe('FrontierMax');
+    expect(rivalOperations?.demandTokens).toBeGreaterThan(rivalEstimate.tokens);
+
+    // One causal number: the standings quote the operating books exactly.
+    expect(
+      dayStats.shares.find((s) => s.lab === 'FrontierMax')?.demandTokens,
+    ).toBeCloseTo(rivalOperations?.demandTokens ?? 0, 8);
+
+    const totalServed =
+      (playerOperations?.servedTokens ?? 0) + (rivalOperations?.servedTokens ?? 0);
+    expect(dayStats.marketShare).toBeCloseTo(
+      (playerOperations?.servedTokens ?? 0) / totalServed,
+      8,
+    );
     const sum = dayStats.shares.reduce((acc, s) => acc + s.share, 0);
     expect(sum).toBeCloseTo(1, 8);
     expect(dayStats.shares.some((s) => s.isPlayer)).toBe(true);

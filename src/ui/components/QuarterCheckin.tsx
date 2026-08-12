@@ -1,6 +1,9 @@
 import { benchmarkLeaderboard, pricePerfLeaderboard } from '../../engine/_market';
 import type { LeaderboardEntry, MetricTrace } from '../../engine/types';
+import { buildQuarterDecision } from '../../engine/guidance/decisionAdvisor';
+import type { NavigationTarget } from '../../engine/guidance/types';
 import { money, num, quarterLabel, signed } from '../format';
+import { playerQuarterFinancials } from '../quarterFinance';
 import { useGame } from '../store';
 
 function _trace(reportTraces: MetricTrace[], metric: string): MetricTrace | undefined {
@@ -11,18 +14,6 @@ function _valueClass(amount: number): string {
   if (amount > 0) return 'pos';
   if (amount < 0) return 'neg';
   return 'dim';
-}
-
-function _cashTotals(trace: MetricTrace | undefined): { revenue: number; burn: number; net: number } {
-  const revenue =
-    trace?.contributions
-      .filter((contribution) => contribution.source.startsWith('serving:') || contribution.source === 'funding')
-      .reduce((total, contribution) => total + contribution.amount, 0) ?? 0;
-  const burn =
-    trace?.contributions
-      .filter((contribution) => contribution.amount < 0)
-      .reduce((total, contribution) => total - contribution.amount, 0) ?? 0;
-  return { revenue, burn, net: revenue - burn };
 }
 
 function TraceSection({ trace }: { trace: MetricTrace }) {
@@ -52,7 +43,10 @@ function LeaderboardTable({ title, rows }: { title: string; rows: LeaderboardEnt
       <h3>{title}</h3>
       <div className="standings-table">
         {rows.slice(0, 4).map((entry, index) => (
-          <div className={`standings-row ${entry.isPlayer ? 'standings-row-player' : ''}`} key={`${title}-${entry.lab}`}>
+          <div
+            className={`standings-row ${entry.isPlayer ? 'standings-row-player' : ''}`}
+            key={`${title}-${entry.lab}-${entry.model}`}
+          >
             <span className="num">#{index + 1}</span>
             <span>{entry.lab}</span>
             <span className="dim">{entry.model}</span>
@@ -64,18 +58,32 @@ function LeaderboardTable({ title, rows }: { title: string; rows: LeaderboardEnt
   );
 }
 
-export function QuarterCheckin() {
+export function QuarterCheckin({
+  onNavigate,
+}: {
+  onNavigate: (target: NavigationTarget) => void;
+}) {
   const checkinOpen = useGame((store) => store.checkinOpen);
   const reports = useGame((store) => store.reports);
   const state = useGame((store) => store.state);
+  const guidanceFocus = useGame((store) => store.guidanceFocus);
   const setCheckinOpen = useGame((store) => store.setCheckinOpen);
   const resume = useGame((store) => store.resume);
   const report = reports.at(-1);
 
   if (!checkinOpen || !report) return null;
 
-  const cashTrace = _trace(report.traces, 'cash');
-  const totals = _cashTotals(cashTrace);
+  const totals = playerQuarterFinancials(report);
+  const runwayQuarters =
+    totals.runwayQuarters !== null
+      ? Math.max(0, Math.floor(totals.runwayQuarters))
+      : undefined;
+  const decision = buildQuarterDecision({
+    focus: guidanceFocus,
+    state,
+    latestReport: report,
+    runwayQuarters,
+  });
   const traces = ['cash', 'hype', 'trust']
     .map((metric) => _trace(report.traces, metric))
     .filter((trace): trace is MetricTrace => trace !== undefined);
@@ -87,6 +95,36 @@ export function QuarterCheckin() {
           <h2 className="checkin-title">QUARTERLY CHECK-IN — {quarterLabel(report.quarter)}</h2>
         </div>
 
+        <section className={`decision-card checkin-decision decision-${decision.urgency}`}>
+          <div>
+            <h3>
+              Suggested next move · {guidanceFocus ?? 'general operations'}
+            </h3>
+            <strong>{decision.title}</strong>
+            <p>{decision.instruction}</p>
+            <div className="decision-signals">
+              <span className="chip">cash {money(decision.signals.cash)}</span>
+              {decision.signals.runwayQuarters !== undefined ? (
+                <span className={`chip ${decision.signals.runwayQuarters <= 2 ? 'neg' : ''}`}>
+                  runway {decision.signals.runwayQuarters}q
+                </span>
+              ) : null}
+              <span className="chip">benchmark #{decision.signals.benchmarkRank ?? '-'}</span>
+              <span className="chip">training {decision.signals.training}</span>
+            </div>
+          </div>
+          <button
+            className="btn btn-primary"
+            type="button"
+            onClick={() => {
+              setCheckinOpen(false);
+              onNavigate(decision.target);
+            }}
+          >
+            {decision.target.label} ▸
+          </button>
+        </section>
+
         <section className="report-section">
           <h3>Financials</h3>
           <div className="financial-grid">
@@ -96,11 +134,17 @@ export function QuarterCheckin() {
             </div>
             <div>
               <span>Burn</span>
-              <strong className="num neg">{money(totals.burn)}</strong>
+              <strong className="num neg">
+                {money(totals.recurringCostsTotal)}
+              </strong>
             </div>
             <div>
               <span>Net</span>
-              <strong className={`num ${_valueClass(totals.net)}`}>{money(totals.net)}</strong>
+              <strong
+                className={`num ${_valueClass(totals.realizedNet)}`}
+              >
+                {money(totals.realizedNet)}
+              </strong>
             </div>
             <div>
               <span>Cash</span>
@@ -128,28 +172,16 @@ export function QuarterCheckin() {
         <section className="report-section">
           <h3>The Wire</h3>
           <ul className="drawer-list">
-            {report.headlines.some((headline) => headline.includes('released')) ? (
-              <div style={{ marginBottom: 8 }}>
-                <div className="dim">COMPETITION</div>
-                {report.headlines
-                  .filter((headline) => headline.includes('released'))
-                  .map((headline) => (
-                    <div className="warn" key={`comp-${headline}`}>
-                      {headline}
-                    </div>
-                  ))}
-              </div>
-            ) : null}
-            {report.headlines.map((headline) => (
-              <li className="wire-row" key={headline}>
+            {report.headlines.map((headline, index) => (
+              <li className="wire-row" key={`${report.quarter}-${index}-${headline}`}>
                 <span className="wire-copy pos">▸ {headline}</span>
               </li>
             ))}
           </ul>
           {report.warnings.length > 0 && (
             <ul className="drawer-list">
-              {report.warnings.map((warning) => (
-                <li className="wire-row warn" key={warning}>
+              {report.warnings.map((warning, index) => (
+                <li className="wire-row warn" key={`${report.quarter}-${index}-${warning}`}>
                   <span className="wire-copy warn">⚠ {warning}</span>
                 </li>
               ))}

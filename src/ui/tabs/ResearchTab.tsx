@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { RESEARCH_DOLLARS_PER_POINT } from '../../engine/constants';
 import { DATA_SOURCES } from '../../engine/data/dataSources';
-import { TECH_TREE } from '../../engine/data/techTree';
+import { TECH_TREE, isTechNodeEnabled } from '../../engine/data/techTree';
+import { DISTILL_DISABLED_NOTE } from '../distillPanel';
 import type { EconomyMultipliers, Segment, TechEffect, TechNode } from '../../engine/types';
 import { money, num } from '../format';
 import { useGame } from '../store';
@@ -33,7 +34,7 @@ export function ResearchTab() {
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
-      <section className="panel">
+      <section className="panel" data-guidance-section="research-budget" tabIndex={-1}>
         <div className="panel-title">R&amp;D BUDGET</div>
         {idleWithBudget ? (
           <div className="warn" style={{ marginBottom: 8 }}>
@@ -59,7 +60,7 @@ export function ResearchTab() {
 
       <ResearchQueuePanel />
 
-      <section className="panel">
+      <section className="panel" data-guidance-section="tech-tree" tabIndex={-1}>
         <div className="panel-title">TECH TREE</div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
           {TECH_TREE.map((node) => (
@@ -82,7 +83,11 @@ function DataSourcesPanel() {
   );
 
   return (
-    <section className="panel">
+    <section
+      className="panel"
+      data-guidance-section="data-sources"
+      tabIndex={-1}
+    >
       <div className="panel-title">
         DATA SOURCES
         <span className="num">data quality ×{state.research.multipliers.dataQuality.toFixed(2)}</span>
@@ -107,6 +112,11 @@ function DataSourcesPanel() {
                 </div>
                 <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                   <span className="chip pos">+{Math.round((source.dataQualityFactor - 1) * 100)}% data quality</span>
+                  {source.trustOnAcquire ? (
+                    <span className="chip pos">
+                      +{source.trustOnAcquire} trust now
+                    </span>
+                  ) : null}
                   {SEGMENT_KEYS.flatMap((segment) => {
                     const factor = source.segmentBias?.[segment];
                     return factor === undefined || Math.abs(factor - 1) < 0.001
@@ -139,6 +149,7 @@ function DataSourcesPanel() {
                     {!canAfford ? <span className="dim">insufficient cash</span> : null}
                     <button
                       className="btn-primary"
+                      data-guidance-control={source.id}
                       type="button"
                       disabled={!canAfford}
                       onClick={() => act({ type: 'acquireDataSource', sourceId: source.id })}
@@ -153,7 +164,8 @@ function DataSourcesPanel() {
         })}
       </div>
       <div className="dim" style={{ marginTop: 10 }}>
-        Data lifts every future pretrain — models already trained keep the data they were fed.
+        Data quality and segment fit affect future pretrains; immediate
+        provenance trust is called out separately.
       </div>
     </section>
   );
@@ -202,15 +214,35 @@ function TechCard({ node, pointsPerQuarter }: { node: TechNode; pointsPerQuarter
   const { state, act } = useGame();
   const unlocked = state.research.unlocked.includes(node.id);
   const focused = state.research.focusNodeId === node.id;
-  const available = node.requires.every((id) => state.research.unlocked.includes(id));
+  // A node whose only effect unlocks a parked mechanic stays on the board — the
+  // shape of the tree is information — but it cannot be bought, so it offers no
+  // buttons and says why. See constants.ts DISTILLATION_ENABLED.
+  const parked = !isTechNodeEnabled(node.id);
+  const available =
+    !parked && node.requires.every((id) => state.research.unlocked.includes(id));
   const queued = state.research.queue.includes(node.id);
   const progress = state.research.progress[node.id] ?? 0;
   const remaining = Math.max(0, node.cost - progress);
   const eta = pointsPerQuarter > 0 ? Math.ceil(remaining / pointsPerQuarter) : Infinity;
-  const status = unlocked ? 'UNLOCKED' : focused ? 'FOCUS' : queued ? 'QUEUED' : available ? 'AVAILABLE' : 'LOCKED';
-  const statusClass = unlocked ? 'pos' : focused ? 'pos' : queued ? 'warn' : available ? 'warn' : 'dim';
-  const borderColor = unlocked ? COLORS.green : focused ? COLORS.cyan : available ? COLORS.amber : COLORS.grid;
+  const status = parked
+    ? 'REWORKING'
+    : unlocked ? 'UNLOCKED' : focused ? 'FOCUS' : queued ? 'QUEUED' : available ? 'AVAILABLE' : 'LOCKED';
+  const statusClass = parked ? 'dim' : unlocked ? 'pos' : focused ? 'pos' : queued ? 'warn' : available ? 'warn' : 'dim';
+  const borderColor = unlocked && !parked ? COLORS.green : focused && !parked ? COLORS.cyan : available ? COLORS.amber : COLORS.grid;
   const queueNext = queued ? state.research.queue : [...state.research.queue, node.id];
+
+  if (parked) {
+    return (
+      <div style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 8, padding: 12, background: '#101623', display: 'grid', gap: 8, opacity: 0.6 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+          <strong>{node.name}</strong>
+          <span className="chip dim">{status}</span>
+        </div>
+        <p className="dim" style={{ margin: 0 }}>{node.description}</p>
+        <div className="dim">{DISTILL_DISABLED_NOTE}</div>
+      </div>
+    );
+  }
 
   return (
     <div style={{ border: `1px solid ${borderColor}`, borderRadius: 8, padding: 12, background: '#101623', display: 'grid', gap: 8 }}>
@@ -235,7 +267,11 @@ function TechCard({ node, pointsPerQuarter }: { node: TechNode; pointsPerQuarter
             <span className="num dim">ETA {Number.isFinite(eta) ? `${eta}Q` : '∞'}</span>
             <span style={{ display: 'flex', gap: 8 }}>
               {available ? (
-                <button className="btn" onClick={() => act({ type: 'setResearchFocus', nodeId: node.id })}>
+                <button
+                  className="btn"
+                  data-guidance-control={node.id}
+                  onClick={() => act({ type: 'setResearchFocus', nodeId: node.id })}
+                >
                   FOCUS
                 </button>
               ) : null}

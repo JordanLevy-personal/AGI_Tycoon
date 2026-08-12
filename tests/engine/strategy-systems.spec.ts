@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { computeValuation } from '../../src/engine/_funding';
+import {
+  __resetFeatureFlags,
+  __setDistillationEnabled,
+} from '../../src/engine/featureFlags';
 import { EVENT_DECK } from '../../src/engine/data/events';
 import { findTechNode } from '../../src/engine/data/techTree';
 import {
@@ -63,7 +67,13 @@ describe('research', () => {
   });
 });
 
+// Parked in this build (constants.ts DISTILLATION_ENABLED); the flag goes back
+// on here so these keep pinning the mechanic's laws rather than re-testing the
+// build gate, which has its own suite in distillation-disabled.spec.ts.
 describe('distillation', () => {
+  beforeEach(() => __setDistillationEnabled(true));
+  afterEach(() => __resetFeatureFlags());
+
   it('requires the distillation unlock', () => {
     const { report } = runQuarter(makeState(), [
       { type: 'distill', sourceModelId: 'm1', name: 'Mini-1' },

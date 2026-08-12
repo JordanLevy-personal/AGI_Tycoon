@@ -783,3 +783,28 @@ game a second version, then prepare a separate experimental completion plan.
 - Follow-up UX observations for the experimental plan: the model-ready banner
   remains stale after that model is deployed, and the normal desktop market
   viewport exposes a horizontal page scrollbar.
+
+## Finish-game experimental planning — 2026-08-11
+
+Original prompt for this checkpoint: preserve the newly integrated `main` as a
+small pre-1.0 version, then make an ambitious and detailed plan that can become
+a persistent goal on a separate experimental branch. Use parallel worktrees
+only where their ownership can be split cleanly.
+
+- Created `codex/finish-game-experiment` in
+  `.claude/worktrees/finish-game-experiment` from the validated `v0.3.0` tag.
+- Added `docs/design/finish-game-program.md`. It defines the full model → users
+  and data → research and aggregate talent → company and operations → AGI arc.
+- Defined the target engine modules, interfaces, state records, save and
+  telemetry schemas, SOLID boundaries, and a gradual extraction path from the
+  current large simulation files.
+- Split the work into playable v0.3.1 through v0.9.x milestones with contract,
+  telemetry, balance, browser, and player-review gates.
+- Defined three parallel feature lanes after the v0.3.1 contracts are frozen.
+  The integration owner retains all conflict-heavy central files.
+- Kept named employees, employee loyalty, and poaching behind the aggregate
+  `TalentProvider` implementation so they can add depth later without blocking
+  research or AGI.
+- Added `docs/goals/finish-game-goal.md` as a paste-ready persistent objective.
+  No goal was started and no feature implementation was performed in this
+  planning checkpoint.

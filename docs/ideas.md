@@ -19,6 +19,19 @@ differently. The next depth comes from:
   differently.
 
 ## In flight
+0. **Finish-game completion program** (Jordan 2026-08-11; design branch
+   `codex/finish-game-experiment`) — turn the integrated `v0.3.0` game into a
+   feature-complete `v0.9.x` candidate without changing `main` until Jordan
+   approves a tested milestone. The program puts model development first,
+   then users/data/loyalty, aggregate-talent research, startup finance and
+   company strategy, deeper operations, and the AGI takeoff. Named employees,
+   employee loyalty, and poaching use the same talent contract later and do
+   not block the first complete AGI arc. The detailed architecture, milestone
+   gates, backlog map, and parallel-worktree rules are in
+   `docs/design/finish-game-program.md`. The paste-ready persistent goal is in
+   `docs/goals/finish-game-goal.md`. Status: PLAN ONLY; no feature code has
+   started on this branch.
+
 0. **Adaptive rival agency** (Jordan 2026-07-07; Codex worktree
    `codex/agi-autonomous-rivals`, 2026-07-26) — competitors become autonomous
    actors with the same action contracts available to the player. Canonical

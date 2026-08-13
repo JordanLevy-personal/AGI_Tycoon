@@ -53,12 +53,19 @@ describe('current save envelope', () => {
       '2026-08-11T20:00:00.000Z',
     );
 
-    expect(envelope).toEqual({
+    expect(envelope).toMatchObject({
       schemaVersion: SAVE_SCHEMA_VERSION,
       gameVersion: GAME_VERSION,
       createdAtIso: '2026-08-11T20:00:00.000Z',
       state,
       presentation,
+    });
+    expect(envelope.state).not.toBe(state);
+    expect(state.research.portfolio).toBeUndefined();
+    expect(envelope.state.research.portfolio).toEqual({
+      programs: [],
+      effectFacts: [],
+      nextProgramSequence: 1,
     });
   });
 
@@ -137,15 +144,15 @@ describe('current save envelope', () => {
   it('rejects a malformed current live state with a useful notice and preserves its bytes', async () => {
     vi.resetModules();
     const local = new MemoryStorage();
-    const state = createInitialState(3_031) as unknown as Record<string, unknown>;
-    delete state.gpuMarket;
-    const malformed = JSON.stringify({
-      schemaVersion: SAVE_SCHEMA_VERSION,
-      gameVersion: GAME_VERSION,
-      createdAtIso: '2026-08-11T20:00:00.000Z',
-      state,
-      presentation: {},
-    });
+    const envelope = structuredClone(
+      createSaveEnvelope(
+        createInitialState(3_031),
+        {},
+        '2026-08-11T20:00:00.000Z',
+      ),
+    );
+    delete (envelope.state as unknown as Record<string, unknown>).gpuMarket;
+    const malformed = JSON.stringify(envelope);
     local.setItem('agi-tycoon-save-v3', malformed);
     vi.stubGlobal('localStorage', local);
     vi.stubGlobal('sessionStorage', new MemoryStorage());
@@ -192,15 +199,15 @@ describe('current save envelope', () => {
   it('guards named-slot normalization failures and reports their detail', async () => {
     vi.resetModules();
     const local = new MemoryStorage();
-    const state = createInitialState(3_031) as unknown as Record<string, unknown>;
-    delete state.company;
-    const malformed = JSON.stringify({
-      schemaVersion: SAVE_SCHEMA_VERSION,
-      gameVersion: GAME_VERSION,
-      createdAtIso: '2026-08-11T20:00:00.000Z',
-      state,
-      presentation: {},
-    });
+    const envelope = structuredClone(
+      createSaveEnvelope(
+        createInitialState(3_031),
+        {},
+        '2026-08-11T20:00:00.000Z',
+      ),
+    );
+    delete (envelope.state as unknown as Record<string, unknown>).company;
+    const malformed = JSON.stringify(envelope);
     local.setItem('agi-tycoon-slot-malformed', malformed);
     vi.stubGlobal('localStorage', local);
     vi.stubGlobal('sessionStorage', new MemoryStorage());
@@ -213,7 +220,7 @@ describe('current save envelope', () => {
 
     expect(() => useGame.getState().loadSlot('malformed')).not.toThrow();
     expect(useGame.getState().notices.at(-1)).toMatch(
-      /save slot could not be loaded.*missing company/i,
+      /save slot could not be loaded.*company.*(?:missing|record)/i,
     );
     expect(local.getItem('agi-tycoon-slot-malformed')).toBe(malformed);
   });

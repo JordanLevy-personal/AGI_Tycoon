@@ -29,8 +29,8 @@ function schemaTwoSave(state: ReturnType<typeof createInitialState>) {
 }
 
 describe('current save schema ruleset identity', () => {
-  it('publishes schema 4 and a named legacy v0.3.1 ruleset identity', () => {
-    expect(SAVE_SCHEMA_VERSION).toBe(4);
+  it('publishes the current schema and a named legacy v0.3.1 ruleset identity', () => {
+    expect(SAVE_SCHEMA_VERSION).toBe(5);
     expect(LEGACY_V031_RULESET_ID).toEqual(expect.any(String));
     expect(LEGACY_V031_RULESET_ID.length).toBeGreaterThan(0);
   });
@@ -49,7 +49,7 @@ describe('current save schema ruleset identity', () => {
 
     expect(source).toEqual(snapshot);
     expect(migrated).toMatchObject({
-      schemaVersion: 4,
+      schemaVersion: SAVE_SCHEMA_VERSION,
       gameVersion: '0.3.1-alpha.1',
       state: {
         rulesetId: LEGACY_V031_RULESET_ID,
@@ -66,7 +66,7 @@ describe('current save schema ruleset identity', () => {
     const migrated = migrateSave(source);
 
     expect(source).toEqual(snapshot);
-    expect(migrated.schemaVersion).toBe(4);
+    expect(migrated.schemaVersion).toBe(SAVE_SCHEMA_VERSION);
     expect(migrated.gameVersion).toBe('0.3.0');
     expect(migrated.state.rulesetId).toBe(LEGACY_V031_RULESET_ID);
     expect(migrated.state.difficultyId).toBe('challenger');
@@ -110,7 +110,7 @@ describe('current save schema ruleset identity', () => {
     );
     const restored = migrateSave(JSON.parse(JSON.stringify(created)));
 
-    expect(created.schemaVersion).toBe(4);
+    expect(created.schemaVersion).toBe(SAVE_SCHEMA_VERSION);
     expect(created.gameVersion).toBe(GAME_VERSION);
     expect(restored.state.rulesetId).toBe(state.rulesetId);
     expect(restored.state.difficultyId).toBe('frontier');

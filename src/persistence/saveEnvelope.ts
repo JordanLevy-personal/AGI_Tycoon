@@ -17,6 +17,12 @@ import {
   type RulesetId,
 } from '../engine/core/rules';
 import { GAME_VERSION, SAVE_SCHEMA_VERSION } from '../version';
+import {
+  assertValidSchemaFiveResearchTalentCapitalState,
+  migrateSchemaFourStateToFive,
+  projectStateForSchemaFive,
+  SchemaFiveStateError,
+} from './saveSchemaFive.js';
 
 export const LEGACY_V030_GAME_VERSION = '0.3.0' as const;
 
@@ -56,6 +62,22 @@ export class SaveMigrationError extends Error {
     this.name = 'SaveMigrationError';
     this.fromSchemaVersion = from;
     this.toSchemaVersion = to;
+  }
+}
+
+function asCurrentSchemaFiveError<T>(operation: () => T): T {
+  try {
+    return operation();
+  } catch (cause) {
+    if (cause instanceof SchemaFiveStateError) {
+      throw new SaveMigrationError(
+        SAVE_SCHEMA_VERSION,
+        SAVE_SCHEMA_VERSION,
+        cause.message,
+        { cause },
+      );
+    }
+    throw cause;
   }
 }
 
@@ -1709,6 +1731,18 @@ const SCHEMA_THREE_TO_FOUR: SaveMigration = {
   },
 };
 
+const SCHEMA_FOUR_TO_FIVE: SaveMigration = {
+  from: 4,
+  to: 5,
+  migrate(input) {
+    if (!isRecord(input) || !isRecord(input.state)) {
+      throw new Error('schema 4 save is missing its game state');
+    }
+    migrateSchemaFourStateToFive(input.state);
+    return { ...input, schemaVersion: 5 };
+  },
+};
+
 const DEFAULT_SAVE_MIGRATIONS = new SaveMigrationRegistry(
   SAVE_SCHEMA_VERSION,
   [
@@ -1716,6 +1750,7 @@ const DEFAULT_SAVE_MIGRATIONS = new SaveMigrationRegistry(
     SCHEMA_ONE_TO_TWO,
     SCHEMA_TWO_TO_THREE,
     SCHEMA_THREE_TO_FOUR,
+    SCHEMA_FOUR_TO_FIVE,
   ],
 );
 
@@ -1742,9 +1777,13 @@ function currentEnvelope(input: unknown): SaveEnvelope {
       `schema ${SAVE_SCHEMA_VERSION} envelope is missing version, creation time, state, or presentation`,
     );
   }
-  const rules = requireValidStateIdentity(input.state);
-  requireModelLabSequences(input.state);
-  requireUserDataState(input.state, rules);
+  const state = input.state;
+  const rules = requireValidStateIdentity(state);
+  requireModelLabSequences(state);
+  requireUserDataState(state, rules);
+  asCurrentSchemaFiveError(() =>
+    assertValidSchemaFiveResearchTalentCapitalState(state, rules),
+  );
   return input as unknown as SaveEnvelope;
 }
 
@@ -1757,13 +1796,27 @@ export function createSaveEnvelope<TPresentation extends SavePresentation>(
   const rules = requireValidStateIdentity(
     state as unknown as Record<string, unknown>,
   );
-  requireModelLabSequences(state as unknown as Record<string, unknown>);
-  requireUserDataState(state as unknown as Record<string, unknown>, rules);
+  const persistedState = asCurrentSchemaFiveError(() =>
+    projectStateForSchemaFive(state, rules),
+  );
+  requireModelLabSequences(
+    persistedState as unknown as Record<string, unknown>,
+  );
+  requireUserDataState(
+    persistedState as unknown as Record<string, unknown>,
+    rules,
+  );
+  asCurrentSchemaFiveError(() =>
+    assertValidSchemaFiveResearchTalentCapitalState(
+      persistedState as unknown as Record<string, unknown>,
+      rules,
+    ),
+  );
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
     gameVersion: GAME_VERSION,
     createdAtIso,
-    state: clone(state),
+    state: persistedState,
     presentation: clone(presentation),
   };
 }

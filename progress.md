@@ -1405,6 +1405,29 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   small numeric/unlock interface. The startup valuation model returns a
   bounded exact explanation from public traction, research, cash, burn, and
   risk facts; the runway model excludes committed but unfunded cash. TypeScript,
-  zero-warning lint, engine-purity scans, and diff checks are Green. Central
-  v0.7 rules, schema five, canonical actions, telemetry, rivals, and UI remain
-  intentionally unwired for the next integration slice.
+  zero-warning lint, engine-purity scans, and diff checks are Green. At that
+  foundation checkpoint, central v0.7 rules, schema five, canonical actions,
+  telemetry, rivals, and UI were intentionally unwired.
+
+### v0.7 selectable rules, actor state, and schema five — 2026-08-12
+
+- Explicit `v0.7.0` rules now select funded research programs, aggregate
+  talent, and rule-injected startup rounds. The current default stays v0.6
+  until the complete v0.7 causal day and product flow are Green.
+- Fresh explicit v0.7 states initialize detached research portfolios, all six
+  talent domains, and founder common-only capital for the player and every
+  rival. V0.6 and older fresh states keep their old runtime shape and law.
+- Program commands, compute allocation, aggregate hiring, effect reading, and
+  the funding-round lifecycle are pure modules behind small injected
+  interfaces. Player and rival integration will use the same action union and
+  executor rather than direct rival mutations.
+- Save schema five immutably migrates the frozen schema-four v0.6 fixture,
+  adds only inert legacy portfolio, talent, and capital records, preserves the
+  ruleset identity, and rejects a schema-four save relabeled as v0.7. Native
+  validation covers exact research effects, pending talent headcount, cap-table
+  ownership, active rounds, accepted agreements, and bounded sequences.
+- A nonempty native v0.7 roundtrip is Green with completed and active research,
+  a pending hire, one accepted round with a pending milestone, an open successor
+  round, board terms, exact detached state, and an unchanged canonical hash.
+  Canonical actions and daily attributed settlement are the next Red/Green
+  integration slice.

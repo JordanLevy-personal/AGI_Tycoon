@@ -543,6 +543,74 @@ function validateContext(
   };
 }
 
+function effectsMatch(
+  left: Readonly<ResearchEffect>,
+  right: Readonly<ResearchEffect>,
+): boolean {
+  return (
+    left.id === right.id &&
+    left.operation === right.operation &&
+    left.value === right.value
+  );
+}
+
+/** Validate a durable portfolio, including exact completion-effect evidence. */
+export function assertValidResearchPortfolio(
+  input: ResearchProgramActionContext,
+): void {
+  const context = validateContext(input);
+  const factsByProgram = new Map<string, ResearchEffectFact[]>();
+  for (const fact of context.effectFacts) {
+    const program = context.programs.find(
+      (candidate) => candidate.id === fact.sourceProgramId,
+    );
+    if (!program || program.completedDay === undefined) {
+      throw new Error(
+        `Research effect fact ${fact.sourceProgramId} has no complete program.`,
+      );
+    }
+    if (program.completedDay !== fact.completedDay) {
+      throw new Error(
+        `${fact.sourceProgramId} effect completion day does not match its program.`,
+      );
+    }
+    const definition = context.definitionsByKey.get(
+      definitionKey(program.definitionId, program.definitionVersion),
+    )!;
+    if (!definition.effects.some((effect) => effectsMatch(effect, fact.effect))) {
+      throw new Error(
+        `${fact.sourceProgramId} effect does not match its versioned definition.`,
+      );
+    }
+    const rows = factsByProgram.get(program.id) ?? [];
+    rows.push(fact);
+    factsByProgram.set(program.id, rows);
+  }
+
+  for (const program of context.programs) {
+    const facts = factsByProgram.get(program.id) ?? [];
+    if (program.completedDay === undefined) {
+      if (facts.length > 0) {
+        throw new Error(`${program.id} is incomplete but has effect facts.`);
+      }
+      continue;
+    }
+    const definition = context.definitionsByKey.get(
+      definitionKey(program.definitionId, program.definitionVersion),
+    )!;
+    if (
+      facts.length !== definition.effects.length ||
+      definition.effects.some(
+        (effect) => !facts.some((fact) => effectsMatch(effect, fact.effect)),
+      )
+    ) {
+      throw new Error(
+        `${program.id} effect facts must exactly match its versioned definition.`,
+      );
+    }
+  }
+}
+
 function missingPrerequisites(
   definition: ResearchProgramDefinition,
   completedDefinitionIds: ReadonlySet<string>,

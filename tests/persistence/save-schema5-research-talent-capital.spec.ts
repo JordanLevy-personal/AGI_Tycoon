@@ -1,9 +1,36 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { ownershipBreakdown } from '../../src/engine/company/capTable';
-import { V07_RULESET_ID } from '../../src/engine/core/rules';
+import {
+  ownershipBreakdown,
+  totalAsConvertedShares,
+} from '../../src/engine/company/capTable';
+import { createFundingRoundSystem } from '../../src/engine/company/FundingRoundSystem';
+import type {
+  CapTable,
+  CompanyCapitalState,
+  FundingRoundOffer,
+  FundingStage,
+} from '../../src/engine/company/contracts';
+import {
+  V07_BASE_RULESET,
+  V07_RULESET_ID,
+} from '../../src/engine/core/rules';
+import {
+  setResearchProgramActive,
+  setResearchProgramCashBudget,
+  setResearchProgramComputeBudget,
+  setResearchProgramRequestedTalent,
+  startResearchProgram,
+} from '../../src/engine/research/ResearchProgramActions';
+import { createResearchProgramSystem } from '../../src/engine/research/ResearchProgramSystem';
+import type { ResearchPortfolioState } from '../../src/engine/research/contracts';
+import { V07_RESEARCH_PROGRAM_DEFINITIONS } from '../../src/engine/research/programCatalog';
 import { createInitialState } from '../../src/engine/state';
-import { TALENT_DOMAINS } from '../../src/engine/talent/contracts';
+import { startAggregateHire } from '../../src/engine/talent/TalentHiringSystem';
+import {
+  TALENT_DOMAINS,
+  type AggregateTalentState,
+} from '../../src/engine/talent/contracts';
 import type {
   Company,
   GameState,
@@ -47,6 +74,10 @@ const FIXTURE_URL = new URL(
 );
 const CREATED_AT = '2026-08-13T00:30:00.000Z';
 const PROJECTED_TOTAL_COMMON_SHARES = 10_000_000;
+const V07_FUNDING_SYSTEM = createFundingRoundSystem(
+  V07_BASE_RULESET.finance.startupRounds.lifecycle,
+);
+const V07_RESEARCH_SYSTEM = createResearchProgramSystem();
 
 const EMPTY_PORTFOLIO = {
   programs: [],
@@ -160,6 +191,310 @@ function installProgram(
   actorPortfolio.programs = [program];
   actorPortfolio.nextProgramSequence = 2;
   return program;
+}
+
+function installCompletedArchitectureProgram(
+  envelope: MutableEnvelope,
+): MutableRecord {
+  const program = installProgram(envelope, {
+    progress: 100,
+    active: false,
+    status: 'complete',
+    completedDay: 10,
+  });
+  portfolio(mutableActor(envelope)).effectFacts = [
+    {
+      sourceProgramId: program.id,
+      completedDay: 10,
+      effect: {
+        id: 'models.architecture-quality',
+        operation: 'multiply',
+        value: 1.1,
+      },
+    },
+    {
+      sourceProgramId: program.id,
+      completedDay: 10,
+      effect: {
+        id: 'training.algorithmic-efficiency',
+        operation: 'multiply',
+        value: 1.15,
+      },
+    },
+  ];
+  return program;
+}
+
+function fundingOffer(
+  table: CapTable,
+  roundId: string,
+  stage: FundingStage,
+  id: string,
+  investorId: string,
+  expiresDay: number,
+  milestoneDeadlineDay?: number,
+): FundingRoundOffer {
+  const preMoneyValuation = 40_000_000;
+  return {
+    id,
+    investorId,
+    preMoneyValuation,
+    pricePerShare: preMoneyValuation / totalAsConvertedShares(table),
+    preferredClassId: `${id}-preferred`,
+    antiDilution: 'broad-based-weighted-average',
+    liquidationPreference: {
+      multiple: 1,
+      participation: 'non-participating',
+    },
+    tranches: [
+      ...(milestoneDeadlineDay === undefined
+        ? []
+        : [
+            {
+              id: `${id}-milestone`,
+              investment: 6_000_000,
+              condition: {
+                kind: 'milestone' as const,
+                milestone: {
+                  metricId: 'mau',
+                  comparator: 'at-least' as const,
+                  threshold: 100_000,
+                  deadlineDay: milestoneDeadlineDay,
+                },
+              },
+            },
+          ]),
+      {
+        id: `${id}-close`,
+        investment: 4_000_000,
+        condition: { kind: 'on-close' },
+      },
+    ],
+    roundId,
+    stage,
+    governance: {
+      founderSeats: 1,
+      investorSeats: 1,
+      independentSeats: 1,
+      protectedDecisions: ['new-financing', 'sale'],
+    },
+    expiresDay,
+  };
+}
+
+function installPreparingRound(envelope: MutableEnvelope): MutableRecord {
+  const actor = mutableActor(envelope);
+  const prepared = V07_FUNDING_SYSTEM.startFundingRound(
+    capital(actor) as unknown as CompanyCapitalState,
+    { openedDay: 10, closesDay: 40 },
+  );
+  actor.company.capital = structuredClone(prepared) as unknown as MutableRecord;
+  return capital(actor);
+}
+
+function installAcceptedRound(envelope: MutableEnvelope): MutableRecord {
+  const actor = mutableActor(envelope);
+  const prepared = V07_FUNDING_SYSTEM.startFundingRound(
+    capital(actor) as unknown as CompanyCapitalState,
+    { openedDay: 10, closesDay: 40 },
+  );
+  const open = V07_FUNDING_SYSTEM.publishFundingOffers(prepared, [
+    fundingOffer(
+      prepared.capTable,
+      'funding-round-0001',
+      'series-a',
+      'alpha-offer',
+      'alpha-investor',
+      30,
+    ),
+    fundingOffer(
+      prepared.capTable,
+      'funding-round-0001',
+      'series-a',
+      'zeta-offer',
+      'zeta-investor',
+      30,
+    ),
+  ]);
+  const accepted = V07_FUNDING_SYSTEM.acceptFundingOffer(
+    open,
+    'alpha-offer',
+    { day: 20, metrics: {} },
+  ).state;
+  actor.company.capital = structuredClone(accepted) as unknown as MutableRecord;
+  actor.company.ownershipFraction = ownershipBreakdown(
+    accepted.capTable,
+  ).positions.find(({ holderId }) => holderId === 'founder')!.ownershipFraction;
+  return capital(actor);
+}
+
+function researchContext(
+  portfolio: Readonly<ResearchPortfolioState>,
+  day: number,
+) {
+  return {
+    portfolio,
+    definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+    completedDefinitionIds: [],
+    day,
+    rules: V07_BASE_RULESET.research.fundedPrograms.settlement,
+  } as const;
+}
+
+function configureResearchProgram(
+  source: Readonly<ResearchPortfolioState>,
+  programId: string,
+  day: number,
+  cashBudgetPerDay: number,
+  computeBudgetPerDay: number,
+  requestedTalentCapacity: number,
+): ResearchPortfolioState {
+  let portfolio = setResearchProgramCashBudget({
+    ...researchContext(source, day),
+    programId,
+    cashBudgetPerDay,
+  });
+  portfolio = setResearchProgramComputeBudget({
+    ...researchContext(portfolio, day),
+    programId,
+    computeBudgetPerDay,
+  });
+  portfolio = setResearchProgramRequestedTalent({
+    ...researchContext(portfolio, day),
+    programId,
+    requestedTalentCapacity,
+  });
+  return setResearchProgramActive({
+    ...researchContext(portfolio, day),
+    programId,
+    active: true,
+  });
+}
+
+function populatedResearchPortfolio(): ResearchPortfolioState {
+  let portfolio = startResearchProgram({
+    ...researchContext(EMPTY_PORTFOLIO, 1),
+    actorId: 'player',
+    definitionId: 'architecture-recipes',
+    definitionVersion: 1,
+  });
+  const architectureId = portfolio.programs[0]!.id;
+  portfolio = configureResearchProgram(
+    portfolio,
+    architectureId,
+    1,
+    100_000,
+    16,
+    10,
+  );
+  for (let day = 2; day <= 101; day += 1) {
+    portfolio = V07_RESEARCH_SYSTEM.settleDay({
+      day,
+      portfolio,
+      definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      availableCash: 100_000,
+      resourceGrants: [
+        {
+          programId: architectureId,
+          deliveredCompute: 16,
+          assignedTalentCapacity: 10,
+          talentQuality: 1,
+        },
+      ],
+      rules: V07_BASE_RULESET.research.fundedPrograms.settlement,
+    }).portfolio;
+  }
+
+  portfolio = startResearchProgram({
+    ...researchContext(portfolio, 102),
+    actorId: 'player',
+    definitionId: 'data-synthetic-curricula',
+    definitionVersion: 1,
+  });
+  const dataProgramId = portfolio.programs.find(
+    ({ definitionId }) => definitionId === 'data-synthetic-curricula',
+  )!.id;
+  portfolio = configureResearchProgram(
+    portfolio,
+    dataProgramId,
+    102,
+    100_000,
+    18,
+    10,
+  );
+  return V07_RESEARCH_SYSTEM.settleDay({
+    day: 103,
+    portfolio,
+    definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+    availableCash: 100_000,
+    resourceGrants: [
+      {
+        programId: dataProgramId,
+        deliveredCompute: 18,
+        assignedTalentCapacity: 10,
+        talentQuality: 1,
+      },
+    ],
+    rules: V07_BASE_RULESET.research.fundedPrograms.settlement,
+  }).portfolio;
+}
+
+function populatedCapital(
+  source: CompanyCapitalState,
+): CompanyCapitalState {
+  const seriesAPreparing = V07_FUNDING_SYSTEM.startFundingRound(source, {
+    openedDay: 10,
+    closesDay: 40,
+  });
+  const seriesAOpen = V07_FUNDING_SYSTEM.publishFundingOffers(
+    seriesAPreparing,
+    [
+      fundingOffer(
+        seriesAPreparing.capTable,
+        'funding-round-0001',
+        'series-a',
+        'alpha-offer',
+        'alpha-investor',
+        30,
+        160,
+      ),
+      fundingOffer(
+        seriesAPreparing.capTable,
+        'funding-round-0001',
+        'series-a',
+        'zeta-offer',
+        'zeta-investor',
+        30,
+      ),
+    ],
+  );
+  const accepted = V07_FUNDING_SYSTEM.acceptFundingOffer(
+    seriesAOpen,
+    'alpha-offer',
+    { day: 20, metrics: {} },
+  ).state;
+  const seriesBPreparing = V07_FUNDING_SYSTEM.startFundingRound(accepted, {
+    openedDay: 100,
+    closesDay: 140,
+  });
+  return V07_FUNDING_SYSTEM.publishFundingOffers(seriesBPreparing, [
+    fundingOffer(
+      seriesBPreparing.capTable,
+      'funding-round-0002',
+      'series-b',
+      'series-b-alpha',
+      'series-b-investor-a',
+      130,
+    ),
+    fundingOffer(
+      seriesBPreparing.capTable,
+      'funding-round-0002',
+      'series-b',
+      'series-b-zeta',
+      'series-b-investor-z',
+      130,
+    ),
+  ]);
 }
 
 function nativeV07Envelope(): MutableEnvelope {
@@ -304,6 +639,43 @@ const CORRUPTIONS: readonly CorruptionCase[] = [
     },
   },
   {
+    name: 'a research sequence above the rules bound',
+    path: 'state.research.portfolio.nextProgramSequence',
+    hint: /research|program|sequence|maximum|bound/i,
+    corrupt(envelope) {
+      portfolio(mutableActor(envelope)).nextProgramSequence = 1_000_001;
+    },
+  },
+  {
+    name: 'a research effect fact whose day differs from its completed program',
+    path: 'state.research.portfolio.effectFacts[0].completedDay',
+    hint: /research|effect|completion|day|match/i,
+    corrupt(envelope) {
+      installCompletedArchitectureProgram(envelope);
+      records(
+        portfolio(mutableActor(envelope)).effectFacts,
+        'state.research.portfolio.effectFacts',
+      )[0]!.completedDay = 11;
+    },
+  },
+  {
+    name: 'an invalid research effect value',
+    path: 'state.research.portfolio.effectFacts[0].effect.value',
+    hint: /research|effect|value|finite|non.?negative/i,
+    corrupt(envelope) {
+      installCompletedArchitectureProgram(envelope);
+      const fact = records(
+        portfolio(mutableActor(envelope)).effectFacts,
+        'state.research.portfolio.effectFacts',
+      )[0]!;
+      nestedRecord(
+        fact,
+        'effect',
+        'state.research.portfolio.effectFacts[0]',
+      ).value = -1;
+    },
+  },
+  {
     name: 'a research cash budget above the rules bound',
     path: 'state.research.portfolio.programs[0].cashBudgetPerDay',
     hint: /research|cash|budget|maximum|bound/i,
@@ -332,6 +704,66 @@ const CORRUPTIONS: readonly CorruptionCase[] = [
     },
   },
   {
+    name: 'settled plus pending talent above the per-domain maximum',
+    path: 'state.company.talent.pendingHires',
+    hint: /talent|pending|headcount|domain|maximum|bound/i,
+    corrupt(envelope) {
+      const actorTalent = talent(mutableActor(envelope));
+      const domains = records(
+        actorTalent.domains,
+        'state.company.talent.domains',
+      );
+      const architectures = domains.find(
+        (domain) => domain.domain === 'architectures',
+      );
+      if (!architectures) throw new Error('Missing architectures talent.');
+      architectures.headcount = 100;
+      actorTalent.pendingHires = [
+        {
+          id: 'aggregate-hire-000001',
+          domain: 'architectures',
+          headcount: 1,
+          arrivesDay: 31,
+          recruitingCost: 250_000,
+        },
+      ];
+      actorTalent.nextHireSequence = 2;
+    },
+  },
+  {
+    name: 'a funding round sequence stale against an existing round',
+    path: 'state.company.capital.nextRoundSequence',
+    hint: /capital|funding|round|sequence|stale|follow/i,
+    corrupt(envelope) {
+      installPreparingRound(envelope).nextRoundSequence = 1;
+    },
+  },
+  {
+    name: 'an active funding-round reference without an active round',
+    path: 'state.company.capital.activeRoundId',
+    hint: /capital|funding|active|round|reference/i,
+    corrupt(envelope) {
+      capital(mutableActor(envelope)).activeRoundId = 'funding-round-0001';
+    },
+  },
+  {
+    name: 'an accepted agreement that references another funding round',
+    path: 'state.company.capital.acceptedAgreements[0].offer.roundId',
+    hint: /capital|funding|agreement|round|reference|match/i,
+    corrupt(envelope) {
+      const actorCapital = installAcceptedRound(envelope);
+      const agreement = records(
+        actorCapital.acceptedAgreements,
+        'state.company.capital.acceptedAgreements',
+      )[0]!;
+      nestedRecord(
+        agreement,
+        'offer',
+        'state.company.capital.acceptedAgreements[0]',
+      ).roundId = 'funding-round-0002';
+    },
+  },
+  {
     name: 'a non-positive capital share count',
     path: 'state.company.capital.capTable.holdings[0].shares',
     hint: /capital|cap.?table|shares|positive/i,
@@ -353,6 +785,72 @@ const CORRUPTIONS: readonly CorruptionCase[] = [
 ];
 
 describe('save schema 5 research, talent, and capital state', () => {
+  it('rejects a schema-4 envelope relabeled as v0.7', () => {
+    const source = fixture() as MutableEnvelope;
+    source.state.rulesetId = V07_RULESET_ID;
+    const before = structuredClone(source);
+    let failure: unknown;
+
+    try {
+      migrateSave(source);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(source).toEqual(before);
+    expect(failure).toBeInstanceOf(SaveMigrationError);
+    expect((failure as Error).message).toContain('state.rulesetId');
+    expect((failure as Error).message).toMatch(/schema.?4|v0\.7|ruleset/i);
+  });
+
+  it.each([
+    {
+      name: 'player research portfolio',
+      actorId: 'player',
+      target: 'research' as const,
+      key: 'portfolio',
+      path: 'state.research.portfolio',
+    },
+    {
+      name: 'player talent state',
+      actorId: 'player',
+      target: 'company' as const,
+      key: 'talent',
+      path: 'state.company.talent',
+    },
+    {
+      name: 'player capital state',
+      actorId: 'player',
+      target: 'company' as const,
+      key: 'capital',
+      path: 'state.company.capital',
+    },
+    {
+      name: 'rival research portfolio',
+      actorId: 'frontiermax',
+      target: 'research' as const,
+      key: 'portfolio',
+      path: 'state.rivals[0].research.portfolio',
+    },
+  ])('rejects schema-4 $name instead of overwriting it', (testCase) => {
+    const source = fixture() as MutableEnvelope;
+    const actor = mutableActor(source, testCase.actorId);
+    actor[testCase.target][testCase.key] = { unexpected: 'schema-five-data' };
+    const before = structuredClone(source);
+    let failure: unknown;
+
+    try {
+      migrateSave(source);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(source).toEqual(before);
+    expect(failure).toBeInstanceOf(SaveMigrationError);
+    expect((failure as Error).message).toContain(testCase.path);
+    expect((failure as Error).message).toMatch(/schema.?4|already|present/i);
+  });
+
   it('immutably and idempotently projects every schema-4 actor without changing legacy mechanics', () => {
     expect(SAVE_SCHEMA_VERSION).toBe(5);
     const source = fixture();
@@ -417,6 +915,108 @@ describe('save schema 5 research, talent, and capital state', () => {
     expect(restored.state).toEqual(state);
     expect(restored.state).not.toBe(state);
     expect(canonicalStateHash(restored.state)).toBe(canonicalStateHash(state));
+  });
+
+  it('round-trips valid nonempty v0.7 programs, hiring, and funding lifecycles exactly', () => {
+    const state = createInitialState(75_007, { rulesetId: V07_RULESET_ID });
+    state.quarter = 2;
+    state.dayOfQuarter = 13;
+    state.research.portfolio = populatedResearchPortfolio();
+    state.company.talent = startAggregateHire({
+      state: state.company.talent as AggregateTalentState,
+      day: 103,
+      domain: 'systems',
+      headcount: 3,
+      rules: V07_BASE_RULESET.talent.hiring,
+    }).state;
+    state.company.capital = populatedCapital(
+      state.company.capital as CompanyCapitalState,
+    );
+    state.company.ownershipFraction = ownershipBreakdown(
+      state.company.capital.capTable,
+    ).positions.find(({ holderId }) => holderId === 'founder')!.ownershipFraction;
+    const before = structuredClone(state);
+
+    const envelope = createSaveEnvelope(
+      state,
+      { activeTab: 'research' },
+      CREATED_AT,
+    );
+    const serialized = JSON.parse(JSON.stringify(envelope)) as unknown;
+    const serializedBefore = structuredClone(serialized);
+    const restored = migrateSave(serialized);
+
+    expect(state).toEqual(before);
+    expect(serialized).toEqual(serializedBefore);
+    expect(restored.state).toEqual(state);
+    expect(restored.state).not.toBe(state);
+    expect(canonicalStateHash(restored.state)).toBe(canonicalStateHash(state));
+
+    const restoredPortfolio = restored.state.research.portfolio!;
+    expect(restoredPortfolio.programs).toHaveLength(2);
+    expect(
+      restoredPortfolio.programs.find(
+        ({ definitionId }) => definitionId === 'architecture-recipes',
+      ),
+    ).toMatchObject({
+      progress: 100,
+      active: false,
+      status: 'complete',
+      completedDay: 101,
+    });
+    expect(restoredPortfolio.effectFacts).toHaveLength(2);
+    expect(
+      restoredPortfolio.programs.find(
+        ({ definitionId }) => definitionId === 'data-synthetic-curricula',
+      ),
+    ).toMatchObject({
+      progress: 1,
+      active: true,
+      status: 'active',
+    });
+    expect(restored.state.company.talent?.pendingHires).toEqual([
+      {
+        id: 'aggregate-hire-000001',
+        domain: 'systems',
+        headcount: 3,
+        arrivesDay: 133,
+        recruitingCost: 750_000,
+      },
+    ]);
+
+    const restoredCapital = restored.state.company.capital!;
+    expect(restoredCapital).toMatchObject({
+      stage: 'series-a',
+      activeRoundId: 'funding-round-0002',
+      governance: {
+        founderSeats: 1,
+        investorSeats: 1,
+        independentSeats: 1,
+        protectedDecisions: ['new-financing', 'sale'],
+      },
+      nextRoundSequence: 3,
+    });
+    expect(restoredCapital.rounds).toMatchObject([
+      {
+        id: 'funding-round-0001',
+        status: 'accepted',
+        acceptedOfferId: 'alpha-offer',
+      },
+      {
+        id: 'funding-round-0002',
+        status: 'open',
+        offers: [{ id: 'series-b-alpha' }, { id: 'series-b-zeta' }],
+      },
+    ]);
+    const agreement = restoredCapital.acceptedAgreements[0]!;
+    expect(agreement.fundedTrancheIds).toEqual(['alpha-offer-close']);
+    expect(agreement.cancelledTrancheIds).toEqual([]);
+    const pendingMilestone = agreement.offer.tranches.find(
+      ({ condition }) => condition.kind === 'milestone',
+    );
+    expect(pendingMilestone?.id).toBe('alpha-offer-milestone');
+    expect(agreement.fundedTrancheIds).not.toContain(pendingMilestone?.id);
+    expect(agreement.cancelledTrancheIds).not.toContain(pendingMilestone?.id);
   });
 
   it.each(CORRUPTIONS)('rejects $name with a useful path', (testCase) => {

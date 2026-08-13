@@ -126,7 +126,13 @@ differently. The next depth comes from:
    separate visible bottlenecks. Allocation is proportional when requests
    exceed supply. Typed completion effects apply once and retain exact traces.
    Frozen v0.6 rules keep the old node law. Design and source study:
-   `docs/design/v0.7-research-talent-finance.md`.
+   `docs/design/v0.7-research-talent-finance.md`. The pure provider,
+   allocation, hiring, program-command, daily-settlement, compute-allocation,
+   and effect-reader seams are Green. Selectable v0.7 rules and detached
+   player/rival opening state are integrated without changing the v0.6
+   default. Schema-five migration and native nonempty lifecycle validation are
+   focused Green; canonical action and daily attribution wiring remain in
+   flight.
 
 2. **v0.7 startup rounds and incumbent finance** (started 2026-08-12) — use
    share-based cap tables, priced preferred rounds, normal 1x
@@ -135,7 +141,10 @@ differently. The next depth comes from:
    Ownership and dilution derive from shares. Player and rival startups use
    the same stage law. The incumbent uses attributed operating cash,
    obligations, capital budgets, and delay instead of free capability. SAFEs,
-   debt, and hard normal-operation vetoes stay outside the first slice.
+   debt, and hard normal-operation vetoes stay outside the first slice. Pure
+   cap-table, tranche, exit, runway, valuation, and rule-injected funding-round
+   lifecycle modules are Green. The next integration step routes round actions
+   and cash proceeds through the shared canonical executor and accrual trace.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

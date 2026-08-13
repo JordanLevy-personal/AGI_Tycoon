@@ -51,11 +51,11 @@ function advance(state: ReturnType<typeof createInitialState>, days: number) {
 }
 
 describe('current save schema model-laboratory state', () => {
-  it('publishes v0.6 with schema 4 and initializes durable actor sequences', () => {
+  it('publishes v0.6 with schema 5 and initializes durable actor sequences', () => {
     const state = createInitialState(53_001);
 
     expect(GAME_VERSION).toBe('0.6.0-alpha.1');
-    expect(SAVE_SCHEMA_VERSION).toBe(4);
+    expect(SAVE_SCHEMA_VERSION).toBe(5);
     expect(state.rulesetId).toBe('v0.6.0');
     expect(state.nextTrainingRunSequence).toBe(1);
     expect(state.rivals.every((rival) => rival.nextTrainingRunSequence === 1)).toBe(
@@ -71,7 +71,7 @@ describe('current save schema model-laboratory state', () => {
 
     expect(source).toEqual(before);
     expect(migrated).toMatchObject({
-      schemaVersion: 4,
+      schemaVersion: SAVE_SCHEMA_VERSION,
       gameVersion: '0.4.0-alpha.1',
       state: {
         rulesetId: 'v0.4.0',
@@ -98,6 +98,7 @@ describe('current save schema model-laboratory state', () => {
       '2026-08-12T09:30:00.000Z',
     );
     const restored = migrateSave(JSON.parse(JSON.stringify(envelope))).state;
+    const persisted = envelope.state;
 
     expect(restored.trainingRuns[0]).toEqual(checkpoint.trainingRuns[0]);
     expect(restored.trainingRuns[0]).not.toBe(checkpoint.trainingRuns[0]);
@@ -107,7 +108,7 @@ describe('current save schema model-laboratory state', () => {
       ),
     ).toEqual([0.1, 0.25]);
     expect(canonicalStateHash(advance(restored, 4))).toBe(
-      canonicalStateHash(advance(checkpoint, 4)),
+      canonicalStateHash(advance(persisted, 4)),
     );
   });
 

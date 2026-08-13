@@ -15,7 +15,17 @@ function advance(state: ReturnType<typeof createInitialState>, days: number) {
 
 describe('save/reload deterministic replay', () => {
   it('reaches the same state hash as uninterrupted play', () => {
-    const initial = createInitialState(31_031);
+    const initial = migrateSave(
+      JSON.parse(
+        JSON.stringify(
+          createSaveEnvelope(
+            createInitialState(31_031),
+            { reports: [] },
+            '2026-08-11T19:59:00.000Z',
+          ),
+        ),
+      ),
+    ).state;
     const uninterrupted = advance(initial, 45);
     const checkpoint = advance(initial, 15);
     const serialized = JSON.stringify(

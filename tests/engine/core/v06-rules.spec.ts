@@ -28,9 +28,9 @@ function expectDeepFrozen(value: unknown): void {
 }
 
 describe('v0.6 release and rules identity', () => {
-  it('publishes the schema-four v0.6 alpha identity', () => {
+  it('keeps the v0.6 gameplay identity while save migration advances independently', () => {
     expect(GAME_VERSION).toBe('0.6.0-alpha.1');
-    expect(SAVE_SCHEMA_VERSION).toBe(4);
+    expect(SAVE_SCHEMA_VERSION).toBe(5);
     expect(TELEMETRY_SCHEMA_VERSION).toBe(4);
     expect(CURRENT_RULESET_ID).toBe('v0.6.0');
   });

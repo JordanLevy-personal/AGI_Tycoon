@@ -423,13 +423,14 @@ describe('schema-4 nested user and data save validation', () => {
     const serializedBefore = structuredClone(serialized);
 
     const restored = migrateSave(serialized);
+    const persisted = envelope.state;
 
     expect(source).toEqual(sourceBefore);
     expect(serialized).toEqual(serializedBefore);
-    expect(restored.state).toEqual(source);
+    expect(restored.state).toEqual(persisted);
     expect(restored.state).not.toBe(source);
 
-    const direct = runDay(source, []);
+    const direct = runDay(persisted, []);
     const resumed = runDay(restored.state, []);
     expect(canonicalStateHash(resumed.state)).toBe(
       canonicalStateHash(direct.state),

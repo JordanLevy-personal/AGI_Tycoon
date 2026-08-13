@@ -228,15 +228,15 @@ describe('v0.5 live earned model perceptions', () => {
   it('keeps updated identity and demand evidence through clone and save replay', () => {
     const settled = runDay(constrainedRichState(), []) as PerceptionDayResult;
     const cloned = applyActions(settled.state, []).state;
+    const envelope = createSaveEnvelope(
+      settled.state,
+      { activeTab: 'models' },
+      '2026-08-12T12:00:00.000Z',
+    );
+    const persisted = envelope.state;
     const restored = migrateSave(
       JSON.parse(
-        JSON.stringify(
-          createSaveEnvelope(
-            settled.state,
-            { activeTab: 'models' },
-            '2026-08-12T12:00:00.000Z',
-          ),
-        ),
+        JSON.stringify(envelope),
       ),
     ).state;
 
@@ -256,7 +256,7 @@ describe('v0.5 live earned model perceptions', () => {
       settled.state.rivals[0].models[0].demandExplanation,
     );
 
-    const continued = runDay(settled.state, []) as PerceptionDayResult;
+    const continued = runDay(persisted, []) as PerceptionDayResult;
     const replayed = runDay(restored, []) as PerceptionDayResult;
     expect(canonicalStateHash(replayed.state)).toBe(
       canonicalStateHash(continued.state),

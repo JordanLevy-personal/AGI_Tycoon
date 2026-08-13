@@ -147,6 +147,15 @@ function validateState(
   return domains;
 }
 
+/** Validate a durable aggregate-talent snapshot without changing it. */
+export function assertValidAggregateTalentState(
+  state: Readonly<AggregateTalentState>,
+  rules: TalentHiringRules,
+): void {
+  validateRules(rules);
+  validateState(state, rules);
+}
+
 function canonicalPendingHires(
   pendingHires: readonly PendingAggregateHire[],
 ): PendingAggregateHire[] {

@@ -8,6 +8,7 @@ import {
   createSaveEnvelope,
   migrateSave,
 } from '../../src/persistence/saveEnvelope';
+import { SAVE_SCHEMA_VERSION } from '../../src/version';
 
 const V05_FIXTURE_URL = new URL(
   '../fixtures/saves/v0.5.0-alpha.1.json',
@@ -63,7 +64,7 @@ function nestedRecord(
   return value as Record<string, unknown>;
 }
 
-describe('save schema 4 user and data-economy state', () => {
+describe('current save user and data-economy state', () => {
   it('immutably migrates the checked-in v0.5 fixture to inert records without fabricating users', () => {
     const source = v05Fixture();
     const before = structuredClone(source);
@@ -72,7 +73,7 @@ describe('save schema 4 user and data-economy state', () => {
 
     expect(source).toEqual(before);
     expect(migrated).toMatchObject({
-      schemaVersion: 4,
+      schemaVersion: SAVE_SCHEMA_VERSION,
       gameVersion: '0.5.0-alpha.1',
       state: {
         rulesetId: 'v0.5.0',
@@ -116,7 +117,7 @@ describe('save schema 4 user and data-economy state', () => {
     );
     const loaded = migrateSave(JSON.parse(serialized));
     expect(loaded).toMatchObject({
-      schemaVersion: 4,
+      schemaVersion: SAVE_SCHEMA_VERSION,
       gameVersion: '0.6.0-alpha.1',
       state: { rulesetId: 'v0.5.0' },
     });
@@ -136,7 +137,7 @@ describe('save schema 4 user and data-economy state', () => {
       corrupt(envelope: MutableEnvelope) {
         delete envelope.state.userMarket;
       },
-      message: /schema 4.*user market|user market.*missing/i,
+      message: /user market.*(?:missing|record)|missing.*user market/i,
     },
     {
       name: 'invalid cohort sequence',
@@ -185,7 +186,7 @@ describe('save schema 4 user and data-economy state', () => {
       corrupt(envelope: MutableEnvelope) {
         delete envelope.state.dataEconomy;
       },
-      message: /schema 4.*data economy|data economy.*missing/i,
+      message: /data economy.*(?:missing|record)|missing.*data economy/i,
     },
     {
       name: 'non-array data actors',
@@ -197,7 +198,7 @@ describe('save schema 4 user and data-economy state', () => {
   ])('rejects a native v0.6 save with $name', ({ corrupt, message }) => {
     const source = nativeV06Envelope();
     expect(source).toMatchObject({
-      schemaVersion: 4,
+      schemaVersion: SAVE_SCHEMA_VERSION,
       gameVersion: '0.6.0-alpha.1',
       state: { rulesetId: 'v0.6.0' },
     });

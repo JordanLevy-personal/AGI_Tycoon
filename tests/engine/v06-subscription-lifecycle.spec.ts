@@ -220,6 +220,14 @@ function loaded(state: GameState): GameState {
   return migrateSave(JSON.parse(serialized)).state;
 }
 
+function persisted(state: GameState): GameState {
+  return createSaveEnvelope(
+    state,
+    { activeTab: 'users-data' },
+    CREATED_AT,
+  ).state;
+}
+
 function priceContribution(
   result: DayResult,
   cohortId: string,
@@ -299,8 +307,9 @@ describe('v0.6 subscription expiry and repricing lifecycle', () => {
       const alternativeId = makeOnlySuperiorAlternative(fixture);
       const before = structuredClone(fixture.state);
 
-      const direct = runDay(fixture.state, []);
-      const resumed = runDay(loaded(fixture.state), []);
+      const durable = persisted(fixture.state);
+      const direct = runDay(durable, []);
+      const resumed = runDay(loaded(durable), []);
 
       expect(fixture.state).toEqual(before);
       expect(canonicalStateHash(resumed.state)).toBe(
@@ -433,8 +442,9 @@ describe('v0.6 subscription expiry and repricing lifecycle', () => {
     const boundary = structuredClone(fixture.state);
     boundary.dayOfQuarter = fixture.oldPlan.expiresDay + 1;
 
-    const direct = runDay(boundary, []);
-    const resumed = runDay(loaded(boundary), []);
+    const durable = persisted(boundary);
+    const direct = runDay(durable, []);
+    const resumed = runDay(loaded(durable), []);
 
     expect(resumed.userEconomy).toEqual(direct.userEconomy);
     expect(canonicalStateHash(resumed.state)).toBe(
@@ -482,8 +492,9 @@ describe('v0.6 subscription expiry and repricing lifecycle', () => {
     const playerBoundary = structuredClone(player.state);
     playerBoundary.dayOfQuarter = player.oldPlan.expiresDay + 1;
 
-    const uninterrupted = runDay(playerBoundary, []);
-    const resumed = runDay(loaded(playerBoundary), []);
+    const durable = persisted(playerBoundary);
+    const uninterrupted = runDay(durable, []);
+    const resumed = runDay(loaded(durable), []);
     const rivalResult = boundaryResult(rival);
 
     expect(canonicalStateHash(resumed.state)).toBe(
@@ -537,8 +548,9 @@ describe('v0.6 subscription expiry and repricing lifecycle', () => {
       ).toEqual(cohortBefore);
       expect(repriced.successorPlan).not.toBe(oldAfter);
 
-      const direct = runDay(repriced.state, []);
-      const resumed = runDay(loaded(repriced.state), []);
+      const durable = persisted(repriced.state);
+      const direct = runDay(durable, []);
+      const resumed = runDay(loaded(durable), []);
       expect(canonicalStateHash(resumed.state)).toBe(
         canonicalStateHash(direct.state),
       );
@@ -585,8 +597,9 @@ describe('v0.6 subscription expiry and repricing lifecycle', () => {
     const source = createInitialState(606_804, {
       rulesetId: LEGACY_V05_RULESET_ID,
     });
-    const direct = runDay(source, []);
-    const resumed = runDay(loaded(source), []);
+    const durable = persisted(source);
+    const direct = runDay(durable, []);
+    const resumed = runDay(loaded(durable), []);
 
     expect(direct.userEconomy).toBeUndefined();
     expect(direct.state.userMarket).toEqual({

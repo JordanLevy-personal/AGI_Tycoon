@@ -603,6 +603,14 @@ function canonicalStateValue(
   };
 }
 
+/** Validate a durable capital snapshot without changing it. */
+export function assertValidCompanyCapitalState(
+  state: CompanyCapitalState,
+  sourceRules: FundingRoundRules,
+): void {
+  canonicalStateValue(state, validateRules(sourceRules));
+}
+
 function nextFundingStage(stage: StartupStage): FundingStage {
   switch (stage) {
     case 'founder':

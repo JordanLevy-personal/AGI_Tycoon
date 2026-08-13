@@ -282,15 +282,15 @@ describe('v0.5 rich-model post-training identity boundary', () => {
       ).toBeCloseTo(model.stats.capability, 12);
     }
 
+    const envelope = createSaveEnvelope(
+      completed.result.state,
+      { activeTab: 'models' },
+      '2026-08-12T12:00:00.000Z',
+    );
+    const persisted = envelope.state;
     const restored = migrateSave(
       JSON.parse(
-        JSON.stringify(
-          createSaveEnvelope(
-            completed.result.state,
-            { activeTab: 'models' },
-            '2026-08-12T12:00:00.000Z',
-          ),
-        ),
+        JSON.stringify(envelope),
       ),
     ).state;
     for (const [actorId, modelName] of [
@@ -309,6 +309,6 @@ describe('v0.5 rich-model post-training identity boundary', () => {
 
     expect(
       canonicalStateHash(runDay(restored, []).state),
-    ).toBe(canonicalStateHash(runDay(completed.result.state, []).state));
+    ).toBe(canonicalStateHash(runDay(persisted, []).state));
   });
 });

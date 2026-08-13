@@ -31,6 +31,9 @@ import type {
 import type { UserPopulationState } from './users/contracts.js';
 import type { UserEconomyDay } from './users/UserEconomySystem.js';
 import type { DataEconomyDay } from './data/DataEconomySystem.js';
+import type { CompanyCapitalState } from './company/contracts.js';
+import type { ResearchPortfolioState } from './research/contracts.js';
+import type { AggregateTalentState } from './talent/contracts.js';
 
 export type Rng = () => number;
 
@@ -401,6 +404,8 @@ export interface ResearchState {
   progress: Record<string, number>;
   unlocked: string[];
   multipliers: EconomyMultipliers;
+  /** v0.7 funded-program authority. Absent under legacy research modes. */
+  portfolio?: ResearchPortfolioState;
 }
 
 export interface FundingOffer {
@@ -452,6 +457,10 @@ export interface Company {
   /** Momentum -1..1: the velocity of the lab's story. Kicks on releases and
    * rank gains, decays daily, drifts with sentiment. Feeds demand growth. */
   momentum: number;
+  /** v0.7 aggregate talent authority. Absent under inert legacy rules. */
+  talent?: AggregateTalentState;
+  /** v0.7 share-based startup finance authority. */
+  capital?: CompanyCapitalState;
 }
 
 export type RivalStrategy = 'frontier' | 'cheap' | 'open' | 'enterprise';

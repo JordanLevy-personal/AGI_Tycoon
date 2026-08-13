@@ -2989,13 +2989,7 @@ function _rivalShell(state: GameState, rival: Rival): GameState {
     })),
     trainingRuns: rival.trainingRuns.map((run) => _cloneTrainingRun(run)),
     nextTrainingRunSequence: rival.nextTrainingRunSequence ?? 1,
-    research: {
-      ...rival.research,
-      queue: [...rival.research.queue],
-      progress: { ...rival.research.progress },
-      unlocked: [...rival.research.unlocked],
-      multipliers: { ...rival.research.multipliers },
-    },
+    research: _cloneResearchState(rival.research),
     rivals: [],
     market: { ...state.market },
     // Shared by reference on purpose: this is THE compute market, and a rival
@@ -5238,13 +5232,7 @@ function _cloneState(
       lifetime: { ...model.lifetime },
     })),
     trainingRuns: state.trainingRuns.map((run) => _cloneTrainingRun(run)),
-    research: {
-      ...state.research,
-      queue: [...state.research.queue],
-      progress: { ...state.research.progress },
-      unlocked: [...state.research.unlocked],
-      multipliers: { ...state.research.multipliers },
-    },
+    research: _cloneResearchState(state.research),
     rivals: state.rivals.map((rival) =>
       normalizeRival(
         rival,
@@ -5299,6 +5287,23 @@ function _cloneCompany(company: GameState['company']): GameState['company'] {
     ...company,
     rentals: company.rentals ? { ...company.rentals } : undefined,
     autoRent: company.autoRent ? { ...company.autoRent } : undefined,
+    ...(company.talent ? { talent: structuredClone(company.talent) } : {}),
+    ...(company.capital ? { capital: structuredClone(company.capital) } : {}),
+  };
+}
+
+function _cloneResearchState(
+  research: GameState['research'],
+): GameState['research'] {
+  return {
+    ...research,
+    queue: [...research.queue],
+    progress: { ...research.progress },
+    unlocked: [...research.unlocked],
+    multipliers: { ...research.multipliers },
+    ...(research.portfolio
+      ? { portfolio: structuredClone(research.portfolio) }
+      : {}),
   };
 }
 

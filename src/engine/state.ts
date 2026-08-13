@@ -16,7 +16,7 @@ import {
   resolveRuleset,
   type ComputeRules,
   type DifficultyId,
-  type RivalRules,
+  type Ruleset,
   type RulesetId,
 } from './core/rules';
 import { modelSegmentProductQuality } from './_demand';
@@ -113,7 +113,9 @@ const RIVAL_SETUPS: Record<RivalStrategy, RivalSetup> = {
   },
 };
 
-function blankResearch(): ResearchState {
+function blankResearch(
+  mode: Ruleset['research']['mode'] = 'legacy-nodes',
+): ResearchState {
   return {
     focusNodeId: undefined,
     queue: [],
@@ -126,10 +128,68 @@ function blankResearch(): ResearchState {
       dataQuality: 1,
       postTrainHeadroom: BASE_POST_TRAIN_HEADROOM,
     },
+    ...(mode === 'funded-programs'
+      ? {
+          portfolio: {
+            programs: [],
+            effectFacts: [],
+            nextProgramSequence: 1,
+          },
+        }
+      : {}),
   };
 }
 
-function rivalCompany(setup: RivalSetup, overrides: Partial<Company> = {}): Company {
+function freshActorCompanyResources(
+  rules: Pick<Ruleset, 'finance' | 'talent'>,
+): Pick<Company, 'talent' | 'capital'> {
+  return {
+    ...(rules.talent.mode === 'aggregate'
+      ? {
+          talent: {
+            providerId: 'aggregate-v1' as const,
+            domains: rules.talent.openingDomains.map((domain) => ({
+              ...domain,
+            })),
+            pendingHires: [],
+            nextHireSequence: 1,
+          },
+        }
+      : {}),
+    ...(rules.finance.mode === 'startup-rounds'
+      ? {
+          capital: {
+            stage: 'founder' as const,
+            capTable: {
+              securityClasses: [{ id: 'common', kind: 'common' as const }],
+              holdings: [
+                {
+                  holderId: 'founder',
+                  securityClassId: 'common',
+                  shares: 10_000_000,
+                },
+              ],
+            },
+            governance: {
+              founderSeats: 1,
+              investorSeats: 0,
+              independentSeats: 0,
+              protectedDecisions: [],
+            },
+            rounds: [],
+            acceptedAgreements: [],
+            nextRoundSequence: 1,
+          },
+        }
+      : {}),
+  };
+}
+
+function rivalCompany(
+  setup: RivalSetup,
+  resourceRules?: Pick<Ruleset, 'finance' | 'talent'>,
+  overrides: Partial<Company> = {},
+): Company {
   return {
     cash: setup.cash,
     gpus: setup.gpus,
@@ -143,6 +203,7 @@ function rivalCompany(setup: RivalSetup, overrides: Partial<Company> = {}): Comp
     ecosystem: 0,
     sentiment: 50,
     momentum: 0,
+    ...(resourceRules ? freshActorCompanyResources(resourceRules) : {}),
     ...overrides,
   };
 }
@@ -186,7 +247,7 @@ function rivalModel(
 function createRival(
   id: string,
   strategy: RivalStrategy,
-  rules: RivalRules,
+  rules: Pick<Ruleset, 'finance' | 'research' | 'rivals' | 'talent'>,
 ): Rival {
   const setup = RIVAL_SETUPS[strategy];
   const modelVersion = 1;
@@ -202,11 +263,11 @@ function createRival(
     hype: setup.hype,
     momentum: 0,
     lastReleaseQuarter: 0,
-    company: rivalCompany(setup),
+    company: rivalCompany(setup, rules),
     models: [rivalModel(id, modelName, modelVersion, setup.capability, setup.price)],
     trainingRuns: [],
     nextTrainingRunSequence: 1,
-    research: blankResearch(),
+    research: blankResearch(rules.research.mode),
     pendingGpuDeliveries: [],
     dataSources: [],
     finance: {
@@ -217,7 +278,9 @@ function createRival(
       policyId: `${strategy}-policy-v2`,
       cadenceDays: Math.max(
         1,
-        Math.round(setup.cadenceDays * rules.decisionCadenceMultiplier),
+        Math.round(
+          setup.cadenceDays * rules.rivals.decisionCadenceMultiplier,
+        ),
       ),
       nextDecisionDay: setup.firstDecisionDay,
       modelCounter: modelVersion,
@@ -245,8 +308,14 @@ export function normalizeRival(
         momentum: rival.company.momentum ?? rival.momentum,
         ecosystem: rival.company.ecosystem ?? 0,
         sentiment: rival.company.sentiment ?? 50,
+        ...(rival.company.talent
+          ? { talent: structuredClone(rival.company.talent) }
+          : {}),
+        ...(rival.company.capital
+          ? { capital: structuredClone(rival.company.capital) }
+          : {}),
       }
-    : rivalCompany(setup, {
+    : rivalCompany(setup, undefined, {
         hype: rival.hype,
         momentum: rival.momentum,
       });
@@ -283,6 +352,9 @@ export function normalizeRival(
         progress: { ...rival.research.progress },
         unlocked: [...rival.research.unlocked],
         multipliers: { ...rival.research.multipliers },
+        ...(rival.research.portfolio
+          ? { portfolio: structuredClone(rival.research.portfolio) }
+          : {}),
       }
     : blankResearch();
   const decision = rival.decision
@@ -568,6 +640,7 @@ export function createInitialState(
       ecosystem: 0,
       sentiment: 50,
       momentum: 0,
+      ...freshActorCompanyResources(rules),
     },
     models: [
       {
@@ -592,24 +665,12 @@ export function createInitialState(
     ],
     trainingRuns: [],
     nextTrainingRunSequence: 1,
-    research: {
-      focusNodeId: undefined,
-      queue: [],
-      budgetPerQuarter: 0,
-      progress: {},
-      unlocked: [],
-      multipliers: {
-        algoEfficiency: 1,
-        inferenceThroughput: 1,
-        dataQuality: 1,
-        postTrainHeadroom: BASE_POST_TRAIN_HEADROOM,
-      },
-    },
+    research: blankResearch(rules.research.mode),
     rivals: [
-      createRival('frontiermax', 'frontier', rules.rivals),
-      createRival('cheapmind', 'cheap', rules.rivals),
-      createRival('openforge', 'open', rules.rivals),
-      createRival('enterpriseai', 'enterprise', rules.rivals),
+      createRival('frontiermax', 'frontier', rules),
+      createRival('cheapmind', 'cheap', rules),
+      createRival('openforge', 'open', rules),
+      createRival('enterpriseai', 'enterprise', rules),
     ],
     market: {
       benchmarkCeiling: BENCHMARK_CEILING_START,

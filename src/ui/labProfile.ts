@@ -9,6 +9,10 @@ import type {
   RivalStrategy,
 } from '../engine/types';
 import { money, num, pct, price, tokens } from './format';
+import {
+  buildIncumbentFinanceView,
+  type IncumbentFinanceView,
+} from './incumbentFinanceView';
 import { labEventsForActor, type LabEvent } from './labEvents';
 import { buildMarketBoard, type MarketBoardRow } from './marketBoard';
 import type { RowTone } from './vitalsDrilldown';
@@ -175,22 +179,77 @@ function _playerOverview(state: GameState, input: LabProfileInput): LabProfileSt
 function _rivalOverview(rival: Rival, input: LabProfileInput): LabProfileStat[] {
   const actor = input.lastDay?.actorStats?.find((entry) => entry.actorId === rival.id);
   const finance = rival.finance?.lastClosed;
+  const incumbentFinance = rival.company.incumbentFinance
+    ? buildIncumbentFinanceView(rival.company.incumbentFinance)
+    : undefined;
 
   return [
     _fleetStat(rival.company.gpus, rival.company.rentedGpus, rival.pendingGpuDeliveries),
     _stat('cash', 'CASH', money(rival.company.cash)),
     _stat('valuation', 'VALUATION', money(rival.company.valuation), 'last close'),
-    _stat('founder', 'FOUNDER', pct(rival.company.ownershipFraction), 'undiluted'),
+    ...(incumbentFinance
+      ? _incumbentFinanceStats(incumbentFinance)
+      : [_stat('founder', 'FOUNDER', pct(rival.company.ownershipFraction), 'undiluted')]),
     _stat('hype', 'HYPE', num(rival.company.hype)),
     _stat('ecosystem', 'ECOSYSTEM', num(rival.company.ecosystem)),
     _stat('sentiment', 'SENTIMENT', num(actor?.sentiment ?? rival.company.sentiment)),
     _momentumStat(actor?.momentum ?? rival.company.momentum),
-    _runwayStat(finance?.runwayQuarters, finance?.quarter),
+    ...(incumbentFinance
+      ? []
+      : [_runwayStat(finance?.runwayQuarters, finance?.quarter)]),
     _stat(
       'assets',
       'ASSETS',
       `${rival.dataSources.length} data`,
       `${rival.research.unlocked.length} R&D`,
+    ),
+  ];
+}
+
+function _incumbentFinanceStats(
+  finance: IncumbentFinanceView,
+): LabProfileStat[] {
+  const request = finance.pendingBudgetRequest;
+  const commitment = finance.latestCommitment;
+
+  return [
+    _stat('stage', 'STAGE', finance.stageLabel, undefined, 'pos'),
+    _stat(
+      'budgetApproved',
+      'BUDGET APPROVED',
+      finance.capitalBudget.approvedLabel,
+    ),
+    _stat(
+      'budgetCommitted',
+      'BUDGET COMMITTED',
+      finance.capitalBudget.committedLabel,
+    ),
+    _stat(
+      'budgetAvailable',
+      'BUDGET AVAILABLE',
+      finance.capitalBudget.availableLabel,
+    ),
+    _stat(
+      'budgetRequest',
+      'BUDGET REQUEST',
+      request?.amountLabel ?? 'none',
+      request?.decisionLabel ?? 'no pending budget request',
+      request ? 'warn' : 'dim',
+    ),
+    _stat(
+      'obligations',
+      'OBLIGATIONS',
+      finance.obligations.amountPerDayLabel,
+      'public-company operating cost',
+    ),
+    _stat(
+      'latestCommitment',
+      'LATEST COMMITMENT',
+      commitment?.amountLabel ?? 'none',
+      commitment
+        ? `${commitment.programId} · ${commitment.committedDayLabel}`
+        : 'no program commitments',
+      commitment ? undefined : 'dim',
     ),
   ];
 }

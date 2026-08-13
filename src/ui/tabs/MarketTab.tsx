@@ -12,6 +12,7 @@ import type {
   Segment,
 } from '../../engine/types';
 import { money, num, pct, signed, signedMoney, tokens } from '../format';
+import { buildIncumbentFinanceView } from '../incumbentFinanceView';
 import { LabLink } from '../components/LabProfile';
 import { MarketShareStack } from '../components/MarketShareChart';
 import { MarketBoard } from '../components/MarketBoard';
@@ -255,7 +256,7 @@ export function MarketTab() {
   );
 }
 
-function RivalCard({
+export function RivalCard({
   rival,
   market,
   operations,
@@ -287,6 +288,9 @@ function RivalCard({
   const operatingResponse = rival.decision.operatingResponse;
   const capitalResponse = rival.decision.capitalResponse;
   const finance = rival.finance.lastClosed;
+  const incumbentFinance = rival.company.incumbentFinance
+    ? buildIncumbentFinanceView(rival.company.incumbentFinance)
+    : undefined;
   const isResponding = rival.decision.activeProgram !== rival.strategy;
   const idleGpus = operations
     ? Math.max(0, operations.freeGpus - operations.gpusServing)
@@ -379,20 +383,41 @@ function RivalCard({
           <div className="dim">VALUE</div>
           <div className="num">{money(rival.company.valuation)}</div>
         </div>
-        <div>
-          <div className="dim">FOUNDER</div>
-          <div className="num">{pct(rival.company.ownershipFraction)}</div>
-        </div>
-        <div>
-          <div className="dim">RUNWAY</div>
-          <div className="num">
-            {!finance
-              ? '--'
-              : finance.runwayQuarters === null
-                ? 'not burning'
-                : `${finance.runwayQuarters.toFixed(1)} qtrs`}
-          </div>
-        </div>
+        {incumbentFinance ? (
+          <>
+            <div>
+              <div className="dim">STAGE</div>
+              <div className="num pos">{incumbentFinance.stageLabel}</div>
+            </div>
+            <div>
+              <div className="dim">CAPITAL BUDGET</div>
+              <div className="num">
+                {incumbentFinance.capitalBudget.availableLabel} available
+              </div>
+              <div className="dim">
+                {incumbentFinance.capitalBudget.approvedLabel} approved ·{' '}
+                {incumbentFinance.capitalBudget.committedLabel} committed
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <div className="dim">FOUNDER</div>
+              <div className="num">{pct(rival.company.ownershipFraction)}</div>
+            </div>
+            <div>
+              <div className="dim">RUNWAY</div>
+              <div className="num">
+                {!finance
+                  ? '--'
+                  : finance.runwayQuarters === null
+                    ? 'not burning'
+                    : `${finance.runwayQuarters.toFixed(1)} qtrs`}
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       <div style={CARD_OPERATIONS_STYLE}>
@@ -442,7 +467,38 @@ function RivalCard({
         </div>
       ) : null}
 
-      {finance ? (
+      {incumbentFinance ? (
+        <div style={CARD_CAPITAL_STYLE}>
+          <div className="panel-title">PUBLIC CAPITAL</div>
+          <div className="num">
+            BUDGET {incumbentFinance.capitalBudget.availableLabel} available
+          </div>
+          <div className="dim">
+            {incumbentFinance.capitalBudget.approvedLabel} approved ·{' '}
+            {incumbentFinance.capitalBudget.committedLabel} committed
+          </div>
+          {incumbentFinance.pendingBudgetRequest ? (
+            <div className="num warn">
+              REQUEST {incumbentFinance.pendingBudgetRequest.amountLabel} ·{' '}
+              {incumbentFinance.pendingBudgetRequest.decisionLabel}
+            </div>
+          ) : (
+            <div className="dim">No pending budget request</div>
+          )}
+          <div className="num">
+            OBLIGATIONS {incumbentFinance.obligations.amountPerDayLabel}
+          </div>
+          {incumbentFinance.latestCommitment ? (
+            <div className="dim">
+              LATEST {incumbentFinance.latestCommitment.programId} ·{' '}
+              {incumbentFinance.latestCommitment.amountLabel} ·{' '}
+              {incumbentFinance.latestCommitment.committedDayLabel}
+            </div>
+          ) : (
+            <div className="dim">No program commitments</div>
+          )}
+        </div>
+      ) : finance ? (
         <div style={CARD_CAPITAL_STYLE}>
           <div style={CARD_BOOKS_HEADING_STYLE}>
             <div className="panel-title">CAPITAL</div>
@@ -472,7 +528,7 @@ function RivalCard({
         </div>
       ) : null}
 
-      {capitalResponse ? (
+      {!incumbentFinance && capitalResponse ? (
         <div
           style={{
             display: 'grid',

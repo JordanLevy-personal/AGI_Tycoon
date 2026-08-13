@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildLabProfile } from '../../src/ui/labProfile';
 import { deriveLabEvents } from '../../src/ui/labEvents';
-import { makeModel, makeRival, makeState } from '../engine/fixtures';
+import { makeCompany, makeModel, makeRival, makeState } from '../engine/fixtures';
 import { makeActorDay, makeDayStats, makeShare } from './fixtures';
 import type { GameState } from '../../src/engine/types';
 
@@ -296,6 +296,92 @@ describe('buildLabProfile — a rival', () => {
 
     expect(profile.status).toBe('windingDown');
     expect(profile.statusNote).toContain('240');
+  });
+
+  it('shows public-incumbent finance instead of founder and runway claims', () => {
+    const state = world({
+      rivals: [
+        makeRival({
+          id: 'enterpriseai',
+          strategy: 'enterprise',
+          company: makeCompany({
+            incumbentFinance: {
+              stage: 'public-incumbent',
+              obligations: [
+                {
+                  id: 'legacy-products',
+                  label: 'Legacy product support',
+                  amountPerDay: 45_000,
+                },
+                {
+                  id: 'public-company-base',
+                  label: 'Public-company cost base',
+                  amountPerDay: 30_000,
+                },
+                {
+                  id: 'infrastructure-commitments',
+                  label: 'Infrastructure commitments',
+                  amountPerDay: 25_000,
+                },
+              ],
+              approvalDecisionDelayDays: 30,
+              capitalBudget: {
+                approvedAmount: 15_000_000,
+                committedAmount: 7_000_000,
+                approvedDay: 1,
+              },
+              pendingBudgetRequest: {
+                id: 'incumbent-budget-2',
+                requestedDay: 15,
+                decisionDay: 45,
+                amount: 25_000_000,
+              },
+              commitments: [
+                {
+                  programId: 'alignment-evals',
+                  committedDay: 18,
+                  amount: 7_000_000,
+                },
+              ],
+              nextBudgetRequestSequence: 3,
+              lastSettledDay: 20,
+            },
+          }),
+        }),
+      ],
+    });
+
+    const profile = buildLabProfile({ state, actorId: 'enterpriseai' })!;
+
+    expect(stat(profile.overview, 'stage')).toBe('PUBLIC INCUMBENT');
+    expect(stat(profile.overview, 'budgetApproved')).toBe('$15.0M');
+    expect(stat(profile.overview, 'budgetCommitted')).toBe('$7.0M');
+    expect(stat(profile.overview, 'budgetAvailable')).toBe('$8.0M');
+    expect(stat(profile.overview, 'budgetRequest')).toBe('$25.0M');
+    expect(
+      profile.overview.find((entry) => entry.key === 'budgetRequest')?.note,
+    ).toBe('decision D45');
+    expect(stat(profile.overview, 'obligations')).toBe('$100K/day');
+    expect(stat(profile.overview, 'latestCommitment')).toBe('$7.0M');
+    expect(
+      profile.overview.find((entry) => entry.key === 'latestCommitment')?.note,
+    ).toContain('alignment-evals · committed D18');
+    expect(profile.overview.map((entry) => entry.label)).not.toContain('FOUNDER');
+    expect(profile.overview.map((entry) => entry.label)).not.toContain('RUNWAY');
+  });
+
+  it('keeps founder and runway facts for startup rivals', () => {
+    const profile = buildLabProfile({
+      state: world(),
+      actorId: 'cheapmind',
+      lastDay: today(),
+    })!;
+
+    expect(profile.overview.map((entry) => entry.label)).toContain('FOUNDER');
+    expect(profile.overview.map((entry) => entry.label)).toContain('RUNWAY');
+    expect(profile.overview.map((entry) => entry.label)).not.toContain(
+      'PUBLIC INCUMBENT',
+    );
   });
 });
 

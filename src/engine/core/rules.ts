@@ -32,13 +32,26 @@ import type {
   SyntheticDataRules,
 } from '../data/contracts.js';
 import type { Segment } from '../types.js';
+import type { StartupValuationRules } from '../company/contracts.js';
+import type { ResearchProgramRules } from '../research/contracts.js';
+import type {
+  AggregateTalentDomainState,
+  TalentHiringRules,
+} from '../talent/contracts.js';
 
 export type DifficultyId = 'founder' | 'challenger' | 'frontier';
-export type RulesetId = 'v0.3.1' | 'v0.4.0' | 'v0.5.0' | 'v0.6.0';
+export type RulesetId =
+  | 'v0.3.1'
+  | 'v0.4.0'
+  | 'v0.5.0'
+  | 'v0.6.0'
+  | 'v0.7.0';
 
 export const LEGACY_V031_RULESET_ID: RulesetId = 'v0.3.1';
 export const LEGACY_V04_RULESET_ID: RulesetId = 'v0.4.0';
 export const LEGACY_V05_RULESET_ID: RulesetId = 'v0.5.0';
+export const LEGACY_V06_RULESET_ID: RulesetId = 'v0.6.0';
+export const V07_RULESET_ID: RulesetId = 'v0.7.0';
 export const CURRENT_RULESET_ID: RulesetId = 'v0.6.0';
 export const DEFAULT_DIFFICULTY_ID: DifficultyId = 'challenger';
 
@@ -78,16 +91,46 @@ export interface ComputeRules {
 
 export interface FinanceRules {
   readonly openingCash: number;
+  readonly mode: 'legacy-offer' | 'startup-rounds';
   readonly userQuality?: {
     readonly valuePerMonthlyActiveUser: number;
     readonly relationshipQualityPremium: number;
     readonly maximumUserAssetValue: number;
+  };
+  readonly startupRounds: {
+    readonly limits: {
+      readonly maximumRounds: number;
+      readonly maximumOffersPerRound: number;
+      readonly maximumTranchesPerOffer: number;
+      readonly maximumSecurityClasses: number;
+      readonly maximumHoldings: number;
+      readonly maximumAgreements: number;
+      readonly maximumRoundSequence: number;
+    };
+    readonly valuation: StartupValuationRules;
   };
 }
 
 export interface ResearchRules {
   readonly dollarsPerPoint: number;
   readonly daysPerQuarter: number;
+  readonly mode: 'legacy-nodes' | 'funded-programs';
+  readonly fundedPrograms: {
+    readonly settlement: ResearchProgramRules;
+    readonly limits: {
+      readonly maximumPrograms: number;
+      readonly maximumActivePrograms: number;
+      readonly maximumCashPerDay: number;
+      readonly maximumComputePerDay: number;
+      readonly maximumTalentCapacity: number;
+    };
+  };
+}
+
+export interface TalentRules {
+  readonly mode: 'inert' | 'aggregate';
+  readonly hiring: TalentHiringRules;
+  readonly openingDomains: readonly AggregateTalentDomainState[];
 }
 
 /** Versioned model-laboratory rules. Legacy laws keep this slice disabled. */
@@ -206,6 +249,7 @@ export interface Ruleset {
   readonly compute: ComputeRules;
   readonly finance: FinanceRules;
   readonly research: ResearchRules;
+  readonly talent: TalentRules;
   readonly modelLab: ModelLabRules;
   readonly users: UserEconomyRules;
   readonly dataEconomy: DataEconomyFeatureRules;
@@ -237,8 +281,32 @@ function freezeRuleset(rules: Ruleset): Ruleset {
       userQuality: rules.finance.userQuality
         ? Object.freeze({ ...rules.finance.userQuality })
         : undefined,
+      startupRounds: Object.freeze({
+        limits: Object.freeze({ ...rules.finance.startupRounds.limits }),
+        valuation: Object.freeze({
+          ...rules.finance.startupRounds.valuation,
+          stageBaseValuations: Object.freeze({
+            ...rules.finance.startupRounds.valuation.stageBaseValuations,
+          }),
+        }),
+      }),
     }),
-    research: Object.freeze({ ...rules.research }),
+    research: Object.freeze({
+      ...rules.research,
+      fundedPrograms: Object.freeze({
+        settlement: Object.freeze({
+          ...rules.research.fundedPrograms.settlement,
+        }),
+        limits: Object.freeze({ ...rules.research.fundedPrograms.limits }),
+      }),
+    }),
+    talent: Object.freeze({
+      ...rules.talent,
+      hiring: Object.freeze({ ...rules.talent.hiring }),
+      openingDomains: Object.freeze(
+        rules.talent.openingDomains.map((domain) => Object.freeze({ ...domain })),
+      ),
+    }),
     modelLab: Object.freeze({
       ...rules.modelLab,
       estimator: Object.freeze({
@@ -829,6 +897,127 @@ const DATA_ECONOMY_RULES: DataEconomyFeatureRules = {
   },
 };
 
+const FUNDED_RESEARCH_RULES = {
+  settlement: {
+    baseDailyWork: 1,
+    minimumTalentQualityFactor: 0.5,
+    maximumTalentQualityFactor: 1.5,
+    maximumPrograms: 8,
+    maximumEffectFacts: 32,
+    maximumProgramSequence: 1_000_000,
+  },
+  limits: {
+    maximumPrograms: 8,
+    maximumActivePrograms: 4,
+    maximumCashPerDay: 500_000,
+    maximumComputePerDay: 500,
+    maximumTalentCapacity: 100,
+  },
+} as const satisfies ResearchRules['fundedPrograms'];
+
+const STARTUP_ROUND_RULES = {
+  limits: {
+    maximumRounds: 3,
+    maximumOffersPerRound: 4,
+    maximumTranchesPerOffer: 4,
+    maximumSecurityClasses: 8,
+    maximumHoldings: 32,
+    maximumAgreements: 3,
+    maximumRoundSequence: 1_000_000,
+  },
+  valuation: {
+    stageBaseValuations: {
+      founder: 5_000_000,
+      'series-a': 20_000_000,
+      'series-b': 50_000_000,
+      growth: 100_000_000,
+    },
+    maximumGrowth: 2,
+    revenueRunRateMultiple: 2,
+    grossMarginRevenueMultiple: 1,
+    growthStageWeight: 0.5,
+    weeklyActiveUserValue: 2,
+    monthlyActiveUserValue: 1,
+    retentionStageWeight: 0.2,
+    researchAssetMultiple: 0.5,
+    frontierStageWeight: 0.2,
+    cashMultiple: 0.5,
+    burnPenaltyDays: 30,
+    riskStageWeight: 0.5,
+    lowDiscount: 0.2,
+    highPremium: 0.25,
+    minimumValuation: 1_000_000,
+    maximumValuation: 1_000_000_000,
+  },
+} as const satisfies FinanceRules['startupRounds'];
+
+const INERT_TALENT_DOMAINS: AggregateTalentDomainState[] = ([
+  'alignment',
+  'architectures',
+  'automation',
+  'data',
+  'efficiency',
+  'systems',
+] as const).map((domain) => ({
+  domain,
+  headcount: 0,
+  quality: 1,
+  capacityPerHead: 1,
+  salaryPerHeadPerDay: 0,
+}));
+
+const V07_OPENING_TALENT_DOMAINS: AggregateTalentDomainState[] = [
+  {
+    domain: 'alignment',
+    headcount: 3,
+    quality: 1,
+    capacityPerHead: 1,
+    salaryPerHeadPerDay: 1_100,
+  },
+  {
+    domain: 'architectures',
+    headcount: 5,
+    quality: 1.05,
+    capacityPerHead: 1,
+    salaryPerHeadPerDay: 1_400,
+  },
+  {
+    domain: 'automation',
+    headcount: 2,
+    quality: 1,
+    capacityPerHead: 1,
+    salaryPerHeadPerDay: 1_200,
+  },
+  {
+    domain: 'data',
+    headcount: 4,
+    quality: 1,
+    capacityPerHead: 1,
+    salaryPerHeadPerDay: 1_100,
+  },
+  {
+    domain: 'efficiency',
+    headcount: 3,
+    quality: 1,
+    capacityPerHead: 1,
+    salaryPerHeadPerDay: 1_200,
+  },
+  {
+    domain: 'systems',
+    headcount: 4,
+    quality: 1,
+    capacityPerHead: 1,
+    salaryPerHeadPerDay: 1_100,
+  },
+];
+
+const TALENT_HIRING_RULES: TalentHiringRules = {
+  maximumPendingHires: 12,
+  maximumHeadcountPerDomain: 100,
+  recruitingDelayDays: 30,
+  recruitingCostPerHead: 250_000,
+};
+
 /** Frozen Challenger laws from v0.3.1. This export remains the replay baseline. */
 export const BASE_RULESET: Ruleset = freezeRuleset({
   id: LEGACY_V031_RULESET_ID,
@@ -855,10 +1044,21 @@ export const BASE_RULESET: Ruleset = freezeRuleset({
     producerCapacityMultiplier: 1,
     hyperscalerFleetMultiplier: 1,
   },
-  finance: { openingCash: 25_000_000 },
+  finance: {
+    openingCash: 25_000_000,
+    mode: 'legacy-offer',
+    startupRounds: STARTUP_ROUND_RULES,
+  },
   research: {
     dollarsPerPoint: RESEARCH_DOLLARS_PER_POINT,
     daysPerQuarter: DAYS_PER_QUARTER,
+    mode: 'legacy-nodes',
+    fundedPrograms: FUNDED_RESEARCH_RULES,
+  },
+  talent: {
+    mode: 'inert',
+    hiring: TALENT_HIRING_RULES,
+    openingDomains: INERT_TALENT_DOMAINS,
   },
   modelLab: MODEL_LAB_RULES,
   users: USER_ECONOMY_RULES,
@@ -892,10 +1092,10 @@ export const LEGACY_V05_RULESET: Ruleset = freezeRuleset({
   modelLab: { ...MODEL_LAB_RULES, enabled: true },
 });
 
-/** Current Challenger laws. v0.6 enables users and data without retuning v0.5. */
-export const CURRENT_BASE_RULESET: Ruleset = freezeRuleset({
+/** Frozen v0.6 laws enable users and data without retuning v0.5. */
+export const LEGACY_V06_RULESET: Ruleset = freezeRuleset({
   ...LEGACY_V05_RULESET,
-  id: CURRENT_RULESET_ID,
+  id: LEGACY_V06_RULESET_ID,
   finance: {
     ...LEGACY_V05_RULESET.finance,
     userQuality: {
@@ -907,6 +1107,28 @@ export const CURRENT_BASE_RULESET: Ruleset = freezeRuleset({
   users: { ...USER_ECONOMY_RULES, enabled: true },
   dataEconomy: { ...DATA_ECONOMY_RULES, enabled: true },
 });
+
+/** Selectable v0.7 laws. They are not the default until central wiring is Green. */
+export const V07_BASE_RULESET: Ruleset = freezeRuleset({
+  ...LEGACY_V06_RULESET,
+  id: V07_RULESET_ID,
+  finance: {
+    ...LEGACY_V06_RULESET.finance,
+    mode: 'startup-rounds',
+  },
+  research: {
+    ...LEGACY_V06_RULESET.research,
+    mode: 'funded-programs',
+  },
+  talent: {
+    mode: 'aggregate',
+    hiring: TALENT_HIRING_RULES,
+    openingDomains: V07_OPENING_TALENT_DOMAINS,
+  },
+});
+
+/** Compatibility name retained while v0.6 remains the new-game default. */
+export const CURRENT_BASE_RULESET = LEGACY_V06_RULESET;
 
 export const LEGACY_V031_RULESET = BASE_RULESET;
 
@@ -1054,8 +1276,11 @@ export function resolveRuleset(
   if (rulesetId === LEGACY_V05_RULESET_ID) {
     return resolvedPreset(LEGACY_V05_RULESET, difficultyId);
   }
-  if (rulesetId === CURRENT_RULESET_ID) {
+  if (rulesetId === LEGACY_V06_RULESET_ID) {
     return resolvedPreset(CURRENT_BASE_RULESET, difficultyId);
+  }
+  if (rulesetId === V07_RULESET_ID) {
+    return resolvedPreset(V07_BASE_RULESET, difficultyId);
   }
   throw new Error(`Unknown ruleset: ${String(rulesetId)}.`);
 }

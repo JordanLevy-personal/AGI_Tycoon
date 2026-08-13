@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CURRENT_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
+  resolveRuleset,
+  V07_RULESET_ID,
+} from '../../../src/engine/core/rules';
+import { TALENT_DOMAINS } from '../../../src/engine/talent/contracts';
+
+function expectDeepFrozen(value: unknown): void {
+  if (typeof value !== 'object' || value === null) return;
+  expect(Object.isFrozen(value)).toBe(true);
+  for (const child of Object.values(value as Record<string, unknown>)) {
+    expectDeepFrozen(child);
+  }
+}
+
+describe('v0.7 versioned research, talent, and finance laws', () => {
+  it('keeps v0.6 as the default until the full vertical slice is integrated', () => {
+    expect(CURRENT_RULESET_ID).toBe('v0.6.0');
+    expect(LEGACY_V06_RULESET_ID).toBe('v0.6.0');
+
+    const legacy = resolveRuleset(LEGACY_V06_RULESET_ID, 'challenger');
+
+    expect(legacy.research.mode).toBe('legacy-nodes');
+    expect(legacy.talent.mode).toBe('inert');
+    expect(legacy.finance.mode).toBe('legacy-offer');
+    expectDeepFrozen(legacy);
+  });
+
+  it('resolves an explicit deeply frozen v0.7 rules record without changing difficulty overlays', () => {
+    const challenger = resolveRuleset(V07_RULESET_ID, 'challenger');
+    const founder = resolveRuleset(V07_RULESET_ID, 'founder');
+
+    expect(challenger.id).toBe('v0.7.0');
+    expect(challenger.research.mode).toBe('funded-programs');
+    expect(challenger.talent.mode).toBe('aggregate');
+    expect(challenger.finance.mode).toBe('startup-rounds');
+    expect(challenger.talent.openingDomains.map(({ domain }) => domain)).toEqual(
+      TALENT_DOMAINS,
+    );
+    expect(
+      challenger.talent.openingDomains.every(
+        ({ headcount, quality, capacityPerHead, salaryPerHeadPerDay }) =>
+          headcount >= 0 &&
+          quality > 0 &&
+          capacityPerHead > 0 &&
+          salaryPerHeadPerDay >= 0,
+      ),
+    ).toBe(true);
+    expect(challenger.research.fundedPrograms.settlement.maximumPrograms).toBe(
+      challenger.research.fundedPrograms.limits.maximumPrograms,
+    );
+    expect(
+      challenger.finance.startupRounds.limits.maximumSecurityClasses,
+    ).toBeGreaterThanOrEqual(3);
+    expect(
+      challenger.finance.startupRounds.valuation.maximumValuation,
+    ).toBeGreaterThan(
+      challenger.finance.startupRounds.valuation.minimumValuation,
+    );
+    expect(founder.finance.openingCash).toBeGreaterThan(
+      challenger.finance.openingCash,
+    );
+    expect(founder.research).toEqual(challenger.research);
+    expect(founder.talent).toEqual(challenger.talent);
+    expect(founder.finance.mode).toBe(challenger.finance.mode);
+    expectDeepFrozen(challenger);
+    expectDeepFrozen(founder);
+  });
+
+  it.each(['v0.3.1', 'v0.4.0', 'v0.5.0', 'v0.6.0'] as const)(
+    'keeps %s on inert legacy modes',
+    (rulesetId) => {
+      const rules = resolveRuleset(rulesetId, 'challenger');
+
+      expect(rules.research.mode).toBe('legacy-nodes');
+      expect(rules.talent.mode).toBe('inert');
+      expect(rules.finance.mode).toBe('legacy-offer');
+    },
+  );
+});

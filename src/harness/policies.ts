@@ -729,8 +729,8 @@ const ENTERPRISE_V06_CONTRACT: CommercialContractTerms = {
 const ENTERPRISE_V07_CONTRACT: CommercialContractTerms = {
   // A larger reliability agreement, not a demand subsidy. Price and included
   // usage rise together, preserving the v0.6 public effective rate.
-  pricePerMonth: 800_000,
-  includedTokens: 99_777_282_851,
+  pricePerMonth: 900_000,
+  includedTokens: 112_249_443_207,
   overagePrice: 8,
   durationDays: 540,
   dataPolicyId: 'player-zero-retention',
@@ -747,8 +747,8 @@ const OPEN_V06_SUPPORT_CONTRACT: CommercialContractTerms = {
 const OPEN_V07_SUPPORT_CONTRACT: CommercialContractTerms = {
   // v0.7 sells a larger managed-support commitment at the same $11/M public
   // rate. This changes contract scale without changing allocation appeal.
-  pricePerMonth: 800_000,
-  includedTokens: 72_727_272_728,
+  pricePerMonth: 900_000,
+  includedTokens: 81_818_181_819,
   overagePrice: 0,
   durationDays: 540,
   dataPolicyId: 'player-opt-in-retention',

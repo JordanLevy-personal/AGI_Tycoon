@@ -105,8 +105,8 @@ describe('v0.7 identity-specific commercial terms', () => {
     const current = contractAction('open', V07_RULESET_ID);
 
     expect(current).toMatchObject({
-      pricePerMonth: 800_000,
-      includedTokens: 72_727_272_728,
+      pricePerMonth: 900_000,
+      includedTokens: 81_818_181_819,
       overagePrice: 0,
       durationDays: 540,
       dataPolicyId: 'player-opt-in-retention',
@@ -138,8 +138,8 @@ describe('v0.7 identity-specific commercial terms', () => {
     const current = contractAction('enterprise', V07_RULESET_ID);
 
     expect(current).toMatchObject({
-      pricePerMonth: 800_000,
-      includedTokens: 99_777_282_851,
+      pricePerMonth: 900_000,
+      includedTokens: 112_249_443_207,
       overagePrice: 8,
       durationDays: 540,
       dataPolicyId: 'player-zero-retention',

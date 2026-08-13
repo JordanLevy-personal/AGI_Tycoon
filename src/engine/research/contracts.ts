@@ -190,10 +190,14 @@ export interface ResearchMetricTrace {
   readonly after: number;
 }
 
+export type ResearchResourceAllocationReason = 'compute-below-minimum';
+
 export interface ResearchResourceSettlement {
   readonly requested: number;
   readonly available: number;
   readonly consumed: number;
+  /** Present only when a daily allocation policy withheld this resource. */
+  readonly allocationReason?: ResearchResourceAllocationReason;
   readonly minimum: number;
   readonly useful: number;
   readonly ratio: number;

@@ -1,4 +1,9 @@
 import { TALENT_DOMAINS, type TalentDomain } from '../talent/contracts.js';
+import {
+  ConfiguredResearchCashAllocator,
+  type ResearchCashAllocationReason,
+  type ResearchCashAllocator,
+} from './ResearchCashAllocator.js';
 import type {
   ResearchBottleneck,
   ResearchEffect,
@@ -427,60 +432,12 @@ function canonicalProgramsAndDefinitions(
     });
 }
 
-function finiteSum(label: string, values: readonly number[]): number {
-  const total = values.reduce((sum, value) => sum + value, 0);
-  requireFiniteNonnegative(label, total);
-  return total;
-}
-
-/** Divide scarce cash proportionally. The last positive row receives the
- * floating-point remainder so total spending never exceeds available cash. */
-function cashAvailabilityByProgram(
-  rows: readonly {
-    readonly program: Readonly<ResearchProgram>;
-  }[],
-  availableCash: number,
-): ReadonlyMap<string, number> {
-  const active = rows.filter(
-    ({ program }) =>
-      program.active &&
-      program.completedDay === undefined &&
-      program.cashBudgetPerDay > 0,
-  );
-  const totalBudget = finiteSum(
-    'aggregate research cash budget',
-    active.map(({ program }) => program.cashBudgetPerDay),
-  );
-  const allocations = new Map<string, number>();
-  if (totalBudget === 0 || availableCash === 0) {
-    return allocations;
-  }
-  if (totalBudget <= availableCash) {
-    for (const { program } of active) {
-      allocations.set(program.id, program.cashBudgetPerDay);
-    }
-    return allocations;
-  }
-
-  const scale = availableCash / totalBudget;
-  let allocated = 0;
-  for (const [index, { program }] of active.entries()) {
-    const isLast = index === active.length - 1;
-    const amount = isLast
-      ? Math.min(program.cashBudgetPerDay, Math.max(0, availableCash - allocated))
-      : program.cashBudgetPerDay * scale;
-    requireFiniteNonnegative(`${program.id} cash availability`, amount);
-    allocations.set(program.id, amount);
-    allocated += amount;
-  }
-  return allocations;
-}
-
 function resourceSettlement(
   requested: number,
   available: number,
   minimum: number,
   useful: number,
+  allocationReason?: ResearchCashAllocationReason,
 ): ResearchResourceSettlement {
   const consumed = Math.min(requested, available);
   const ratio =
@@ -491,6 +448,7 @@ function resourceSettlement(
     requested,
     available,
     consumed,
+    ...(allocationReason ? { allocationReason } : {}),
     minimum,
     useful,
     ratio,
@@ -558,7 +516,12 @@ function limitingResources(
   talent: ResearchResourceSettlement,
 ): readonly ResearchBottleneck[] {
   const ratios: Readonly<Record<ResearchBottleneck, number>> = {
-    funding: cash.ratio,
+    // Protected cash is an effect of the compute limit, not a second funding
+    // cause. Use compute's ratio so the tied-limit evidence stays causal.
+    funding:
+      cash.allocationReason === 'compute-below-minimum'
+        ? compute.ratio
+        : cash.ratio,
     compute: compute.ratio,
     talent: talent.ratio,
   };
@@ -567,6 +530,12 @@ function limitingResources(
     return [];
   }
   return BOTTLENECK_ORDER.filter(
+    (resource) =>
+      !(
+        resource === 'funding' &&
+        cash.allocationReason === 'compute-below-minimum'
+      ),
+  ).filter(
     (resource) => Math.abs(ratios[resource] - throughputRatio) <= RATIO_EPSILON,
   );
 }
@@ -623,7 +592,10 @@ function inactiveSettlement(
   };
 }
 
-function settleDay(input: ResearchProgramDayInput): ResearchProgramDayResult {
+function settleDay(
+  input: ResearchProgramDayInput,
+  cashAllocator: ResearchCashAllocator,
+): ResearchProgramDayResult {
   validateRules(input.rules);
   requireNonnegativeSafeInteger('research settlement day', input.day);
   requireFiniteNonnegative('available cash', input.availableCash);
@@ -648,7 +620,26 @@ function settleDay(input: ResearchProgramDayInput): ResearchProgramDayResult {
     programIds,
     input.rules.maximumPrograms,
   );
-  const cashAvailable = cashAvailabilityByProgram(rows, input.availableCash);
+  const cashAllocation = cashAllocator.allocate({
+    availableCash: input.availableCash,
+    requests: rows
+      .filter(
+        ({ program }) =>
+          program.active && program.completedDay === undefined,
+      )
+      .map(({ program, definition }) => ({
+        programId: program.id,
+        requestedCash: program.cashBudgetPerDay,
+        deliveredCompute: grants.get(program.id)?.deliveredCompute ?? 0,
+        minimumCompute: definition.minimumComputePerDay,
+      })),
+  });
+  const cashAvailable = new Map(
+    cashAllocation.allocations.map((allocation) => [
+      allocation.programId,
+      allocation,
+    ]),
+  );
   const allEffectFacts = canonicalExistingFacts(
     input.portfolio.effectFacts,
     input.day,
@@ -676,11 +667,13 @@ function settleDay(input: ResearchProgramDayInput): ResearchProgramDayResult {
     }
 
     const grant = grants.get(program.id);
+    const allocatedCash = cashAvailable.get(program.id);
     const cash = resourceSettlement(
       program.cashBudgetPerDay,
-      cashAvailable.get(program.id) ?? 0,
+      allocatedCash?.allocatedCash ?? 0,
       definition.minimumCashPerDay,
       definition.usefulCashPerDay,
+      allocatedCash?.allocationReason,
     );
     const compute = resourceSettlement(
       program.computeBudgetPerDay,
@@ -796,6 +789,11 @@ function settleDay(input: ResearchProgramDayInput): ResearchProgramDayResult {
   });
 }
 
-export function createResearchProgramSystem(): ResearchProgramSystem {
-  return Object.freeze({ settleDay });
+export function createResearchProgramSystem(
+  cashAllocator: ResearchCashAllocator = new ConfiguredResearchCashAllocator(),
+): ResearchProgramSystem {
+  return Object.freeze({
+    settleDay: (input: ResearchProgramDayInput) =>
+      settleDay(input, cashAllocator),
+  });
 }

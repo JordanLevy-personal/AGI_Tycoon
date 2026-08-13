@@ -5,6 +5,7 @@ import type {
   ResearchProgramDefinition,
   ResearchPortfolioState,
   ResearchProgramStatus,
+  ResearchResourceAllocationReason,
 } from '../engine/research/contracts.js';
 import type {
   AggregateTalentState,
@@ -21,7 +22,9 @@ export interface ResearchProgramCashView {
   readonly configuredPerDay: number;
   /** Exact settled values are absent before the first actor-day settlement. */
   readonly usefulPerDay?: number;
+  readonly allocatedToday?: number;
   readonly consumedToday?: number;
+  readonly allocationReason?: ResearchResourceAllocationReason;
 }
 
 export interface ResearchProgramComputeView {
@@ -393,7 +396,11 @@ export function buildResearchPortfolioView(
         cash: {
           configuredPerDay: program.cashBudgetPerDay,
           usefulPerDay: settlement?.cash.useful,
+          allocatedToday: settlement?.cash.available,
           consumedToday: settlement?.cash.consumed,
+          ...(settlement?.cash.allocationReason
+            ? { allocationReason: settlement.cash.allocationReason }
+            : {}),
         },
         compute: {
           configuredPerDay: program.computeBudgetPerDay,

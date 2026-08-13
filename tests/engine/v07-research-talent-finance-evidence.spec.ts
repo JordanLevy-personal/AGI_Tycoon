@@ -244,6 +244,56 @@ function installAcceptedCapital(
 }
 
 describe('v0.7 transient research, talent, and finance evidence', () => {
+  it('uses one post-training compute-protected cash law for player and rival', () => {
+    function settleAtOwnedGpus(ownedGpus: number) {
+      const state = v07State(70_720);
+      removeMarketWork(state);
+      const rival = state.rivals[0]!;
+      state.company.gpus = ownedGpus;
+      state.company.rentedGpus = 0;
+      rival.company.gpus = ownedGpus;
+      rival.company.rentedGpus = 0;
+      state.company.cash = 10_000_000;
+      rival.company.cash = 10_000_000;
+      state.research = activeResearch('player');
+      rival.research = activeResearch(rival.id);
+      rival.company.talent = structuredClone(state.company.talent);
+      return { result: runDay(state, []), rivalId: rival.id };
+    }
+
+    const below = settleAtOwnedGpus(PROGRAM.minimumComputePerDay - 1);
+    for (const actorId of ['player', below.rivalId]) {
+      const row = below.result.researchTalentFinance?.find(
+        (candidate) => candidate.actorId === actorId,
+      );
+      expect(row?.research?.researchDay.settlements[0]?.cash).toMatchObject({
+        requested: PROGRAM.usefulCashPerDay,
+        available: 0,
+        consumed: 0,
+        allocationReason: 'compute-below-minimum',
+      });
+      expect(row?.research?.researchCashContribution).toBe(0);
+    }
+
+    const funded = settleAtOwnedGpus(PROGRAM.usefulComputePerDay);
+    for (const actorId of ['player', funded.rivalId]) {
+      const row = funded.result.researchTalentFinance?.find(
+        (candidate) => candidate.actorId === actorId,
+      );
+      expect(
+        row?.research?.researchDay.settlements[0]?.compute.available,
+      ).toBeGreaterThanOrEqual(PROGRAM.minimumComputePerDay);
+      expect(row?.research?.researchDay.settlements[0]?.cash).toMatchObject({
+        requested: PROGRAM.usefulCashPerDay,
+        available: PROGRAM.usefulCashPerDay,
+        consumed: PROGRAM.usefulCashPerDay,
+      });
+      expect(
+        row?.research?.researchDay.settlements[0]?.dailyWork,
+      ).toBeGreaterThan(0);
+    }
+  });
+
   it('returns detached exact settlements for the player and a substitutable rival', () => {
     const state = v07State(70_721);
     removeMarketWork(state);

@@ -8,6 +8,7 @@ import type {
   TalentRequest,
 } from '../talent/contracts.js';
 import { allocateResearchCompute } from './ResearchComputeAllocator.js';
+import { ComputeProtectedResearchCashAllocator } from './ResearchCashAllocator.js';
 import { ProgramResearchEffectReader } from './ResearchEffectReader.js';
 import { createResearchProgramSystem } from './ResearchProgramSystem.js';
 import type {
@@ -48,6 +49,10 @@ export interface ActorResearchTalentDayResult {
   readonly salaryCashContribution: number;
 }
 
+const DAILY_RESEARCH_PROGRAM_SYSTEM = createResearchProgramSystem(
+  new ComputeProtectedResearchCashAllocator(),
+);
+
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
@@ -85,8 +90,9 @@ function requireInput(input: ActorResearchTalentDayInput): void {
 
 /**
  * Settle one actor's aggregate talent and funded research from explicit
- * resources. The central simulation owns cash booking and compute protection;
- * this pure adapter owns only deterministic allocation and domain settlement.
+ * resources. The central simulation owns cash booking and establishes the
+ * post-training, serving-protected compute pool. This pure adapter owns
+ * deterministic compute, talent, and protected-cash allocation.
  */
 export function settleActorResearchTalentDay(
   input: ActorResearchTalentDayInput,
@@ -171,7 +177,7 @@ export function settleActorResearchTalentDay(
   const researchEfficiency = new ProgramResearchEffectReader(
     input.portfolio,
   ).read('automation.research-efficiency', 1).after;
-  const researchDay = createResearchProgramSystem().settleDay({
+  const researchDay = DAILY_RESEARCH_PROGRAM_SYSTEM.settleDay({
     day: input.day,
     portfolio: input.portfolio,
     definitions: input.definitions,

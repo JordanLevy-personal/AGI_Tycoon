@@ -66,6 +66,7 @@ function settle(
     portfolio?: ResearchPortfolioState;
     talent?: AggregateTalentState;
     availableCash?: number;
+    maximumResearchCash?: number;
     availableResearchGpus?: number;
   } = {},
 ) {
@@ -73,6 +74,9 @@ function settle(
     actorId,
     day: 10,
     availableCash: overrides.availableCash ?? 1_000_000,
+    ...(overrides.maximumResearchCash !== undefined
+      ? { maximumResearchCash: overrides.maximumResearchCash }
+      : {}),
     availableResearchGpus: overrides.availableResearchGpus ?? 16,
     portfolio: overrides.portfolio ?? portfolio(actorId),
     talent: overrides.talent ?? talent(),
@@ -149,6 +153,89 @@ describe('ActorResearchTalentDay', () => {
     expect(result.researchDay.cashTrace.before).toBe(25_000);
     expect(result.researchCashContribution).toBe(-25_000);
     expect(result.salaryCashContribution).toBeLessThan(0);
+  });
+
+  it('protects planned cash below exact minimum compute and restores it at the boundary', () => {
+    const configuredCash = DEFINITION.usefulCashPerDay;
+    const belowMinimum = settle('player', {
+      availableResearchGpus: DEFINITION.minimumComputePerDay - 1,
+    });
+    const protectedRow = belowMinimum.researchDay.settlements[0]!;
+
+    expect(protectedRow.cash).toMatchObject({
+      requested: configuredCash,
+      available: 0,
+      consumed: 0,
+      allocationReason: 'compute-below-minimum',
+    });
+    expect(belowMinimum.researchCashContribution).toBe(0);
+    expect(protectedRow.limiting).toEqual(['compute']);
+    expect(belowMinimum.portfolio.programs[0]).toMatchObject({
+      cashBudgetPerDay: configuredCash,
+      progress: 0,
+      status: 'compute-limited',
+    });
+
+    const exactMinimum = settle('player', {
+      availableResearchGpus: DEFINITION.minimumComputePerDay,
+    });
+    const fundedRow = exactMinimum.researchDay.settlements[0]!;
+    expect(fundedRow.compute.available).toBe(DEFINITION.minimumComputePerDay);
+    expect(fundedRow.cash).toMatchObject({
+      requested: configuredCash,
+      available: configuredCash,
+      consumed: configuredCash,
+    });
+    expect(fundedRow.cash.allocationReason).toBeUndefined();
+    expect(fundedRow.dailyWork).toBeGreaterThan(0);
+  });
+
+  it('reallocates an actor cash cap away from compute-blocked programs', () => {
+    const validDefinition = V07_RESEARCH_PROGRAM_DEFINITIONS.find(
+      ({ id }) => id === 'alignment-control',
+    )!;
+    const blocked = program('player', {
+      cashBudgetPerDay: DEFINITION.minimumCashPerDay,
+      computeBudgetPerDay: 0,
+    });
+    const valid: ResearchProgram = {
+      ...program('player'),
+      id: 'player-research-000002',
+      definitionId: validDefinition.id,
+      definitionVersion: validDefinition.version,
+      cashBudgetPerDay: validDefinition.minimumCashPerDay,
+      computeBudgetPerDay: validDefinition.minimumComputePerDay,
+      requestedTalentCapacity: validDefinition.talent.minimumCapacity,
+    };
+
+    const result = settle('player', {
+      portfolio: {
+        programs: [blocked, valid],
+        effectFacts: [],
+        nextProgramSequence: 3,
+      },
+      maximumResearchCash: validDefinition.minimumCashPerDay,
+      availableResearchGpus: validDefinition.minimumComputePerDay,
+    });
+    const rows = new Map(
+      result.researchDay.settlements.map((row) => [row.programId, row]),
+    );
+
+    expect(rows.get(blocked.id)?.cash).toMatchObject({
+      requested: DEFINITION.minimumCashPerDay,
+      available: 0,
+      consumed: 0,
+      allocationReason: 'compute-below-minimum',
+    });
+    expect(rows.get(valid.id)?.cash).toMatchObject({
+      requested: validDefinition.minimumCashPerDay,
+      available: validDefinition.minimumCashPerDay,
+      consumed: validDefinition.minimumCashPerDay,
+    });
+    expect(rows.get(valid.id)?.dailyWork).toBeGreaterThan(0);
+    expect(result.researchCashContribution).toBe(
+      -validDefinition.minimumCashPerDay,
+    );
   });
 
   it('is actor-substitutable and leaves a paused program resource-inert', () => {

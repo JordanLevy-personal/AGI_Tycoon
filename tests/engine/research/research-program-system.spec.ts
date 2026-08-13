@@ -174,6 +174,8 @@ describe('v0.7 ResearchProgramSystem contract', () => {
         },
       ],
     }).settlement;
+    expect(noCompute.cash.consumed).toBe(100);
+    expect(noCompute.cash.allocationReason).toBeUndefined();
     expect(noCompute.compute.consumed).toBe(0);
     expect(noCompute.dailyWork).toBe(0);
     expect(noCompute.status).toBe('compute-limited');

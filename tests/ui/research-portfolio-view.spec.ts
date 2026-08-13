@@ -179,6 +179,7 @@ describe('v0.7 research portfolio pure view', () => {
         cash: {
           configuredPerDay: 80_000,
           usefulPerDay: 80_000,
+          allocatedToday: 20_000,
           consumedToday: 20_000,
         },
         compute: { configuredPerDay: 8, usefulPerDay: 8, assignedToday: 2 },
@@ -222,6 +223,33 @@ describe('v0.7 research portfolio pure view', () => {
         ],
       }),
     );
+
+    const protectedSettlement = settleActorResearchTalentDay({
+      actorId: 'player',
+      day: 42,
+      availableCash: 1_000_000,
+      availableResearchGpus: DEFINITION.minimumComputePerDay - 1,
+      portfolio,
+      talent,
+      definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      rules: {
+        research: RULES.research.fundedPrograms.settlement,
+        hiring: RULES.talent.hiring,
+      },
+    });
+    const protectedView = buildResearchPortfolioView({
+      day: 42,
+      definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      settlement: protectedSettlement,
+      limits: RULES.research.fundedPrograms.limits,
+    });
+    expect(protectedView.programs[0]?.cash).toEqual({
+      configuredPerDay: DEFINITION.usefulCashPerDay,
+      usefulPerDay: DEFINITION.usefulCashPerDay,
+      allocatedToday: 0,
+      consumedToday: 0,
+      allocationReason: 'compute-below-minimum',
+    });
   });
 
   it('derives prerequisite, portfolio-cap, active-cap, and existing-status actions', () => {

@@ -383,6 +383,17 @@ function _expenseRows(state: GameState, lastDay: DayStats): DrilldownRow[] {
       `${num(state.company.rentedGpus)} rented GPUs`,
     ),
     _expense('research', 'R&D', costBreakdown.research, lastDay.costToday, 'budget actually spent'),
+    ...(costBreakdown.talent === undefined
+      ? []
+      : [
+          _expense(
+            'talent',
+            'Talent salaries',
+            costBreakdown.talent,
+            lastDay.costToday,
+            'settled aggregate talent',
+          ),
+        ]),
     _expense(
       'dataLicenses',
       'Data licences',

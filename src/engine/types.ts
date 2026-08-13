@@ -236,7 +236,7 @@ export interface ActorDayStats {
 /**
  * Today's operating expense, itemized. Every stream is named — including the
  * ones a lab is not using, which report 0 rather than going missing — and the
- * four sum exactly to `DayStats.costToday`.
+ * Legacy streams plus optional v0.7 talent sum exactly to `DayStats.costToday`.
  */
 export interface DayCostBreakdown {
   /** Base opex plus GPU opex on the OWNED fleet (rented GPUs carry rent, not opex). */
@@ -245,6 +245,8 @@ export interface DayCostBreakdown {
   rent: number;
   /** R&D budget actually spent today (an idle budget spends nothing). */
   research: number;
+  /** Aggregate-talent salary under v0.7 rules; absent from legacy day shapes. */
+  talent?: number;
   /** Ongoing licence fees on acquired data sources. */
   dataLicenses: number;
 }
@@ -513,6 +515,8 @@ export interface QuarterFinanceBook {
   revenue: number;
   opex: number;
   research: number;
+  /** Aggregate-talent salary; absent from legacy quarter shapes. */
+  talent?: number;
   rent: number;
   dataLicenses: number;
 }

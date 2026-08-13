@@ -133,8 +133,13 @@ differently. The next depth comes from:
    default. Schema-five migration and native nonempty lifecycle validation are
    Green. The shared player/rival executor now owns program controls, aggregate
    hiring, and startup-round actions with exact cash traces and legacy-mode
-   rejection. Daily resource settlement and effect attribution remain in
-   flight.
+   rejection. The actor-neutral daily adapter now matures hires, books salary,
+   allocates only compute left after training and serving protection, assigns
+   domain talent proportionally, settles program cash/progress, and projects
+   the complete typed effect-fact set without replay compounding. Player and
+   rival substitution, pause inertness, completion, save/reload, recurring
+   quarter costs, and frozen v0.6 behavior are focused-Green. Versioned
+   telemetry and the player-visible research/talent flow remain in flight.
 
 2. **v0.7 startup rounds and incumbent finance** (started 2026-08-12) — use
    share-based cap tables, priced preferred rounds, normal 1x
@@ -147,8 +152,12 @@ differently. The next depth comes from:
    cap-table, tranche, exit, runway, valuation, and rule-injected funding-round
    lifecycle modules are Green. Round starts and selected-offer acceptance now
    use the shared canonical executor, book proceeds through the accrual trace,
-   and preserve the legacy offer path. Daily tranche settlement and product
-   presentation remain in flight.
+   and preserve the legacy offer path. One focused daily adapter now expires
+   open rounds and funds or cancels accepted milestone tranches from public
+   actor evidence, returning proceeds for central attribution. Player/rival
+   parity, one-time settlement, missed deadlines, and frozen v0.6 behavior are
+   focused-Green. Offer generation, telemetry, and product presentation remain
+   in flight.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

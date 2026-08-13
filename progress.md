@@ -1438,3 +1438,32 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
 - Daily talent arrival and salary, research compute and talent allocation,
   program settlement, effect projection, and tranche evaluation are the next
   Red/Green integration slice.
+
+### v0.7 actor-neutral daily pipeline — 2026-08-12
+
+- Red first proved that `runDay` left funded-program progress and due aggregate
+  hires unchanged. A separate funding Red proved that accepted milestone
+  tranches never funded or cancelled and open rounds never expired.
+- `ActorResearchTalentDay` is the pure actor boundary. It matures hires, prices
+  settled salary, projects aggregate supply, allocates compute and talent,
+  settles program cash/progress, and returns detached frozen evidence. The
+  central engine supplies only whole GPUs left after actual training and the
+  bounded serving reservation, then books the returned cash contributions.
+- Player and rival actors use the same adapter. Focused contracts prove
+  substitution, pause inertness, exact training and serving protection,
+  post-allocation rival serving protection, completion clamping, complete
+  effect-fact projection without replay compounding, and save/reload parity.
+  V0.7 day and quarter books name talent salary separately and include
+  funded-program cash in recurring research.
+- `ActorFundingDay` is the focused startup-capital boundary. It expires an open
+  round and evaluates every accepted milestone agreement from explicit public
+  evidence. It returns cap-table changes, funded/cancelled tranche IDs, and
+  proceeds for one central cash-trace booking. Player and rival tests prove
+  funding once, cancellation once, deterministic expiry, and exact v0.6
+  inertness.
+- The final focused gameplay batch passed 27 files and 213 tests. The adjacent
+  schema-five, replay, guidance, action-parity, and action-composer batch passed
+  5 files and 69 tests. TypeScript, full zero-warning lint, engine purity, and
+  diff checks are Green. The current default remains v0.6; v0.7 telemetry,
+  player-visible controls, autonomous policy, balance, and browser evidence are
+  still required before the default or version changes.

@@ -12,6 +12,7 @@ export interface PlayerQuarterFinancials {
 const RECURRING_CASH_SOURCES = new Set([
   'opex',
   'research',
+  'talent:salary',
   'rent',
   'dataLicenses',
 ]);
@@ -51,7 +52,8 @@ export function playerQuarterFinancials(
       .filter(
         (entry) =>
           entry.amount < 0 &&
-          RECURRING_CASH_SOURCES.has(entry.source),
+          (RECURRING_CASH_SOURCES.has(entry.source) ||
+            entry.source.startsWith('research:')),
       )
       .reduce((sum, entry) => sum - entry.amount, 0) ?? 0;
   const realizedNet = revenue - recurringCostsTotal;

@@ -153,6 +153,11 @@ import type {
 } from './training/contracts';
 import { TRAINING_ALLOCATION_EPSILON } from './training/TrainingAllocator.js';
 import { dailyResearchSystem } from './research/DailyResearchSystem';
+import { ProgramResearchEffectReader } from './research/ResearchEffectReader.js';
+import {
+  settleActorResearchTalentDay,
+  type ActorResearchTalentDayResult,
+} from './research/ActorResearchTalentDay.js';
 import {
   setResearchProgramActive,
   setResearchProgramCashBudget,
@@ -167,6 +172,7 @@ import type {
 import { V07_RESEARCH_PROGRAM_DEFINITIONS } from './research/programCatalog.js';
 import { startAggregateHire } from './talent/TalentHiringSystem.js';
 import { createFundingRoundSystem } from './company/FundingRoundSystem.js';
+import { settleActorFundingDay } from './company/ActorFundingDay.js';
 import { ownershipBreakdown } from './company/capTable.js';
 import { findDataSource } from './data/dataSources';
 import { reconcileAcquiredDataSourceCorpus } from './data/AcquiredDataSourceCorpus.js';
@@ -418,10 +424,36 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     1,
     rules,
   );
-  const researchResult = _runDailyResearch(next, events, rules);
-  next = researchResult.state;
-  const researchSpend = researchResult.spend;
-  const servingGpus = _servingGpusAfterTraining(next, reservations);
+  const servingBeforeResearch = _servingGpusAfterTraining(next, reservations);
+  let researchSpend = 0;
+  let talentSpend = 0;
+  let researchComputeGpus = 0;
+  if (rules.research.mode === 'funded-programs') {
+    const funded = _runDailyFundedResearch(
+      next,
+      'player',
+      day,
+      Math.floor(
+        Math.max(
+          0,
+          servingBeforeResearch -
+            _servingHeadroomGpus(next, contest.playerRequests),
+        ),
+      ),
+      rules,
+    );
+    researchSpend = funded.researchSpend;
+    talentSpend = funded.talentSpend;
+    researchComputeGpus = funded.assignedResearchGpus;
+  } else {
+    const researchResult = _runDailyResearch(next, events, rules);
+    next = researchResult.state;
+    researchSpend = researchResult.spend;
+  }
+  const servingGpus = Math.max(
+    0,
+    servingBeforeResearch - researchComputeGpus,
+  );
   const serving = _serveDaily(
     next,
     servingGpus,
@@ -547,6 +579,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
           }),
       })
     : undefined;
+  _settleDailyFunding(next, day, rules);
   const opex = _bookOpex(next);
   const rent = _bookRent(next);
   const dataLicenses = _bookDataLicenses(next) + syntheticDataSpend;
@@ -554,9 +587,11 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     opex,
     rent,
     research: researchSpend,
+    ...(rules.talent.mode === 'aggregate' ? { talent: talentSpend } : {}),
     dataLicenses,
   };
-  const costToday = opex + rent + researchSpend + dataLicenses;
+  const costToday =
+    opex + rent + researchSpend + talentSpend + dataLicenses;
   const revenueQuarterToDate = _quarterRevenueToDate(next);
   const playerActorStats: ActorDayStats = {
     day,
@@ -2466,6 +2501,8 @@ interface RivalDayContext {
   reservations: ReservationPlan;
   momentumKick: number;
   researchSpend: number;
+  talentSpend: number;
+  researchComputeGpus: number;
   trustBefore: number;
   deprecationToday: number;
   /** Absent once the lab has left: an exited lab makes no offers. */
@@ -2633,8 +2670,9 @@ function _announceRival(
  * advance on the same resource/training machinery as the player. The adapter
  * keeps policy, action execution, and compatibility projections separate.
  *
- * Pass one only: decide, act, train, research, and price an appeal. Nobody is
- * served until `_resolveMarketDay` has divided the contested pool. */
+ * Pass one only: decide, act, train, and price an appeal. Funded research and
+ * serving both wait for pass two, after the user allocator has produced the
+ * actor's exact settled request book. */
 /**
  * Everything a customer could put on a purchase order today, as capability
  * against price.
@@ -2763,6 +2801,8 @@ function _advanceRivalAgents(
         reservations: _planReservations(shell, 0),
         momentumKick: 0,
         researchSpend: 0,
+        talentSpend: 0,
+        researchComputeGpus: 0,
         trustBefore,
         deprecationToday,
         solvency,
@@ -2965,9 +3005,17 @@ function _advanceRivalAgents(
       rivalTrainingCompute(state.seed, rival.id, day),
       rules,
     );
-    const researchResult = _runDailyResearch(shell, rivalEvents, rules);
-    shell = researchResult.state;
-    const researchSpend = researchResult.spend;
+    let researchSpend = 0;
+    let talentSpend = 0;
+    let researchComputeGpus = 0;
+    // Legacy research has no finite cohort-serving contract. Funded research
+    // waits for pass two so player and rival actors both protect the exact
+    // post-allocation serving book before they receive any remaining compute.
+    if (rules.research.mode !== 'funded-programs') {
+      const researchResult = _runDailyResearch(shell, rivalEvents, rules);
+      shell = researchResult.state;
+      researchSpend = researchResult.spend;
+    }
     // A rival's routine training noise stays off the player's wire, but a
     // completed post-train is market news for the same reason a release is:
     // it moved a competitor's benchmark, and the player can see benchmarks.
@@ -2999,6 +3047,8 @@ function _advanceRivalAgents(
       reservations,
       momentumKick,
       researchSpend,
+      talentSpend,
+      researchComputeGpus,
       trustBefore,
       deprecationToday,
       appeal,
@@ -3042,6 +3092,8 @@ function _settleRivalDay(
       reservations,
       momentumKick,
       researchSpend,
+      talentSpend,
+      researchComputeGpus,
       trustBefore,
       deprecationToday,
       solvency,
@@ -3051,16 +3103,63 @@ function _settleRivalDay(
       // redistributes its demand simply because it stopped bidding.
       return { ...operatingRival, solvency };
     }
-    const servingGpus = _servingGpusAfterTraining(shell, reservations);
+    const rivalRequest =
+      contest.rivalRequests.get(operatingRival.id) ?? _emptyRivalRequest();
+    let settledOperatingRival = operatingRival;
+    let settledResearchSpend = researchSpend;
+    let settledTalentSpend = talentSpend;
+    let settledResearchComputeGpus = researchComputeGpus;
+    if (rules.research.mode === 'funded-programs') {
+      const requestsByModel = new Map<
+        string,
+        Record<Segment, number>
+      >();
+      for (const request of rivalRequest.modelDemand) {
+        const modelRequest =
+          requestsByModel.get(request.modelId) ?? emptySegments();
+        addSegmentsInto(modelRequest, request.demandBySegment);
+        requestsByModel.set(request.modelId, modelRequest);
+      }
+      const servingBeforeResearch = _servingGpusAfterTraining(
+        shell,
+        reservations,
+      );
+      const funded = _runDailyFundedResearch(
+        shell,
+        operatingRival.id,
+        day,
+        Math.floor(
+          Math.max(
+            0,
+            servingBeforeResearch -
+              _servingHeadroomGpus(shell, requestsByModel),
+          ),
+        ),
+        rules,
+      );
+      settledResearchSpend = funded.researchSpend;
+      settledTalentSpend = funded.talentSpend;
+      settledResearchComputeGpus = funded.assignedResearchGpus;
+      settledOperatingRival = _syncRivalResources(
+        operatingRival,
+        shell,
+        decision,
+      );
+    }
+    const servingGpus = Math.max(
+      0,
+      _servingGpusAfterTraining(shell, reservations) -
+        settledResearchComputeGpus,
+    );
     const serving = computeRivalServing(
-      operatingRival,
-      contest.rivalRequests.get(operatingRival.id) ?? _emptyRivalRequest(),
+      settledOperatingRival,
+      rivalRequest,
       servingGpus,
     );
     const subscriptions = preparedUserEconomy
       ? _settleActorSubscriptions(
           preparedUserEconomy,
-          operatingRival.id,
+          settledOperatingRival.id,
           serving.models,
           rules.users.daysPerMonth,
           rules.users.demand.tokensPerEngineUnit,
@@ -3094,7 +3193,7 @@ function _settleRivalDay(
     modelPerceptionUpdates.push(
       ..._updateEarnedModelPerceptions(
         shell.models,
-        operatingRival.id,
+        settledOperatingRival.id,
         day,
         serving.models,
         rules,
@@ -3105,16 +3204,18 @@ function _settleRivalDay(
     _updateSentimentForServing(shell, serving.degradation);
     _updateMomentum(shell, serving.degradation, momentumKick);
     _decayHype(shell);
+    _settleDailyFunding(shell, day, rules);
     const opex = _bookOpex(shell);
     const rent = _bookRent(shell);
     const dataLicenses = _bookDataLicenses(shell);
-    const costToday = opex + rent + researchSpend + dataLicenses;
+    const costToday =
+      opex + rent + settledResearchSpend + settledTalentSpend + dataLicenses;
     const revenueToday = serving.models.reduce(
       (sum, model) => sum + model.revenue,
       0,
     );
 
-    let rival = _syncRivalResources(operatingRival, shell, {
+    let rival = _syncRivalResources(settledOperatingRival, shell, {
       ...decision,
       // A sustained run of clean days is the evidence a lab needs before it
       // walks an emergency price repair back toward its doctrine.
@@ -3129,7 +3230,10 @@ function _settleRivalDay(
       current: accrueQuarterFinance(rival.finance.current, {
         revenue: revenueToday,
         opex,
-        research: researchSpend,
+        research: settledResearchSpend,
+        ...(rules.talent.mode === 'aggregate'
+          ? { talent: settledTalentSpend }
+          : {}),
         rent,
         dataLicenses,
       }),
@@ -3195,6 +3299,47 @@ function _settleRivalDay(
   });
 }
 
+/**
+ * Close the parts of the startup-funding lifecycle that depend only on public,
+ * settled actor evidence. The pure lifecycle owns legal and cap-table changes;
+ * this adapter owns the one central cash attribution entry.
+ */
+function _settleDailyFunding(
+  state: GameState,
+  day: number,
+  rules: Ruleset,
+): void {
+  if (rules.finance.mode !== 'startup-rounds' || !state.company.capital) {
+    return;
+  }
+
+  const evidence = {
+    day,
+    metrics: {
+      'released-model': _servableModels(state).length,
+    },
+  } as const;
+  const result = settleActorFundingDay({
+    capital: state.company.capital,
+    evidence,
+    rules: rules.finance.startupRounds.lifecycle,
+  });
+  for (const contribution of result.cashContributions) {
+    _mutateCash(
+      state,
+      contribution.source,
+      contribution.label,
+      contribution.amount,
+    );
+  }
+
+  state.company.capital = structuredClone(result.capital);
+  state.company.ownershipFraction =
+    ownershipBreakdown(result.capital.capTable).positions.find(
+      ({ holderId }) => holderId === 'founder',
+    )?.ownershipFraction ?? 0;
+}
+
 /** Close only the rival's finance books. Market, benchmark, events, and player
  * quarter lifecycle remain owned by `_closeQuarter`. */
 function _closeRivalQuarterFinance(
@@ -3221,6 +3366,7 @@ function _closeRivalQuarterFinance(
     recurringCosts: {
       opex: ledger.opex,
       research: ledger.research,
+      talent: ledger.talent ?? 0,
       rent: ledger.rent,
       dataLicenses: ledger.dataLicenses,
     },
@@ -3235,6 +3381,7 @@ function _closeRivalQuarterFinance(
     revenue: ledger.revenue,
     opex: ledger.opex,
     research: ledger.research,
+    ...(ledger.talent !== undefined ? { talent: ledger.talent } : {}),
     rent: ledger.rent,
     dataLicenses: ledger.dataLicenses,
   };
@@ -3766,6 +3913,135 @@ function _runDailyResearch(
       )
     : 0;
   return { state: result.state, spend };
+}
+
+function _projectResearchMultiplier(
+  state: GameState,
+  key: 'algoEfficiency' | 'inferenceThroughput' | 'dataQuality',
+  effectId:
+    | 'training.algorithmic-efficiency'
+    | 'inference.throughput'
+    | 'data.corpus-quality',
+  beforePortfolio: Readonly<ResearchPortfolioState>,
+  afterPortfolio: Readonly<ResearchPortfolioState>,
+): void {
+  const priorFactor = new ProgramResearchEffectReader(beforePortfolio).read(
+    effectId,
+    1,
+  ).after;
+  const nextFactor = new ProgramResearchEffectReader(afterPortfolio).read(
+    effectId,
+    1,
+  ).after;
+  const before = state.research.multipliers[key];
+  const nonProgramBase = before / priorFactor;
+  const after = nonProgramBase * nextFactor;
+  state.research.multipliers[key] = after;
+  _accrue(
+    state,
+    `research:${key}`,
+    `research:${effectId}`,
+    `${effectId} program projection`,
+    after - before,
+  );
+}
+
+/** Re-project complete typed facts over the non-program multiplier base.
+ * Dividing out the prior fact set preserves acquired-data and other domain
+ * contributions, while applying the complete next set makes replay idempotent. */
+function _applyFundedResearchEffects(
+  state: GameState,
+  beforePortfolio: Readonly<ResearchPortfolioState>,
+  afterPortfolio: Readonly<ResearchPortfolioState>,
+): void {
+  _projectResearchMultiplier(
+    state,
+    'algoEfficiency',
+    'training.algorithmic-efficiency',
+    beforePortfolio,
+    afterPortfolio,
+  );
+  _projectResearchMultiplier(
+    state,
+    'inferenceThroughput',
+    'inference.throughput',
+    beforePortfolio,
+    afterPortfolio,
+  );
+  _projectResearchMultiplier(
+    state,
+    'dataQuality',
+    'data.corpus-quality',
+    beforePortfolio,
+    afterPortfolio,
+  );
+}
+
+interface FundedResearchSettlement {
+  readonly researchSpend: number;
+  readonly talentSpend: number;
+  readonly assignedResearchGpus: number;
+  readonly evidence: ActorResearchTalentDayResult;
+}
+
+function _runDailyFundedResearch(
+  state: GameState,
+  actorId: string,
+  day: number,
+  availableResearchGpus: number,
+  rules: Ruleset,
+): FundedResearchSettlement {
+  const portfolio = state.research.portfolio;
+  const talent = state.company.talent;
+  if (!portfolio || !talent) {
+    throw new Error(
+      `${actorId} is missing funded-research or aggregate-talent state.`,
+    );
+  }
+  const evidence = settleActorResearchTalentDay({
+    actorId,
+    day,
+    availableCash: Math.max(0, state.company.cash),
+    availableResearchGpus,
+    portfolio,
+    talent,
+    definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+    rules: {
+      research: rules.research.fundedPrograms.settlement,
+      hiring: rules.talent.hiring,
+    },
+  });
+
+  state.company.talent = structuredClone(evidence.talent);
+  if (evidence.salaryCashContribution !== 0) {
+    _mutateCash(
+      state,
+      'talent:salary',
+      'Aggregate talent salaries',
+      evidence.salaryCashContribution,
+    );
+  }
+  for (const contribution of evidence.researchDay.cashTrace.contributions) {
+    _mutateCash(
+      state,
+      contribution.source,
+      contribution.label,
+      contribution.amount,
+    );
+  }
+  _applyFundedResearchEffects(
+    state,
+    portfolio,
+    evidence.portfolio,
+  );
+  state.research.portfolio = structuredClone(evidence.portfolio);
+
+  return {
+    researchSpend: -evidence.researchCashContribution,
+    talentSpend: -evidence.salaryCashContribution,
+    assignedResearchGpus: evidence.computeAllocation.assignedCompute,
+    evidence,
+  };
 }
 
 /** Today's contested market, sliced the way each actor's serving code wants. */
@@ -4707,7 +4983,19 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
   const quarterRevenue = _quarterRevenueToDate(state);
   const recurringCosts = {
     opex: Math.max(0, -_sourceTotal(state, 'cash', 'opex')),
-    research: Math.max(0, -_sourceTotal(state, 'cash', 'research')),
+    research: Math.max(
+      0,
+      -_sourceTotal(state, 'cash', 'research') -
+        _sourcePrefixTotal(state, 'cash', 'research:'),
+    ),
+    ...(_rulesForState(state).talent.mode === 'aggregate'
+      ? {
+          talent: Math.max(
+            0,
+            -_sourceTotal(state, 'cash', 'talent:salary'),
+          ),
+        }
+      : {}),
     rent: Math.max(0, -_sourceTotal(state, 'cash', 'rent')),
     dataLicenses: Math.max(
       0,
@@ -4839,6 +5127,12 @@ function _metricValue(state: GameState, metric: string): number {
       return state.company.gpus;
     case 'valuation':
       return state.company.valuation;
+    case 'research:algoEfficiency':
+      return state.research.multipliers.algoEfficiency;
+    case 'research:inferenceThroughput':
+      return state.research.multipliers.inferenceThroughput;
+    case 'research:dataQuality':
+      return state.research.multipliers.dataQuality;
     default:
       if (metric.startsWith('model:') && metric.endsWith(':demandBase')) {
         const modelId = metric.slice('model:'.length, -':demandBase'.length);

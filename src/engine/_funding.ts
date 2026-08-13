@@ -40,6 +40,7 @@ export function runwayQuartersFromDailyNet(
 export interface QuarterRecurringCosts {
   opex: number;
   research: number;
+  talent?: number;
   rent: number;
   dataLicenses: number;
 }
@@ -94,6 +95,7 @@ export function accrueQuarterFinance(
     revenue: number;
     opex: number;
     research: number;
+    talent?: number;
     rent: number;
     dataLicenses: number;
   },
@@ -104,6 +106,9 @@ export function accrueQuarterFinance(
     revenue: ledger.revenue + day.revenue,
     opex: ledger.opex + day.opex,
     research: ledger.research + day.research,
+    ...((ledger.talent ?? 0) + (day.talent ?? 0) > 0
+      ? { talent: (ledger.talent ?? 0) + (day.talent ?? 0) }
+      : {}),
     rent: ledger.rent + day.rent,
     dataLicenses: ledger.dataLicenses + day.dataLicenses,
   };
@@ -271,6 +276,7 @@ export function settleQuarterFinance(
   const totalRecurringCosts =
     recurringCosts.opex +
     recurringCosts.research +
+    (recurringCosts.talent ?? 0) +
     recurringCosts.rent +
     recurringCosts.dataLicenses;
   const realizedNet = quarterRevenue - totalRecurringCosts;

@@ -5,6 +5,7 @@ import {
   resolveRuleset,
 } from '../../src/engine/core/rules';
 import { V07_RESEARCH_PROGRAM_DEFINITIONS } from '../../src/engine/research/programCatalog';
+import { projectResearchProgramCompletion } from '../../src/engine/research/ResearchProgramProjection';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import { V07_RESOURCE_POLICY_PROFILES } from '../../src/engine/strategy/V07ResourceDoctrines';
@@ -103,6 +104,12 @@ describe('v0.7 autoplay resource policy hook', () => {
         domain.headcount,
       ]),
     );
+    const openingQuality = new Map(
+      rules.talent.openingDomains.map((domain) => [
+        domain.domain,
+        domain.quality,
+      ]),
+    );
 
     for (const [profileId, profile] of Object.entries(
       V07_RESOURCE_POLICY_PROFILES,
@@ -134,6 +141,21 @@ describe('v0.7 autoplay resource policy hook', () => {
           matchedTalentCapacity,
           12,
         );
+        expect(
+          projectResearchProgramCompletion({
+            definition,
+            progress: 0,
+            cashPerDay: program.cashBudgetPerDay,
+            computePerDay: program.computeBudgetPerDay,
+            requestedTalentCapacity: program.requestedTalentCapacity,
+            talentQuality: openingQuality.get(definition.domain) ?? 0,
+            rules: rules.research.fundedPrograms.settlement,
+            researchAutomationMultiplier: 1,
+            startDay: 1,
+            finalDay: 1_080,
+          }).dailyWork,
+          `${profileId}:${program.definitionId} cannot bypass the horizon gate`,
+        ).toBeGreaterThan(0);
         if (programIndex === 0) {
           const openingCapacity = openingHeadcount.get(definition.domain) ?? 0;
           expect(openingCapacity).toBeGreaterThanOrEqual(

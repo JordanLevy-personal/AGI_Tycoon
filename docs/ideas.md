@@ -212,16 +212,20 @@ differently. The next depth comes from:
    flight; it keeps all six domain records, salary and hiring laws, saved
    states, player/rival parity, and v0.6 unchanged. Seeded remeasurement and
    any later resource ramp remain in flight. The first combined seed-7
-   remeasurement is Green for survival but Red for crown economics: Frontier,
-   Cheap, Open, and Enterprise all reach D1080 with positive cash, zero
-   anomalies, and zero rejected canonical actions, but all four finish
-   `alsoRan` because their Q12 books remain negative. Frontier completes
-   architecture on D836 and then starts automation too late; Cheap starts
-   efficiency on D666; Open starts automation on D1012; Enterprise starts
-   efficiency on D862. A pure horizon-aware start projection is now in flight
-   so policies do not recruit or spend on a new program that cannot complete
-   even under its configured best-case resources by D1080. The executor and
-   projection will share one resource-ratio and daily-work law.
+   remeasurement was Green for survival but Red for crown economics: Frontier,
+   Cheap, Open, and Enterprise all reached D1080 with positive cash, zero
+   anomalies, and zero rejected canonical actions, but all four first finished
+   `alsoRan` because their Q12 books remained negative. Frontier completed
+   architecture on D836 and then started automation too late; Cheap started
+   efficiency on D666; Open started automation on D1012; Enterprise started
+   efficiency on D862. The pure horizon-aware start projection is now Green:
+   policies do not recruit or spend on a new program that cannot complete even
+   under its configured best-case resources by D1080, and the executor and
+   projection share one resource-ratio and daily-work law. On seed 7 this makes
+   Frontier an exact `frontierLab` with Q12 net +$1.866M and Cheap an exact
+   `efficientUtility` with Q12 net +$324K. Open and Enterprise remain solvent
+   but miss crowns with Q12 net -$781K and -$453K respectively, isolating the
+   remaining fixed-payroll/revenue seam.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

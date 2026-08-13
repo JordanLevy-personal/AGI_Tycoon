@@ -105,12 +105,16 @@ export function actionControlSlot(
       return 'research:focus';
     case 'setResearchQueue':
       return 'research:queue';
+    case 'startResearchProgram':
+      return `research:new:${action.definitionId}`;
     case 'setResearchProgramBudgets':
       return `research:program:${action.programId}:budgets`;
     case 'setResearchTalentAllocation':
       return `research:program:${action.programId}:talent`;
     case 'setResearchProgramActive':
       return `research:program:${action.programId}:active`;
+    case 'hireAggregateTalent':
+      return `talent:hire:${action.domain}`;
     case 'setTrainingReservation':
     case 'setTrainingAutoReserve':
       return `training-allocation:${action.runId}`;

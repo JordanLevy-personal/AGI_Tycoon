@@ -250,6 +250,70 @@ describe('rival action composer', () => {
     ]);
   });
 
+  it('arbitrates duplicate funded-program starts and aggregate hires by durable identity', () => {
+    const result = composeRivalActions([
+      {
+        source: 'core',
+        actions: [
+          v07Action({
+            type: 'startResearchProgram',
+            definitionId: 'architecture-recipes',
+            cashBudgetPerDay: 100,
+            computeBudgetPerDay: 10,
+            requestedTalentCapacity: 8,
+          }),
+          v07Action({
+            type: 'hireAggregateTalent',
+            domain: 'architectures',
+            headcount: 3,
+          }),
+        ],
+      },
+      {
+        source: 'program',
+        actions: [
+          v07Action({
+            type: 'startResearchProgram',
+            definitionId: 'architecture-recipes',
+            cashBudgetPerDay: 80,
+            computeBudgetPerDay: 8,
+            requestedTalentCapacity: 6,
+          }),
+          v07Action({
+            type: 'hireAggregateTalent',
+            domain: 'architectures',
+            headcount: 2,
+          }),
+          v07Action({
+            type: 'hireAggregateTalent',
+            domain: 'automation',
+            headcount: 1,
+          }),
+        ],
+      },
+    ]);
+
+    expect(result).toEqual([
+      {
+        type: 'startResearchProgram',
+        definitionId: 'architecture-recipes',
+        cashBudgetPerDay: 100,
+        computeBudgetPerDay: 10,
+        requestedTalentCapacity: 8,
+      },
+      {
+        type: 'hireAggregateTalent',
+        domain: 'architectures',
+        headcount: 3,
+      },
+      {
+        type: 'hireAggregateTalent',
+        domain: 'automation',
+        headcount: 1,
+      },
+    ]);
+  });
+
   it('emits at most one purchase and rental command across all plans', () => {
     const result = composeRivalActions([
       {

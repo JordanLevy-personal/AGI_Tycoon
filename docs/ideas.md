@@ -153,7 +153,19 @@ differently. The next depth comes from:
    offers for both autonomous rivals and the daily v0.7 harness hook. The
    canonical executor remains the only mutation authority, while explicit
    v0.6 runs keep their exact quarterly policy clock and legacy research law.
-   Seeded balance and full-milestone validation remain in flight.
+   Seeded balance and full-milestone validation remain in flight. The first
+   balance diagnosis found two independent policy defects after the initial
+   resource-doctrine correction. A Frontier/seed-7 Challenger run spent
+   $5.95M on compute-blocked research and still waited until its fixed Q8
+   Growth date even though the Q4 book showed that cash would expire first.
+   The shared actor-day adapter now assigns zero cash below a program's exact
+   compute minimum and records `compute-below-minimum`; the direct configured
+   program-system law remains available behind the small
+   `ResearchCashAllocator` contract. The actor-neutral finance planner now
+   starts a later round early only from the latest causal closed-quarter burn
+   book, with conservative player/rival cash-receipt lead times. Both changes
+   are focused-Green and retain exact v0.6 behavior. Long seeded
+   remeasurement remains in flight.
 
 2. **v0.7 startup rounds and incumbent finance** (started 2026-08-12) — use
    share-based cap tables, priced preferred rounds, normal 1x
@@ -192,9 +204,14 @@ differently. The next depth comes from:
    create most of the daily deficit. The next correction belongs in the
    actor-neutral resource doctrine before any global cost or funding retune.
    That first correction is Green: policies select one reachable program, use
-   catalog-minimum cash and compute, hire only its bounded domain shortfall,
-   and do not spend program cash before minimum talent can make progress.
-   Seeded remeasurement and any later resource ramp remain in flight.
+   resource-matched catalog cash, compute, and talent, hire only its bounded
+   domain shortfall, and do not spend program cash before minimum talent can
+   make progress. A second fixed-cost audit found that all fresh actors still
+   pay 21 specialists ($25.1K/day) while the serial opening doctrine assigns
+   only 2-2.5 capacity. A narrow fresh-v0.7 opening-bench correction is now in
+   flight; it keeps all six domain records, salary and hiring laws, saved
+   states, player/rival parity, and v0.6 unchanged. Seeded remeasurement and
+   any later resource ramp remain in flight.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

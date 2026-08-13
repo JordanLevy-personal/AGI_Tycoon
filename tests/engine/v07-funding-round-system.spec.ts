@@ -732,6 +732,14 @@ describe('v0.7 pure funding-round lifecycle', () => {
     );
   });
 
+  it('rejects a non-founder stage when no funding agreement exists', () => {
+    const skipped = founderCapitalState({ stage: 'series-b' });
+
+    expect(() => assertValidCompanyCapitalState(skipped, TEST_RULES)).toThrow(
+      /company stage.*founder|accepted round/i,
+    );
+  });
+
   it('accepts the ordered Series A, Series B, and growth stage history', () => {
     const seriesA = acceptedRound().state;
     const seriesB = acceptNextRound(seriesA, 21);

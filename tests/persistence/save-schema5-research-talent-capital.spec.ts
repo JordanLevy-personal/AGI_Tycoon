@@ -811,6 +811,14 @@ const CORRUPTIONS: readonly CorruptionCase[] = [
     },
   },
   {
+    name: 'a Series B company with no accepted Series A',
+    path: 'state.company.capital',
+    hint: /company stage.*founder|accepted round/i,
+    corrupt(envelope) {
+      capital(mutableActor(envelope)).stage = 'series-b';
+    },
+  },
+  {
     name: 'an accepted Series B without an accepted Series A',
     path: 'state.company.capital',
     hint: /accepted funding stage history.*series-a.*series-b.*growth/i,

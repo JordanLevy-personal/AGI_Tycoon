@@ -832,8 +832,11 @@ function canonicalStateValue(
     }
   }
   const latestAgreement = acceptedAgreements.at(-1);
-  if (latestAgreement && latestAgreement.offer.stage !== value.stage) {
-    throw new Error('Company stage must match its latest accepted round');
+  const expectedStage = latestAgreement?.offer.stage ?? 'founder';
+  if (value.stage !== expectedStage) {
+    throw new Error(
+      `Company stage must match ${latestAgreement ? 'its latest accepted round' : 'founder before an accepted round'}`,
+    );
   }
   const capTable = canonicalizeCapTable(value.capTable);
   if (capTable.securityClasses.length > rules.maximumSecurityClasses) {

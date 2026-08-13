@@ -1,7 +1,7 @@
 import type {
   ResearchEffect,
   ResearchProgramDefinition,
-} from './contracts';
+} from './contracts.js';
 
 function deepFreeze<T>(value: T): T {
   if (typeof value !== 'object' || value === null || Object.isFrozen(value)) {

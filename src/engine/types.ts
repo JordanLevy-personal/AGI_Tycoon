@@ -32,7 +32,9 @@ import type { UserPopulationState } from './users/contracts.js';
 import type { UserEconomyDay } from './users/UserEconomySystem.js';
 import type { DataEconomyDay } from './data/DataEconomySystem.js';
 import type { CompanyCapitalState } from './company/contracts.js';
+import type { ActorFundingDayResult } from './company/ActorFundingDay.js';
 import type { ResearchPortfolioState } from './research/contracts.js';
+import type { ActorResearchTalentDayResult } from './research/ActorResearchTalentDay.js';
 import type { AggregateTalentState } from './talent/contracts.js';
 
 export type Rng = () => number;
@@ -1055,6 +1057,34 @@ export interface ActionResult {
   actorActions: ActorActionOutcome[];
   /** Transient accepted model-laboratory outcomes for external adapters. */
   modelLabEvents: ModelLabDomainEvent[];
+  /** Accepted current-rules capital transitions from this instant action batch.
+   * Legacy action results omit the field to preserve their exact shape. */
+  researchTalentFinance?: ActorResearchTalentFinanceDay[];
+}
+
+/**
+ * Exact current-rules evidence from one settled actor-day. This adapter record
+ * is transient: it is detached from both the input and returned state, and it
+ * is never part of the durable save model. External telemetry can therefore
+ * use the domain results without reconstructing resource grants or cap-table
+ * changes from an actor's final state.
+ */
+export interface ActorResearchTalentFinanceDay {
+  readonly day: number;
+  readonly actorId: string;
+  readonly actorKind: 'player' | 'rival';
+  /** Compatibility company facts after every book for the day is closed. */
+  readonly cash: number;
+  readonly valuation: number;
+  readonly ownershipFraction: number;
+  /** Exact funded-program and aggregate-talent settlement for this actor. */
+  readonly research?: ActorResearchTalentDayResult;
+  /** Portfolio at the start of research settlement, for exact effect traces. */
+  readonly researchBefore?: ResearchPortfolioState;
+  /** Included only when the daily funding lifecycle emitted a transition. */
+  readonly funding?: ActorFundingDayResult;
+  /** Opening or changed capital, not a repeated daily durable-state mirror. */
+  readonly capital?: CompanyCapitalState;
 }
 
 export interface DayResult {
@@ -1074,6 +1104,8 @@ export interface DayResult {
   userEconomy?: UserEconomyDay;
   /** Current-ruleset consent, corpus-quality, and synthetic-data settlement. */
   dataEconomy?: DataEconomyDay;
+  /** Current-rules research, talent, and finance settlement evidence only. */
+  researchTalentFinance?: ActorResearchTalentFinanceDay[];
   /** Present only when this day closed a quarter. */
   quarterReport?: QuarterReport;
 }

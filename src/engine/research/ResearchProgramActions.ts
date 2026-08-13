@@ -1,4 +1,4 @@
-import { TALENT_DOMAINS, type TalentDomain } from '../talent/contracts';
+import { TALENT_DOMAINS, type TalentDomain } from '../talent/contracts.js';
 import type {
   ResearchEffect,
   ResearchEffectFact,
@@ -13,7 +13,7 @@ import type {
   SetResearchProgramComputeBudgetInput,
   SetResearchProgramRequestedTalentInput,
   StartResearchProgramInput,
-} from './contracts';
+} from './contracts.js';
 
 const MAXIMUM_ACTOR_ID_LENGTH = 48;
 const MAXIMUM_PROGRAM_ID_LENGTH = 96;

@@ -35,6 +35,56 @@ function seriesATable(): CapTable {
   }).capTable;
 }
 
+function multiPreferredTable(): CapTable {
+  return {
+    securityClasses: [
+      {
+        id: 'rescue-preferred',
+        kind: 'preferred',
+        originalIssuePrice: 10,
+        conversionPrice: 10,
+        antiDilution: 'none',
+        liquidationPreference: STANDARD_PREFERENCE,
+      },
+      { id: 'common', kind: 'common' },
+      {
+        id: 'series-b-preferred',
+        kind: 'preferred',
+        originalIssuePrice: 2,
+        conversionPrice: 2,
+        antiDilution: 'none',
+        liquidationPreference: STANDARD_PREFERENCE,
+      },
+      {
+        id: 'series-a-preferred',
+        kind: 'preferred',
+        originalIssuePrice: 1,
+        conversionPrice: 1,
+        antiDilution: 'none',
+        liquidationPreference: STANDARD_PREFERENCE,
+      },
+    ],
+    holdings: [
+      {
+        holderId: 'series-b-investor',
+        securityClassId: 'series-b-preferred',
+        shares: 20,
+      },
+      { holderId: 'founder', securityClassId: 'common', shares: 100 },
+      {
+        holderId: 'rescue-investor',
+        securityClassId: 'rescue-preferred',
+        shares: 10,
+      },
+      {
+        holderId: 'series-a-investor',
+        securityClassId: 'series-a-preferred',
+        shares: 100,
+      },
+    ],
+  };
+}
+
 function payoutFor(
   payouts: readonly { holderId: string; amount: number }[],
   holderId: string,
@@ -52,7 +102,7 @@ function expectDeepFrozen(value: unknown): void {
   }
 }
 
-describe('v0.7 one-class 1x non-participating exit waterfall', () => {
+describe('v0.7 1x non-participating exit waterfall', () => {
   it.each([
     {
       proceeds: 5_000_000,
@@ -109,25 +159,71 @@ describe('v0.7 one-class 1x non-participating exit waterfall', () => {
     },
   );
 
-  it('rejects non-finite, negative, and multi-class waterfall inputs', () => {
+  it('iterates pari-passu class elections to a stable canonical result', () => {
+    const input = multiPreferredTable();
+    const reordered: CapTable = {
+      securityClasses: input.securityClasses.toReversed(),
+      holdings: input.holdings.toReversed(),
+    };
+    const before = structuredClone(input);
+
+    const waterfall = calculateExitWaterfall(input, 760);
+
+    expect(waterfall).toEqual(calculateExitWaterfall(reordered, 760));
+    expect(waterfall.elections).toEqual([
+      { securityClassId: 'rescue-preferred', election: 'preference' },
+      { securityClassId: 'series-a-preferred', election: 'convert' },
+      { securityClassId: 'series-b-preferred', election: 'convert' },
+    ]);
+    expect(waterfall.payouts).toEqual([
+      { holderId: 'founder', securityClassId: 'common', amount: 300 },
+      {
+        holderId: 'rescue-investor',
+        securityClassId: 'rescue-preferred',
+        amount: 100,
+      },
+      {
+        holderId: 'series-a-investor',
+        securityClassId: 'series-a-preferred',
+        amount: 300,
+      },
+      {
+        holderId: 'series-b-investor',
+        securityClassId: 'series-b-preferred',
+        amount: 60,
+      },
+    ]);
+    expect(
+      waterfall.payouts.reduce((sum, payout) => sum + payout.amount, 0),
+    ).toBe(waterfall.proceeds);
+    expect(waterfall.totalPayout).toBe(waterfall.proceeds);
+    expect(input).toEqual(before);
+    expectDeepFrozen(waterfall);
+  });
+
+  it('shares a proceeds shortfall across non-converting preferred claims', () => {
+    const waterfall = calculateExitWaterfall(multiPreferredTable(), 120);
+
+    expect(waterfall.elections).toEqual([
+      { securityClassId: 'rescue-preferred', election: 'preference' },
+      { securityClassId: 'series-a-preferred', election: 'preference' },
+      { securityClassId: 'series-b-preferred', election: 'preference' },
+    ]);
+    expect(payoutFor(waterfall.payouts, 'founder')).toBe(0);
+    expect(payoutFor(waterfall.payouts, 'rescue-investor')).toBe(50);
+    expect(payoutFor(waterfall.payouts, 'series-a-investor')).toBe(50);
+    expect(payoutFor(waterfall.payouts, 'series-b-investor')).toBe(20);
+    expect(
+      waterfall.payouts.reduce((sum, payout) => sum + payout.amount, 0),
+    ).toBe(waterfall.proceeds);
+  });
+
+  it('rejects non-finite and negative proceeds', () => {
     expect(() =>
       calculateExitWaterfall(seriesATable(), Number.NaN),
     ).toThrow(/finite/i);
     expect(() => calculateExitWaterfall(seriesATable(), -1)).toThrow(
       /non-negative/i,
-    );
-
-    const twoClassTable = issuePricedShares(seriesATable(), {
-      holderId: 'series-b-investor',
-      preferredClassId: 'series-b-preferred',
-      pricePerShare: 5,
-      investment: 5_000_000,
-      antiDilution: 'none',
-      liquidationPreference: STANDARD_PREFERENCE,
-    }).capTable;
-
-    expect(() => calculateExitWaterfall(twoClassTable, 100_000_000)).toThrow(
-      /one preferred class/i,
     );
   });
 });

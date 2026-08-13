@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ownershipBreakdown } from '../../src/engine/company/capTable';
+import { applyOptionPoolTopUp } from '../../src/engine/company/capTable';
 import { createFundingPolicy } from '../../src/engine/company/FundingPolicy';
 import { createFundingRoundSystem } from '../../src/engine/company/FundingRoundSystem';
 import type {
@@ -14,6 +14,11 @@ import { createRng } from '../../src/engine/rng';
 
 const RULESET = resolveRuleset(V07_RULESET_ID, 'challenger');
 const POLICY_RULES = RULESET.finance.startupRounds.policy;
+const OPTION_POOL_TARGET =
+  POLICY_RULES.optionPoolTargetPreMoneyOwnershipFraction;
+if (OPTION_POOL_TARGET === undefined) {
+  throw new Error('v0.7 option-pool rules are not injected.');
+}
 
 function capital(): CompanyCapitalState {
   return {
@@ -129,9 +134,13 @@ describe('v0.7 pure funding policy', () => {
       expect(offer.roundId).toBe(round.id);
       expect(offer.stage).toBe(round.stage);
       expect(offer.expiresDay).toBe(110);
+      const proForma = applyOptionPoolTopUp(
+        preparing.capTable,
+        offer.optionPool!,
+      );
       expect(offer.pricePerShare).toBe(
         offer.preMoneyValuation /
-          ownershipBreakdown(preparing.capTable).totalAsConvertedShares,
+          proForma.ownershipAfter.totalAsConvertedShares,
       );
       expect(
         offer.tranches.filter(({ condition }) => condition.kind === 'on-close'),
@@ -204,6 +213,41 @@ describe('v0.7 pure funding policy', () => {
         deadlineDay: 210,
       },
     });
+  });
+
+  it.each([
+    snapshot({
+      revenueRunRate: 0,
+      growth: -2,
+      wau: 0,
+      mau: 0,
+      retention: 0,
+      researchAssetValue: 0,
+      frontierPosition: 0,
+      risk: 1,
+      cash: 0,
+      recurringBurn: 1_000_000,
+    }),
+    snapshot({
+      revenueRunRate: 1_000_000_000,
+      growth: 2,
+      wau: 100_000_000,
+      mau: 100_000_000,
+      retention: 1,
+      researchAssetValue: 1_000_000_000,
+      frontierPosition: 1,
+      risk: 0,
+      cash: 1_000_000_000,
+      recurringBurn: 0,
+    }),
+  ])('keeps every offer inside the exact valuation range at its bounds', (input) => {
+    const valuation = createStartupValuationModel(
+      RULESET.finance.startupRounds.valuation,
+    ).value(input);
+    for (const offer of offers(77, input)) {
+      expect(offer.preMoneyValuation).toBeGreaterThanOrEqual(valuation.low);
+      expect(offer.preMoneyValuation).toBeLessThanOrEqual(valuation.high);
+    }
   });
 
   it('rejects malformed rules, unsupported stage use, and caller mutation', () => {

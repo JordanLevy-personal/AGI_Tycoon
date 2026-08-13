@@ -20,6 +20,7 @@ import {
 } from '../../src/telemetry/payload';
 import { mapModelPerceptionUpdateToTelemetry } from '../../src/telemetry/modelPerception';
 import legacyV04TelemetryFixture from '../fixtures/telemetry/v0.4.0-alpha.1.json';
+import { TELEMETRY_SCHEMA_VERSION } from '../../src/version';
 
 type Row = Record<string, unknown>;
 
@@ -315,6 +316,10 @@ describe('v0.5 earned-perception telemetry contract', () => {
     await Promise.resolve();
     useGame.getState().pause();
 
+    // Persist the exact post-tick game cursor. The saved game is now about to
+    // run day 2, so reloading day-1 telemetry cannot replay simulation output.
+    useGame.getState().dismissNotice(0);
+
     const exported = JSON.parse(await useGame.getState().exportTelemetry()) as {
       schemaVersion: number;
       payload: {
@@ -324,7 +329,7 @@ describe('v0.5 earned-perception telemetry contract', () => {
       };
     };
     const records = exported.payload.modelPerceptionUpdates;
-    expect(exported.schemaVersion).toBe(4);
+    expect(exported.schemaVersion).toBe(TELEMETRY_SCHEMA_VERSION);
     expect(records).toEqual(
       bridgedUpdates
         .map(mapModelPerceptionUpdateToTelemetry)
@@ -372,8 +377,8 @@ describe('v0.5 earned-perception telemetry contract', () => {
         : new Response(undefined, { status: 204 }),
     );
 
-    // Reload the same game identity. A fresh, unsaved opening derives its seed
-    // from the current clock, so return the test clock to the opening instant.
+    // Reload the same saved game identity. Keep the fallback opening seed
+    // deterministic too, in case save recovery itself regresses.
     vi.setSystemTime(50_521);
     vi.resetModules();
     const reloaded = await import('../../src/ui/store');

@@ -33,6 +33,11 @@ const CURSOR_FIELDS = [
   'dataPolicyOutcomes',
   'corpusSliceStates',
   'syntheticSettlements',
+  'researchProgramDays',
+  'researchEffectApplications',
+  'talentDomainStates',
+  'fundingEvents',
+  'capitalSnapshots',
 ] as const satisfies readonly (keyof TelemetryCursor)[];
 
 function hasAcknowledgedHistory(cursor?: TelemetryCursor): boolean {
@@ -120,6 +125,12 @@ function assertRemoteCoversRecoveryBase(
     dataPolicyOutcomes: remote.dataPolicyOutcomes?.length ?? 0,
     corpusSliceStates: remote.corpusSliceStates?.length ?? 0,
     syntheticSettlements: remote.syntheticSettlements?.length ?? 0,
+    researchProgramDays: remote.researchProgramDays?.length ?? 0,
+    researchEffectApplications:
+      remote.researchEffectApplications?.length ?? 0,
+    talentDomainStates: remote.talentDomainStates?.length ?? 0,
+    fundingEvents: remote.fundingEvents?.length ?? 0,
+    capitalSnapshots: remote.capitalSnapshots?.length ?? 0,
   };
   if (CURSOR_FIELDS.some((field) => lengths[field] < (base[field] ?? 0))) {
     throw new Error(
@@ -226,6 +237,40 @@ export function mergeTelemetryExportEnvelopes(
       (record) => record.seq,
       (left, right) => left.seq - right.seq,
     ),
+    ...(local.schemaVersion >= 5
+      ? {
+          researchProgramDays: mergeByKey(
+            remote.payload.researchProgramDays ?? [],
+            local.payload.researchProgramDays ?? [],
+            (record) => record.seq,
+            (left, right) => left.seq - right.seq,
+          ),
+          researchEffectApplications: mergeByKey(
+            remote.payload.researchEffectApplications ?? [],
+            local.payload.researchEffectApplications ?? [],
+            (record) => record.seq,
+            (left, right) => left.seq - right.seq,
+          ),
+          talentDomainStates: mergeByKey(
+            remote.payload.talentDomainStates ?? [],
+            local.payload.talentDomainStates ?? [],
+            (record) => record.seq,
+            (left, right) => left.seq - right.seq,
+          ),
+          fundingEvents: mergeByKey(
+            remote.payload.fundingEvents ?? [],
+            local.payload.fundingEvents ?? [],
+            (record) => record.seq,
+            (left, right) => left.seq - right.seq,
+          ),
+          capitalSnapshots: mergeByKey(
+            remote.payload.capitalSnapshots ?? [],
+            local.payload.capitalSnapshots ?? [],
+            (record) => record.seq,
+            (left, right) => left.seq - right.seq,
+          ),
+        }
+      : {}),
     ...(local.payload.ending !== undefined
       ? { ending: local.payload.ending }
       : remote.payload.ending !== undefined

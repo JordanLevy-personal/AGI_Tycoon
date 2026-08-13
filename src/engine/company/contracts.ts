@@ -52,6 +52,24 @@ export interface OwnershipBreakdown {
   readonly positions: readonly OwnershipPosition[];
 }
 
+/** A priced round can require a visible employee pool before investor shares. */
+export interface OptionPoolTopUpTerms {
+  readonly holderId: string;
+  readonly securityClassId: string;
+  /** Target ownership on the fully diluted pre-money cap table. */
+  readonly targetPreMoneyOwnershipFraction: number;
+  /** Existing holders whose ownership falls when the pool grows. */
+  readonly dilutionBearerHolderIds: readonly string[];
+}
+
+export interface OptionPoolTopUpResult {
+  readonly terms: OptionPoolTopUpTerms;
+  readonly capTable: CapTable;
+  readonly addedShares: number;
+  readonly ownershipBefore: OwnershipBreakdown;
+  readonly ownershipAfter: OwnershipBreakdown;
+}
+
 export interface PricedShareIssuance {
   readonly holderId: string;
   readonly preferredClassId: string;
@@ -92,6 +110,8 @@ export interface TermSheet {
   readonly preferredClassId: string;
   readonly antiDilution: AntiDilution;
   readonly liquidationPreference: LiquidationPreference;
+  /** Optional only for compatibility with terms priced before pool support. */
+  readonly optionPool?: OptionPoolTopUpTerms;
   readonly tranches: readonly FundingTranche[];
 }
 
@@ -262,6 +282,13 @@ export type FundingRoundStatus =
   | 'accepted'
   | 'failed';
 
+/** Exact public facts and valuation trace used to create a round's offers. */
+export interface FundingRoundPublication {
+  readonly publishedDay: number;
+  readonly snapshot: FinanceSnapshot;
+  readonly valuation: ValuationExplanation;
+}
+
 export interface FundingRound {
   readonly id: string;
   readonly stage: FundingStage;
@@ -269,6 +296,8 @@ export interface FundingRound {
   readonly closesDay: number;
   readonly offers: readonly FundingRoundOffer[];
   readonly status: FundingRoundStatus;
+  /** Optional only for compatibility with rounds published before this context existed. */
+  readonly publication?: FundingRoundPublication;
   readonly acceptedOfferId?: string;
 }
 
@@ -311,6 +340,8 @@ export interface FundingRoundRules {
   readonly maximumAcceptedAgreements: number;
   readonly maximumRoundSequence: number;
   readonly maximumBoardSeats: number;
+  /** Optional only for compatibility with early v0.7 test rule fixtures. */
+  readonly maximumOptionPoolTargetPreMoneyOwnershipFraction?: number;
 }
 
 export interface FundingRoundSystem {
@@ -322,6 +353,7 @@ export interface FundingRoundSystem {
   publishFundingOffers(
     state: CompanyCapitalState,
     offers: readonly FundingRoundOffer[],
+    publication?: FundingRoundPublication,
   ): CompanyCapitalState;
   acceptFundingOffer(
     state: CompanyCapitalState,
@@ -352,6 +384,8 @@ export interface FundingPolicyRules {
   readonly protectiveValuationFactor: number;
   readonly milestoneMonthlyActiveUserGrowthFactor: number;
   readonly milestoneDeadlineDays: number;
+  /** Present only for v0.7 startup-round rulesets. */
+  readonly optionPoolTargetPreMoneyOwnershipFraction?: number;
 }
 
 export interface FundingPolicyInput {

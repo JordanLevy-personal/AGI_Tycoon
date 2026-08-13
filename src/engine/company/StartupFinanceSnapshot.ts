@@ -9,6 +9,7 @@ import type {
   ResearchState,
 } from '../types.js';
 import type { UserPopulationState } from '../users/contracts.js';
+import { isBoardEligible } from '../_market.js';
 
 const QUARTERS_PER_YEAR = 4;
 const DAYS_PER_QUARTER = 90;
@@ -80,7 +81,10 @@ function researchAssetValue(research: Readonly<ResearchState>): number {
 
 function bestCapability(models: readonly ModelEntity[]): number {
   return models.reduce(
-    (best, model) => Math.max(best, model.stats.capability),
+    (best, model) =>
+      isBoardEligible(model)
+        ? Math.max(best, model.stats.capability)
+        : best,
     0,
   );
 }

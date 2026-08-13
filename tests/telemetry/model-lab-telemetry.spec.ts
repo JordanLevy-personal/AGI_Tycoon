@@ -237,7 +237,7 @@ describe('model-laboratory telemetry contract', () => {
     }).toEqual({
       gameVersion: '0.6.0-alpha.1',
       rulesetId: 'v0.6.0',
-      telemetrySchemaVersion: 4,
+      telemetrySchemaVersion: 5,
     });
   });
 

@@ -5,4 +5,4 @@ export const GAME_VERSION = '0.6.0-alpha.1' as const;
 export const SAVE_SCHEMA_VERSION = 5 as const;
 
 /** Current telemetry transport and database schema. */
-export const TELEMETRY_SCHEMA_VERSION = 4 as const;
+export const TELEMETRY_SCHEMA_VERSION = 5 as const;

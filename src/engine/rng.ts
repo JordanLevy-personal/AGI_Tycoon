@@ -52,6 +52,16 @@ export function streamJitter(
   return (streamDraw(seed, stream, coords) * 2 - 1) * magnitude;
 }
 
+/** One actor-neutral draw for a startup round's deterministic offer book. */
+export function fundingPolicyDraw(
+  seed: number,
+  day: number,
+  roundSequence: number,
+  drawIndex: number,
+): number {
+  return streamDraw(seed, 'fundingPolicy', [day, roundSequence, drawIndex]);
+}
+
 // --- The engine's stochastic inputs, in one place ---------------------------
 //
 // Every seeded draw the simulation makes is named here, so "what actually
@@ -111,9 +121,7 @@ export function segmentDemandWobble(
 
 /** Multiplier on one quarter's GPU restock batch. */
 export function gpuRestockVariance(seed: number, quarter: number): number {
-  return (
-    1 + streamJitter(seed, 'gpuRestock', [quarter], GPU_RESTOCK_VARIANCE)
-  );
+  return 1 + streamJitter(seed, 'gpuRestock', [quarter], GPU_RESTOCK_VARIANCE);
 }
 
 /** FNV-1a over the tag, so a stream is named rather than numbered. */

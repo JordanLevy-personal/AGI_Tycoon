@@ -68,6 +68,7 @@ function makeSession(
   runId: string,
   rulesetId = 'ruleset-v0.4-test',
   difficultyId: DifficultyId = 'challenger',
+  overrides: Partial<TelemetrySession> = {},
 ): TelemetrySession & TelemetrySessionInput {
   return {
     runId,
@@ -82,6 +83,7 @@ function makeSession(
     events: [],
     reports: [],
     rivalDecisions: [],
+    ...overrides,
   };
 }
 
@@ -106,7 +108,7 @@ afterEach(() => {
 
 describe('telemetry ruleset identity across schemas', () => {
   it('keeps ruleset and difficulty identity in every delta', () => {
-    expect(TELEMETRY_SCHEMA_VERSION).toBe(4);
+    expect(TELEMETRY_SCHEMA_VERSION).toBe(5);
     const session = makeSession('delta-identity', 'ruleset-v0.4-frontier', 'frontier');
     const snapshot = structuredClone(session);
 
@@ -135,7 +137,7 @@ describe('telemetry ruleset identity across schemas', () => {
       sessionStorage.getItem('agi-tycoon-telemetry-v1') ?? 'null',
     );
 
-    expect(exported.schemaVersion).toBe(4);
+    expect(exported.schemaVersion).toBe(TELEMETRY_SCHEMA_VERSION);
     expect(exported.payload.rulesetId).toEqual(expect.any(String));
     expect(exported.payload.difficultyId).toBe('frontier');
     expect(exported.rulesetId).toBe(exported.payload.rulesetId);
@@ -157,7 +159,7 @@ describe('telemetry ruleset identity across schemas', () => {
     expect(
       db.prepare('SELECT * FROM runs WHERE id = ?').get('sqlite-identity'),
     ).toMatchObject({
-      telemetry_schema_version: 4,
+      telemetry_schema_version: TELEMETRY_SCHEMA_VERSION,
       ruleset_id: 'ruleset-v0.4-frontier',
       difficulty_id: 'frontier',
     });
@@ -281,5 +283,96 @@ describe('telemetry ruleset identity across schemas', () => {
       ruleset_id: 'ruleset-v0.4-challenger',
       difficulty_id: 'challenger',
     });
+  });
+
+  it.each([
+    {
+      label: 'seed',
+      replacement: { seed: 4041 },
+    },
+    {
+      label: 'start time',
+      replacement: { startedAt: '2026-08-12T08:01:00.000Z' },
+    },
+  ])('rejects a $label change for the same run id atomically', ({ replacement }) => {
+    const { db, store } = openStore();
+    const runId = `immutable-run-${replacement.seed ? 'seed' : 'start'}`;
+    const originalAction = {
+      day: 1,
+      seq: 0,
+      actorId: 'player',
+      origin: 'human' as const,
+      action: { type: 'setResearchBudget', dollarsPerQuarter: 0 },
+      status: 'accepted' as const,
+      warnings: [],
+    };
+    const original = makeSession(
+      runId,
+      'ruleset-v0.4-challenger',
+      'challenger',
+      { actions: [originalAction] },
+    );
+    store.writeSession(createTelemetryEnvelope(original));
+
+    expect(() =>
+      store.writeSession(
+        createTelemetryEnvelope({
+          ...original,
+          ...replacement,
+          actions: [
+            ...original.actions,
+            { ...originalAction, seq: 1 },
+          ],
+        }),
+      ),
+    ).toThrow(/run identity mismatch|seed|start/i);
+    expect(db.prepare('SELECT * FROM runs WHERE id = ?').get(runId)).toMatchObject({
+      started_at: original.startedAt,
+      seed: original.seed,
+    });
+    expect(
+      db.prepare('SELECT COUNT(*) AS count FROM actions WHERE run_id = ?').get(runId),
+    ).toEqual({ count: 1 });
+  });
+
+  it('keeps two acknowledged schema-five event tails from the same day', () => {
+    const { store } = openStore();
+    const runId = 'same-day-event-tails';
+    const first = makeSession(runId, 'v0.7.0', 'challenger', {
+      events: [
+        {
+          day: 4,
+          kind: 'telemetryContinuation',
+          message: 'The run continued.',
+          seq: 0,
+        } as never,
+      ],
+    });
+    const second = makeSession(runId, 'v0.7.0', 'challenger', {
+      events: [
+        {
+          day: 4,
+          kind: 'researchComplete',
+          message: 'The program completed.',
+          seq: 1,
+        } as never,
+      ],
+    });
+
+    store.writeSession(createTelemetryEnvelope(first));
+    store.writeSession(createTelemetryEnvelope(second));
+
+    expect(store.readSession(runId)?.payload.events).toEqual([
+      {
+        day: 4,
+        kind: 'telemetryContinuation',
+        message: 'The run continued.',
+      },
+      {
+        day: 4,
+        kind: 'researchComplete',
+        message: 'The program completed.',
+      },
+    ]);
   });
 });

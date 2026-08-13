@@ -28,6 +28,7 @@ import {
   type V06TelemetryRecords,
 } from './user-data-fixtures';
 import legacyV05TelemetryFixture from '../fixtures/telemetry/v0.5.0-alpha.1.json';
+import { TELEMETRY_SCHEMA_VERSION } from '../../src/version';
 
 type V06Cursor = TelemetryCursor & Record<V06StreamName, number>;
 type V06Session = TelemetrySessionInput & V06TelemetryRecords;
@@ -240,7 +241,7 @@ describe('schema-4 user and data telemetry payload', () => {
       payload: V06TelemetryRecords;
     };
 
-    expect(exported.schemaVersion).toBe(4);
+    expect(exported.schemaVersion).toBe(TELEMETRY_SCHEMA_VERSION);
     for (const stream of V06_STREAM_NAMES) {
       expect(exported.payload[stream]).toHaveLength(2);
       expect(Object.hasOwn(exported, stream)).toBe(false);

@@ -4,6 +4,7 @@ import {
   createTelemetryStore,
   type TelemetryDatabase,
 } from '../../telemetry/plugin';
+import { V07_RULESET_ID } from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState, currentDay } from '../../src/engine/state';
 import type { DayStats } from '../../src/engine/types';
@@ -39,6 +40,18 @@ class MemoryStorage implements Storage {
 
   setItem(key: string, value: string): void {
     this.#values.set(key, value);
+  }
+}
+
+class FailingSaveStorage extends MemoryStorage {
+  failNextSaveWrite = false;
+
+  override setItem(key: string, value: string): void {
+    if (this.failNextSaveWrite && key === SAVE_KEY) {
+      this.failNextSaveWrite = false;
+      throw new DOMException('Injected save failure', 'QuotaExceededError');
+    }
+    super.setItem(key, value);
   }
 }
 
@@ -190,10 +203,12 @@ function installDay181SaveAndSyncedDay201Checkpoint(): {
 
 let telemetryStorage: QuotaTelemetryStorage;
 let telemetryDb: TestDatabase;
+let saveStorage: FailingSaveStorage;
 
 beforeEach(() => {
   vi.resetModules();
-  vi.stubGlobal('localStorage', new MemoryStorage());
+  saveStorage = new FailingSaveStorage();
+  vi.stubGlobal('localStorage', saveStorage);
   telemetryStorage = new QuotaTelemetryStorage();
   vi.stubGlobal('sessionStorage', telemetryStorage);
   telemetryDb = new Database(':memory:');
@@ -421,7 +436,16 @@ describe('per-tab telemetry persistence', () => {
   it('survives a reload in one tab without writing the shared save storage', async () => {
     const { useGame } = await import('../../src/ui/store');
     useGame.getState().setGuidanceFocus('enterprise');
-    const firstRunId = JSON.parse(await useGame.getState().exportTelemetry()).runId;
+    const first = JSON.parse(await useGame.getState().exportTelemetry()) as {
+      runId: string;
+      payload: { guidanceFocusHistory: Array<{ day: number }> };
+    };
+    const firstRunId = first.runId;
+
+    expect(currentDay(useGame.getState().state)).toBe(1);
+    expect(first.payload.guidanceFocusHistory).toEqual([
+      { day: 1, focus: 'enterprise' },
+    ]);
 
     expect(sessionStorage.getItem(TELEMETRY_KEY)).not.toBeNull();
     expect(localStorage.getItem(TELEMETRY_KEY)).toBeNull();
@@ -497,6 +521,7 @@ describe('per-tab telemetry persistence', () => {
     expect(
       JSON.parse(await useGame.getState().exportTelemetry()).payload.events,
     ).toContainEqual({
+      seq: 0,
       day: 1,
       kind: 'telemetryStorageFailure',
       message:
@@ -542,6 +567,7 @@ describe('per-tab telemetry persistence', () => {
     expect(continued.payload.days).toEqual([]);
     expect(continued.payload.events).toEqual([
       {
+        seq: 0,
         day: 181,
         kind: 'telemetryContinuation',
         message:
@@ -584,6 +610,7 @@ describe('per-tab telemetry persistence', () => {
     expect(continued.runId).not.toBe(priorEnvelope.runId);
     expect(continued.payload.events).toEqual([
       {
+        seq: 0,
         day: 181,
         kind: 'telemetryContinuation',
         message:
@@ -657,6 +684,7 @@ describe('per-tab telemetry persistence', () => {
       events: Array<{ kind: string; message: string }>;
     };
     expect(failed.events).toContainEqual({
+      seq: 0,
       day: 1,
       kind: 'telemetryStorageFailure',
       message:
@@ -740,6 +768,11 @@ describe('per-tab telemetry persistence', () => {
         dataPolicyOutcomes: 0,
         corpusSliceStates: 0,
         syntheticSettlements: 0,
+        researchProgramDays: 0,
+        researchEffectApplications: 0,
+        talentDomainStates: 0,
+        fundingEvents: 0,
+        capitalSnapshots: 0,
       },
     });
   });
@@ -813,6 +846,11 @@ describe('per-tab telemetry persistence', () => {
         dataPolicyOutcomes: 0,
         corpusSliceStates: 0,
         syntheticSettlements: 0,
+        researchProgramDays: 0,
+        researchEffectApplications: 0,
+        talentDomainStates: 0,
+        fundingEvents: 0,
+        capitalSnapshots: 0,
       },
     });
   });
@@ -854,6 +892,7 @@ describe('per-tab telemetry persistence', () => {
     expect(sessionStorage.getItem(PREVIOUS_TELEMETRY_KEY)).toBe(parentRaw);
     expect(continued.payload.events).toEqual([
       {
+        seq: 0,
         day: 1,
         kind: 'telemetryContinuation',
         message:
@@ -880,6 +919,11 @@ describe('per-tab telemetry persistence', () => {
         dataPolicyOutcomes: 0,
         corpusSliceStates: 0,
         syntheticSettlements: 0,
+        researchProgramDays: 0,
+        researchEffectApplications: 0,
+        talentDomainStates: 0,
+        fundingEvents: 0,
+        capitalSnapshots: 0,
       },
     });
 
@@ -906,5 +950,105 @@ describe('per-tab telemetry persistence', () => {
     ] as const) {
       expect(sent.payload[stream][0]?.seq, stream).toBe(0);
     }
+  });
+
+  it('forks telemetry when a restored save would replay the latest recorded day', async () => {
+    const state = createInitialState(91_007);
+    localStorage.setItem(
+      SAVE_KEY,
+      JSON.stringify(
+        createSaveEnvelope(state, {}, '2026-08-13T00:00:00.000Z'),
+      ),
+    );
+    const parent = createTelemetryEnvelope({
+      runId: 'same-day-replay-source',
+      startedAt: '2026-08-13T00:00:00.000Z',
+      seed: state.seed,
+      rulesetId: state.rulesetId,
+      difficultyId: state.difficultyId,
+      eventMode: 'off',
+      guidanceFocusHistory: [],
+      days: [dayRecord(1)],
+      actions: [],
+      events: [],
+      reports: [],
+      rivalDecisions: [],
+      modelLabEvents: [],
+      modelPerceptionUpdates: [],
+    });
+    sessionStorage.setItem(TELEMETRY_KEY, JSON.stringify(parent));
+    sessionStorage.setItem(
+      TELEMETRY_CURSOR_KEY,
+      JSON.stringify({
+        runId: parent.runId,
+        latestDay: 1,
+        cursor: { days: 1, actions: 0, events: 0, reports: 0, rivalDecisions: 0 },
+      }),
+    );
+
+    const { useGame } = await import('../../src/ui/store');
+    const continued = JSON.parse(
+      await useGame.getState().exportTelemetry(),
+    ) as {
+      runId: string;
+      payload: { events: Array<{ kind: string }> };
+    };
+    expect(continued.runId).not.toBe(parent.runId);
+    expect(continued.payload.events.map(({ kind }) => kind)).toContain(
+      'telemetryContinuation',
+    );
+  });
+
+  it('forks telemetry when an acknowledged same-day action outlives its failed game save', async () => {
+    const state = createInitialState(91_008, { rulesetId: V07_RULESET_ID });
+    localStorage.setItem(
+      SAVE_KEY,
+      JSON.stringify(
+        createSaveEnvelope(state, {}, '2026-08-13T00:00:00.000Z'),
+      ),
+    );
+
+    const { useGame } = await import('../../src/ui/store');
+    const parentRunId = JSON.parse(
+      await useGame.getState().exportTelemetry(),
+    ).runId as string;
+    saveStorage.failNextSaveWrite = true;
+
+    expect(
+      useGame.getState().act({
+        type: 'startFundingRound',
+        stage: 'series-a',
+      }),
+    ).toEqual([]);
+    expect(useGame.getState().state.company.capital?.activeRoundId).toBe(
+      'funding-round-0001',
+    );
+    await vi.waitFor(() => {
+      expect(
+        JSON.parse(
+          sessionStorage.getItem(TELEMETRY_CURSOR_KEY) ?? 'null',
+        ),
+      ).toMatchObject({
+        runId: parentRunId,
+        cursor: { actions: 1, capitalSnapshots: 1 },
+      });
+    });
+
+    vi.resetModules();
+    const reloaded = await import('../../src/ui/store');
+    const continued = JSON.parse(
+      await reloaded.useGame.getState().exportTelemetry(),
+    ) as {
+      runId: string;
+      payload: { events: Array<{ kind: string }> };
+    };
+
+    expect(reloaded.useGame.getState().state.company.capital?.activeRoundId).toBe(
+      undefined,
+    );
+    expect(continued.runId).not.toBe(parentRunId);
+    expect(continued.payload.events.map(({ kind }) => kind)).toContain(
+      'telemetryContinuation',
+    );
   });
 });

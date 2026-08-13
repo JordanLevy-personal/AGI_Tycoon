@@ -1,11 +1,18 @@
-import { canonicalizeCapTable, totalAsConvertedShares } from './capTable';
+import {
+  applyOptionPoolTopUp,
+  canonicalizeCapTable,
+  canonicalizeOptionPoolTopUpTerms,
+  totalAsConvertedShares,
+} from './capTable.js';
 import type {
   AcceptedFundingAgreement,
   AntiDilution,
   CompanyCapitalState,
+  FinanceSnapshot,
   FundingEvidence,
   FundingRound,
   FundingRoundOffer,
+  FundingRoundPublication,
   FundingRoundRules,
   FundingRoundStatus,
   FundingRoundSystem,
@@ -15,15 +22,20 @@ import type {
   FundingTranche,
   GovernanceTerms,
   LiquidationPreference,
+  OptionPoolTopUpResult,
   ProtectedDecision,
   StartupStage,
   TermSheet,
-} from './contracts';
-import { frozenFinanceClone } from './contracts';
-import { fundTranche } from './funding';
+  ValuationContribution,
+  ValuationContributionSource,
+  ValuationExplanation,
+} from './contracts.js';
+import { frozenFinanceClone } from './contracts.js';
+import { fundTranche } from './funding.js';
 
 const MAX_IDENTIFIER_LENGTH = 64;
 const CANONICAL_ROUND_ID_CAPACITY = 9_999;
+const COMPATIBILITY_MAXIMUM_OPTION_POOL_TARGET = 0.2;
 
 const FUNDING_STAGES: readonly FundingStage[] = [
   'series-a',
@@ -35,6 +47,20 @@ const PROTECTED_DECISIONS: readonly ProtectedDecision[] = [
   'major-debt',
   'new-financing',
   'sale',
+];
+const VALUATION_CONTRIBUTION_SOURCES: readonly ValuationContributionSource[] = [
+  'revenue-run-rate',
+  'gross-margin',
+  'growth',
+  'weekly-active-users',
+  'monthly-active-users',
+  'retention',
+  'research-assets',
+  'frontier-position',
+  'cash',
+  'recurring-burn',
+  'risk',
+  'valuation-bound',
 ];
 
 function compareText(left: string, right: string): number {
@@ -62,6 +88,26 @@ function requireFinitePositive(value: number, label: string): void {
   }
   if (value <= 0) {
     throw new Error(`${label} must be positive`);
+  }
+}
+
+function requireFinite(value: number, label: string): void {
+  if (!Number.isFinite(value)) {
+    throw new Error(`${label} must be finite`);
+  }
+}
+
+function requireFiniteNonnegative(value: number, label: string): void {
+  requireFinite(value, label);
+  if (value < 0) {
+    throw new Error(`${label} must be non-negative`);
+  }
+}
+
+function requireUnitRange(value: number, label: string): void {
+  requireFinite(value, label);
+  if (value < 0 || value > 1) {
+    throw new Error(`${label} must be in the range 0 to 1`);
   }
 }
 
@@ -127,6 +173,16 @@ function validateRules(source: FundingRoundRules): FundingRoundRules {
     );
   }
   requirePositiveRule(source.maximumBoardSeats, 'Maximum board seats');
+  const maximumOptionPoolTarget =
+    source.maximumOptionPoolTargetPreMoneyOwnershipFraction ??
+    COMPATIBILITY_MAXIMUM_OPTION_POOL_TARGET;
+  requireUnitRange(
+    maximumOptionPoolTarget,
+    'Maximum option-pool target ownership',
+  );
+  if (maximumOptionPoolTarget === 0) {
+    throw new Error('Maximum option-pool target ownership must be positive');
+  }
   return frozenFinanceClone(source);
 }
 
@@ -256,6 +312,21 @@ function canonicalTermSheet(
   requireFinitePositive(value.pricePerShare, 'Price per share');
   validateAntiDilution(value.antiDilution);
   validatePreference(value.liquidationPreference);
+  const optionPool =
+    value.optionPool === undefined
+      ? undefined
+      : canonicalizeOptionPoolTopUpTerms(value.optionPool);
+  const maximumOptionPoolTarget =
+    rules.maximumOptionPoolTargetPreMoneyOwnershipFraction ??
+    COMPATIBILITY_MAXIMUM_OPTION_POOL_TARGET;
+  if (
+    optionPool &&
+    optionPool.targetPreMoneyOwnershipFraction > maximumOptionPoolTarget
+  ) {
+    throw new Error(
+      `Option-pool target ownership must be at most ${maximumOptionPoolTarget}`,
+    );
+  }
   return {
     id: value.id,
     investorId: value.investorId,
@@ -267,6 +338,7 @@ function canonicalTermSheet(
       multiple: 1,
       participation: 'non-participating',
     },
+    ...(optionPool === undefined ? {} : { optionPool }),
     tranches: canonicalTranches(value.tranches, rules),
   };
 }
@@ -333,6 +405,151 @@ function canonicalOfferForRound(
   return offer;
 }
 
+function companyStageBeforeRound(stage: FundingStage): StartupStage {
+  switch (stage) {
+    case 'series-a':
+      return 'founder';
+    case 'series-b':
+      return 'series-a';
+    case 'growth':
+      return 'series-b';
+  }
+}
+
+function canonicalFinanceSnapshot(
+  value: FinanceSnapshot,
+  round: FundingRound,
+): FinanceSnapshot {
+  if (!value || typeof value !== 'object') {
+    throw new Error('Funding publication snapshot is required');
+  }
+  if (value.stage !== companyStageBeforeRound(round.stage)) {
+    throw new Error(
+      'Funding publication snapshot stage must match the company stage before the round',
+    );
+  }
+  requireFiniteNonnegative(value.revenueRunRate, 'Revenue run rate');
+  requireUnitRange(value.grossMargin, 'Gross margin');
+  requireFinite(value.growth, 'Growth');
+  requireFiniteNonnegative(value.wau, 'WAU');
+  requireFiniteNonnegative(value.mau, 'MAU');
+  if (value.wau > value.mau) {
+    throw new Error('WAU must not exceed MAU');
+  }
+  requireUnitRange(value.retention, 'Retention');
+  requireFiniteNonnegative(value.researchAssetValue, 'Research asset value');
+  requireUnitRange(value.frontierPosition, 'Frontier position');
+  requireUnitRange(value.risk, 'Risk');
+  requireFiniteNonnegative(value.cash, 'Cash');
+  requireFinite(value.recurringBurn, 'Recurring burn');
+  return {
+    stage: value.stage,
+    revenueRunRate: value.revenueRunRate,
+    grossMargin: value.grossMargin,
+    growth: value.growth,
+    wau: value.wau,
+    mau: value.mau,
+    retention: value.retention,
+    researchAssetValue: value.researchAssetValue,
+    frontierPosition: value.frontierPosition,
+    risk: value.risk,
+    cash: value.cash,
+    recurringBurn: value.recurringBurn,
+  };
+}
+
+function canonicalValuationContribution(
+  value: ValuationContribution,
+): ValuationContribution {
+  if (!value || typeof value !== 'object') {
+    throw new Error('Valuation contribution is required');
+  }
+  if (!VALUATION_CONTRIBUTION_SOURCES.includes(value.source)) {
+    throw new Error(
+      `Unsupported valuation contribution source: ${String(value.source)}`,
+    );
+  }
+  requireIdentifier(value.label, 'Valuation contribution label');
+  requireFinite(value.amount, `${value.label} valuation contribution`);
+  return {
+    source: value.source,
+    label: value.label,
+    amount: value.amount,
+  };
+}
+
+function canonicalValuationExplanation(
+  value: ValuationExplanation,
+): ValuationExplanation {
+  if (!value || typeof value !== 'object') {
+    throw new Error('Funding publication valuation is required');
+  }
+  requireFiniteNonnegative(value.before, 'Valuation before');
+  requireFinitePositive(value.low, 'Low valuation');
+  requireFinitePositive(value.base, 'Base valuation');
+  requireFinitePositive(value.high, 'High valuation');
+  if (value.low > value.base || value.base > value.high) {
+    throw new Error('Valuation range must be ordered');
+  }
+  if (!Array.isArray(value.contributions)) {
+    throw new Error('Valuation contributions must be an array');
+  }
+  const contributions = value.contributions.map(
+    canonicalValuationContribution,
+  );
+  const traced =
+    value.before +
+    contributions.reduce(
+      (sum, contribution) => sum + contribution.amount,
+      0,
+    );
+  requireFinite(traced, 'Traced valuation');
+  if (traced !== value.base) {
+    throw new Error('Valuation explanation must reconcile exactly');
+  }
+  return {
+    before: value.before,
+    low: value.low,
+    base: value.base,
+    high: value.high,
+    contributions,
+  };
+}
+
+function canonicalPublicationForRound(
+  value: FundingRoundPublication,
+  round: FundingRound,
+  offers: readonly FundingRoundOffer[],
+): FundingRoundPublication {
+  if (!value || typeof value !== 'object') {
+    throw new Error('Funding round publication is required');
+  }
+  requireDay(value.publishedDay, 'Funding publication day');
+  if (
+    value.publishedDay < round.openedDay ||
+    value.publishedDay > round.closesDay
+  ) {
+    throw new Error('Funding publication day must be inside the round window');
+  }
+  const snapshot = canonicalFinanceSnapshot(value.snapshot, round);
+  const valuation = canonicalValuationExplanation(value.valuation);
+  for (const offer of offers) {
+    if (
+      offer.preMoneyValuation < valuation.low ||
+      offer.preMoneyValuation > valuation.high
+    ) {
+      throw new Error(
+        'Offer pre-money valuation must be inside the published valuation range',
+      );
+    }
+  }
+  return {
+    publishedDay: value.publishedDay,
+    snapshot,
+    valuation,
+  };
+}
+
 function canonicalRoundStatus(value: FundingRoundStatus): FundingRoundStatus {
   if (
     value !== 'preparing' &&
@@ -390,8 +607,18 @@ function canonicalRoundValue(
     offerIds.add(offer.id);
   }
   const status = canonicalRoundStatus(value.status);
+  const publication =
+    value.publication === undefined
+      ? undefined
+      : canonicalPublicationForRound(value.publication, provisional, offers);
   if (status === 'preparing' && offers.length !== 0) {
     throw new Error('A preparing round cannot contain published offers');
+  }
+  if (status === 'preparing' && publication !== undefined) {
+    throw new Error('A preparing round cannot contain a publication context');
+  }
+  if (publication !== undefined && offers.length < 2) {
+    throw new Error('A funding publication must reference published offers');
   }
   if ((status === 'open' || status === 'accepted') && offers.length < 2) {
     throw new Error('An open or accepted round must contain at least two offers');
@@ -411,6 +638,7 @@ function canonicalRoundValue(
     closesDay: value.closesDay,
     offers,
     status,
+    ...(publication === undefined ? {} : { publication }),
     ...(value.acceptedOfferId === undefined
       ? {}
       : { acceptedOfferId: value.acceptedOfferId }),
@@ -472,6 +700,13 @@ function canonicalAgreementValue(
     throw new Error('Accepted agreement must fund its on-close tranche');
   }
   return { offer, fundedTrancheIds, cancelledTrancheIds };
+}
+
+function sameCanonicalOffer(
+  left: FundingRoundOffer,
+  right: FundingRoundOffer,
+): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 function roundSequence(roundId: string): number {
@@ -549,6 +784,14 @@ function canonicalStateValue(
       round.acceptedOfferId !== agreement.offer.id
     ) {
       throw new Error('Accepted agreement must match an accepted round offer');
+    }
+    const publishedOffer = round.offers.find(
+      ({ id }) => id === agreement.offer.id,
+    );
+    if (!publishedOffer || !sameCanonicalOffer(publishedOffer, agreement.offer)) {
+      throw new Error(
+        'Accepted agreement terms must match the published offer exactly',
+      );
     }
   }
   for (const round of rounds) {
@@ -720,6 +963,7 @@ function startFundingRound(
 function publishFundingOffers(
   sourceState: CompanyCapitalState,
   sourceOffers: readonly FundingRoundOffer[],
+  sourcePublication: FundingRoundPublication | undefined,
   rules: FundingRoundRules,
 ): CompanyCapitalState {
   const state = canonicalStateValue(sourceState, rules);
@@ -738,7 +982,6 @@ function publishFundingOffers(
     );
   }
   const offerIds = new Set<string>();
-  const fullyDilutedShares = totalAsConvertedShares(state.capTable);
   const offers = sourceOffers
     .map((sourceOffer) => {
       const offer = canonicalOfferForRound(sourceOffer, activeRound, rules);
@@ -746,6 +989,11 @@ function publishFundingOffers(
         throw new Error(`Duplicate offer id: ${offer.id}`);
       }
       offerIds.add(offer.id);
+      const pricingCapTable =
+        offer.optionPool === undefined
+          ? state.capTable
+          : applyOptionPoolTopUp(state.capTable, offer.optionPool).capTable;
+      const fullyDilutedShares = totalAsConvertedShares(pricingCapTable);
       const expectedPrice = offer.preMoneyValuation / fullyDilutedShares;
       if (
         !Number.isFinite(expectedPrice) ||
@@ -762,6 +1010,9 @@ function publishFundingOffers(
     ...activeRound,
     offers,
     status: 'open',
+    ...(sourcePublication === undefined
+      ? {}
+      : { publication: sourcePublication }),
   };
   return frozenFinanceClone(
     canonicalStateValue({
@@ -796,6 +1047,30 @@ function acceptFundingOffer(
   if (evidence.day > offer.expiresDay) {
     throw new Error(`Funding offer has expired: ${offerId}`);
   }
+  let proFormaTopUp: OptionPoolTopUpResult | undefined;
+  try {
+    proFormaTopUp =
+      offer.optionPool === undefined
+        ? undefined
+        : applyOptionPoolTopUp(state.capTable, offer.optionPool);
+  } catch {
+    throw new Error(
+      'Funding offer price is stale for the current fully diluted cap table',
+    );
+  }
+  const currentFullyDilutedShares = totalAsConvertedShares(
+    proFormaTopUp?.capTable ?? state.capTable,
+  );
+  const currentPricePerShare =
+    offer.preMoneyValuation / currentFullyDilutedShares;
+  if (
+    !Number.isFinite(currentPricePerShare) ||
+    offer.pricePerShare !== currentPricePerShare
+  ) {
+    throw new Error(
+      'Funding offer price is stale for the current fully diluted cap table',
+    );
+  }
   const onClose = offer.tranches.find(
     ({ condition }) => condition.kind === 'on-close',
   );
@@ -803,7 +1078,7 @@ function acceptFundingOffer(
     throw new Error('Funding offer has no on-close tranche');
   }
   const funding = fundTranche(
-    state.capTable,
+    proFormaTopUp?.capTable ?? state.capTable,
     { termSheet: offer, fundedTrancheIds: [] },
     onClose.id,
     evidence,
@@ -954,8 +1229,9 @@ export function createFundingRoundSystem(
     publishFundingOffers(
       state: CompanyCapitalState,
       offers: readonly FundingRoundOffer[],
+      publication?: FundingRoundPublication,
     ): CompanyCapitalState {
-      return publishFundingOffers(state, offers, rules);
+      return publishFundingOffers(state, offers, publication, rules);
     },
     acceptFundingOffer(
       state: CompanyCapitalState,

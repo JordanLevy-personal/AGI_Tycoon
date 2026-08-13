@@ -611,6 +611,8 @@ describe('telemetry SQLite ingest', () => {
       migrated.writeSession(
         makeSession({
           runId: 'legacy-run',
+          startedAt: '2026-01-01T00:00:00.000Z',
+          seed: 7,
           days: [makeDay(6)],
           terminalState: {
             day: 6,

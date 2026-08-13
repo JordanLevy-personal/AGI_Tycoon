@@ -5,8 +5,8 @@ import type {
   ValuationContribution,
   ValuationExplanation,
   ValuationModel,
-} from './contracts';
-import { frozenFinanceClone } from './contracts';
+} from './contracts.js';
+import { frozenFinanceClone } from './contracts.js';
 
 const STARTUP_STAGES: readonly StartupStage[] = [
   'founder',

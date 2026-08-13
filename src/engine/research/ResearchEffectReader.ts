@@ -11,7 +11,7 @@ import type {
   ResearchNumericEffectOperation,
   ResearchPortfolioState,
   ResearchProgram,
-} from './contracts';
+} from './contracts.js';
 
 const RESEARCH_EFFECT_IDS = Object.freeze([
   'training.algorithmic-efficiency',

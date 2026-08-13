@@ -8,7 +8,9 @@ import { createFundingRoundSystem } from '../../src/engine/company/FundingRoundS
 import type {
   CapTable,
   CompanyCapitalState,
+  FinanceSnapshot,
   FundingRoundOffer,
+  FundingRoundPublication,
   FundingStage,
 } from '../../src/engine/company/contracts';
 import {
@@ -282,6 +284,42 @@ function fundingOffer(
   };
 }
 
+function fundingPublication(
+  stage: FinanceSnapshot['stage'],
+  publishedDay: number,
+): FundingRoundPublication {
+  return {
+    publishedDay,
+    snapshot: {
+      stage,
+      revenueRunRate: 2_000_000,
+      grossMargin: 0.6,
+      growth: 0.5,
+      wau: 80_000,
+      mau: 200_000,
+      retention: 0.55,
+      researchAssetValue: 5_000_000,
+      frontierPosition: 0.75,
+      risk: 0.2,
+      cash: 3_000_000,
+      recurringBurn: 100_000,
+    },
+    valuation: {
+      before: 10_000_000,
+      low: 30_000_000,
+      base: 40_000_000,
+      high: 50_000_000,
+      contributions: [
+        {
+          source: 'revenue-run-rate',
+          label: 'Revenue run rate',
+          amount: 30_000_000,
+        },
+      ],
+    },
+  };
+}
+
 function installPreparingRound(envelope: MutableEnvelope): MutableRecord {
   const actor = mutableActor(envelope);
   const prepared = V07_FUNDING_SYSTEM.startFundingRound(
@@ -298,24 +336,28 @@ function installAcceptedRound(envelope: MutableEnvelope): MutableRecord {
     capital(actor) as unknown as CompanyCapitalState,
     { openedDay: 10, closesDay: 40 },
   );
-  const open = V07_FUNDING_SYSTEM.publishFundingOffers(prepared, [
-    fundingOffer(
-      prepared.capTable,
-      'funding-round-0001',
-      'series-a',
-      'alpha-offer',
-      'alpha-investor',
-      30,
-    ),
-    fundingOffer(
-      prepared.capTable,
-      'funding-round-0001',
-      'series-a',
-      'zeta-offer',
-      'zeta-investor',
-      30,
-    ),
-  ]);
+  const open = V07_FUNDING_SYSTEM.publishFundingOffers(
+    prepared,
+    [
+      fundingOffer(
+        prepared.capTable,
+        'funding-round-0001',
+        'series-a',
+        'alpha-offer',
+        'alpha-investor',
+        30,
+      ),
+      fundingOffer(
+        prepared.capTable,
+        'funding-round-0001',
+        'series-a',
+        'zeta-offer',
+        'zeta-investor',
+        30,
+      ),
+    ],
+    fundingPublication('founder', 11),
+  );
   const accepted = V07_FUNDING_SYSTEM.acceptFundingOffer(
     open,
     'alpha-offer',
@@ -467,6 +509,7 @@ function populatedCapital(
         30,
       ),
     ],
+    fundingPublication('founder', 11),
   );
   const accepted = V07_FUNDING_SYSTEM.acceptFundingOffer(
     seriesAOpen,
@@ -477,24 +520,28 @@ function populatedCapital(
     openedDay: 100,
     closesDay: 140,
   });
-  return V07_FUNDING_SYSTEM.publishFundingOffers(seriesBPreparing, [
-    fundingOffer(
-      seriesBPreparing.capTable,
-      'funding-round-0002',
-      'series-b',
-      'series-b-alpha',
-      'series-b-investor-a',
-      130,
-    ),
-    fundingOffer(
-      seriesBPreparing.capTable,
-      'funding-round-0002',
-      'series-b',
-      'series-b-zeta',
-      'series-b-investor-z',
-      130,
-    ),
-  ]);
+  return V07_FUNDING_SYSTEM.publishFundingOffers(
+    seriesBPreparing,
+    [
+      fundingOffer(
+        seriesBPreparing.capTable,
+        'funding-round-0002',
+        'series-b',
+        'series-b-alpha',
+        'series-b-investor-a',
+        130,
+      ),
+      fundingOffer(
+        seriesBPreparing.capTable,
+        'funding-round-0002',
+        'series-b',
+        'series-b-zeta',
+        'series-b-investor-z',
+        130,
+      ),
+    ],
+    fundingPublication('series-a', 101),
+  );
 }
 
 function nativeV07Envelope(): MutableEnvelope {
@@ -764,6 +811,32 @@ const CORRUPTIONS: readonly CorruptionCase[] = [
     },
   },
   {
+    name: 'a funding publication with a broken valuation trace',
+    path: 'state.company.capital',
+    hint: /valuation.*reconcile exactly/i,
+    corrupt(envelope) {
+      const actorCapital = installAcceptedRound(envelope);
+      const round = records(
+        actorCapital.rounds,
+        'state.company.capital.rounds',
+      )[0]!;
+      const publication = nestedRecord(
+        round,
+        'publication',
+        'state.company.capital.rounds[0]',
+      );
+      const valuation = nestedRecord(
+        publication,
+        'valuation',
+        'state.company.capital.rounds[0].publication',
+      );
+      records(
+        valuation.contributions,
+        'state.company.capital.rounds[0].publication.valuation.contributions',
+      )[0]!.amount = 29_999_999;
+    },
+  },
+  {
     name: 'a non-positive capital share count',
     path: 'state.company.capital.capTable.holdings[0].shares',
     hint: /capital|cap.?table|shares|positive/i,
@@ -1001,11 +1074,13 @@ describe('save schema 5 research, talent, and capital state', () => {
         id: 'funding-round-0001',
         status: 'accepted',
         acceptedOfferId: 'alpha-offer',
+        publication: fundingPublication('founder', 11),
       },
       {
         id: 'funding-round-0002',
         status: 'open',
         offers: [{ id: 'series-b-alpha' }, { id: 'series-b-zeta' }],
+        publication: fundingPublication('series-a', 101),
       },
     ]);
     const agreement = restoredCapital.acceptedAgreements[0]!;

@@ -1,4 +1,4 @@
-import { TALENT_DOMAINS, type TalentDomain } from '../talent/contracts';
+import { TALENT_DOMAINS, type TalentDomain } from '../talent/contracts.js';
 import type {
   ResearchBottleneck,
   ResearchEffect,
@@ -16,7 +16,7 @@ import type {
   ResearchProgramStatus,
   ResearchProgramSystem,
   ResearchResourceSettlement,
-} from './contracts';
+} from './contracts.js';
 
 const BOTTLENECK_ORDER = Object.freeze([
   'funding',

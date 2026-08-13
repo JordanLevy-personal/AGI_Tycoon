@@ -16,6 +16,7 @@ import {
   type V06StreamName,
 } from './user-data-fixtures';
 import legacyV05TelemetryFixture from '../fixtures/telemetry/v0.5.0-alpha.1.json';
+import { TELEMETRY_SCHEMA_VERSION } from '../../src/version';
 
 type Row = Record<string, unknown>;
 
@@ -292,14 +293,14 @@ describe('schema-4 user and data SQLite ingest', () => {
     }
   });
 
-  it('reconstructs a rich schema-4 session from the normalized SQLite records', () => {
+  it('reconstructs current telemetry with rich schema-4 user/data records', () => {
     const payload = makeCurrentPayload();
     store.writeSession(createTelemetryEnvelope(payload) as never);
 
     const exported = store.readSession(payload.runId);
 
     expect(exported).toMatchObject({
-      schemaVersion: 4,
+      schemaVersion: TELEMETRY_SCHEMA_VERSION,
       runId: payload.runId,
       rulesetId: payload.rulesetId,
       difficultyId: payload.difficultyId,

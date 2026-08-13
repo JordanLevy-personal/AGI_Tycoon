@@ -1,0 +1,169 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DAYS_PER_QUARTER,
+  INVESTOR_PATIENCE_RAISES,
+  OFFER_EQUITY_FRACTION,
+} from '../../src/engine/constants';
+import {
+  LEGACY_V06_RULESET_ID,
+  V07_RULESET_ID,
+  type RulesetId,
+} from '../../src/engine/core/rules';
+import { runDay } from '../../src/engine/simulation';
+import { createInitialState } from '../../src/engine/state';
+import type {
+  ActorQuarterFinanceStats,
+  FundingOffer,
+  GameState,
+  Rival,
+} from '../../src/engine/types';
+
+const LEGACY_STALE_OFFER = {
+  amount: 3_000_000,
+  equityFraction: 0.15,
+  valuation: 20_000_000,
+  downRound: false,
+} satisfies FundingOffer;
+
+function quarterCloseState(seed: number, rulesetId: RulesetId): GameState {
+  const state = createInitialState(seed, { rulesetId });
+  state.dayOfQuarter = DAYS_PER_QUARTER;
+  state.company.cash = -1;
+  state.company.hype = 0;
+  for (const rival of state.rivals) {
+    rival.decision.nextDecisionDay = Number.MAX_SAFE_INTEGER;
+  }
+
+  const rival = state.rivals[0]!;
+  rival.company.cash = -1;
+  rival.company.hype = 0;
+  rival.solvency.distressedRaises = 0;
+  return state;
+}
+
+function financeRow(
+  rows: readonly ActorQuarterFinanceStats[],
+  actorId: string,
+): ActorQuarterFinanceStats {
+  const row = rows.find((candidate) => candidate.actorId === actorId);
+  if (!row) throw new Error(`Missing finance row for ${actorId}`);
+  return row;
+}
+
+function expectExactLegacyOffer(
+  offer: FundingOffer | undefined,
+  valuation: number,
+): void {
+  expect(offer).toEqual({
+    amount: valuation * OFFER_EQUITY_FRACTION,
+    equityFraction: OFFER_EQUITY_FRACTION,
+    valuation,
+    downRound: false,
+  });
+}
+
+function installTerminallyInsolventRival(rival: Rival): void {
+  rival.company.cash = -1;
+  rival.pendingOffer = { ...LEGACY_STALE_OFFER };
+  rival.decision.nextDecisionDay = Number.MAX_SAFE_INTEGER;
+  rival.solvency = {
+    status: 'active',
+    distressedRaises: INVESTOR_PATIENCE_RAISES,
+  };
+  rival.finance.lastClosed = {
+    quarter: 1,
+    closedDay: DAYS_PER_QUARTER,
+    revenue: 0,
+    opex: 4_000_000,
+    research: 0,
+    rent: 0,
+    dataLicenses: 0,
+    recurringCostsTotal: 4_000_000,
+    realizedNet: -4_000_000,
+    netBurn: 4_000_000,
+    runwayQuarters: 0,
+    valuation: 5_000_000,
+    cash: -1,
+    ownershipFraction: rival.company.ownershipFraction,
+  };
+}
+
+describe('ruleset finance authority', () => {
+  it('does not create legacy player or rival offers at an explicit v0.7 quarter close', () => {
+    const state = quarterCloseState(70_741, V07_RULESET_ID);
+    const rivalId = state.rivals[0]!.id;
+
+    const result = runDay(state, []);
+    const report = result.quarterReport;
+    if (!report) throw new Error('Expected a quarter close');
+    const player = financeRow(report.actorFinance, 'player');
+    const rival = financeRow(report.actorFinance, rivalId);
+
+    expect(result.state.pendingOffer).toBeUndefined();
+    expect(result.state.rivals[0]!.pendingOffer).toBeUndefined();
+    expect(result.state.lastClosedFinance?.offer).toBeUndefined();
+    expect(result.state.rivals[0]!.finance.lastClosed?.offer).toBeUndefined();
+    expect(player.offer).toBeUndefined();
+    expect(rival.offer).toBeUndefined();
+    expect(
+      result.events.some(({ kind }) => kind === 'offerReceived'),
+    ).toBe(false);
+  });
+
+  it('keeps the exact scalar offer and report path under explicit v0.6', () => {
+    const state = quarterCloseState(60_741, LEGACY_V06_RULESET_ID);
+    const rivalId = state.rivals[0]!.id;
+
+    const result = runDay(state, []);
+    const report = result.quarterReport;
+    if (!report) throw new Error('Expected a quarter close');
+    const player = financeRow(report.actorFinance, 'player');
+    const rival = financeRow(report.actorFinance, rivalId);
+
+    expectExactLegacyOffer(player.offer, player.valuation);
+    expectExactLegacyOffer(rival.offer, rival.valuation);
+    expect(result.state.pendingOffer).toEqual(player.offer);
+    expect(result.state.lastClosedFinance).toEqual(player);
+    expect(result.state.rivals[0]!.pendingOffer).toEqual(rival.offer);
+    expect({
+      ...result.state.rivals[0]!.finance.lastClosed,
+      actorId: rivalId,
+      actorKind: 'rival',
+      labName: result.state.rivals[0]!.name,
+      strategyId: result.state.rivals[0]!.strategy,
+    }).toEqual(rival);
+    expect(
+      result.events.some(({ kind }) => kind === 'offerReceived'),
+    ).toBe(true);
+  });
+
+  it('does not let a stale scalar offer suppress v0.7 terminal insolvency', () => {
+    const state = createInitialState(70_742, {
+      rulesetId: V07_RULESET_ID,
+    });
+    state.quarter = 2;
+    state.dayOfQuarter = 1;
+    const rival = state.rivals[0]!;
+    installTerminallyInsolventRival(rival);
+
+    const result = runDay(state, []);
+    const after = result.state.rivals[0]!;
+
+    expect(after.solvency.status).toBe('windingDown');
+    expect(after.solvency.windDownStartedDay).toBe(DAYS_PER_QUARTER + 1);
+  });
+
+  it('keeps a scalar offer as a valid v0.6 insolvency escape path', () => {
+    const state = createInitialState(60_742, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
+    state.quarter = 2;
+    state.dayOfQuarter = 1;
+    const rival = state.rivals[0]!;
+    installTerminallyInsolventRival(rival);
+
+    const result = runDay(state, []);
+
+    expect(result.state.rivals[0]!.solvency.status).toBe('active');
+  });
+});

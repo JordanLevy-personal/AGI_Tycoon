@@ -1,6 +1,6 @@
 {
-  "version": 14,
-  "updatedAt": "2026-08-12",
+  "version": 15,
+  "updatedAt": "2026-08-13",
   "purpose": "Canonical catalog of current AGI Tycoon playtest telemetry and planned records for comparing evidence-backed autonomous rival decisions, human-equivalent actions, user and data outcomes, run configuration, and emergent outcomes.",
   "reviewPolicy": {
     "requiredForFeatureTypes": [
@@ -11,11 +11,7 @@
       "telemetry"
     ],
     "defaultDeveloperQuestion": "Do you expect to analyze or balance this feature later, and if so what raw inputs would you want to inspect?",
-    "outcomes": [
-      "add telemetry",
-      "no change",
-      "defer"
-    ]
+    "outcomes": ["add telemetry", "no change", "defer"]
   },
   "entities": [
     {
@@ -965,6 +961,13 @@
           "rationale": "Stores realized research spending included in runway burn."
         },
         {
+          "name": "talent",
+          "type": "number",
+          "source": "ActorQuarterFinanceStats.talent -> actor_quarter_finance.talent",
+          "implemented": true,
+          "rationale": "Stores aggregate talent salary included in the v0.7 recurring cost and runway book."
+        },
+        {
           "name": "rent",
           "type": "number",
           "source": "ActorQuarterFinanceStats.rent -> actor_quarter_finance.rent",
@@ -1446,6 +1449,214 @@
           "source": "complete sequenced TelemetrySyntheticSettlement -> synthetic_settlements.record",
           "implemented": true,
           "rationale": "Keeps the complete schema-four source record beside normalized analysis columns."
+        }
+      ]
+    },
+    {
+      "name": "researchProgramDays",
+      "source": "DayResult.researchTalentFinance research settlement -> TelemetrySession.researchProgramDays -> telemetry/plugin.ts research_program_days table",
+      "rationale": "Stores configured and delivered funded-program resources, all tied bottlenecks, and the exact progress trace for player and rival research.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,programId:string,definitionId:string,definitionVersion:integer,status:string}",
+          "source": "TelemetryResearchProgramDay identity -> research_program_days identity columns",
+          "implemented": true,
+          "rationale": "Joins a daily settlement to its actor, durable program, versioned definition, run, and day."
+        },
+        {
+          "name": "configuredResources",
+          "type": "{cashPerDay:number,computePerDay:number,requestedTalentCapacity:number}",
+          "source": "ResearchProgram configuration -> TelemetryResearchProgramDay configured resource columns",
+          "implemented": true,
+          "rationale": "Separates player or rival resource intent from delivery."
+        },
+        {
+          "name": "settledResources",
+          "type": "{cash:ResearchResourceSettlement,compute:ResearchResourceSettlement,talent:ResearchResourceSettlement}",
+          "source": "ResearchProgramSettlement resource facts -> normalized cash, compute, and talent columns",
+          "implemented": true,
+          "rationale": "Makes requested, available, consumed, minimum, useful, idle, overcommitted, and ratio values directly analyzable."
+        },
+        {
+          "name": "bottlenecksAndProgress",
+          "type": "{throughputRatio:number,talentQualityFactor:number,dailyWork:number,limiting:string[],progressTrace:json,completedThisDay:boolean}",
+          "source": "ResearchProgramSettlement -> research_program_days bottleneck and progress columns",
+          "implemented": true,
+          "rationale": "Explains why progress moved and preserves before plus contributions equals after."
+        },
+        {
+          "name": "record",
+          "type": "json-object",
+          "source": "complete sequenced TelemetryResearchProgramDay -> research_program_days.record",
+          "implemented": true,
+          "rationale": "Keeps the complete schema-five source record beside normalized analysis columns."
+        }
+      ]
+    },
+    {
+      "name": "researchEffectApplications",
+      "source": "new ResearchEffectFact -> TelemetrySession.researchEffectApplications -> telemetry/plugin.ts research_effect_applications table",
+      "rationale": "Stores each one-time typed program effect and its exact numeric application trace without replaying prior effects.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,programId:string,completedDay:integer}",
+          "source": "TelemetryResearchEffectApplication identity -> research_effect_applications identity columns",
+          "implemented": true,
+          "rationale": "Correlates the effect with its completed source program and actor."
+        },
+        {
+          "name": "effect",
+          "type": "{id:string,operation:multiply|add|unlock,value:number|true}",
+          "source": "ResearchEffectFact.effect -> research_effect_applications effect columns",
+          "implemented": true,
+          "rationale": "Preserves the versioned semantic effect instead of inferring it from a UI label."
+        },
+        {
+          "name": "metricTrace",
+          "type": "nullable ResearchEffectReadResult",
+          "source": "ProgramResearchEffectReader contribution for the newly emitted source -> metric columns",
+          "implemented": true,
+          "rationale": "Records the exact before, new contribution, and after values for numeric effects; unlocks have no invented numeric trace."
+        },
+        {
+          "name": "record",
+          "type": "json-object",
+          "source": "complete sequenced TelemetryResearchEffectApplication -> research_effect_applications.record",
+          "implemented": true,
+          "rationale": "Keeps the complete schema-five source record beside normalized analysis columns."
+        }
+      ]
+    },
+    {
+      "name": "talentDomainStates",
+      "source": "ActorResearchTalentDayResult talent state and allocation -> TelemetrySession.talentDomainStates -> telemetry/plugin.ts talent_domain_states table",
+      "rationale": "Stores aggregate talent supply, utilization, salary, and pending hiring for every actor and domain.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,domain:string}",
+          "source": "TelemetryTalentDomainState identity -> talent_domain_states identity columns",
+          "implemented": true,
+          "rationale": "Joins one canonical talent domain to its actor, run, and day."
+        },
+        {
+          "name": "supply",
+          "type": "{headcount:number,quality:number,capacityPerHead:number,availableCapacity:number}",
+          "source": "AggregateTalentDomainState and TalentDomainAllocation -> talent_domain_states supply columns",
+          "implemented": true,
+          "rationale": "Separates headcount, capacity, and quality so research output is not inferred from headcount alone."
+        },
+        {
+          "name": "allocation",
+          "type": "{requestedCapacity:number,assignedCapacity:number,idleCapacity:number,overcommittedCapacity:number}",
+          "source": "TalentDomainAllocation -> talent_domain_states allocation columns",
+          "implemented": true,
+          "rationale": "Makes scarcity and unused supply explicit for balance analysis."
+        },
+        {
+          "name": "salaryAndHiring",
+          "type": "{salaryPerHeadPerDay:number,salaryCost:number,pendingHires:json[]}",
+          "source": "AggregateTalentState -> talent_domain_states salary and pending_hires columns",
+          "implemented": true,
+          "rationale": "Connects research capacity to recurring salary and future arrivals."
+        },
+        {
+          "name": "record",
+          "type": "json-object",
+          "source": "complete sequenced TelemetryTalentDomainState -> talent_domain_states.record",
+          "implemented": true,
+          "rationale": "Keeps the complete schema-five source record beside normalized analysis columns."
+        }
+      ]
+    },
+    {
+      "name": "fundingEvents",
+      "source": "ActorFundingDayResult.events -> TelemetrySession.fundingEvents -> telemetry/plugin.ts funding_events table",
+      "rationale": "Stores seeded offer publication, objective startup-round failures, and tranche funding or cancellation outcomes with correlated terms, valuation facts, and milestone evidence.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,kind:string,roundId:string,offerId?:string,investorId?:string,trancheId?:string}",
+          "source": "TelemetryFundingEvent identity -> funding_events identity columns",
+          "implemented": true,
+          "rationale": "Correlates every funding outcome to its actor, round, offer, investor, tranche, run, and day."
+        },
+        {
+          "name": "offerAndValuationEvidence",
+          "type": "nullable {offer:FundingRoundOffer,snapshot:FinanceSnapshot,valuation:ValuationExplanation}",
+          "source": "ActorFundingLifecycleEvent offer publication facts -> TelemetryFundingEvent record",
+          "implemented": true,
+          "rationale": "Preserves complete legal terms, public valuation inputs, and named valuation contributions when a seeded offer book is published."
+        },
+        {
+          "name": "cashAndShares",
+          "type": "{cashProceeds:number,issuedShares:number}",
+          "source": "ActorFundingLifecycleEvent -> funding_events cash_proceeds and issued_shares",
+          "implemented": true,
+          "rationale": "Makes cash and dilution consequences explicit without inferring them from state differences."
+        },
+        {
+          "name": "cashTrace",
+          "type": "nullable {before:number,contributions:{source:string,label:string,amount:number}[],after:number}",
+          "source": "ActorFundingLifecycleEvent.cashTrace -> funding_events cash_before, cash_contributions, and cash_after columns",
+          "implemented": true,
+          "rationale": "Proves that each funding receipt uses the exact centrally accrued contribution and reconciles before plus contributions to after."
+        },
+        {
+          "name": "milestoneEvidence",
+          "type": "nullable {metricId:string,comparator:string,threshold:number,actual:number|null,deadlineDay:integer}",
+          "source": "funding tranche condition and FundingEvidence -> TelemetryFundingEvent record",
+          "implemented": true,
+          "rationale": "Explains why a milestone tranche funded or was cancelled."
+        },
+        {
+          "name": "record",
+          "type": "json-object",
+          "source": "complete sequenced TelemetryFundingEvent -> funding_events.record",
+          "implemented": true,
+          "rationale": "Keeps the complete schema-five source record beside normalized analysis columns."
+        }
+      ]
+    },
+    {
+      "name": "capitalSnapshots",
+      "source": "opening or changed CompanyCapitalState -> TelemetrySession.capitalSnapshots -> telemetry/plugin.ts capital_snapshots table",
+      "rationale": "Stores sparse authoritative cap-table snapshots when startup capital state opens or changes, avoiding daily duplicate state.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,stage:string,activeRoundId?:string}",
+          "source": "TelemetryCapitalSnapshot identity -> capital_snapshots identity columns",
+          "implemented": true,
+          "rationale": "Joins a sparse capital state to its actor, stage, run, and causal day."
+        },
+        {
+          "name": "capitalState",
+          "type": "{cash:number,valuation:number,capTable:json,rounds:json[],acceptedAgreements:json[]}",
+          "source": "transient actor evidence and CompanyCapitalState -> capital_snapshots columns and record",
+          "implemented": true,
+          "rationale": "Preserves authoritative shares and agreements together with compatibility cash and valuation projections."
+        },
+        {
+          "name": "ownershipAndGovernance",
+          "type": "{totalAsConvertedShares:number,ownership:json[],governance:json}",
+          "source": "ownershipBreakdown and CompanyCapitalState.governance -> capital_snapshots columns",
+          "implemented": true,
+          "rationale": "Makes founder dilution, investor positions, board seats, and protected decisions directly analyzable."
+        },
+        {
+          "name": "record",
+          "type": "json-object",
+          "source": "complete sequenced TelemetryCapitalSnapshot -> capital_snapshots.record",
+          "implemented": true,
+          "rationale": "Keeps the complete schema-five source record beside normalized analysis columns."
         }
       ]
     }

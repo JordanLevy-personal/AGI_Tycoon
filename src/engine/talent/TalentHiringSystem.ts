@@ -9,7 +9,7 @@ import {
   type StartAggregateHireResult,
   type TalentDomain,
   type TalentHiringRules,
-} from './contracts';
+} from './contracts.js';
 
 const TALENT_DOMAIN_SET: ReadonlySet<TalentDomain> = new Set(TALENT_DOMAINS);
 const HIRE_ID_PREFIX = 'aggregate-hire-';

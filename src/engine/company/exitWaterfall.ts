@@ -1,4 +1,4 @@
-import { canonicalizeCapTable } from './capTable';
+import { canonicalizeCapTable } from './capTable.js';
 import type {
   CapTable,
   ExitPayout,
@@ -6,8 +6,8 @@ import type {
   Holding,
   PreferredSecurityClass,
   SecurityClass,
-} from './contracts';
-import { frozenFinanceClone } from './contracts';
+} from './contracts.js';
+import { frozenFinanceClone } from './contracts.js';
 
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -25,6 +25,12 @@ function requireFiniteNonnegative(value: number, label: string): void {
 interface WeightedHolding {
   readonly holding: Holding;
   readonly weight: number;
+}
+
+interface PreferredClassPosition {
+  readonly securityClass: PreferredSecurityClass;
+  readonly preferenceClaim: number;
+  readonly asConvertedWeight: number;
 }
 
 function holdingKey(holding: Holding): string {
@@ -110,90 +116,107 @@ export function calculateExitWaterfall(
     (securityClass): securityClass is PreferredSecurityClass =>
       securityClass.kind === 'preferred',
   );
-  if (preferredClasses.length > 1) {
-    throw new Error('The v0.7 waterfall supports one preferred class');
-  }
-
   const payouts = new Map<string, number>(
     canonical.holdings.map((holding) => [holdingKey(holding), 0]),
   );
-  if (preferredClasses.length === 0) {
-    mergeAllocations(
-      payouts,
-      allocateExact(
-        proceeds,
-        canonical.holdings.map((holding) => ({
-          holding,
-          weight: holding.shares,
-        })),
-      ),
-    );
-  }
-
-  const preferredClass = preferredClasses[0];
-  let election: 'preference' | 'convert' | undefined;
-  if (preferredClass) {
-    const preferredHoldings = canonical.holdings.filter(
-      (holding) => holding.securityClassId === preferredClass.id,
-    );
-    const commonHoldings = canonical.holdings.filter((holding) => {
-      const securityClass = classes.get(holding.securityClassId);
-      return securityClass?.kind === 'common';
+  const preferredPositions: readonly PreferredClassPosition[] =
+    preferredClasses.map((securityClass) => {
+      const holdings = canonical.holdings.filter(
+        (holding) => holding.securityClassId === securityClass.id,
+      );
+      return {
+        securityClass,
+        preferenceClaim: holdings.reduce(
+          (sum, holding) => sum + preferredClaim(holding, securityClass),
+          0,
+        ),
+        asConvertedWeight: holdings.reduce(
+          (sum, holding) => sum + asConvertedWeight(holding, securityClass),
+          0,
+        ),
+      };
     });
-    const allAsConverted = canonical.holdings.map((holding) => {
+  const totalPreference = preferredPositions.reduce(
+    (sum, position) => sum + position.preferenceClaim,
+    0,
+  );
+  const convertedClassIds = new Set<string>();
+
+  if (totalPreference <= proceeds) {
+    let remainingPreference = totalPreference;
+    let residualWeight = canonical.holdings.reduce((sum, holding) => {
       const securityClass = classes.get(holding.securityClassId);
       if (!securityClass) {
         throw new Error(`Unknown security class ${holding.securityClassId}`);
       }
-      return {
-        holding,
-        weight: asConvertedWeight(holding, securityClass),
-      };
-    });
-    const preferredAsConvertedShares = preferredHoldings.reduce(
-      (sum, holding) =>
-        sum + asConvertedWeight(holding, preferredClass),
-      0,
-    );
-    const allAsConvertedShares = allAsConverted.reduce(
-      (sum, position) => sum + position.weight,
-      0,
-    );
-    const totalPreference = preferredHoldings.reduce(
-      (sum, holding) => sum + preferredClaim(holding, preferredClass),
-      0,
-    );
-    const preferencePayout = Math.min(proceeds, totalPreference);
-    const conversionPayout =
-      proceeds * (preferredAsConvertedShares / allAsConvertedShares);
-    election =
-      conversionPayout > preferencePayout ? 'convert' : 'preference';
+      return securityClass.kind === 'common'
+        ? sum + asConvertedWeight(holding, securityClass)
+        : sum;
+    }, 0);
+    const conversionCandidates = preferredPositions
+      .filter((position) => position.asConvertedWeight > 0)
+      .toSorted(
+        (left, right) =>
+          left.preferenceClaim / left.asConvertedWeight -
+            right.preferenceClaim / right.asConvertedWeight ||
+          compareText(left.securityClass.id, right.securityClass.id),
+      );
 
-    if (election === 'convert') {
-      mergeAllocations(payouts, allocateExact(proceeds, allAsConverted));
-    } else {
-      mergeAllocations(
-        payouts,
-        allocateExact(
-          preferencePayout,
-          preferredHoldings.map((holding) => ({
-            holding,
-            weight: preferredClaim(holding, preferredClass),
-          })),
-        ),
-      );
-      mergeAllocations(
-        payouts,
-        allocateExact(
-          proceeds - preferencePayout,
-          commonHoldings.map((holding) => ({
-            holding,
-            weight: holding.shares,
-          })),
-        ),
-      );
+    // Convert the lowest break-even class first. Each successful conversion
+    // keeps the residual price above every earlier threshold, so elections
+    // can only move from preference to conversion and finish at one stable set.
+    for (const candidate of conversionCandidates) {
+      const nextPreference =
+        remainingPreference - candidate.preferenceClaim;
+      const nextResidualWeight =
+        residualWeight + candidate.asConvertedWeight;
+      const conversionPayout =
+        (proceeds - nextPreference) *
+        (candidate.asConvertedWeight / nextResidualWeight);
+      if (conversionPayout <= candidate.preferenceClaim) {
+        break;
+      }
+      convertedClassIds.add(candidate.securityClass.id);
+      remainingPreference = nextPreference;
+      residualWeight = nextResidualWeight;
     }
   }
+
+  const preferenceRecipients: WeightedHolding[] = [];
+  const residualRecipients: WeightedHolding[] = [];
+  for (const holding of canonical.holdings) {
+    const securityClass = classes.get(holding.securityClassId);
+    if (!securityClass) {
+      throw new Error(`Unknown security class ${holding.securityClassId}`);
+    }
+    if (
+      securityClass.kind === 'preferred' &&
+      !convertedClassIds.has(securityClass.id)
+    ) {
+      preferenceRecipients.push({
+        holding,
+        weight: preferredClaim(holding, securityClass),
+      });
+    } else {
+      residualRecipients.push({
+        holding,
+        weight: asConvertedWeight(holding, securityClass),
+      });
+    }
+  }
+  const remainingPreference = preferenceRecipients.reduce(
+    (sum, recipient) => sum + recipient.weight,
+    0,
+  );
+  const preferencePool = Math.min(proceeds, remainingPreference);
+  mergeAllocations(
+    payouts,
+    allocateExact(preferencePool, preferenceRecipients),
+  );
+  mergeAllocations(
+    payouts,
+    allocateExact(proceeds - preferencePool, residualRecipients),
+  );
 
   const payoutRows: ExitPayout[] = canonical.holdings
     .map((holding) => ({
@@ -208,10 +231,12 @@ export function calculateExitWaterfall(
     );
   return frozenFinanceClone({
     proceeds,
-    elections:
-      preferredClass && election
-        ? [{ securityClassId: preferredClass.id, election }]
-        : [],
+    elections: preferredClasses.map((securityClass) => ({
+      securityClassId: securityClass.id,
+      election: convertedClassIds.has(securityClass.id)
+        ? ('convert' as const)
+        : ('preference' as const),
+    })),
     payouts: payoutRows,
     totalPayout: proceeds,
   });

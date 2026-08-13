@@ -1467,3 +1467,79 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   diff checks are Green. The current default remains v0.6; v0.7 telemetry,
   player-visible controls, autonomous policy, balance, and browser evidence are
   still required before the default or version changes.
+
+### v0.7 pure funding policy — 2026-08-13
+
+- Red first failed because `FundingPolicy.ts` did not exist. The focused pure
+  contract now creates two distinct Series A offers from one public
+  `FinanceSnapshot`, one exact valuation explanation, one cap table, and an
+  injected seeded random stream.
+- Patient capital keeps founder control and a higher pre-money value;
+  protective capital adds an investor and an independent board seat plus
+  visible financing and sale protections. Both use 1x non-participating
+  preferred, broad-based weighted-average protection, an on-close tranche, and
+  an objective MAU milestone tranche.
+- `FundingRoundSystem` accepts the generated terms without a policy shortcut.
+  Player and rival substitution is exact for identical public inputs and seed.
+  The policy output is detached and deeply frozen; malformed bounds and invalid
+  RNG values reject.
+- Focused policy tests pass 4/4. TypeScript, scoped zero-warning lint, engine
+  purity, and diff checks are Green. Daily offer publication and React remain
+  separate Red/Green integration slices.
+
+### v0.7 exact funding telemetry attribution — 2026-08-13
+
+- Telemetry review outcome: `add telemetry`. The inferred analysis intent is
+  to audit startup proceeds without reconstructing cash changes from snapshots.
+- Red contracts showed that accepted on-close proceeds and later milestone
+  releases had cash contributions but no event-level before/contribution/after
+  evidence. The mapper and SQLite sink also dropped that causal trace.
+- The central funding booking seam now attaches one exact cash trace to each
+  proceeds-bearing lifecycle event from the same contribution passed to the
+  accrual helper. Cancelled tranches and failed rounds remain trace-free.
+- `funding_events` keeps `cash_before`, `cash_contributions`, and `cash_after`
+  as normalized columns and retains the full sequenced source record. The data
+  catalog now documents the implemented `cashTrace` field family.
+- Focused Red was 6 failures in 40 tests. Focused Green is 40/40; the adjacent
+  funding and schema-five telemetry batch is 72/72. TypeScript, scoped
+  zero-warning lint, and the engine-purity scan are Green.
+
+### v0.7 integrated player, capital, and evidence checkpoint — 2026-08-13
+
+- The player and every rival now use the same canonical funded-program,
+  aggregate-hiring, startup-round, and selected-offer action paths. Daily
+  settlement protects training and the closed serving book before research,
+  attributes program cash and salary, evaluates funding milestones from closed
+  public facts, and retains exact player/rival evidence.
+- Startup offers now retain one durable publication snapshot and valuation
+  explanation. Older milestone obligations settle before a later offer is
+  priced. Published values stay inside the explained range, capability facts
+  include only public board-eligible models, and action-time acceptance plus
+  later tranche proceeds preserve exact cash traces.
+- The share authority now supports several pari-passu preferred classes and a
+  visible 10% pre-money employee option-pool top-up. The term sheet identifies
+  which existing holders bear the dilution, prices against the pro forma share
+  count, applies the pool once, and rejects changed cap tables or dilution
+  bearers as stale. Ownership and accepted-term validation remain derived from
+  the canonical cap table.
+- Save schema five validates and round-trips nonempty research, pending hires,
+  open and accepted rounds, publication context, board terms, milestones, and
+  capital state. Schema-five telemetry carries sequenced research, effect,
+  talent, funding, capital, and generic-event streams through SQLite, recovery,
+  sync, and export while schema-four sessions remain sparse and compatible.
+  Recovery tails bind to the exact canonical saved engine state, so a remote
+  same-day action cannot survive a failed game save under the same run lineage.
+- The mode-gated Research and Finance tabs consume pure view builders. They
+  expose program prerequisites, configured and useful resources, bottlenecks,
+  talent supply and hiring, valuation, runway, ownership, option-pool dilution,
+  governance, tranches, deadlines, and exit preference without recalculating
+  the engine laws. Explicit v0.6 keeps its legacy research and finance views.
+- Startup-round mode no longer creates or honors the old scalar funding offer
+  at quarter close or insolvency. Explicit v0.6 keeps the exact legacy offer,
+  event, report, and survival path.
+- The consolidated v0.7 integration gate passed 64 files and 469 tests. The
+  focused option-pool/recovery gate passed 13 files and 135 tests. TypeScript,
+  full zero-warning lint, engine-purity scans, catalog validation, and diff
+  checks are Green. Autonomous research/hiring/funding policy, public-incumbent
+  finance, seeded balance, bundled-browser evidence, performance, the complete
+  repository gate, version flip, and prerelease tag remain open.

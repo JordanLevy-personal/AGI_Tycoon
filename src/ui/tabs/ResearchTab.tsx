@@ -1,10 +1,32 @@
-import { useState } from 'react';
-import { RESEARCH_DOLLARS_PER_POINT } from '../../engine/constants';
+import { useState, type FormEvent } from 'react';
+import {
+  DAYS_PER_QUARTER,
+  RESEARCH_DOLLARS_PER_POINT,
+} from '../../engine/constants';
+import { resolveRuleset } from '../../engine/core/rules';
 import { DATA_SOURCES } from '../../engine/data/dataSources';
 import { TECH_TREE, isTechNodeEnabled } from '../../engine/data/techTree';
+import { V07_RESEARCH_PROGRAM_DEFINITIONS } from '../../engine/research/programCatalog';
+import type {
+  ResearchEffect,
+  ResearchProgramDefinition,
+} from '../../engine/research/contracts';
+import type { TalentDomain } from '../../engine/talent/contracts';
 import { DISTILL_DISABLED_NOTE } from '../distillPanel';
-import type { EconomyMultipliers, Segment, TechEffect, TechNode } from '../../engine/types';
+import type {
+  EconomyMultipliers,
+  GameState,
+  PlayerAction,
+  Segment,
+  TechEffect,
+  TechNode,
+} from '../../engine/types';
 import { money, num } from '../format';
+import {
+  buildResearchPortfolioView,
+  type AggregateTalentView,
+  type ResearchProgramView,
+} from '../researchPortfolioView';
 import { useGame } from '../store';
 
 const COLORS = {
@@ -24,6 +46,46 @@ const SEGMENT_COLORS: Record<Segment, string> = {
 const SEGMENT_KEYS = Object.keys(SEGMENT_COLORS) as Segment[];
 
 export function ResearchTab() {
+  const state = useGame((store) => store.state);
+  const act = useGame((store) => store.act);
+  const lastResearchTalentFinance = useGame(
+    (store) => store.lastResearchTalentFinance,
+  );
+  return (
+    <ResearchTabContent
+      state={state}
+      act={act}
+      lastResearchTalentFinance={lastResearchTalentFinance}
+    />
+  );
+}
+
+interface ResearchTabContentProps {
+  readonly state: ReturnType<typeof useGame.getState>['state'];
+  readonly act: ResearchAct;
+  readonly lastResearchTalentFinance?: ReturnType<
+    typeof useGame.getState
+  >['lastResearchTalentFinance'];
+}
+
+export function ResearchTabContent({
+  state,
+  act,
+  lastResearchTalentFinance,
+}: ResearchTabContentProps) {
+  const rules = resolveRuleset(state.rulesetId, state.difficultyId);
+  return rules.research.mode === 'funded-programs' ? (
+    <FundedResearchTab
+      state={state}
+      act={act}
+      lastResearchTalentFinance={lastResearchTalentFinance}
+    />
+  ) : (
+    <LegacyResearchTab />
+  );
+}
+
+function LegacyResearchTab() {
   const { state, act } = useGame();
   const [budget, setBudget] = useState(String(state.research.budgetPerQuarter));
   const parsedBudget = Number(budget);
@@ -69,13 +131,544 @@ export function ResearchTab() {
         </div>
       </section>
 
+      <DataSourcesPanel stateOverride={state} actOverride={act} />
+    </div>
+  );
+}
+
+type ResearchAct = (action: PlayerAction) => string[];
+
+const RESEARCH_DEFINITION_NAMES: ReadonlyMap<string, string> = new Map(
+  V07_RESEARCH_PROGRAM_DEFINITIONS.map((definition) => [
+    definition.id,
+    definition.name,
+  ]),
+);
+
+function currentDay(state: ReturnType<typeof useGame.getState>['state']): number {
+  return (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
+}
+
+function formNumber(form: HTMLFormElement, name: string): number {
+  const field = form.elements.namedItem(name);
+  if (!field || !('value' in field)) return 0;
+  const value = Number(field.value);
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+function FundedResearchTab({
+  state,
+  act,
+  lastResearchTalentFinance,
+}: ResearchTabContentProps) {
+  const portfolio = state.research.portfolio;
+  const talent = state.company.talent;
+  if (!portfolio || !talent) {
+    return (
+      <section className="panel" role="alert">
+        <div className="panel-title">FUNDED RESEARCH UNAVAILABLE</div>
+        <div className="warn">
+          This run does not contain a research portfolio and aggregate talent
+          state.
+        </div>
+      </section>
+    );
+  }
+
+  const latestSettlement =
+    lastResearchTalentFinance?.actorId === 'player'
+      ? lastResearchTalentFinance.research
+      : undefined;
+  const day = latestSettlement ? lastResearchTalentFinance!.day : currentDay(state);
+  const view = buildResearchPortfolioView({
+    actorId: 'player',
+    day,
+    definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+    portfolio,
+    talent,
+    settlement: latestSettlement,
+  });
+  const programsByDefinition = new Map(
+    view.programs.map((program) => [program.definitionId, program]),
+  );
+  const completedDefinitions = new Set(
+    view.programs
+      .filter((program) => program.status === 'complete')
+      .map((program) => program.definitionId),
+  );
+
+  return (
+    <div
+      aria-label="Funded research and aggregate talent"
+      style={{ display: 'grid', gap: 16 }}
+    >
+      <section
+        className="panel"
+        data-guidance-section="tech-tree"
+        tabIndex={-1}
+      >
+        <div className="panel-title">FUNDED RESEARCH PROGRAMS</div>
+        <p className="dim" aria-live="polite" style={{ marginTop: 0 }}>
+          {view.hasSettlement
+            ? `Exact resource delivery from D${view.day}. Configure current plans below.`
+            : 'No settled resource day yet. Current plans come from durable state; daily delivery and bottlenecks are not available.'}
+        </p>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+            gap: 12,
+          }}
+        >
+          {V07_RESEARCH_PROGRAM_DEFINITIONS.map((definition) => {
+            const program = programsByDefinition.get(definition.id);
+            const prerequisitesComplete =
+              definition.prerequisiteDefinitionIds.every((id) =>
+                completedDefinitions.has(id),
+              );
+            return (
+              <FundedResearchProgramCard
+                key={definition.id}
+                definition={definition}
+                program={program}
+                prerequisitesComplete={prerequisitesComplete}
+                hasSettlement={program?.bottlenecks !== undefined}
+                act={act}
+              />
+            );
+          })}
+        </div>
+      </section>
+
+      <ResearchTalentPanel
+        talent={view.talent}
+        hasSettlement={view.hasSettlement}
+        act={act}
+      />
+
       <DataSourcesPanel />
     </div>
   );
 }
 
-function DataSourcesPanel() {
-  const { state, act } = useGame();
+interface FundedResearchProgramCardProps {
+  readonly definition: ResearchProgramDefinition;
+  readonly program?: ResearchProgramView;
+  readonly prerequisitesComplete: boolean;
+  readonly hasSettlement: boolean;
+  readonly act: ResearchAct;
+}
+
+export function FundedResearchProgramCard({
+  definition,
+  program,
+  prerequisitesComplete,
+  hasSettlement,
+  act,
+}: FundedResearchProgramCardProps) {
+  const complete = program?.status === 'complete';
+  const status = program
+    ? program.status.replaceAll('-', ' ').toUpperCase()
+    : prerequisitesComplete
+      ? 'AVAILABLE'
+      : 'LOCKED';
+  const prerequisiteNames = definition.prerequisiteDefinitionIds.map(
+    (id) => RESEARCH_DEFINITION_NAMES.get(id) ?? id,
+  );
+  const progress = program?.progress.completed ?? 0;
+  const progressPercent = Math.min(
+    100,
+    (progress / Math.max(1, definition.requiredWork)) * 100,
+  );
+
+  function submitExistingResources(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!program) return;
+    const cashBudgetPerDay = formNumber(
+      event.currentTarget,
+      'cashBudgetPerDay',
+    );
+    const computeBudgetPerDay = formNumber(
+      event.currentTarget,
+      'computeBudgetPerDay',
+    );
+    const requestedTalentCapacity = formNumber(
+      event.currentTarget,
+      'requestedTalentCapacity',
+    );
+    act({
+      type: 'setResearchProgramBudgets',
+      programId: program.programId,
+      cashBudgetPerDay,
+      computeBudgetPerDay,
+    });
+    act({
+      type: 'setResearchTalentAllocation',
+      programId: program.programId,
+      requestedTalentCapacity,
+    });
+  }
+
+  function submitNewProgram(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    act({
+      type: 'startResearchProgram',
+      definitionId: definition.id,
+      cashBudgetPerDay: formNumber(event.currentTarget, 'cashBudgetPerDay'),
+      computeBudgetPerDay: formNumber(
+        event.currentTarget,
+        'computeBudgetPerDay',
+      ),
+      requestedTalentCapacity: formNumber(
+        event.currentTarget,
+        'requestedTalentCapacity',
+      ),
+    });
+  }
+
+  return (
+    <article
+      aria-label={definition.name}
+      style={{
+        border: `1px solid ${complete ? COLORS.green : program ? COLORS.cyan : prerequisitesComplete ? COLORS.amber : COLORS.grid}`,
+        borderRadius: 8,
+        padding: 12,
+        background: '#101623',
+        display: 'grid',
+        gap: 10,
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          gap: 8,
+          alignItems: 'start',
+        }}
+      >
+        <div>
+          <strong>{definition.name}</strong>
+          <div className="dim">{definition.domain} research</div>
+        </div>
+        <span className={`chip ${complete ? 'pos' : program ? 'warn' : 'dim'}`}>
+          {status}
+        </span>
+      </div>
+
+      <div className="dim">
+        {prerequisiteNames.length === 0
+          ? 'Prerequisites: none'
+          : `requires ${prerequisiteNames.join(', ')}`}
+      </div>
+      <div>
+        {definition.effects.map(researchEffectLabel).join(' · ')}
+      </div>
+      <progress
+        aria-label={`${definition.name} progress`}
+        max={definition.requiredWork}
+        value={progress}
+        style={{ width: '100%' }}
+      />
+      <div className="num dim">
+        {num(progress)} / {num(definition.requiredWork)} work ({progressPercent.toFixed(0)}%)
+      </div>
+
+      {program ? (
+        <>
+          <div style={{ display: 'grid', gap: 4 }}>
+            <div>
+              Cash: <span className="num">configured {money(program.cash.configuredPerDay)}/day</span>
+              {program.cash.usefulPerDay === undefined ? null : (
+                <span className="num dim">
+                  {' '}· useful {money(program.cash.usefulPerDay)}/day · consumed{' '}
+                  {money(program.cash.consumedToday ?? 0)} today
+                </span>
+              )}
+            </div>
+            <div>
+              Compute: <span className="num">configured {num(program.compute.configuredPerDay)} GPU/day</span>
+              {program.compute.usefulPerDay === undefined ? null : (
+                <span className="num dim">
+                  {' '}· useful {num(program.compute.usefulPerDay)} GPU/day · assigned{' '}
+                  {num(program.compute.assignedToday ?? 0)} GPU today
+                </span>
+              )}
+            </div>
+            <div>
+              Talent: <span className="num">requested {num(program.talent.requestedCapacity)}</span>
+              {program.talent.assignedCapacity === undefined ? null : (
+                <span className="num dim">
+                  {' '}· assigned {num(program.talent.assignedCapacity)} · useful{' '}
+                  {num(program.talent.usefulCapacity)}
+                </span>
+              )}
+            </div>
+          </div>
+          {!hasSettlement ? (
+            <div className="dim">No settled resource day yet for this program.</div>
+          ) : program.bottlenecks && program.bottlenecks.length > 0 ? (
+            <div aria-label={`${definition.name} bottlenecks`}>
+              {program.bottlenecks.map((bottleneck) => (
+                <span className="chip warn" key={bottleneck}>
+                  {bottleneck.toUpperCase()} BOTTLENECK
+                </span>
+              ))}
+            </div>
+          ) : (
+            <div className="chip pos">NO RESOURCE BOTTLENECK</div>
+          )}
+          {!complete ? (
+            <>
+              <ResearchResourceForm
+                key={`${program.programId}-${program.cash.configuredPerDay}-${program.compute.configuredPerDay}-${program.talent.requestedCapacity}`}
+                ariaLabel={`${definition.name} resources`}
+                cash={program.cash.configuredPerDay}
+                compute={program.compute.configuredPerDay}
+                talent={program.talent.requestedCapacity}
+                submitLabel="SAVE RESOURCE PLAN"
+                onSubmit={submitExistingResources}
+              />
+              <button
+                className="btn"
+                type="button"
+                onClick={() =>
+                  act({
+                    type: 'setResearchProgramActive',
+                    programId: program.programId,
+                    active: program.status === 'planned',
+                  })
+                }
+              >
+                {program.status === 'planned' ? 'RESUME' : 'PAUSE'}
+              </button>
+            </>
+          ) : null}
+        </>
+      ) : (
+        <ResearchResourceForm
+          ariaLabel={`${definition.name} start plan`}
+          cash={definition.usefulCashPerDay}
+          compute={definition.usefulComputePerDay}
+          talent={definition.talent.usefulCapacity}
+          disabled={!prerequisitesComplete}
+          submitLabel="START PROGRAM"
+          onSubmit={submitNewProgram}
+        />
+      )}
+    </article>
+  );
+}
+
+interface ResearchResourceFormProps {
+  readonly ariaLabel: string;
+  readonly cash: number;
+  readonly compute: number;
+  readonly talent: number;
+  readonly disabled?: boolean;
+  readonly submitLabel: string;
+  readonly onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}
+
+export function ResearchResourceForm({
+  ariaLabel,
+  cash,
+  compute,
+  talent,
+  disabled = false,
+  submitLabel,
+  onSubmit,
+}: ResearchResourceFormProps) {
+  const id = ariaLabel.toLowerCase().replaceAll(/[^a-z0-9]+/gu, '-');
+  return (
+    <form aria-label={ariaLabel} onSubmit={onSubmit}>
+      <fieldset disabled={disabled} style={{ display: 'grid', gap: 8 }}>
+        <legend>Daily resource plan</legend>
+        <label htmlFor={`${id}-cash`}>
+          Cash budget per day
+          <input
+            id={`${id}-cash`}
+            name="cashBudgetPerDay"
+            type="number"
+            min="0"
+            step="1000"
+            defaultValue={cash}
+          />
+        </label>
+        <label htmlFor={`${id}-compute`}>
+          Compute budget (GPU/day)
+          <input
+            id={`${id}-compute`}
+            name="computeBudgetPerDay"
+            type="number"
+            min="0"
+            step="1"
+            defaultValue={compute}
+          />
+        </label>
+        <label htmlFor={`${id}-talent`}>
+          Requested talent capacity
+          <input
+            id={`${id}-talent`}
+            name="requestedTalentCapacity"
+            type="number"
+            min="0"
+            step="1"
+            defaultValue={talent}
+          />
+        </label>
+        <button className="btn-primary" type="submit">
+          {submitLabel}
+        </button>
+      </fieldset>
+    </form>
+  );
+}
+
+interface ResearchTalentPanelProps {
+  readonly talent: AggregateTalentView;
+  readonly hasSettlement: boolean;
+  readonly act: ResearchAct;
+}
+
+export function ResearchTalentPanel({
+  talent,
+  hasSettlement,
+  act,
+}: ResearchTalentPanelProps) {
+  return (
+    <section className="panel" aria-label="Aggregate talent">
+      <div className="panel-title">
+        AGGREGATE TALENT
+        <span className="num">salary {money(talent.salaryPerDay)}/day</span>
+      </div>
+      {!hasSettlement ? (
+        <p className="dim">
+          No settled resource day yet. The roster and pending hires are current;
+          assignment, idle, and overcommitment are not available.
+        </p>
+      ) : null}
+      <div className="users-data-scroll" aria-label="Aggregate talent domains">
+        <table>
+          <caption>Talent supply and daily allocation by domain</caption>
+          <thead>
+            <tr>
+              <th scope="col">Domain</th>
+              <th scope="col">Headcount</th>
+              <th scope="col">Quality</th>
+              <th scope="col">Supply</th>
+              <th scope="col">Requested</th>
+              <th scope="col">Assigned</th>
+              <th scope="col">Idle</th>
+              <th scope="col">Overcommit</th>
+              <th scope="col">Salary</th>
+              <th scope="col">Recruit</th>
+            </tr>
+          </thead>
+          <tbody>
+            {talent.domains.map((domain) => (
+              <tr key={domain.domain}>
+                <th scope="row">{domain.domain}</th>
+                <td className="num">{num(domain.headcount)}</td>
+                <td className="num">×{domain.quality.toFixed(2)}</td>
+                <td className="num">
+                  {domain.availableCapacity === undefined
+                    ? `${num(domain.headcount)} × ${num(domain.capacityPerHead)}/head`
+                    : num(domain.availableCapacity)}
+                </td>
+                <td className="num">{allocationValue(domain.requestedCapacity)}</td>
+                <td className="num">{allocationValue(domain.assignedCapacity)}</td>
+                <td className="num">{allocationValue(domain.idleCapacity)}</td>
+                <td className="num">
+                  {allocationValue(domain.overcommittedCapacity)}
+                </td>
+                <td className="num">{money(domain.salaryPerHeadPerDay)}/head/day</td>
+                <td>
+                  <TalentHireForm domain={domain.domain} act={act} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div style={{ marginTop: 12 }}>
+        <strong>Pending hires</strong>
+        {talent.pendingHires.length === 0 ? (
+          <div className="dim">None.</div>
+        ) : (
+          <ul aria-label="Pending aggregate hires">
+            {talent.pendingHires.map((hire) => (
+              <li key={hire.id}>
+                <span className="num">
+                  {hire.headcount} {hire.domain} arrive D{hire.arrivesDay}
+                </span>
+                <span className="num dim"> · recruiting {money(hire.recruitingCost)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function TalentHireForm({
+  domain,
+  act,
+}: {
+  readonly domain: TalentDomain;
+  readonly act: ResearchAct;
+}) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    act({
+      type: 'hireAggregateTalent',
+      domain,
+      headcount: Math.floor(formNumber(event.currentTarget, 'headcount')),
+    });
+  }
+
+  return (
+    <form aria-label={`Hire ${domain} talent`} onSubmit={submit}>
+      <input
+        id={`hire-${domain}`}
+        aria-label={`${domain} headcount to hire`}
+        name="headcount"
+        type="number"
+        min="1"
+        step="1"
+        defaultValue="1"
+        style={{ width: 64 }}
+      />
+      <button className="btn" type="submit">
+        HIRE
+      </button>
+    </form>
+  );
+}
+
+function allocationValue(value: number | undefined): string {
+  return value === undefined ? 'not settled' : num(value);
+}
+
+function researchEffectLabel(effect: ResearchEffect): string {
+  if (effect.operation === 'unlock') {
+    return `Unlock ${effect.id}`;
+  }
+  const operator = effect.operation === 'multiply' ? '×' : '+';
+  return `${effect.id} ${operator}${effect.value}`;
+}
+
+function DataSourcesPanel({
+  stateOverride,
+  actOverride,
+}: {
+  readonly stateOverride?: GameState;
+  readonly actOverride?: ResearchAct;
+} = {}) {
+  const storeState = useGame((store) => store.state);
+  const storeAct = useGame((store) => store.act);
+  const state = stateOverride ?? storeState;
+  const act = actOverride ?? storeAct;
   const ownedSources = new Set(state.dataSources);
   const quarterlyFees = DATA_SOURCES.reduce(
     (total, source) => (ownedSources.has(source.id) ? total + source.feePerQuarter : total),

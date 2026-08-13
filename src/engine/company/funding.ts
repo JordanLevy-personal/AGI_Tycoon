@@ -1,4 +1,9 @@
-import { issuePricedShares, totalAsConvertedShares } from './capTable';
+import {
+  applyOptionPoolTopUp,
+  canonicalizeOptionPoolTopUpTerms,
+  issuePricedShares,
+  totalAsConvertedShares,
+} from './capTable.js';
 import type {
   AcceptedTermSheet,
   CapTable,
@@ -7,10 +12,10 @@ import type {
   LiquidationPreference,
   TermSheet,
   TrancheFundingResult,
-} from './contracts';
-import { frozenFinanceClone } from './contracts';
+} from './contracts.js';
+import { frozenFinanceClone } from './contracts.js';
 
-export type { TrancheFundingResult } from './contracts';
+export type { TrancheFundingResult } from './contracts.js';
 
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -132,6 +137,9 @@ function canonicalTermSheetValue(sheet: TermSheet): TermSheet {
       multiple: 1,
       participation: 'non-participating',
     },
+    ...(sheet.optionPool === undefined
+      ? {}
+      : { optionPool: canonicalizeOptionPoolTopUpTerms(sheet.optionPool) }),
     tranches: canonicalTranches(sheet.tranches),
   };
 }
@@ -141,8 +149,12 @@ export function priceTermSheet(
   draft: Omit<TermSheet, 'pricePerShare'>,
 ): TermSheet {
   requireFinitePositive(draft.preMoneyValuation, 'Pre-money valuation');
+  const pricedTable =
+    draft.optionPool === undefined
+      ? table
+      : applyOptionPoolTopUp(table, draft.optionPool).capTable;
   const pricePerShare =
-    draft.preMoneyValuation / totalAsConvertedShares(table);
+    draft.preMoneyValuation / totalAsConvertedShares(pricedTable);
   requireFinitePositive(pricePerShare, 'Price per share');
   return frozenFinanceClone(
     canonicalTermSheetValue({ ...draft, pricePerShare }),

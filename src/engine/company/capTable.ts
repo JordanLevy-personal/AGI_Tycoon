@@ -3,13 +3,15 @@ import type {
   CapTable,
   Holding,
   LiquidationPreference,
+  OptionPoolTopUpResult,
+  OptionPoolTopUpTerms,
   OwnershipBreakdown,
   PreferredSecurityClass,
   PricedShareIssuance,
   PricedShareIssuanceResult,
   SecurityClass,
-} from './contracts';
-import { frozenFinanceClone } from './contracts';
+} from './contracts.js';
+import { frozenFinanceClone } from './contracts.js';
 
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -216,6 +218,161 @@ export function ownershipBreakdown(table: CapTable): OwnershipBreakdown {
       ownershipFraction:
         position.asConvertedShares / totalAsConvertedShares,
     })),
+  });
+}
+
+/** Validate and detach one visible option-pool term in canonical id order. */
+export function canonicalizeOptionPoolTopUpTerms(
+  value: OptionPoolTopUpTerms,
+): OptionPoolTopUpTerms {
+  if (!value || typeof value !== 'object') {
+    throw new Error('Option-pool top-up terms are required');
+  }
+  requireIdentifier(value.holderId, 'Option-pool holder id');
+  requireIdentifier(value.securityClassId, 'Option-pool security class id');
+  if (!Number.isFinite(value.targetPreMoneyOwnershipFraction)) {
+    throw new Error('Option-pool target ownership must be finite');
+  }
+  if (
+    value.targetPreMoneyOwnershipFraction <= 0 ||
+    value.targetPreMoneyOwnershipFraction >= 1
+  ) {
+    throw new Error('Option-pool target ownership must be between 0 and 1');
+  }
+  if (!Array.isArray(value.dilutionBearerHolderIds)) {
+    throw new Error('Option-pool dilution bearer ids must be an array');
+  }
+  const bearerIds = new Set<string>();
+  for (const holderId of value.dilutionBearerHolderIds) {
+    requireIdentifier(holderId, 'Option-pool dilution bearer id');
+    if (bearerIds.has(holderId)) {
+      throw new Error(`Duplicate option-pool dilution bearer id: ${holderId}`);
+    }
+    bearerIds.add(holderId);
+  }
+  return frozenFinanceClone({
+    holderId: value.holderId,
+    securityClassId: value.securityClassId,
+    targetPreMoneyOwnershipFraction:
+      value.targetPreMoneyOwnershipFraction,
+    dilutionBearerHolderIds: [...bearerIds].sort(compareText),
+  });
+}
+
+interface OptionPoolPlan {
+  readonly canonicalTable: CapTable;
+  readonly ownershipBefore: OwnershipBreakdown;
+  readonly addedShares: number;
+  readonly dilutionBearerHolderIds: readonly string[];
+}
+
+function optionPoolPlan(
+  table: CapTable,
+  terms: Pick<
+    OptionPoolTopUpTerms,
+    'holderId' | 'securityClassId' | 'targetPreMoneyOwnershipFraction'
+  >,
+): OptionPoolPlan {
+  const canonicalTable = canonicalTableValue(table);
+  requireIdentifier(terms.holderId, 'Option-pool holder id');
+  requireIdentifier(terms.securityClassId, 'Option-pool security class id');
+  if (!Number.isFinite(terms.targetPreMoneyOwnershipFraction)) {
+    throw new Error('Option-pool target ownership must be finite');
+  }
+  if (
+    terms.targetPreMoneyOwnershipFraction <= 0 ||
+    terms.targetPreMoneyOwnershipFraction >= 1
+  ) {
+    throw new Error('Option-pool target ownership must be between 0 and 1');
+  }
+  const securityClass = canonicalTable.securityClasses.find(
+    ({ id }) => id === terms.securityClassId,
+  );
+  if (!securityClass) {
+    throw new Error(
+      `Option pool references unknown class ${terms.securityClassId}`,
+    );
+  }
+  if (securityClass.kind !== 'common') {
+    throw new Error('Option pool must use a common security class');
+  }
+  const ownershipBefore = ownershipBreakdown(canonicalTable);
+  const poolShares =
+    ownershipBefore.positions.find(
+      ({ holderId }) => holderId === terms.holderId,
+    )?.asConvertedShares ?? 0;
+  const target = terms.targetPreMoneyOwnershipFraction;
+  const numerator =
+    target * ownershipBefore.totalAsConvertedShares - poolShares;
+  const addedShares = Math.max(0, numerator / (1 - target));
+  if (!Number.isFinite(addedShares)) {
+    throw new Error('Option-pool top-up shares must be finite');
+  }
+  const dilutionBearerHolderIds =
+    addedShares === 0
+      ? []
+      : ownershipBefore.positions
+          .map(({ holderId }) => holderId)
+          .filter((holderId) => holderId !== terms.holderId)
+          .sort(compareText);
+  return {
+    canonicalTable,
+    ownershipBefore,
+    addedShares,
+    dilutionBearerHolderIds,
+  };
+}
+
+/** Create truthful terms from the cap table that will bear the dilution. */
+export function createOptionPoolTopUpTerms(
+  table: CapTable,
+  value: Omit<OptionPoolTopUpTerms, 'dilutionBearerHolderIds'>,
+): OptionPoolTopUpTerms {
+  const plan = optionPoolPlan(table, value);
+  return canonicalizeOptionPoolTopUpTerms({
+    ...value,
+    dilutionBearerHolderIds: plan.dilutionBearerHolderIds,
+  });
+}
+
+/** Add only the shares needed to reach the explicit pre-money pool target. */
+export function applyOptionPoolTopUp(
+  table: CapTable,
+  sourceTerms: OptionPoolTopUpTerms,
+): OptionPoolTopUpResult {
+  const terms = canonicalizeOptionPoolTopUpTerms(sourceTerms);
+  const plan = optionPoolPlan(table, terms);
+  if (
+    terms.dilutionBearerHolderIds.length !==
+      plan.dilutionBearerHolderIds.length ||
+    terms.dilutionBearerHolderIds.some(
+      (holderId, index) => holderId !== plan.dilutionBearerHolderIds[index],
+    )
+  ) {
+    throw new Error(
+      'Option-pool dilution bearers must match the pre-money cap table',
+    );
+  }
+  const capTable =
+    plan.addedShares === 0
+      ? plan.canonicalTable
+      : canonicalTableValue({
+          securityClasses: plan.canonicalTable.securityClasses,
+          holdings: [
+            ...plan.canonicalTable.holdings,
+            {
+              holderId: terms.holderId,
+              securityClassId: terms.securityClassId,
+              shares: plan.addedShares,
+            },
+          ],
+        });
+  return frozenFinanceClone({
+    terms,
+    capTable,
+    addedShares: plan.addedShares,
+    ownershipBefore: plan.ownershipBefore,
+    ownershipAfter: ownershipBreakdown(capTable),
   });
 }
 

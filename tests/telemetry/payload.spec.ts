@@ -541,7 +541,9 @@ describe('buildTelemetryDelta', () => {
     expect(result.payload.actions).toEqual([
       { ...extended.actions[2], seq: 2 },
     ]);
-    expect(result.payload.events).toEqual([extended.events[1]]);
+    expect(result.payload.events).toEqual([
+      { ...extended.events[1], seq: 1 },
+    ]);
     expect(result.payload.reports).toEqual([extended.reports[1]]);
     expect(result.payload.ending).toEqual(ending);
     expect(result.payload.terminalState).toEqual(terminalState);

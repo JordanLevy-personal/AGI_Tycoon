@@ -974,6 +974,18 @@ const STARTUP_ROUND_RULES = {
   },
 } as const satisfies FinanceRules['startupRounds'];
 
+const V07_STARTUP_ROUND_RULES = {
+  ...STARTUP_ROUND_RULES,
+  lifecycle: {
+    ...STARTUP_ROUND_RULES.lifecycle,
+    maximumOptionPoolTargetPreMoneyOwnershipFraction: 0.2,
+  },
+  policy: {
+    ...STARTUP_ROUND_RULES.policy,
+    optionPoolTargetPreMoneyOwnershipFraction: 0.1,
+  },
+} as const satisfies FinanceRules['startupRounds'];
+
 const INERT_TALENT_DOMAINS: AggregateTalentDomainState[] = ([
   'alignment',
   'architectures',
@@ -1138,6 +1150,7 @@ export const V07_BASE_RULESET: Ruleset = freezeRuleset({
   finance: {
     ...LEGACY_V06_RULESET.finance,
     mode: 'startup-rounds',
+    startupRounds: V07_STARTUP_ROUND_RULES,
   },
   research: {
     ...LEGACY_V06_RULESET.research,

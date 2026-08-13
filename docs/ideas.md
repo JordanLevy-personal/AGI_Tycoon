@@ -139,7 +139,14 @@ differently. The next depth comes from:
    the complete typed effect-fact set without replay compounding. Player and
    rival substitution, pause inertness, completion, save/reload, recurring
    quarter costs, and frozen v0.6 behavior are focused-Green. Versioned
-   telemetry and the player-visible research/talent flow remain in flight.
+   schema-five telemetry now preserves research-program, completion-effect,
+   talent, funding-event, and capital-snapshot evidence through payload,
+   SQLite, sync, recovery, and export paths while schema-four sessions remain
+   sparse. The player-visible research/talent flow is Green: the mode-gated
+   Research tab consumes the pure portfolio view, shows exact resource and
+   bottleneck evidence, routes canonical program and hiring actions, and keeps
+   the frozen legacy node UI unchanged. Autonomous program selection and
+   full-milestone validation remain in flight.
 
 2. **v0.7 startup rounds and incumbent finance** (started 2026-08-12) — use
    share-based cap tables, priced preferred rounds, normal 1x
@@ -160,8 +167,14 @@ differently. The next depth comes from:
    two distinct, seeded, stage-valid offers from the same public snapshot and
    exact valuation explanation for player and rival startups. The round system
    validates every generated legal term; no policy can add cash or shares.
-   Daily publication, autonomous selection, telemetry, and product
-   presentation remain in flight.
+   Daily publication now uses one durable public snapshot, settles older
+   obligations before pricing a later round, and evaluates objective
+   milestones from the closed actor book. Offer acceptance and later tranche
+   proceeds retain exact event-level cash traces in schema-five telemetry. The
+   mode-gated Finance tab is Green for preparing, open, accepted, and failed
+   startup rounds through pure projection and canonical actions, while the
+   frozen legacy finance UI remains unchanged. Autonomous selection and the
+   option-pool term are still in flight.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

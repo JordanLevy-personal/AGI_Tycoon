@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { ownershipBreakdown } from '../../src/engine/company/capTable';
-import { createFundingRoundSystem } from '../../src/engine/company/FundingRoundSystem';
+import {
+  assertValidCompanyCapitalState,
+  createFundingRoundSystem,
+} from '../../src/engine/company/FundingRoundSystem';
 import type {
   CapTable,
   CompanyCapitalState,
+  FinanceSnapshot,
   FundingRoundOffer,
+  FundingRoundPublication,
   FundingRoundRules,
   GovernanceTerms,
   LiquidationPreference,
+  ValuationExplanation,
 } from '../../src/engine/company/contracts';
 import { priceTermSheet } from '../../src/engine/company/funding';
 
@@ -101,6 +107,8 @@ function offer(
   id: string,
   investorId: string,
   governance: GovernanceTerms = BALANCED_GOVERNANCE,
+  stage: FundingRoundOffer['stage'] = 'series-a',
+  expiresDay = 30,
 ): FundingRoundOffer {
   const priced = priceTermSheet(table, {
     id,
@@ -133,9 +141,9 @@ function offer(
   return {
     ...priced,
     roundId,
-    stage: 'series-a',
+    stage,
     governance,
-    expiresDay: 30,
+    expiresDay,
   };
 }
 
@@ -144,6 +152,52 @@ function preparingRound(): CompanyCapitalState {
     openedDay: 10,
     closesDay: 40,
   });
+}
+
+function financeSnapshot(
+  stage: FinanceSnapshot['stage'] = 'founder',
+): FinanceSnapshot {
+  return {
+    stage,
+    revenueRunRate: 2_000_000,
+    grossMargin: 0.6,
+    growth: 0.5,
+    wau: 80_000,
+    mau: 200_000,
+    retention: 0.55,
+    researchAssetValue: 5_000_000,
+    frontierPosition: 0.75,
+    risk: 0.2,
+    cash: 3_000_000,
+    recurringBurn: 100_000,
+  };
+}
+
+function valuation(): ValuationExplanation {
+  return {
+    before: 10_000_000,
+    low: 30_000_000,
+    base: 40_000_000,
+    high: 50_000_000,
+    contributions: [
+      {
+        source: 'revenue-run-rate',
+        label: 'Revenue run rate',
+        amount: 30_000_000,
+      },
+    ],
+  };
+}
+
+function publication(
+  overrides: Partial<FundingRoundPublication> = {},
+): FundingRoundPublication {
+  return {
+    publishedDay: 11,
+    snapshot: financeSnapshot(),
+    valuation: valuation(),
+    ...overrides,
+  };
 }
 
 function openRound(): CompanyCapitalState {
@@ -161,7 +215,7 @@ function openRound(): CompanyCapitalState {
       'alpha-offer',
       'alpha-investor',
     ),
-  ]);
+  ], publication());
 }
 
 function acceptedRound() {
@@ -223,6 +277,7 @@ describe('v0.7 pure funding-round lifecycle', () => {
   it('publishes two or more validated offers in canonical order', () => {
     const preparing = freezeFixture(preparingRound());
     const before = structuredClone(preparing);
+    const sourcePublication = publication();
     const published = publishFundingOffers(preparing, [
       offer(
         preparing.capTable,
@@ -236,7 +291,7 @@ describe('v0.7 pure funding-round lifecycle', () => {
         'alpha-offer',
         'alpha-investor',
       ),
-    ]);
+    ], sourcePublication);
     const round = published.rounds[0];
 
     expect(round.status).toBe('open');
@@ -252,8 +307,36 @@ describe('v0.7 pure funding-round lifecycle', () => {
       'new-financing',
       'sale',
     ]);
+    expect(round.publication).toEqual(publication());
     expect(preparing).toEqual(before);
     expectDeepFrozen(published);
+
+    const mutablePublication = sourcePublication as unknown as {
+      snapshot: { cash: number };
+      valuation: { contributions: Array<{ amount: number }> };
+    };
+    mutablePublication.snapshot.cash = 1;
+    mutablePublication.valuation.contributions[0]!.amount = 1;
+    expect(round.publication).toEqual(publication());
+
+    const compatibleWithoutPublication = publishFundingOffers(
+      preparing,
+      [
+        offer(
+          preparing.capTable,
+          'funding-round-0001',
+          'legacy-alpha',
+          'legacy-investor-a',
+        ),
+        offer(
+          preparing.capTable,
+          'funding-round-0001',
+          'legacy-zeta',
+          'legacy-investor-z',
+        ),
+      ],
+    );
+    expect(compatibleWithoutPublication.rounds[0]?.publication).toBeUndefined();
 
     expect(() =>
       publishFundingOffers(preparing, [
@@ -346,6 +429,85 @@ describe('v0.7 pure funding-round lifecycle', () => {
     ).toThrow(/board.*at most 7/i);
   });
 
+  it.each([
+    {
+      name: 'publication day before the round',
+      value: publication({ publishedDay: 9 }),
+      hint: /publication day.*round window/i,
+    },
+    {
+      name: 'snapshot stage that does not precede the round stage',
+      value: publication({ snapshot: financeSnapshot('series-a') }),
+      hint: /snapshot stage.*company stage/i,
+    },
+    {
+      name: 'snapshot fraction outside its bound',
+      value: publication({
+        snapshot: { ...financeSnapshot(), retention: 1.01 },
+      }),
+      hint: /retention.*0 to 1/i,
+    },
+    {
+      name: 'snapshot whose weekly users exceed monthly users',
+      value: publication({
+        snapshot: { ...financeSnapshot(), wau: 200_001 },
+      }),
+      hint: /WAU.*MAU/i,
+    },
+    {
+      name: 'non-finite snapshot fact',
+      value: publication({
+        snapshot: { ...financeSnapshot(), cash: Number.NaN },
+      }),
+      hint: /cash.*finite/i,
+    },
+    {
+      name: 'unordered valuation range',
+      value: publication({
+        valuation: { ...valuation(), low: 40_000_001 },
+      }),
+      hint: /valuation range.*ordered/i,
+    },
+    {
+      name: 'valuation trace that does not reconcile',
+      value: publication({
+        valuation: {
+          ...valuation(),
+          contributions: [
+            {
+              source: 'revenue-run-rate',
+              label: 'Revenue run rate',
+              amount: 29_999_999,
+            },
+          ],
+        },
+      }),
+      hint: /valuation.*reconcile exactly/i,
+    },
+  ])('rejects $name', ({ value, hint }) => {
+    const preparing = preparingRound();
+    expect(() =>
+      publishFundingOffers(
+        preparing,
+        [
+          offer(
+            preparing.capTable,
+            'funding-round-0001',
+            'alpha-offer',
+            'alpha-investor',
+          ),
+          offer(
+            preparing.capTable,
+            'funding-round-0001',
+            'zeta-offer',
+            'zeta-investor',
+          ),
+        ],
+        value,
+      ),
+    ).toThrow(hint);
+  });
+
   it('accepts one offer and funds its on-close tranche exactly once', () => {
     const input = freezeFixture(openRound());
     const before = structuredClone(input);
@@ -369,6 +531,7 @@ describe('v0.7 pure funding-round lifecycle', () => {
     expect(round).toMatchObject({
       status: 'accepted',
       acceptedOfferId: 'alpha-offer',
+      publication: publication(),
     });
     expect(round.offers.map(({ id }) => id)).toEqual([
       'alpha-offer',
@@ -453,6 +616,74 @@ describe('v0.7 pure funding-round lifecycle', () => {
     expectDeepFrozen(repeated);
   });
 
+  it('rejects an accepted agreement whose terms diverge from its published offer', () => {
+    const state = structuredClone(acceptedRound().state);
+    const agreement = state.acceptedAgreements[0]!;
+    const growth = agreement.offer.tranches.find(({ id }) => id === 'growth')!;
+    agreement.offer = {
+      ...agreement.offer,
+      tranches: agreement.offer.tranches.map((tranche) =>
+        tranche.id === growth.id
+          ? { ...tranche, investment: tranche.investment + 1 }
+          : tranche,
+      ),
+    };
+
+    expect(() => assertValidCompanyCapitalState(state, TEST_RULES)).toThrow(
+      /accepted agreement.*published offer|terms.*match/i,
+    );
+  });
+
+  it('atomically rejects a later offer made stale by an older milestone share issue', () => {
+    const seriesA = acceptedRound().state;
+    const preparingSeriesB = startFundingRound(seriesA, {
+      openedDay: 21,
+      closesDay: 60,
+    });
+    const roundId = preparingSeriesB.activeRoundId!;
+    const openSeriesB = publishFundingOffers(
+      preparingSeriesB,
+      [
+        offer(
+          preparingSeriesB.capTable,
+          roundId,
+          'series-b-alpha',
+          'series-b-investor-a',
+          BALANCED_GOVERNANCE,
+          'series-b',
+          50,
+        ),
+        offer(
+          preparingSeriesB.capTable,
+          roundId,
+          'series-b-zeta',
+          'series-b-investor-z',
+          BALANCED_GOVERNANCE,
+          'series-b',
+          50,
+        ),
+      ],
+      publication({
+        publishedDay: 22,
+        snapshot: financeSnapshot('series-a'),
+      }),
+    );
+    const fundedOlderMilestone = evaluateFundingTranches(
+      openSeriesB,
+      'funding-round-0001',
+      { day: 25, metrics: { mau: 100_000 } },
+    ).state;
+    const before = structuredClone(fundedOlderMilestone);
+
+    expect(() =>
+      acceptFundingOffer(fundedOlderMilestone, 'series-b-alpha', {
+        day: 26,
+        metrics: {},
+      }),
+    ).toThrow(/offer price.*stale.*fully diluted/i);
+    expect(fundedOlderMilestone).toEqual(before);
+  });
+
   it('cancels an expired milestone once and never issues its cash or shares', () => {
     const accepted = acceptedRound().state;
     const expired = evaluateFundingTranches(
@@ -492,6 +723,7 @@ describe('v0.7 pure funding-round lifecycle', () => {
 
     expect(stillOpen.rounds[0]?.status).toBe('open');
     expect(failed.rounds[0]?.status).toBe('failed');
+    expect(failed.rounds[0]?.publication).toEqual(publication());
     expect(failed.activeRoundId).toBeUndefined();
     expect(rivalCopy).toEqual(failed);
     expect(expireFundingRound(failed, 42)).toEqual(failed);

@@ -121,6 +121,7 @@ import {
 } from './_scaling';
 import {
   createRng,
+  fundingPolicyDraw,
   rivalCadenceJitterDays,
   rivalTrainingCompute,
   segmentDemandWobble,
@@ -172,8 +173,20 @@ import type {
 import { V07_RESEARCH_PROGRAM_DEFINITIONS } from './research/programCatalog.js';
 import { startAggregateHire } from './talent/TalentHiringSystem.js';
 import { createFundingRoundSystem } from './company/FundingRoundSystem.js';
-import { settleActorFundingDay } from './company/ActorFundingDay.js';
+import { createFundingPolicy } from './company/FundingPolicy.js';
+import type { FinanceSnapshot } from './company/contracts.js';
+import {
+  acceptedFundingOfferResult,
+  settleActorFundingDay,
+  type ActorFundingDayResult,
+} from './company/ActorFundingDay.js';
 import { ownershipBreakdown } from './company/capTable.js';
+import {
+  buildStartupFinanceSnapshot,
+  buildStartupFinanceSnapshotFromActor,
+  type StartupFinanceActorFacts,
+} from './company/StartupFinanceSnapshot.js';
+import { createStartupValuationModel } from './company/StartupValuationModel.js';
 import { findDataSource } from './data/dataSources';
 import { reconcileAcquiredDataSourceCorpus } from './data/AcquiredDataSourceCorpus.js';
 import { createCorpusQualityModel } from './data/CorpusQualityModel.js';
@@ -208,6 +221,7 @@ import type {
   ActorDataEconomyState,
   ActorDayStats,
   ActorQuarterFinanceStats,
+  ActorResearchTalentFinanceDay,
   AutoRentSettings,
   Contribution,
   DayResult,
@@ -244,7 +258,13 @@ interface ActionContext {
   deprecationToday: number;
   actorActions: ActorActionOutcome[];
   modelLabEvents: ModelLabDomainEvent[];
+  researchTalentFinance: ActorResearchTalentFinanceDay[];
 }
+
+type ActorResearchTalentFinanceDayDraft = Omit<
+  ActorResearchTalentFinanceDay,
+  'cash' | 'valuation' | 'ownershipFraction'
+>;
 
 export function applyActions(
   state: GameState,
@@ -260,6 +280,9 @@ export function applyActions(
     warnings: next.accrual.warnings.slice(warningStart),
     actorActions: context.actorActions,
     modelLabEvents: context.modelLabEvents,
+    ...(context.researchTalentFinance.length > 0
+      ? { researchTalentFinance: context.researchTalentFinance }
+      : {}),
   };
 }
 
@@ -275,7 +298,9 @@ export function applyRivalActions(
   actions: PlayerAction[],
 ): ActionResult {
   const next = _cloneState(state);
-  const rivalIndex = next.rivals.findIndex((candidate) => candidate.id === rivalId);
+  const rivalIndex = next.rivals.findIndex(
+    (candidate) => candidate.id === rivalId,
+  );
   if (rivalIndex < 0) {
     return {
       state: next,
@@ -313,6 +338,9 @@ export function applyRivalActions(
     warnings: shell.accrual.warnings.slice(warningStart),
     actorActions: context.actorActions,
     modelLabEvents: context.modelLabEvents,
+    ...(context.researchTalentFinance.length > 0
+      ? { researchTalentFinance: context.researchTalentFinance }
+      : {}),
   };
 }
 
@@ -321,9 +349,7 @@ function _rulesForState(state: Readonly<GameState>): Ruleset {
   return resolveRuleset(state);
 }
 
-function _compatibilityScalingLaw(
-  rules: Ruleset,
-): CompatibilityScalingLaw {
+function _compatibilityScalingLaw(rules: Ruleset): CompatibilityScalingLaw {
   return Object.freeze({
     estimate(input: CompatibilityScalingLawInput) {
       return capabilityFromCompute(
@@ -337,15 +363,24 @@ function _compatibilityScalingLaw(
   });
 }
 
-export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): DayResult {
+export function runDay(
+  state: GameState,
+  actions: PlayerAction[],
+  rng?: Rng,
+): DayResult {
   const rules = _rulesForState(state);
+  const day = currentDay(state);
+  const fundingPublicationSnapshots = _fundingPublicationSnapshots(
+    state,
+    day,
+    rules,
+  );
   // Current-rules user state is read-only until `settleUserEconomy` returns a
   // detached replacement. Avoid cloning the complete bounded ledger at both
   // ends of the same tick. Action-only and legacy paths keep the normal
   // boundary clone because they do not guarantee a final user settlement.
   let next = _cloneState(state, { shareUserMarket: rules.users.enabled });
   next.accrual = _cloneAccrual(state.accrual);
-  const day = currentDay(state);
   const events: GameEvent[] = [];
   const modelPerceptionUpdates: EarnedPerceptionUpdate[] = [];
   const playerTrustBefore = next.company.trust;
@@ -397,7 +432,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     ? _userMarketRequests(preparedUserEconomy)
     : _resolveMarketDay(next, rivalAdvance, day, rules);
   const cohortServingRows: CohortServingRow[] = [];
-  _settleRivalDay(
+  const rivalResearchTalentFinance = _settleRivalDay(
     next,
     day,
     rivalAdvance,
@@ -428,7 +463,10 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   let researchSpend = 0;
   let talentSpend = 0;
   let researchComputeGpus = 0;
+  let playerResearch: ActorResearchTalentDayResult | undefined;
+  let playerResearchBefore: ResearchPortfolioState | undefined;
   if (rules.research.mode === 'funded-programs') {
+    playerResearchBefore = structuredClone(next.research.portfolio!);
     const funded = _runDailyFundedResearch(
       next,
       'player',
@@ -445,15 +483,13 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     researchSpend = funded.researchSpend;
     talentSpend = funded.talentSpend;
     researchComputeGpus = funded.assignedResearchGpus;
+    playerResearch = funded.evidence;
   } else {
     const researchResult = _runDailyResearch(next, events, rules);
     next = researchResult.state;
     researchSpend = researchResult.spend;
   }
-  const servingGpus = Math.max(
-    0,
-    servingBeforeResearch - researchComputeGpus,
-  );
+  const servingGpus = Math.max(0, servingBeforeResearch - researchComputeGpus);
   const serving = _serveDaily(
     next,
     servingGpus,
@@ -503,22 +539,23 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   _updateSentimentForServing(next, serving.degradation);
   _updateMomentum(next, serving.degradation, momentumKick);
   _decayHype(next);
-  const settledDataEconomy = preparedUserEconomy && rules.dataEconomy.enabled
-    ? settleDataEconomy({
-        day,
-        // Preparation already produced a detached, frozen commercial
-        // registry. Settlement clones its actors before mutation, so another
-        // whole-registry clone on `next` would only duplicate ownership work.
-        dataEconomy: preparedUserEconomy.dataEconomy,
-        serving: cohortServingRows,
-        resources: _dataEconomyResources(
-          next,
-          servingGpus,
-          serving.gpusServing,
-        ),
-        rules: rules.dataEconomy,
-      })
-    : undefined;
+  const settledDataEconomy =
+    preparedUserEconomy && rules.dataEconomy.enabled
+      ? settleDataEconomy({
+          day,
+          // Preparation already produced a detached, frozen commercial
+          // registry. Settlement clones its actors before mutation, so another
+          // whole-registry clone on `next` would only duplicate ownership work.
+          dataEconomy: preparedUserEconomy.dataEconomy,
+          serving: cohortServingRows,
+          resources: _dataEconomyResources(
+            next,
+            servingGpus,
+            serving.gpusServing,
+          ),
+          rules: rules.dataEconomy,
+        })
+      : undefined;
   let syntheticDataSpend = 0;
   let appliedTrustDeltaByActor: Record<string, number> = {};
   if (settledDataEconomy) {
@@ -535,10 +572,11 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     appliedTrustDeltaByActor = Object.fromEntries([
       ['player', next.company.trust - (trustBeforeByActor.player ?? 0)],
       ...next.rivals.map(
-        (rival) => [
-          rival.id,
-          rival.company.trust - (trustBeforeByActor[rival.id] ?? 0),
-        ] as const,
+        (rival) =>
+          [
+            rival.id,
+            rival.company.trust - (trustBeforeByActor[rival.id] ?? 0),
+          ] as const,
       ),
     ]);
   }
@@ -548,7 +586,9 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
         serving: cohortServingRows,
         actorTrust: Object.fromEntries([
           ['player', next.company.trust],
-          ...next.rivals.map((rival) => [rival.id, rival.company.trust] as const),
+          ...next.rivals.map(
+            (rival) => [rival.id, rival.company.trust] as const,
+          ),
         ]),
         dataPolicyHarmByCohortId: settledDataEconomy?.policyHarmByCohortId,
         rules: rules.users,
@@ -562,27 +602,48 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     ? finalizeDataEconomyDay({
         day: settledDataEconomy.day,
         appliedTrustDeltaByActor,
-        relationshipConsequences: (settledUserEconomy?.day.cohorts ?? [])
-          .flatMap((cohort) => {
-            const contribution = cohort.loyaltyContributions.find(
-              (candidate) => candidate.sourceKind === 'data-policy',
-            );
-            return contribution
-              ? [{
+        relationshipConsequences: (
+          settledUserEconomy?.day.cohorts ?? []
+        ).flatMap((cohort) => {
+          const contribution = cohort.loyaltyContributions.find(
+            (candidate) => candidate.sourceKind === 'data-policy',
+          );
+          return contribution
+            ? [
+                {
                   cohortId: cohort.cohortId,
                   requestedSatisfactionDelta:
                     contribution.requestedDelta.satisfaction,
                   appliedSatisfactionDelta:
                     contribution.appliedDelta.satisfaction,
-                }]
-              : [];
-          }),
+                },
+              ]
+            : [];
+        }),
       })
     : undefined;
-  _settleDailyFunding(next, day, rules);
   const opex = _bookOpex(next);
   const rent = _bookRent(next);
   const dataLicenses = _bookDataLicenses(next) + syntheticDataSpend;
+  const settledRivalResearchTalentFinance = _settleRivalFunding(
+    next,
+    day,
+    rules,
+    fundingPublicationSnapshots,
+    rivalResearchTalentFinance,
+  );
+  const playerFunding = _settleDailyFunding(
+    next,
+    day,
+    rules,
+    {
+      actorId: 'player',
+      ...(state.lastClosedFinance ? { finance: state.lastClosedFinance } : {}),
+      userMarket: next.userMarket,
+      marketFrontierCapability: _maxBenchmarkCapability(next),
+    },
+    fundingPublicationSnapshots.get('player'),
+  );
   const costBreakdown: DayCostBreakdown = {
     opex,
     rent,
@@ -590,8 +651,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     ...(rules.talent.mode === 'aggregate' ? { talent: talentSpend } : {}),
     dataLicenses,
   };
-  const costToday =
-    opex + rent + researchSpend + talentSpend + dataLicenses;
+  const costToday = opex + rent + researchSpend + talentSpend + dataLicenses;
   const revenueQuarterToDate = _quarterRevenueToDate(next);
   const playerActorStats: ActorDayStats = {
     day,
@@ -630,11 +690,43 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
         rival,
         next.quarter,
         day,
+        rules.finance.mode,
         _userQualityValuation(next, rival.id, rules),
       ),
     );
   }
   const marketStats = _marketShareStats(next, actorStats);
+  const playerFundingEvidence = _mergeActorFundingDayResults(
+    actionContext.researchTalentFinance,
+    playerFunding,
+  );
+
+  const researchTalentFinanceDrafts: ActorResearchTalentFinanceDayDraft[] =
+    rules.research.mode === 'funded-programs'
+      ? [
+          {
+            day,
+            actorId: 'player',
+            actorKind: 'player',
+            ...(playerResearch ? { research: playerResearch } : {}),
+            ...(playerResearchBefore
+              ? { researchBefore: playerResearchBefore }
+              : {}),
+            ...(playerFundingEvidence &&
+            playerFundingEvidence.events.length > 0
+              ? { funding: playerFundingEvidence }
+              : {}),
+            ...(_shouldSnapshotCapital(
+              day,
+              next.company.capital,
+              playerFundingEvidence,
+            )
+              ? { capital: structuredClone(next.company.capital!) }
+              : {}),
+          },
+          ...settledRivalResearchTalentFinance,
+        ]
+      : [];
 
   const dayStats: DayStats = {
     day,
@@ -683,7 +775,11 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   advanceGpuMarketDaily(next.gpuMarket, next.hyperscalers, next.quarter);
 
   if (state.dayOfQuarter === DAYS_PER_QUARTER) {
-    const quarterReport = _closeQuarter(next, rng ?? createRng(state.seed + state.quarter), events);
+    const quarterReport = _closeQuarter(
+      next,
+      rng ?? createRng(state.seed + state.quarter),
+      events,
+    );
     return {
       state: next,
       dayStats,
@@ -697,6 +793,14 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
       modelPerceptionUpdates,
       userEconomy: settledUserEconomy?.day,
       dataEconomy: dataEconomyDay,
+      ...(rules.research.mode === 'funded-programs'
+        ? {
+            researchTalentFinance: _finalizeResearchTalentFinanceEvidence(
+              next,
+              researchTalentFinanceDrafts,
+            ),
+          }
+        : {}),
       quarterReport,
     };
   }
@@ -706,15 +810,20 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     state: next,
     dayStats,
     events,
-    actorActions: [
-      ...actionContext.actorActions,
-      ...rivalAdvance.actorActions,
-    ],
+    actorActions: [...actionContext.actorActions, ...rivalAdvance.actorActions],
     rivalDecisions: rivalAdvance.rivalDecisions,
     modelLabEvents,
     modelPerceptionUpdates,
     userEconomy: settledUserEconomy?.day,
     dataEconomy: dataEconomyDay,
+    ...(rules.research.mode === 'funded-programs'
+      ? {
+          researchTalentFinance: _finalizeResearchTalentFinanceEvidence(
+            next,
+            researchTalentFinanceDrafts,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -732,7 +841,11 @@ export function previewDay(state: GameState, rng?: Rng): DayStats {
   return runDay(state, [], rng).dayStats;
 }
 
-export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng): QuarterResult {
+export function runQuarter(
+  state: GameState,
+  actions: PlayerAction[],
+  rng?: Rng,
+): QuarterResult {
   let result = runDay(state, actions, rng);
   while (!result.quarterReport) {
     result = runDay(result.state, []);
@@ -741,7 +854,10 @@ export function runQuarter(state: GameState, actions: PlayerAction[], rng?: Rng)
 }
 
 function _snapshotQuarterStart(state: GameState): void {
-  if (state.dayOfQuarter !== 1 || Object.keys(state.accrual.startValues).length > 0) {
+  if (
+    state.dayOfQuarter !== 1 ||
+    Object.keys(state.accrual.startValues).length > 0
+  ) {
     return;
   }
 
@@ -783,7 +899,10 @@ function _actingDataEconomy(
     (candidate) => candidate.actorId === actorId,
   );
   if (!actor) {
-    _warn(state, `${actionType} rejected: missing data-economy actor ${actorId}`);
+    _warn(
+      state,
+      `${actionType} rejected: missing data-economy actor ${actorId}`,
+    );
   }
   return actor;
 }
@@ -815,8 +934,7 @@ function _validateSubscriptionPlan(
 ): boolean {
   const servingModelIds = state.models
     .filter(
-      (model) =>
-        model.status === 'serving' || model.status === 'openWeights',
+      (model) => model.status === 'serving' || model.status === 'openWeights',
     )
     .map((model) => model.id);
   const availableDataPolicyIds = [
@@ -909,9 +1027,7 @@ function _publishModelListPrice(
     )
     .sort((left, right) => left.id.localeCompare(right.id));
   if (
-    currentPlans.some((plan) =>
-      _commercialSlotChangedToday(actor, plan, day),
-    )
+    currentPlans.some((plan) => _commercialSlotChangedToday(actor, plan, day))
   ) {
     _warn(
       state,
@@ -919,8 +1035,16 @@ function _publishModelListPrice(
     );
     return false;
   }
-  if (!_hasSafeSequenceRoom(actor.nextSubscriptionPlanSequence, currentPlans.length)) {
-    _warn(state, 'setPrice rejected: the bounded commercial sequence is exhausted');
+  if (
+    !_hasSafeSequenceRoom(
+      actor.nextSubscriptionPlanSequence,
+      currentPlans.length,
+    )
+  ) {
+    _warn(
+      state,
+      'setPrice rejected: the bounded commercial sequence is exhausted',
+    );
     return false;
   }
   const limits = _rulesForState(state).dataEconomy.limits;
@@ -949,12 +1073,7 @@ function _publishModelListPrice(
 
   for (const replacement of replacements) {
     if (
-      !_validateSubscriptionPlan(
-        state,
-        actor,
-        replacement.current,
-        'setPrice',
-      )
+      !_validateSubscriptionPlan(state, actor, replacement.current, 'setPrice')
     ) {
       return false;
     }
@@ -1021,8 +1140,6 @@ function _validateSyntheticProgramAction(
   return false;
 }
 
-const FUNDING_ROUND_WINDOW_DAYS = 30;
-
 function _applyDomainAction<T>(
   state: GameState,
   actionType: PlayerAction['type'],
@@ -1040,8 +1157,8 @@ function _applyDomainAction<T>(
 function _fundedResearchContext(
   state: GameState,
   rules: Ruleset,
-  portfolio: Readonly<ResearchPortfolioState> | undefined =
-    state.research.portfolio,
+  portfolio: Readonly<ResearchPortfolioState> | undefined = state.research
+    .portfolio,
 ): ResearchProgramActionContext {
   if (rules.research.mode !== 'funded-programs') {
     throw new Error(
@@ -1078,9 +1195,10 @@ function _requireProgramActivationRoom(
   maximumActivePrograms: number,
   programId?: string,
 ): void {
-  const target = programId === undefined
-    ? undefined
-    : portfolio.programs.find((program) => program.id === programId);
+  const target =
+    programId === undefined
+      ? undefined
+      : portfolio.programs.find((program) => program.id === programId);
   if (programId !== undefined && !target) {
     throw new Error(`Unknown research program ${programId}.`);
   }
@@ -1089,8 +1207,33 @@ function _requireProgramActivationRoom(
     (program) => program.active && program.completedDay === undefined,
   ).length;
   if (active >= maximumActivePrograms) {
-    throw new RangeError('Cannot activate research: active program limit reached');
+    throw new RangeError(
+      'Cannot activate research: active program limit reached',
+    );
   }
+}
+
+function _instantCapitalEvidence(
+  state: Readonly<GameState>,
+  actorId: string,
+  origin: ActorActionOutcome['origin'],
+  funding?: ActorFundingDayResult,
+): ActorResearchTalentFinanceDay {
+  if (!state.company.capital) {
+    throw new Error(
+      `Cannot emit instant capital evidence for actor ${actorId} without capital state.`,
+    );
+  }
+  return structuredClone({
+    day: currentDay(state),
+    actorId,
+    actorKind: origin,
+    cash: state.company.cash,
+    valuation: state.company.valuation,
+    ownershipFraction: state.company.ownershipFraction,
+    ...(funding ? { funding } : {}),
+    capital: state.company.capital,
+  });
 }
 
 function _applyActions(
@@ -1102,6 +1245,7 @@ function _applyActions(
   let deprecationToday = 0;
   const actorActions: ActorActionOutcome[] = [];
   const modelLabEvents: ModelLabDomainEvent[] = [];
+  const researchTalentFinance: ActorResearchTalentFinanceDay[] = [];
 
   // Native v0.6 saves can already own legacy data assets. Hydrate those
   // assets without replaying the paid acquisition effects.
@@ -1116,7 +1260,10 @@ function _applyActions(
           break;
         }
         if (!_isFiniteNonNegativeInteger(action.count)) {
-          _warn(state, 'buyGpus rejected: count must be a finite positive integer');
+          _warn(
+            state,
+            'buyGpus rejected: count must be a finite positive integer',
+          );
           break;
         }
         // Compute market v2: no size is clamped and no size is refused. You
@@ -1151,7 +1298,10 @@ function _applyActions(
           break;
         }
         if (!_isFiniteNonNegativeInteger(action.count)) {
-          _warn(state, 'setRentedGpus rejected: count must be a finite non-negative integer');
+          _warn(
+            state,
+            'setRentedGpus rejected: count must be a finite non-negative integer',
+          );
           break;
         }
         // The whole point of renting: the fleet changes the moment you click.
@@ -1175,12 +1325,18 @@ function _applyActions(
 
       case 'setPrice': {
         const model = _findModel(state, action.modelId);
-        if (!model || (model.status !== 'serving' && model.status !== 'openWeights')) {
+        if (
+          !model ||
+          (model.status !== 'serving' && model.status !== 'openWeights')
+        ) {
           _warn(state, `setPrice rejected: unknown model ${action.modelId}`);
           break;
         }
         if (!Number.isFinite(action.price) || action.price <= 0) {
-          _warn(state, 'setPrice rejected: price must be a finite positive number');
+          _warn(
+            state,
+            'setPrice rejected: price must be a finite positive number',
+          );
           break;
         }
         const rules = _rulesForState(state);
@@ -1222,7 +1378,10 @@ function _applyActions(
           break;
         }
         if (action.dollarsPerQuarter < 0) {
-          _warn(state, 'setResearchBudget rejected: budget must be non-negative');
+          _warn(
+            state,
+            'setResearchBudget rejected: budget must be non-negative',
+          );
           break;
         }
         state.research.budgetPerQuarter = action.dollarsPerQuarter;
@@ -1238,7 +1397,11 @@ function _applyActions(
         }
         const focus = canFocus(action.nodeId, state.research.unlocked);
         if (!focus.ok) {
-          _warn(state, focus.reason ?? `setResearchFocus rejected: unknown node ${action.nodeId}`);
+          _warn(
+            state,
+            focus.reason ??
+              `setResearchFocus rejected: unknown node ${action.nodeId}`,
+          );
           break;
         }
         state.research.focusNodeId = action.nodeId;
@@ -1261,7 +1424,10 @@ function _applyActions(
             continue;
           }
           if (state.research.unlocked.includes(nodeId)) {
-            _warn(state, `setResearchQueue dropped already unlocked node: ${nodeId}`);
+            _warn(
+              state,
+              `setResearchQueue dropped already unlocked node: ${nodeId}`,
+            );
             continue;
           }
           // Dropped rather than kept-and-skipped: a queue whose head can never
@@ -1462,7 +1628,7 @@ function _applyActions(
             rules.finance.startupRounds.lifecycle,
           ).startFundingRound(state.company.capital, {
             openedDay: day,
-            closesDay: day + FUNDING_ROUND_WINDOW_DAYS,
+            closesDay: day + rules.finance.startupRounds.roundWindowDays,
           });
           const active = next.rounds.find(
             (round) => round.id === next.activeRoundId,
@@ -1474,23 +1640,39 @@ function _applyActions(
           }
           return next;
         });
-        if (capital) state.company.capital = capital;
+        if (capital) {
+          state.company.capital = capital;
+          researchTalentFinance.push(
+            _instantCapitalEvidence(state, actorId, origin),
+          );
+        }
         break;
       }
 
       case 'acquireDataSource': {
         const source = findDataSource(action.sourceId);
         if (!source) {
-          _warn(state, `acquireDataSource rejected: unknown source ${action.sourceId}`);
+          _warn(
+            state,
+            `acquireDataSource rejected: unknown source ${action.sourceId}`,
+          );
           break;
         }
         if (state.dataSources.includes(source.id)) {
-          _warn(state, `acquireDataSource rejected: already acquired ${action.sourceId}`);
+          _warn(
+            state,
+            `acquireDataSource rejected: already acquired ${action.sourceId}`,
+          );
           break;
         }
         state.dataSources.push(source.id);
         _reconcileActingAcquiredCorpus(state, actorId);
-        _mutateCash(state, 'dataAcquisition', `Acquired ${source.name}`, -source.cost);
+        _mutateCash(
+          state,
+          'dataAcquisition',
+          `Acquired ${source.name}`,
+          -source.cost,
+        );
         state.research.multipliers.dataQuality *= source.dataQualityFactor;
         if (source.trustOnAcquire) {
           _mutateTrust(
@@ -1606,8 +1788,7 @@ function _applyActions(
         }
         const limits = _rulesForState(state).dataEconomy.limits;
         if (
-          actor.subscriptionPlans.length >=
-            limits.maximumSubscriptionPlans ||
+          actor.subscriptionPlans.length >= limits.maximumSubscriptionPlans ||
           actor.subscriptionPriceChanges.length >=
             limits.maximumSubscriptionPriceChanges
         ) {
@@ -1636,7 +1817,8 @@ function _applyActions(
           expiresDay: day + action.durationDays - 1,
           dataPolicyId: action.dataPolicyId ?? previous.dataPolicyId,
         };
-        if (!_validateSubscriptionPlan(state, actor, current, action.type)) break;
+        if (!_validateSubscriptionPlan(state, actor, current, action.type))
+          break;
         actor.subscriptionPlans.push(current);
         actor.subscriptionPriceChanges.push(
           createSubscriptionPriceChangeFact({
@@ -1652,13 +1834,16 @@ function _applyActions(
       case 'startSyntheticDataProgram': {
         if (!_requireUserDataActions(state, action.type)) break;
         const actor = _actingDataEconomy(state, actorId, action.type);
-        if (!actor || !_validateSyntheticProgramAction(state, action, action.type)) {
+        if (
+          !actor ||
+          !_validateSyntheticProgramAction(state, action, action.type)
+        ) {
           break;
         }
         const limits = _rulesForState(state).dataEconomy.limits;
         if (
           actor.syntheticPrograms.length >=
-            limits.maximumActiveSyntheticPrograms
+          limits.maximumActiveSyntheticPrograms
         ) {
           _warn(
             state,
@@ -1679,12 +1864,11 @@ function _applyActions(
             .map((slice) => slice.sourceId),
         );
         const unsettledPrograms = actor.syntheticPrograms.filter(
-          (program) =>
-            !retainedSyntheticSources.has(`synthetic:${program.id}`),
+          (program) => !retainedSyntheticSources.has(`synthetic:${program.id}`),
         ).length;
         if (
           retainedSyntheticSources.size + unsettledPrograms >=
-            limits.maximumSyntheticCorpusSlices
+          limits.maximumSyntheticCorpusSlices
         ) {
           _warn(
             state,
@@ -1707,7 +1891,10 @@ function _applyActions(
       case 'adjustSyntheticDataProgram': {
         if (!_requireUserDataActions(state, action.type)) break;
         const actor = _actingDataEconomy(state, actorId, action.type);
-        if (!actor || !_validateSyntheticProgramAction(state, action, action.type)) {
+        if (
+          !actor ||
+          !_validateSyntheticProgramAction(state, action, action.type)
+        ) {
           break;
         }
         const index = actor.syntheticPrograms.findIndex(
@@ -1753,7 +1940,9 @@ function _applyActions(
         const actor = _actingDataEconomy(state, actorId, action.type);
         if (!actor) break;
         const selectedSourceIds = [...new Set(action.selectedSourceIds)].sort();
-        const owned = new Set(actor.corpus.slices.map((slice) => slice.sourceId));
+        const owned = new Set(
+          actor.corpus.slices.map((slice) => slice.sourceId),
+        );
         const invalidSelection =
           selectedSourceIds.length !== action.selectedSourceIds.length ||
           selectedSourceIds.some((sourceId) => !owned.has(sourceId));
@@ -1879,9 +2068,9 @@ function _applyActions(
             plan: prepared.plan,
             projection: prepared.projection,
             datasetEvidence: prepared.datasetEvidence,
-            allocation:
-              allocations.find((allocation) => allocation.runId === runId) ??
-              { runId, sharePercent },
+            allocation: allocations.find(
+              (allocation) => allocation.runId === runId,
+            ) ?? { runId, sharePercent },
             checkpointRecord: prepared.checkpointRecord,
             chainedPosttrainGpuDays:
               action.posttrainGpuDays !== undefined &&
@@ -1909,8 +2098,16 @@ function _applyActions(
           action.paramsB ?? REFERENCE_PARAMS_B,
         );
         // Rent BEFORE clamping so the reservation can count the new capacity.
-        const rentedForRun = _rentForRun(state, action.rentGpusForRun, action.type);
-        const reservedGpus = _clampReservation(state, action.reservedGpus, action.type);
+        const rentedForRun = _rentForRun(
+          state,
+          action.rentGpusForRun,
+          action.type,
+        );
+        const reservedGpus = _clampReservation(
+          state,
+          action.reservedGpus,
+          action.type,
+        );
         state.models.push(model);
         state.trainingRuns.push({
           id: _nextRunId(state),
@@ -1976,23 +2173,41 @@ function _applyActions(
 
       case 'startPosttrain': {
         const model = _findModel(state, action.modelId);
-        if (!model || model.status === 'training' || model.status === 'deprecated') {
-          _warn(state, `startPosttrain rejected: unknown model ${action.modelId}`);
+        if (
+          !model ||
+          model.status === 'training' ||
+          model.status === 'deprecated'
+        ) {
+          _warn(
+            state,
+            `startPosttrain rejected: unknown model ${action.modelId}`,
+          );
           break;
         }
         const alreadyRunning = state.trainingRuns.some(
           (run) => run.kind === 'posttrain' && run.modelId === action.modelId,
         );
         if (alreadyRunning) {
-          _warn(state, `startPosttrain rejected: ${action.modelId} already has a post-train running`);
+          _warn(
+            state,
+            `startPosttrain rejected: ${action.modelId} already has a post-train running`,
+          );
           break;
         }
-        const rentedForRun = _rentForRun(state, action.rentGpusForRun, action.type);
+        const rentedForRun = _rentForRun(
+          state,
+          action.rentGpusForRun,
+          action.type,
+        );
         state.trainingRuns.push({
           id: _nextRunId(state),
           kind: 'posttrain',
           modelId: model.id,
-          reservedGpus: _clampReservation(state, action.reservedGpus, action.type),
+          reservedGpus: _clampReservation(
+            state,
+            action.reservedGpus,
+            action.type,
+          ),
           autoReserve: action.autoReserve,
           rentedForRun,
           targetGpuDays: action.targetGpuDays,
@@ -2010,25 +2225,39 @@ function _applyActions(
           break;
         }
         if (!state.research.unlocked.includes('distillation')) {
-          _warn(state, 'distill rejected: distillation research is not unlocked');
+          _warn(
+            state,
+            'distill rejected: distillation research is not unlocked',
+          );
           break;
         }
         const source = _findModel(state, action.sourceModelId);
         if (
           !source ||
-          (source.status !== 'serving' && source.status !== 'openWeights' && source.status !== 'ready')
+          (source.status !== 'serving' &&
+            source.status !== 'openWeights' &&
+            source.status !== 'ready')
         ) {
-          _warn(state, `distill rejected: unknown model ${action.sourceModelId}`);
+          _warn(
+            state,
+            `distill rejected: unknown model ${action.sourceModelId}`,
+          );
           break;
         }
-        const model = _createTrainingModel(state, action.name, source.paramsB * DISTILL_PARAMS_FACTOR);
+        const model = _createTrainingModel(
+          state,
+          action.name,
+          source.paramsB * DISTILL_PARAMS_FACTOR,
+        );
         model.stats.efficiency = DISTILL_EFFICIENCY;
         model.stats.safety = source.stats.safety;
-        const targetGpuDays = DISTILL_COMPUTE_FRACTION * source.investedPretrainCompute;
+        const targetGpuDays =
+          DISTILL_COMPUTE_FRACTION * source.investedPretrainCompute;
         // Distills default to AUTO: soak idle GPUs with serving protected,
         // like any other run. (They used to reserve one GPU per GPU-day and
         // swallow the fleet.) An explicit reservation opts out of auto.
-        const distillAuto = action.autoReserve ?? action.reservedGpus === undefined;
+        const distillAuto =
+          action.autoReserve ?? action.reservedGpus === undefined;
         const requestedGpus = action.reservedGpus ?? 0;
         state.models.push(model);
         state.trainingRuns.push({
@@ -2039,7 +2268,8 @@ function _applyActions(
           autoReserve: distillAuto,
           targetGpuDays,
           investedGpuDays: 0,
-          distillCapability: DISTILL_CAPABILITY_FACTOR * source.stats.capability,
+          distillCapability:
+            DISTILL_CAPABILITY_FACTOR * source.stats.capability,
           distillKnowledge: DISTILL_CAPABILITY_FACTOR * source.stats.knowledge,
           distillAlignment: DISTILL_CAPABILITY_FACTOR * source.stats.alignment,
         });
@@ -2047,9 +2277,14 @@ function _applyActions(
       }
 
       case 'setTrainingReservation': {
-        const run = state.trainingRuns.find((candidate) => candidate.id === action.runId);
+        const run = state.trainingRuns.find(
+          (candidate) => candidate.id === action.runId,
+        );
         if (!run) {
-          _warn(state, `setTrainingReservation rejected: unknown run ${action.runId}`);
+          _warn(
+            state,
+            `setTrainingReservation rejected: unknown run ${action.runId}`,
+          );
           break;
         }
         if (!_isFiniteNonNegativeInteger(action.reservedGpus)) {
@@ -2059,15 +2294,24 @@ function _applyActions(
           );
           break;
         }
-        run.reservedGpus = _clampReservation(state, action.reservedGpus, action.type);
+        run.reservedGpus = _clampReservation(
+          state,
+          action.reservedGpus,
+          action.type,
+        );
         run.autoReserve = false;
         break;
       }
 
       case 'setTrainingAutoReserve': {
-        const run = state.trainingRuns.find((candidate) => candidate.id === action.runId);
+        const run = state.trainingRuns.find(
+          (candidate) => candidate.id === action.runId,
+        );
         if (!run) {
-          _warn(state, `setTrainingAutoReserve rejected: unknown run ${action.runId}`);
+          _warn(
+            state,
+            `setTrainingAutoReserve rejected: unknown run ${action.runId}`,
+          );
           break;
         }
         run.autoReserve = action.autoReserve;
@@ -2081,7 +2325,10 @@ function _applyActions(
           break;
         }
         if (!Number.isFinite(action.price) || action.price <= 0) {
-          _warn(state, 'deploy rejected: price must be a finite positive number');
+          _warn(
+            state,
+            'deploy rejected: price must be a finite positive number',
+          );
           break;
         }
         model.status = 'serving';
@@ -2103,7 +2350,11 @@ function _applyActions(
         const launchDemand = _sumSegments(seeds);
         model.demandBase = 0;
         model.demandMix = normalizeFromTotals(seeds);
-        model.demandRamp = _foldRamp(model.demandRamp, launchDemand, LAUNCH_RAMP_DAYS);
+        model.demandRamp = _foldRamp(
+          model.demandRamp,
+          launchDemand,
+          LAUNCH_RAMP_DAYS,
+        );
         if (_isBadValueRelease(state, model)) {
           _mutateSentiment(
             state,
@@ -2124,21 +2375,35 @@ function _applyActions(
         const totalServingDemandBase = state.models
           .filter((candidate) => candidate.status === 'serving')
           .reduce((sum, candidate) => sum + candidate.demandBase, 0);
-        const outcome = deprecationOutcome(model.demandBase, totalServingDemandBase);
-        const remaining = state.models.filter(
-          (candidate) => candidate.status === 'serving' && candidate.id !== model.id,
+        const outcome = deprecationOutcome(
+          model.demandBase,
+          totalServingDemandBase,
         );
-        const remainingDemand = remaining.reduce((sum, candidate) => sum + candidate.demandBase, 0);
+        const remaining = state.models.filter(
+          (candidate) =>
+            candidate.status === 'serving' && candidate.id !== model.id,
+        );
+        const remainingDemand = remaining.reduce(
+          (sum, candidate) => sum + candidate.demandBase,
+          0,
+        );
         const removedDemand = -model.demandBase;
 
         model.status = 'deprecated';
         model.demandBase = 0;
         model.demandMix = normalizeFromTotals(model.demandMix);
-        _accrueDemand(state, model, 'deprecation', `Deprecated ${model.name}`, removedDemand);
+        _accrueDemand(
+          state,
+          model,
+          'deprecation',
+          `Deprecated ${model.name}`,
+          removedDemand,
+        );
 
         if (remainingDemand > 0) {
           for (const survivor of remaining) {
-            const migrated = outcome.migratedDemand * (survivor.demandBase / remainingDemand);
+            const migrated =
+              outcome.migratedDemand * (survivor.demandBase / remainingDemand);
             survivor.demandBase += migrated;
             _accrueDemand(
               state,
@@ -2151,7 +2416,12 @@ function _applyActions(
         }
 
         deprecationToday += outcome.trustPenalty;
-        _mutateTrust(state, 'deprecation', 'Trust penalty from deprecation', -outcome.trustPenalty);
+        _mutateTrust(
+          state,
+          'deprecation',
+          'Trust penalty from deprecation',
+          -outcome.trustPenalty,
+        );
         _mutateSentiment(
           state,
           'deprecation',
@@ -2164,7 +2434,10 @@ function _applyActions(
       case 'releaseOpenWeights': {
         const model = _findServingModel(state, action.modelId);
         if (!model) {
-          _warn(state, `releaseOpenWeights rejected: unknown model ${action.modelId}`);
+          _warn(
+            state,
+            `releaseOpenWeights rejected: unknown model ${action.modelId}`,
+          );
           break;
         }
         const previousDemandBase = model.demandBase;
@@ -2177,7 +2450,12 @@ function _applyActions(
           -(previousDemandBase - outcome.retainedDemandBase),
           OPEN_WEIGHTS_RAMP_DAYS,
         );
-        _mutateHype(state, 'openRelease', `Open release hype for ${model.name}`, outcome.hypeSpike);
+        _mutateHype(
+          state,
+          'openRelease',
+          `Open release hype for ${model.name}`,
+          outcome.hypeSpike,
+        );
         _mutateEcosystem(
           state,
           'openRelease',
@@ -2216,6 +2494,12 @@ function _applyActions(
               }
               offerId = active.offers[0]!.id;
             }
+            const acceptedOffer = active.offers.find(
+              (offer) => offer.id === offerId,
+            );
+            if (!acceptedOffer) {
+              throw new Error(`Unknown funding offer: ${offerId}`);
+            }
             const transition = createFundingRoundSystem(
               rules.finance.startupRounds.lifecycle,
             ).acceptFundingOffer(capital, offerId, {
@@ -2226,17 +2510,21 @@ function _applyActions(
               ownershipBreakdown(transition.state.capTable).positions.find(
                 (position) => position.holderId === 'founder',
               )?.ownershipFraction ?? 0;
-            return { transition, founderOwnership };
+            return { transition, founderOwnership, acceptedOffer };
           });
           if (result) {
-            state.company.capital = result.transition.state;
-            _mutateCash(
+            const funding = _bookFundingCash(
               state,
-              'funding',
-              'Funding round proceeds',
-              result.transition.cashProceeds,
+              acceptedFundingOfferResult({
+                offer: result.acceptedOffer,
+                transition: result.transition,
+              }),
             );
+            state.company.capital = funding.capital;
             state.company.ownershipFraction = result.founderOwnership;
+            researchTalentFinance.push(
+              _instantCapitalEvidence(state, actorId, origin, funding),
+            );
           }
           break;
         }
@@ -2265,7 +2553,12 @@ function _applyActions(
     });
   }
 
-  return { deprecationToday, actorActions, modelLabEvents };
+  return {
+    deprecationToday,
+    actorActions,
+    modelLabEvents,
+    researchTalentFinance,
+  };
 }
 
 /**
@@ -2283,9 +2576,7 @@ function _planReservations(
   demandGpus: number,
 ): ReservationPlan {
   const fleet = _fleetGpus(state);
-  const richRuns = state.trainingRuns.filter(
-    (run) => run.plan !== undefined,
-  );
+  const richRuns = state.trainingRuns.filter((run) => run.plan !== undefined);
   const legacyAutoRuns = state.trainingRuns.filter(
     (run) => run.plan === undefined && run.autoReserve,
   );
@@ -2316,16 +2607,14 @@ function _planReservations(
     ]),
   );
   const legacyIdle = richAllocation.idleGpus;
-  const autoByRunId = _shareIdleAcrossAutoRuns(
-    legacyAutoRuns,
-    legacyIdle,
-  );
+  const autoByRunId = _shareIdleAcrossAutoRuns(legacyAutoRuns, legacyIdle);
   const totalReserved = state.trainingRuns.reduce((sum, run) => {
     if (run.plan) return sum + (richByRunId.get(run.id) ?? 0);
     if (run.autoReserve) return sum + (autoByRunId.get(run.id) ?? 0);
     return sum + _plannedManualHold(run);
   }, 0);
-  const scale = totalReserved > fleet && totalReserved > 0 ? fleet / totalReserved : 1;
+  const scale =
+    totalReserved > fleet && totalReserved > 0 ? fleet / totalReserved : 1;
   const effectiveByRunId = new Map<string, number>();
   let totalEffectiveReserved = 0;
 
@@ -2488,7 +2777,8 @@ function _growTamDaily(state: GameState): void {
   if (state.market.tamGrowthPerQuarter === 0) {
     return;
   }
-  state.market.tamTokens *= (1 + state.market.tamGrowthPerQuarter) ** (1 / DAYS_PER_QUARTER);
+  state.market.tamTokens *=
+    (1 + state.market.tamGrowthPerQuarter) ** (1 / DAYS_PER_QUARTER);
 }
 
 /** Everything one rival carries from "it has acted" to "it has been paid".
@@ -2498,6 +2788,8 @@ interface RivalDayContext {
   shell: GameState;
   decision: Rival['decision'];
   todayActions: ActorActionOutcome[];
+  /** Instant capital transitions accepted during this actor's board meeting. */
+  actionResearchTalentFinance: ActorResearchTalentFinanceDay[];
   reservations: ReservationPlan;
   momentumKick: number;
   researchSpend: number;
@@ -2548,10 +2840,15 @@ function _isDistressRaise(ruleId: string): boolean {
 function _isTerminallyInsolvent(
   rival: Rival,
   solvency: RivalSolvencyState,
+  financeMode: Ruleset['finance']['mode'],
 ): boolean {
+  const hasFundingPath =
+    financeMode === 'legacy-offer'
+      ? rival.pendingOffer !== undefined
+      : rival.company.capital?.activeRoundId !== undefined;
   return (
     rival.company.cash < 0 &&
-    !rival.pendingOffer &&
+    !hasFundingPath &&
     investorsAreDone(
       solvency.distressedRaises,
       rival.finance.lastClosed?.netBurn ?? 0,
@@ -2574,6 +2871,7 @@ function _advanceRivalLifecycle(
   state: GameState,
   day: number,
   events: GameEvent[],
+  financeMode: Ruleset['finance']['mode'],
 ): RivalSolvencyState {
   const solvency: RivalSolvencyState = { ...rival.solvency };
   if (solvency.status === 'exited') {
@@ -2581,7 +2879,7 @@ function _advanceRivalLifecycle(
   }
 
   if (solvency.status === 'active') {
-    if (!_isTerminallyInsolvent(rival, solvency)) {
+    if (!_isTerminallyInsolvent(rival, solvency, financeMode)) {
       return solvency;
     }
     solvency.status = 'windingDown';
@@ -2626,7 +2924,12 @@ function _fireSaleFleet(shell: GameState, labName: string): void {
   const proceeds =
     shell.company.gpus * shell.gpuMarket.pricePerGpu * RIVAL_FIRE_SALE_FRACTION;
   if (proceeds > 0) {
-    _mutateCash(shell, 'fireSale', `Fire sale of ${labName}'s GPU fleet`, proceeds);
+    _mutateCash(
+      shell,
+      'fireSale',
+      `Fire sale of ${labName}'s GPU fleet`,
+      proceeds,
+    );
   }
   _absorbFleetIntoPools(shell.hyperscalers, shell.company.gpus);
   shell.company.gpus = 0;
@@ -2745,9 +3048,7 @@ function _rivalUserDataObservation(
     unallocatedUsersBySegment,
     idleComputeGpus: Math.max(
       0,
-      _fleetGpus(shell) -
-        Math.max(0, servingForecastGpus) -
-        trainingHolds,
+      _fleetGpus(shell) - Math.max(0, servingForecastGpus) - trainingHolds,
     ),
   };
 }
@@ -2757,10 +3058,7 @@ function _advanceRivalAgents(
   day: number,
   events: GameEvent[],
   rules: Ruleset,
-  assignedCohortForecasts?: ReadonlyMap<
-    string,
-    ActorCohortRequestForecast
-  >,
+  assignedCohortForecasts?: ReadonlyMap<string, ActorCohortRequestForecast>,
 ): RivalDayPlan {
   const actorActions: ActorActionOutcome[] = [];
   const rivalDecisions: RivalDecisionTelemetry[] = [];
@@ -2786,9 +3084,17 @@ function _advanceRivalAgents(
     const rival = rawRival;
     let shell = _rivalShell(state, rival);
     const trustBefore = rival.company.trust;
-    const solvency = _advanceRivalLifecycle(rival, shell, state, day, events);
+    const solvency = _advanceRivalLifecycle(
+      rival,
+      shell,
+      state,
+      day,
+      events,
+      rules.finance.mode,
+    );
     let decision = { ...rival.decision };
     let todayActions: ActorActionOutcome[] = [];
+    let actionResearchTalentFinance: ActorResearchTalentFinanceDay[] = [];
     let deprecationToday = 0;
 
     if (solvency.status === 'exited') {
@@ -2798,6 +3104,7 @@ function _advanceRivalAgents(
         shell,
         decision,
         todayActions,
+        actionResearchTalentFinance,
         reservations: _planReservations(shell, 0),
         momentumKick: 0,
         researchSpend: 0,
@@ -2825,37 +3132,41 @@ function _advanceRivalAgents(
       const fundingOffer = rival.pendingOffer
         ? { ...rival.pendingOffer }
         : undefined;
-      const plan = planRivalDecision({
-        day,
-        quarter: state.quarter,
-        playerBestCapability,
-        benchmarkCeiling: state.market.benchmarkCeiling,
-        rival,
-        rentPerQuarter: state.gpuMarket.rentPerQuarter,
-        gpuSpotPrice: state.gpuMarket.pricePerGpu,
-        openGpuOrderUnits:
-          openOrderFor(state.gpuMarket.producer, rival.id)?.order.units ?? 0,
-        servingForecastGpus,
-        marketOffers,
-        trainingRules: rules.training,
-        modelLabRules: rules.modelLab,
-        acquiredSourceModelLabCorpusIds:
-          rules.dataEconomy.acquiredSourceModelLabCorpusIds,
-        rivalRules: rules.rivals,
-        commercialLimits: rules.dataEconomy.limits,
-        userData:
-          rules.users.enabled && rules.dataEconomy.enabled
-            ? _rivalUserDataObservation(
-                state,
-                shell,
-                rival,
-                servingForecastGpus,
-              )
-            : undefined,
-      }, rules.rivals);
+      const plan = planRivalDecision(
+        {
+          day,
+          quarter: state.quarter,
+          playerBestCapability,
+          benchmarkCeiling: state.market.benchmarkCeiling,
+          rival,
+          rentPerQuarter: state.gpuMarket.rentPerQuarter,
+          gpuSpotPrice: state.gpuMarket.pricePerGpu,
+          openGpuOrderUnits:
+            openOrderFor(state.gpuMarket.producer, rival.id)?.order.units ?? 0,
+          servingForecastGpus,
+          marketOffers,
+          trainingRules: rules.training,
+          modelLabRules: rules.modelLab,
+          acquiredSourceModelLabCorpusIds:
+            rules.dataEconomy.acquiredSourceModelLabCorpusIds,
+          rivalRules: rules.rivals,
+          commercialLimits: rules.dataEconomy.limits,
+          userData:
+            rules.users.enabled && rules.dataEconomy.enabled
+              ? _rivalUserDataObservation(
+                  state,
+                  shell,
+                  rival,
+                  servingForecastGpus,
+                )
+              : undefined,
+        },
+        rules.rivals,
+      );
       const context = _applyActions(shell, plan.actions, rival.id, 'rival');
       deprecationToday = context.deprecationToday;
       todayActions = context.actorActions;
+      actionResearchTalentFinance = context.researchTalentFinance;
       actorActions.push(...todayActions);
       modelLabEvents.push(...context.modelLabEvents);
       const evidenceDay =
@@ -2869,14 +3180,12 @@ function _advanceRivalAgents(
           ? plan.operating.evidenceDay
           : undefined;
       const fundingEvidenceDay =
-        plan.funding.evidenceDay !== undefined &&
-        plan.funding.evidenceDay < day
+        plan.funding.evidenceDay !== undefined && plan.funding.evidenceDay < day
           ? plan.funding.evidenceDay
           : undefined;
       const fundingAccepted = todayActions.some(
         (entry) =>
-          entry.outcome === 'accepted' &&
-          entry.action.type === 'acceptFunding',
+          entry.outcome === 'accepted' && entry.action.type === 'acceptFunding',
       );
       if (fundingAccepted && _isDistressRaise(plan.funding.ruleId)) {
         solvency.distressedRaises += 1;
@@ -2890,14 +3199,10 @@ function _advanceRivalAgents(
         responseRuleId: plan.response.ruleId,
         ...(evidenceDay !== undefined ? { evidenceDay } : {}),
         operatingRuleId: plan.operating.ruleId,
-        ...(operatingEvidenceDay !== undefined
-          ? { operatingEvidenceDay }
-          : {}),
+        ...(operatingEvidenceDay !== undefined ? { operatingEvidenceDay } : {}),
         operatingRationale: plan.operating.rationale,
         fundingRuleId: plan.funding.ruleId,
-        ...(fundingEvidenceDay !== undefined
-          ? { fundingEvidenceDay }
-          : {}),
+        ...(fundingEvidenceDay !== undefined ? { fundingEvidenceDay } : {}),
         ...(plan.funding.evidenceQuarter !== undefined
           ? { fundingEvidenceQuarter: plan.funding.evidenceQuarter }
           : {}),
@@ -2933,8 +3238,7 @@ function _advanceRivalAgents(
         activeProgram: plan.response.activeProgram,
         lastPivotDay: plan.response.lastPivotDay,
         lastResponseRuleId: plan.response.ruleId,
-        lastResponseEvidenceDay:
-          plan.response.lastResponseEvidenceDay,
+        lastResponseEvidenceDay: plan.response.lastResponseEvidenceDay,
         marketResponse: plan.response.marketResponse,
         operatingResponse: operatingBook
           ? {
@@ -2974,7 +3278,9 @@ function _advanceRivalAgents(
       };
       if (
         todayActions.some(
-          (entry) => entry.outcome === 'accepted' && entry.action.type === 'startPretrain',
+          (entry) =>
+            entry.outcome === 'accepted' &&
+            entry.action.type === 'startPretrain',
         )
       ) {
         decision.modelCounter += 1;
@@ -3044,6 +3350,7 @@ function _advanceRivalAgents(
       shell,
       decision,
       todayActions,
+      actionResearchTalentFinance,
       reservations,
       momentumKick,
       researchSpend,
@@ -3082,13 +3389,15 @@ function _settleRivalDay(
   rules: Ruleset,
   preparedUserEconomy?: PreparedUserEconomy,
   cohortServingRows: CohortServingRow[] = [],
-): void {
+): ActorResearchTalentFinanceDayDraft[] {
+  const researchTalentFinance: ActorResearchTalentFinanceDayDraft[] = [];
   state.rivals = plan.contexts.map((context) => {
     const {
       operatingRival,
       shell,
       decision,
       todayActions,
+      actionResearchTalentFinance,
       reservations,
       momentumKick,
       researchSpend,
@@ -3109,11 +3418,10 @@ function _settleRivalDay(
     let settledResearchSpend = researchSpend;
     let settledTalentSpend = talentSpend;
     let settledResearchComputeGpus = researchComputeGpus;
+    let settledResearch: ActorResearchTalentDayResult | undefined;
+    let researchBefore: ResearchPortfolioState | undefined;
     if (rules.research.mode === 'funded-programs') {
-      const requestsByModel = new Map<
-        string,
-        Record<Segment, number>
-      >();
+      const requestsByModel = new Map<string, Record<Segment, number>>();
       for (const request of rivalRequest.modelDemand) {
         const modelRequest =
           requestsByModel.get(request.modelId) ?? emptySegments();
@@ -3124,6 +3432,7 @@ function _settleRivalDay(
         shell,
         reservations,
       );
+      researchBefore = structuredClone(shell.research.portfolio!);
       const funded = _runDailyFundedResearch(
         shell,
         operatingRival.id,
@@ -3140,6 +3449,7 @@ function _settleRivalDay(
       settledResearchSpend = funded.researchSpend;
       settledTalentSpend = funded.talentSpend;
       settledResearchComputeGpus = funded.assignedResearchGpus;
+      settledResearch = funded.evidence;
       settledOperatingRival = _syncRivalResources(
         operatingRival,
         shell,
@@ -3204,7 +3514,10 @@ function _settleRivalDay(
     _updateSentimentForServing(shell, serving.degradation);
     _updateMomentum(shell, serving.degradation, momentumKick);
     _decayHype(shell);
-    _settleDailyFunding(shell, day, rules);
+    const actionFundingEvidence = _mergeActorFundingDayResults(
+      actionResearchTalentFinance,
+      undefined,
+    );
     const opex = _bookOpex(shell);
     const rent = _bookRent(shell);
     const dataLicenses = _bookDataLicenses(shell);
@@ -3272,12 +3585,33 @@ function _settleRivalDay(
       sentiment: rival.company.sentiment,
       momentum: rival.company.momentum,
     };
+    if (rules.research.mode === 'funded-programs') {
+      researchTalentFinance.push({
+        day,
+        actorId: rival.id,
+        actorKind: 'rival',
+        ...(settledResearch ? { research: settledResearch } : {}),
+        ...(researchBefore ? { researchBefore } : {}),
+        ...(actionFundingEvidence && actionFundingEvidence.events.length > 0
+          ? { funding: actionFundingEvidence }
+          : {}),
+        ...(_shouldSnapshotCapital(
+          day,
+          rival.company.capital,
+          actionFundingEvidence,
+        )
+          ? { capital: structuredClone(rival.company.capital!) }
+          : {}),
+      });
+    }
     for (const entry of todayActions) {
       const action = entry.action;
       if (entry.outcome !== 'accepted' || action.type !== 'deploy') {
         continue;
       }
-      const model = rival.models.find((candidate) => candidate.id === action.modelId);
+      const model = rival.models.find(
+        (candidate) => candidate.id === action.modelId,
+      );
       if (!model) {
         continue;
       }
@@ -3297,6 +3631,7 @@ function _settleRivalDay(
       momentum: rival.company.momentum,
     };
   });
+  return researchTalentFinance;
 }
 
 /**
@@ -3304,40 +3639,335 @@ function _settleRivalDay(
  * settled actor evidence. The pure lifecycle owns legal and cap-table changes;
  * this adapter owns the one central cash attribution entry.
  */
+type StartupFundingActorContext = Omit<
+  StartupFinanceActorFacts,
+  'company' | 'models' | 'research'
+>;
+
+/** Settle every rival from the same closed cohort book as the player. Rival
+ * operations are already complete; this pass owns only funding transitions,
+ * cash attribution, and the corresponding detached adapter evidence. */
+function _settleRivalFunding(
+  state: GameState,
+  day: number,
+  rules: Ruleset,
+  publicationSnapshots: ReadonlyMap<string, FinanceSnapshot>,
+  drafts: readonly ActorResearchTalentFinanceDayDraft[],
+): ActorResearchTalentFinanceDayDraft[] {
+  if (rules.finance.mode !== 'startup-rounds') return [...drafts];
+
+  const draftByActor = new Map(drafts.map((draft) => [draft.actorId, draft]));
+  const settledByActor = new Map<string, ActorResearchTalentFinanceDayDraft>();
+  state.rivals = state.rivals.map((rival) => {
+    const draft = draftByActor.get(rival.id);
+    if (!draft) return rival;
+
+    const shell = _rivalShell(state, rival);
+    const daily = _settleDailyFunding(
+      shell,
+      day,
+      rules,
+      {
+        actorId: rival.id,
+        ...(rival.finance.lastClosed
+          ? { finance: rival.finance.lastClosed }
+          : {}),
+        userMarket: state.userMarket,
+        marketFrontierCapability: _maxBenchmarkCapability(state),
+      },
+      publicationSnapshots.get(rival.id),
+    );
+    const funding = _combineActorFundingDayResults([
+      ...(draft.funding ? [draft.funding] : []),
+      ...(daily ? [daily] : []),
+    ]);
+    const settledRival = _syncRivalResources(rival, shell, rival.decision);
+    const rivalWithSettledCash =
+      settledRival.lastDayStats?.day === day
+        ? {
+            ...settledRival,
+            lastDayStats: {
+              ...settledRival.lastDayStats,
+              cash: settledRival.company.cash,
+            },
+          }
+        : settledRival;
+    settledByActor.set(rival.id, {
+      ...draft,
+      ...(funding && funding.events.length > 0 ? { funding } : {}),
+      ...(_shouldSnapshotCapital(day, rivalWithSettledCash.company.capital, funding)
+        ? { capital: structuredClone(rivalWithSettledCash.company.capital!) }
+        : {}),
+    });
+    return rivalWithSettledCash;
+  });
+
+  return drafts.map((draft) => settledByActor.get(draft.actorId) ?? draft);
+}
+
+/**
+ * Freeze offer-pricing facts at one complete public boundary: the state that
+ * entered this tick. Daily serving, research, and cost work can then proceed
+ * without creating a hybrid snapshot whose fields come from different days.
+ */
+function _fundingPublicationSnapshots(
+  state: Readonly<GameState>,
+  day: number,
+  rules: Ruleset,
+): ReadonlyMap<string, FinanceSnapshot> {
+  const snapshots = new Map<string, FinanceSnapshot>();
+  if (rules.finance.mode !== 'startup-rounds') return snapshots;
+
+  const actors = [
+    { actorId: 'player', capital: state.company.capital },
+    ...state.rivals.map((rival) => ({
+      actorId: rival.id,
+      capital: rival.company.capital,
+    })),
+  ];
+  for (const actor of actors) {
+    const activeRound = actor.capital?.activeRoundId
+      ? actor.capital.rounds.find(
+          (round) => round.id === actor.capital?.activeRoundId,
+        )
+      : undefined;
+    if (
+      activeRound?.status !== 'preparing' ||
+      day <
+        activeRound.openedDay +
+          rules.finance.startupRounds.preparationDays ||
+      day > activeRound.closesDay
+    ) {
+      continue;
+    }
+    snapshots.set(
+      actor.actorId,
+      buildStartupFinanceSnapshot(state, actor.actorId),
+    );
+  }
+  return snapshots;
+}
+
 function _settleDailyFunding(
   state: GameState,
   day: number,
   rules: Ruleset,
-): void {
+  actor: StartupFundingActorContext,
+  publicationSnapshot?: FinanceSnapshot,
+): ActorFundingDayResult | undefined {
   if (rules.finance.mode !== 'startup-rounds' || !state.company.capital) {
     return;
   }
 
+  const dailySnapshot = buildStartupFinanceSnapshotFromActor({
+    ...actor,
+    company: state.company,
+    models: state.models,
+    research: state.research,
+  });
+  const activeRound = state.company.capital.activeRoundId
+    ? state.company.capital.rounds.find(
+        (round) => round.id === state.company.capital?.activeRoundId,
+      )
+    : undefined;
+  const shouldPublish =
+    activeRound?.status === 'preparing' &&
+    day >=
+      activeRound.openedDay + rules.finance.startupRounds.preparationDays &&
+    day <= activeRound.closesDay;
   const evidence = {
     day,
     metrics: {
       'released-model': _servableModels(state).length,
+      mau: dailySnapshot.mau,
     },
   } as const;
-  const result = settleActorFundingDay({
-    capital: state.company.capital,
-    evidence,
-    rules: rules.finance.startupRounds.lifecycle,
-  });
-  for (const contribution of result.cashContributions) {
+  const results: ActorFundingDayResult[] = [];
+
+  // Close older accepted obligations first. A same-day milestone can issue
+  // shares, so the next offer book must use the resulting fully diluted table.
+  const settledObligations = _bookFundingCash(
+    state,
+    settleActorFundingDay({
+      capital: state.company.capital,
+      evidence,
+      rules: rules.finance.startupRounds.lifecycle,
+    }),
+  );
+  results.push(settledObligations);
+  state.company.capital = structuredClone(settledObligations.capital);
+  state.company.ownershipFraction =
+    ownershipBreakdown(settledObligations.capital.capTable).positions.find(
+      ({ holderId }) => holderId === 'founder',
+    )?.ownershipFraction ?? 0;
+
+  if (shouldPublish) {
+    if (!publicationSnapshot) {
+      throw new Error(
+        `Funding publication for ${actor.actorId} has no tick-start snapshot.`,
+      );
+    }
+    const currentRound = state.company.capital.activeRoundId
+      ? state.company.capital.rounds.find(
+          (round) => round.id === state.company.capital?.activeRoundId,
+        )
+      : undefined;
+    if (!currentRound || currentRound.status !== 'preparing') {
+      throw new Error(
+        `Funding publication for ${actor.actorId} lost its preparing round.`,
+      );
+    }
+    const valuation = createStartupValuationModel(
+      rules.finance.startupRounds.valuation,
+    ).value(publicationSnapshot);
+    let drawIndex = 0;
+    const roundSequence = state.company.capital.nextRoundSequence - 1;
+    const offers = createFundingPolicy(
+      rules.finance.startupRounds.policy,
+    ).createOffers({
+      snapshot: publicationSnapshot,
+      valuation,
+      capital: state.company.capital,
+      round: currentRound,
+      rng: () => fundingPolicyDraw(state.seed, day, roundSequence, drawIndex++),
+    });
+    const published = _bookFundingCash(
+      state,
+      settleActorFundingDay({
+        capital: state.company.capital,
+        evidence,
+        rules: rules.finance.startupRounds.lifecycle,
+        publication: { offers, snapshot: publicationSnapshot, valuation },
+      }),
+    );
+    results.push(published);
+    state.company.capital = structuredClone(published.capital);
+    state.company.ownershipFraction =
+      ownershipBreakdown(published.capital.capTable).positions.find(
+        ({ holderId }) => holderId === 'founder',
+      )?.ownershipFraction ?? 0;
+  }
+
+  return _combineActorFundingDayResults(results);
+}
+
+/** Book each proceeds-bearing lifecycle event through the central accrual
+ * helper and return the exact before/contribution/after evidence. Event order
+ * and contribution order are one contract of the pure funding adapter. */
+function _bookFundingCash(
+  state: GameState,
+  result: Readonly<ActorFundingDayResult>,
+): ActorFundingDayResult {
+  let contributionIndex = 0;
+  const events = result.events.map((event) => {
+    if (event.cashProceeds === 0) return structuredClone(event);
+    const contribution = result.cashContributions[contributionIndex++];
+    if (!contribution || contribution.amount !== event.cashProceeds) {
+      throw new Error(
+        `Funding event ${event.kind}:${event.trancheId ?? event.roundId} has no matching cash contribution.`,
+      );
+    }
+    const before = state.company.cash;
     _mutateCash(
       state,
       contribution.source,
       contribution.label,
       contribution.amount,
     );
+    return {
+      ...structuredClone(event),
+      cashTrace: {
+        before,
+        contributions: [structuredClone(contribution)],
+        after: state.company.cash,
+      },
+    };
+  });
+  if (contributionIndex !== result.cashContributions.length) {
+    throw new Error(
+      'Funding cash contribution has no matching lifecycle event.',
+    );
   }
+  return structuredClone({ ...result, events });
+}
 
-  state.company.capital = structuredClone(result.capital);
-  state.company.ownershipFraction =
-    ownershipBreakdown(result.capital.capTable).positions.find(
-      ({ holderId }) => holderId === 'founder',
-    )?.ownershipFraction ?? 0;
+/** Preserve instant canonical-action transitions when the rest of the same
+ * tick also settles the daily funding lifecycle. Cash was already booked by
+ * each transition; this helper only combines detached evidence in causal
+ * order, with the daily result owning the final capital state. */
+function _mergeActorFundingDayResults(
+  actionEvidence: readonly ActorResearchTalentFinanceDay[],
+  daily: ActorFundingDayResult | undefined,
+): ActorFundingDayResult | undefined {
+  const actionResults = actionEvidence.flatMap(({ funding }) =>
+    funding ? [funding] : [],
+  );
+  return _combineActorFundingDayResults([
+    ...actionResults,
+    ...(daily ? [daily] : []),
+  ]);
+}
+
+function _combineActorFundingDayResults(
+  results: readonly ActorFundingDayResult[],
+): ActorFundingDayResult | undefined {
+  if (results.length === 0) return undefined;
+
+  const final = results.at(-1)!;
+  return structuredClone({
+    capital: final.capital,
+    cashContributions: results.flatMap(({ cashContributions }) =>
+      structuredClone(cashContributions),
+    ),
+    fundedTrancheIds: [
+      ...new Set(results.flatMap(({ fundedTrancheIds }) => fundedTrancheIds)),
+    ].sort(),
+    cancelledTrancheIds: [
+      ...new Set(
+        results.flatMap(({ cancelledTrancheIds }) => cancelledTrancheIds),
+      ),
+    ].sort(),
+    events: results.flatMap(({ events }) => structuredClone(events)),
+  });
+}
+
+function _shouldSnapshotCapital(
+  day: number,
+  capital: Readonly<NonNullable<GameState['company']['capital']>> | undefined,
+  funding: ActorFundingDayResult | undefined,
+): boolean {
+  if (!capital) return false;
+  return (
+    day === 1 ||
+    (funding?.events.length ?? 0) > 0 ||
+    capital.rounds.some((round) => round.openedDay === day)
+  );
+}
+
+/** Add the final compatibility company facts, then detach the full adapter
+ * record from the returned simulation state. Quarter-close valuation changes
+ * are complete before this helper runs. */
+function _finalizeResearchTalentFinanceEvidence(
+  state: Readonly<GameState>,
+  drafts: readonly ActorResearchTalentFinanceDayDraft[],
+): ActorResearchTalentFinanceDay[] {
+  return drafts.map((draft) => {
+    const company =
+      draft.actorKind === 'player'
+        ? state.company
+        : state.rivals.find((rival) => rival.id === draft.actorId)?.company;
+    if (!company) {
+      throw new Error(
+        `Cannot finalize research, talent, and finance evidence for unknown actor ${draft.actorId}.`,
+      );
+    }
+    return structuredClone({
+      ...draft,
+      cash: company.cash,
+      valuation: company.valuation,
+      ownershipFraction: company.ownershipFraction,
+    });
+  });
 }
 
 /** Close only the rival's finance books. Market, benchmark, events, and player
@@ -3346,6 +3976,7 @@ function _closeRivalQuarterFinance(
   rival: Rival,
   quarter: number,
   closedDay: number,
+  financeMode: Ruleset['finance']['mode'],
   userQuality?: UserQualityValuationInput,
 ): Rival {
   const ledger =
@@ -3376,6 +4007,8 @@ function _closeRivalQuarterFinance(
     patience: { distressedRaises: rival.solvency.distressedRaises },
     userQuality,
   });
+  const legacyOffer =
+    financeMode === 'legacy-offer' ? settlement.offer : undefined;
   const book = {
     quarter: ledger.quarter,
     revenue: ledger.revenue,
@@ -3396,7 +4029,7 @@ function _closeRivalQuarterFinance(
     cash: rival.company.cash,
     ownershipFraction: rival.company.ownershipFraction,
     lastRoundValuation: rival.lastRoundValuation,
-    offer: settlement.offer ? { ...settlement.offer } : undefined,
+    offer: legacyOffer ? { ...legacyOffer } : undefined,
   };
 
   return {
@@ -3405,9 +4038,7 @@ function _closeRivalQuarterFinance(
       ...rival.company,
       valuation: settlement.valuation,
     },
-    pendingOffer: settlement.offer
-      ? { ...settlement.offer }
-      : undefined,
+    pendingOffer: legacyOffer ? { ...legacyOffer } : undefined,
     finance: {
       current: emptyQuarterFinanceLedger(quarter + 1),
       lastClosed: summary,
@@ -3426,8 +4057,7 @@ function _recordRivalMarketEvidence(
 ): void {
   const ranked = [...dayStats.shares].sort(
     (left, right) =>
-      right.share - left.share ||
-      left.actorId.localeCompare(right.actorId),
+      right.share - left.share || left.actorId.localeCompare(right.actorId),
   );
   const rankByActor = new Map(
     ranked.map((entry, index) => [entry.actorId, index + 1] as const),
@@ -3435,9 +4065,7 @@ function _recordRivalMarketEvidence(
   const leader = ranked[0];
 
   state.rivals = state.rivals.map((rival) => {
-    const share = dayStats.shares.find(
-      (entry) => entry.actorId === rival.id,
-    );
+    const share = dayStats.shares.find((entry) => entry.actorId === rival.id);
     if (!share) {
       return rival;
     }
@@ -3449,8 +4077,7 @@ function _recordRivalMarketEvidence(
         marketMemory: compactRivalMarketMemory(
           recordRivalMarketEvidence(rival.decision.marketMemory, {
             day: dayStats.day,
-            quarter:
-              Math.floor((dayStats.day - 1) / DAYS_PER_QUARTER) + 1,
+            quarter: Math.floor((dayStats.day - 1) / DAYS_PER_QUARTER) + 1,
             marketShare: share.share,
             rank: rankByActor.get(rival.id),
             segmentShares: { ...share.segmentShares },
@@ -3516,7 +4143,12 @@ function _rivalShell(state: GameState, rival: Rival): GameState {
     pendingOffer: rival.pendingOffer ? { ...rival.pendingOffer } : undefined,
     lastRoundValuation: rival.lastRoundValuation,
     eventsEnabled: false,
-    accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
+    accrual: {
+      startValues: {},
+      contributions: {},
+      headlines: [],
+      warnings: [],
+    },
   };
 }
 
@@ -3560,7 +4192,9 @@ function _projectRivalActions(
     }
     const action = entry.action;
     if (action.type === 'deploy') {
-      const model = projected.models.find((candidate) => candidate.id === action.modelId);
+      const model = projected.models.find(
+        (candidate) => candidate.id === action.modelId,
+      );
       if (!model) {
         continue;
       }
@@ -3574,7 +4208,9 @@ function _projectRivalActions(
         momentum: projected.company.momentum,
       };
     } else if (action.type === 'setPrice') {
-      const model = projected.models.find((candidate) => candidate.id === action.modelId);
+      const model = projected.models.find(
+        (candidate) => candidate.id === action.modelId,
+      );
       if (model?.name === projected.modelName) {
         projected = { ...projected, price: model.price };
       }
@@ -3743,12 +4379,16 @@ function _advanceTraining(
       model.stats.capability = posttrainCapability(
         model.baseCapability,
         state.research.multipliers.postTrainHeadroom,
-        model.investedPosttrainCompute + advanced.investedGpuDays * computeNoise,
+        model.investedPosttrainCompute +
+          advanced.investedGpuDays * computeNoise,
       );
-      const gains = posttrainBenchGains(model.stats.capability - previousCapability);
+      const gains = posttrainBenchGains(
+        model.stats.capability - previousCapability,
+      );
       model.stats.knowledge += gains.knowledge;
       model.stats.alignment += gains.alignment;
-      model.stats.capability = (model.stats.knowledge + model.stats.alignment) / 2;
+      model.stats.capability =
+        (model.stats.knowledge + model.stats.alignment) / 2;
       model.investedPosttrainCompute += advanced.investedGpuDays;
       if (model.identity) {
         model.identity = resnapshotPosttrainedIdentity(model.identity, {
@@ -3823,9 +4463,7 @@ function _advanceTraining(
   return momentumKick;
 }
 
-function _redistributeRemainingModelLabAllocations(
-  runs: TrainingRun[],
-): void {
+function _redistributeRemainingModelLabAllocations(runs: TrainingRun[]): void {
   const richRuns = runs.filter((run) => run.plan && run.allocation);
   if (richRuns.length === 0) return;
   const total = richRuns.reduce(
@@ -3838,7 +4476,7 @@ function _redistributeRemainingModelLabAllocations(
     const sharePercent =
       index === richRuns.length - 1
         ? Math.max(0, 100 - assigned)
-        : equal ?? ((run.allocation?.sharePercent ?? 0) / total) * 100;
+        : (equal ?? ((run.allocation?.sharePercent ?? 0) / total) * 100);
     assigned += sharePercent;
     run.allocation = { runId: run.id, sharePercent };
   }
@@ -4029,11 +4667,7 @@ function _runDailyFundedResearch(
       contribution.amount,
     );
   }
-  _applyFundedResearchEffects(
-    state,
-    portfolio,
-    evidence.portfolio,
-  );
+  _applyFundedResearchEffects(state, portfolio, evidence.portfolio);
   state.research.portfolio = structuredClone(evidence.portfolio);
 
   return {
@@ -4086,8 +4720,7 @@ function _userQualityValuation(
   const weighted = (field: 'loyalty' | 'satisfaction'): number =>
     retainedUsers > 0
       ? cohorts.reduce(
-          (total, cohort) =>
-            total + Math.max(0, cohort.users) * cohort[field],
+          (total, cohort) => total + Math.max(0, cohort.users) * cohort[field],
           0,
         ) / retainedUsers
       : 0;
@@ -4115,8 +4748,8 @@ function _userMarketActors(
     awareness,
     trust,
     models: models
-      .filter((model) =>
-        model.status === 'serving' || model.status === 'openWeights',
+      .filter(
+        (model) => model.status === 'serving' || model.status === 'openWeights',
       )
       .map((model) => ({
         modelId: model.id,
@@ -4221,10 +4854,11 @@ function _projectCohortDemandCompatibility(
     tracePlayer: boolean,
   ) => {
     for (const model of models) {
-      const serving = model.status === 'serving' || model.status === 'openWeights';
+      const serving =
+        model.status === 'serving' || model.status === 'openWeights';
       const totals = serving
-        ? requestedByModel.get(`${actorId}\u0000${model.id}`)?.totals ??
-          emptySegments()
+        ? (requestedByModel.get(`${actorId}\u0000${model.id}`)?.totals ??
+          emptySegments())
         : emptySegments();
       const requestedToday = sumSegments(totals);
       const projected = requestedToday * DAYS_PER_QUARTER;
@@ -4398,28 +5032,30 @@ function _applyDataEconomySettlement(
       cash: rival.company.cash - syntheticSpend,
       trust,
     };
-    const lastDayStats = rival.lastDayStats?.day === day
-      ? {
-          ...rival.lastDayStats,
-          cash: company.cash,
-          costToday: rival.lastDayStats.costToday + syntheticSpend,
-          netToday: rival.lastDayStats.netToday - syntheticSpend,
-          trust,
-          trustDelta: rival.lastDayStats.trustDelta + trustDelta,
-        }
-      : rival.lastDayStats;
-    const finance = syntheticSpend > 0
-      ? {
-          ...rival.finance,
-          current: accrueQuarterFinance(rival.finance.current, {
-            revenue: 0,
-            opex: 0,
-            research: 0,
-            rent: 0,
-            dataLicenses: syntheticSpend,
-          }),
-        }
-      : rival.finance;
+    const lastDayStats =
+      rival.lastDayStats?.day === day
+        ? {
+            ...rival.lastDayStats,
+            cash: company.cash,
+            costToday: rival.lastDayStats.costToday + syntheticSpend,
+            netToday: rival.lastDayStats.netToday - syntheticSpend,
+            trust,
+            trustDelta: rival.lastDayStats.trustDelta + trustDelta,
+          }
+        : rival.lastDayStats;
+    const finance =
+      syntheticSpend > 0
+        ? {
+            ...rival.finance,
+            current: accrueQuarterFinance(rival.finance.current, {
+              revenue: 0,
+              opex: 0,
+              research: 0,
+              rent: 0,
+              dataLicenses: syntheticSpend,
+            }),
+          }
+        : rival.finance;
     return { ...rival, company, lastDayStats, finance };
   });
 
@@ -4518,9 +5154,7 @@ function _rivalMarketOffers(
       actorId: context.operatingRival.id,
       modelId: allocation.modelId,
       appealBySegment: { ...allocation.demandBySegment },
-      qualityBySegment: model
-        ? _modelQualityBySegment(model)
-        : emptySegments(),
+      qualityBySegment: model ? _modelQualityBySegment(model) : emptySegments(),
       halo: appeal.halo,
     };
   });
@@ -4655,7 +5289,9 @@ function _serveDaily(
   });
 
   for (const modelOutcome of outcome.models) {
-    const model = models.find((candidate) => candidate.id === modelOutcome.modelId);
+    const model = models.find(
+      (candidate) => candidate.id === modelOutcome.modelId,
+    );
     if (!model) {
       continue;
     }
@@ -4728,7 +5364,8 @@ function _marketShareStats(
 ): Pick<DayStats, 'marketShare' | 'shares'> {
   const labels = new Map(
     state.rivals.map(
-      (rival) => [rival.id, { lab: rival.name, strategy: rival.strategy }] as const,
+      (rival) =>
+        [rival.id, { lab: rival.name, strategy: rival.strategy }] as const,
     ),
   );
   const totalServed = actorStats.reduce(
@@ -4781,13 +5418,17 @@ function _advanceDemandRamps(state: GameState): Set<string> {
     const transfer =
       nextDay >= ramp.days
         ? ramp.remaining
-        : ramp.remaining * (_rampWeight(nextDay, ramp.days) / _remainingRampWeight(nextDay, ramp.days));
+        : ramp.remaining *
+          (_rampWeight(nextDay, ramp.days) /
+            _remainingRampWeight(nextDay, ramp.days));
     model.demandBase = Math.max(0, model.demandBase + transfer);
     _accrueDemand(
       state,
       model,
       transfer >= 0 ? 'launch' : 'openRelease',
-      transfer >= 0 ? `Launch adoption for ${model.name}` : `Open release demand shift for ${model.name}`,
+      transfer >= 0
+        ? `Launch adoption for ${model.name}`
+        : `Open release demand shift for ${model.name}`,
       transfer,
     );
 
@@ -4814,7 +5455,8 @@ function _switchDemandDaily(state: GameState): void {
     for (const segment of _segmentKeys()) {
       bySegment[segment] = Math.max(
         0,
-        model.demandBase * mix[segment] + (deltas.get(model.id)?.[segment] ?? 0),
+        model.demandBase * mix[segment] +
+          (deltas.get(model.id)?.[segment] ?? 0),
       );
     }
 
@@ -4853,7 +5495,12 @@ function _updateTrust(
 ): void {
   if (degradation > 0) {
     const penalty = (TRUST_PENALTY_UNSERVED * degradation) / DAYS_PER_QUARTER;
-    _mutateTrust(state, 'unservedDemand', 'Trust penalty from unmet demand', -penalty);
+    _mutateTrust(
+      state,
+      'unservedDemand',
+      'Trust penalty from unmet demand',
+      -penalty,
+    );
     return;
   }
 
@@ -4867,12 +5514,23 @@ function _updateTrust(
     bestServingCapability >= TRUST_RECOVERY_MIN_CAPABILITY &&
     state.company.trust < 100
   ) {
-    const recovery = Math.min(TRUST_RECOVERY_NO_OUTAGE / DAYS_PER_QUARTER, 100 - state.company.trust);
-    _mutateTrust(state, 'trustRecovery', 'Trust rebuilt by flawless serving', recovery);
+    const recovery = Math.min(
+      TRUST_RECOVERY_NO_OUTAGE / DAYS_PER_QUARTER,
+      100 - state.company.trust,
+    );
+    _mutateTrust(
+      state,
+      'trustRecovery',
+      'Trust rebuilt by flawless serving',
+      recovery,
+    );
   }
 }
 
-function _updateSentimentForServing(state: GameState, degradation: number): void {
+function _updateSentimentForServing(
+  state: GameState,
+  degradation: number,
+): void {
   if (degradation <= 0) {
     return;
   }
@@ -4884,7 +5542,11 @@ function _updateSentimentForServing(state: GameState, degradation: number): void
   );
 }
 
-function _updateMomentum(state: GameState, degradation: number, kick: number): void {
+function _updateMomentum(
+  state: GameState,
+  degradation: number,
+  kick: number,
+): void {
   const drift =
     state.company.sentiment > 60
       ? MOMENTUM_SENTIMENT_DRIFT
@@ -4894,13 +5556,21 @@ function _updateMomentum(state: GameState, degradation: number, kick: number): v
   const degraded = degradation > 0 ? MOMENTUM_ON_DEGRADED_DAY : 0;
   state.company.momentum = Math.min(
     1,
-    Math.max(-1, state.company.momentum * MOMENTUM_DECAY_DAILY + drift + degraded + kick),
+    Math.max(
+      -1,
+      state.company.momentum * MOMENTUM_DECAY_DAILY + drift + degraded + kick,
+    ),
   );
 }
 
 function _decayHype(state: GameState): void {
   const nextHype = state.company.hype * HYPE_DECAY ** (1 / DAYS_PER_QUARTER);
-  _mutateHype(state, 'hypeDecay', 'Daily hype decay', nextHype - state.company.hype);
+  _mutateHype(
+    state,
+    'hypeDecay',
+    'Daily hype decay',
+    nextHype - state.company.hype,
+  );
 }
 
 function _bookOpex(state: GameState): number {
@@ -4934,7 +5604,8 @@ function _bookRent(state: GameState): number {
   // before rentals were attributed — bill at the headline quote rather than
   // riding free. Rent is a cost the books must always see.
   quarterly +=
-    Math.max(0, state.company.rentedGpus - attributed) * state.gpuMarket.rentPerQuarter;
+    Math.max(0, state.company.rentedGpus - attributed) *
+    state.gpuMarket.rentPerQuarter;
   if (quarterly <= 0) {
     return 0;
   }
@@ -4957,11 +5628,20 @@ function _bookDataLicenses(state: GameState): number {
   return dailyFees;
 }
 
-function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): QuarterReport {
+function _closeQuarter(
+  state: GameState,
+  rng: Rng,
+  events: GameEvent[],
+): QuarterReport {
+  const rules = _rulesForState(state);
   const quarter = state.quarter;
-  const startRank = state.accrual.startValues.benchmarkRank ?? playerBenchmarkRank(state);
+  const startRank =
+    state.accrual.startValues.benchmarkRank ?? playerBenchmarkRank(state);
 
-  const saturation = checkSaturation(state.market, _maxBenchmarkCapability(state));
+  const saturation = checkSaturation(
+    state.market,
+    _maxBenchmarkCapability(state),
+  );
   state.market = saturation.market;
   if (saturation.headline) {
     state.accrual.headlines.push(saturation.headline);
@@ -4970,8 +5650,16 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
   const endRank = playerBenchmarkRank(state);
   const rankBonus = _rankHypeBonus(startRank, endRank);
   if (rankBonus !== 0) {
-    _mutateHype(state, 'benchmarkRank', 'Benchmark rank improvement hype', rankBonus);
-    state.company.momentum = Math.min(1, Math.max(-1, state.company.momentum + MOMENTUM_ON_RANK_GAIN));
+    _mutateHype(
+      state,
+      'benchmarkRank',
+      'Benchmark rank improvement hype',
+      rankBonus,
+    );
+    state.company.momentum = Math.min(
+      1,
+      Math.max(-1, state.company.momentum + MOMENTUM_ON_RANK_GAIN),
+    );
   }
 
   _applyEvent(state, rng);
@@ -4988,12 +5676,9 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
       -_sourceTotal(state, 'cash', 'research') -
         _sourcePrefixTotal(state, 'cash', 'research:'),
     ),
-    ...(_rulesForState(state).talent.mode === 'aggregate'
+    ...(rules.talent.mode === 'aggregate'
       ? {
-          talent: Math.max(
-            0,
-            -_sourceTotal(state, 'cash', 'talent:salary'),
-          ),
+          talent: Math.max(0, -_sourceTotal(state, 'cash', 'talent:salary')),
         }
       : {}),
     rent: Math.max(0, -_sourceTotal(state, 'cash', 'rent')),
@@ -5009,7 +5694,7 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
     hype: state.company.hype,
     cash: state.company.cash,
     lastRoundValuation: state.lastRoundValuation,
-    userQuality: _userQualityValuation(state, 'player', _rulesForState(state)),
+    userQuality: _userQualityValuation(state, 'player', rules),
   });
   _mutateValuation(
     state,
@@ -5018,9 +5703,9 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
     settlement.valuation - state.company.valuation,
   );
 
-  state.pendingOffer = settlement.offer
-    ? { ...settlement.offer }
-    : undefined;
+  const legacyOffer =
+    rules.finance.mode === 'legacy-offer' ? settlement.offer : undefined;
+  state.pendingOffer = legacyOffer ? { ...legacyOffer } : undefined;
   if (state.pendingOffer) {
     events.push({
       kind: 'offerReceived',
@@ -5044,7 +5729,7 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
     cash: state.company.cash,
     ownershipFraction: state.company.ownershipFraction,
     lastRoundValuation: state.lastRoundValuation,
-    offer: settlement.offer ? { ...settlement.offer } : undefined,
+    offer: legacyOffer ? { ...legacyOffer } : undefined,
   };
   state.lastClosedFinance = { ...playerFinance };
   const rivalFinance = state.rivals.flatMap(
@@ -5077,7 +5762,12 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
 
   state.quarter += 1;
   state.dayOfQuarter = 1;
-  state.accrual = { startValues: {}, contributions: {}, headlines: [], warnings: [] };
+  state.accrual = {
+    startValues: {},
+    contributions: {},
+    headlines: [],
+    warnings: [],
+  };
   return report;
 }
 
@@ -5142,34 +5832,64 @@ function _metricValue(state: GameState, metric: string): number {
   }
 }
 
-function _mutateCash(state: GameState, source: string, label: string, amount: number): void {
+function _mutateCash(
+  state: GameState,
+  source: string,
+  label: string,
+  amount: number,
+): void {
   state.company.cash += amount;
   _accrue(state, 'cash', source, label, amount);
 }
 
-function _mutateHype(state: GameState, source: string, label: string, amount: number): void {
+function _mutateHype(
+  state: GameState,
+  source: string,
+  label: string,
+  amount: number,
+): void {
   state.company.hype += amount;
   _accrue(state, 'hype', source, label, amount);
 }
 
-function _mutateTrust(state: GameState, source: string, label: string, amount: number): void {
+function _mutateTrust(
+  state: GameState,
+  source: string,
+  label: string,
+  amount: number,
+): void {
   const before = state.company.trust;
   state.company.trust = Math.min(100, Math.max(0, before + amount));
   _accrue(state, 'trust', source, label, state.company.trust - before);
 }
 
-function _mutateSentiment(state: GameState, source: string, label: string, amount: number): void {
+function _mutateSentiment(
+  state: GameState,
+  source: string,
+  label: string,
+  amount: number,
+): void {
   const before = state.company.sentiment;
   state.company.sentiment = Math.min(100, Math.max(0, before + amount));
   _accrue(state, 'sentiment', source, label, state.company.sentiment - before);
 }
 
-function _mutateEcosystem(state: GameState, source: string, label: string, amount: number): void {
+function _mutateEcosystem(
+  state: GameState,
+  source: string,
+  label: string,
+  amount: number,
+): void {
   state.company.ecosystem += amount;
   _accrue(state, 'ecosystem', source, label, amount);
 }
 
-function _mutateValuation(state: GameState, source: string, label: string, amount: number): void {
+function _mutateValuation(
+  state: GameState,
+  source: string,
+  label: string,
+  amount: number,
+): void {
   state.company.valuation += amount;
   _accrue(state, 'valuation', source, label, amount);
 }
@@ -5199,7 +5919,8 @@ function _accrue(
   }
   const existing = state.accrual.contributions[metric] ?? [];
   const current = existing.find(
-    (contribution) => contribution.source === source && contribution.label === label,
+    (contribution) =>
+      contribution.source === source && contribution.label === label,
   );
   if (current) {
     current.amount += amount;
@@ -5217,11 +5938,18 @@ function _isFiniteNonNegativeInteger(value: number): boolean {
   return Number.isFinite(value) && Number.isInteger(value) && value >= 0;
 }
 
-function _clampReservation(state: GameState, requested: number, action: string): number {
+function _clampReservation(
+  state: GameState,
+  requested: number,
+  action: string,
+): number {
   const normalized = Math.max(0, requested);
   const clamped = Math.min(normalized, _fleetGpus(state));
   if (clamped !== normalized) {
-    _warn(state, `${action} reservation clamped to the GPU fleet (owned + rented)`);
+    _warn(
+      state,
+      `${action} reservation clamped to the GPU fleet (owned + rented)`,
+    );
   }
   return clamped;
 }
@@ -5287,7 +6015,10 @@ function _releaseGpus(state: GameState, wanted: number): number {
   const moves = releaseToPools(state.hyperscalers, rentals, wanted);
   let total = 0;
   for (const move of moves) {
-    rentals[move.hostId] = Math.max(0, (rentals[move.hostId] ?? 0) + move.units);
+    rentals[move.hostId] = Math.max(
+      0,
+      (rentals[move.hostId] ?? 0) + move.units,
+    );
     total -= move.units;
   }
   state.company.rentedGpus = Math.max(0, state.company.rentedGpus - total);
@@ -5326,7 +6057,11 @@ function _rejectSecondGpuOrder(state: GameState, buyerId: string): boolean {
 }
 
 /** Place one lab's committed backorder and take the cash for it today. */
-function _placeLabGpuOrder(state: GameState, buyerId: string, units: number): void {
+function _placeLabGpuOrder(
+  state: GameState,
+  buyerId: string,
+  units: number,
+): void {
   const price = state.gpuMarket.pricePerGpu;
   placeGpuOrder(state.gpuMarket.producer, {
     buyerId,
@@ -5355,7 +6090,9 @@ function _advanceProducerDay(state: GameState, day: number): void {
       arrivesOnDay: day + GPU_SHIPPING_FLOOR_DAYS,
     };
     if (order.buyerKind === 'hyperscaler') {
-      const host = state.hyperscalers.find((candidate) => candidate.id === order.buyerId);
+      const host = state.hyperscalers.find(
+        (candidate) => candidate.id === order.buyerId,
+      );
       if (host) {
         host.standingOrders = Math.max(0, host.standingOrders - order.units);
         host.pendingDeliveries.push(delivery);
@@ -5366,7 +6103,9 @@ function _advanceProducerDay(state: GameState, day: number): void {
       state.pendingGpuDeliveries.push(delivery);
       continue;
     }
-    const rival = state.rivals.find((candidate) => candidate.id === order.buyerId);
+    const rival = state.rivals.find(
+      (candidate) => candidate.id === order.buyerId,
+    );
     // A lab that exited while its order was in the queue does not come back
     // for the racks; the units are simply never claimed.
     rival?.pendingGpuDeliveries.push(delivery);
@@ -5375,7 +6114,10 @@ function _advanceProducerDay(state: GameState, day: number): void {
 
 /** Split a wound-down lab's racks across the pools, in proportion to how big
  * each already is — the buyers with the most datacentre space take the most. */
-function _absorbFleetIntoPools(hyperscalers: Hyperscaler[], units: number): void {
+function _absorbFleetIntoPools(
+  hyperscalers: Hyperscaler[],
+  units: number,
+): void {
   const whole = Math.max(0, Math.round(units));
   if (whole <= 0 || hyperscalers.length === 0) {
     return;
@@ -5430,10 +6172,17 @@ function _normalizedAutoRent(
   action: Extract<PlayerAction, { type: 'setAutoRent' }>,
 ): AutoRentSettings | undefined {
   const existing = state.company.autoRent;
-  const maxRatePerQuarter = action.maxRatePerQuarter ?? existing?.maxRatePerQuarter ?? AUTO_RENT_DEFAULT_MAX_RATE;
-  const maxGpus = action.maxGpus ?? existing?.maxGpus ?? AUTO_RENT_DEFAULT_MAX_GPUS;
+  const maxRatePerQuarter =
+    action.maxRatePerQuarter ??
+    existing?.maxRatePerQuarter ??
+    AUTO_RENT_DEFAULT_MAX_RATE;
+  const maxGpus =
+    action.maxGpus ?? existing?.maxGpus ?? AUTO_RENT_DEFAULT_MAX_GPUS;
   if (!Number.isFinite(maxRatePerQuarter) || maxRatePerQuarter < 0) {
-    _warn(state, 'setAutoRent rejected: maxRatePerQuarter must be a non-negative number');
+    _warn(
+      state,
+      'setAutoRent rejected: maxRatePerQuarter must be a non-negative number',
+    );
     return undefined;
   }
   if (!Number.isFinite(maxGpus) || maxGpus < 0) {
@@ -5574,10 +6323,7 @@ function _assignedCohortForecastsByActor(
       day: projectionDay,
       cohorts: userMarket.cohorts,
     });
-    const requests = new Map<
-      string,
-      Map<string, Record<Segment, number>>
-    >();
+    const requests = new Map<string, Map<string, Record<Segment, number>>>();
     for (const row of projected.rows) {
       const cohort = cohortById.get(row.cohortId);
       if (!cohort) continue;
@@ -5657,7 +6403,10 @@ function _enforceRivalServeFirst(
     fleet * RIVAL_TRAINING_HOLD_FLOOR_FRACTION,
     fleet - servingForecastGpus,
   );
-  const held = runs.reduce((sum, run) => sum + Math.max(0, run.reservedGpus), 0);
+  const held = runs.reduce(
+    (sum, run) => sum + Math.max(0, run.reservedGpus),
+    0,
+  );
   if (held <= allowed + 1e-9) {
     return;
   }
@@ -5667,21 +6416,37 @@ function _enforceRivalServeFirst(
   }
 }
 
-function _releaseRunRentals(state: GameState, run: TrainingRun, modelName: string): void {
+function _releaseRunRentals(
+  state: GameState,
+  run: TrainingRun,
+  modelName: string,
+): void {
   if (!run.rentedForRun) {
     return;
   }
   const released = _releaseGpus(state, run.rentedForRun);
-  state.accrual.headlines.push(`Released ${released} rented GPUs after ${modelName}`);
+  state.accrual.headlines.push(
+    `Released ${released} rented GPUs after ${modelName}`,
+  );
 }
 
-function _createTrainingModel(state: GameState, name: string, paramsB: number): ModelEntity {
+function _createTrainingModel(
+  state: GameState,
+  name: string,
+  paramsB: number,
+): ModelEntity {
   const segmentBias = _trainingSegmentBias(state);
   return {
     id: _nextModelId(state),
     name,
     status: 'training',
-    stats: { capability: 0, knowledge: 0, alignment: 0, efficiency: 50, safety: 50 },
+    stats: {
+      capability: 0,
+      knowledge: 0,
+      alignment: 0,
+      efficiency: 50,
+      safety: 50,
+    },
     paramsB,
     baseCapability: 0,
     investedPretrainCompute: 0,
@@ -5696,7 +6461,9 @@ function _createTrainingModel(state: GameState, name: string, paramsB: number): 
   };
 }
 
-function _trainingSegmentBias(state: GameState): Partial<Record<Segment, number>> | undefined {
+function _trainingSegmentBias(
+  state: GameState,
+): Partial<Record<Segment, number>> | undefined {
   const bias = _segmentKeys().reduce(
     (acc, segment) => ({ ...acc, [segment]: 1 }),
     {} as Record<Segment, number>,
@@ -5733,7 +6500,8 @@ function _nextModelId(state: GameState): string {
 
 function _nextRunId(state: GameState, extraRuns: TrainingRun[] = []): string {
   const taken = (id: string) =>
-    state.trainingRuns.some((run) => run.id === id) || extraRuns.some((run) => run.id === id);
+    state.trainingRuns.some((run) => run.id === id) ||
+    extraRuns.some((run) => run.id === id);
   let counter = state.trainingRuns.length + extraRuns.length + 1;
   let id = `run-${state.quarter}-${counter}`;
   while (taken(id)) {
@@ -5743,12 +6511,20 @@ function _nextRunId(state: GameState, extraRuns: TrainingRun[] = []): string {
   return id;
 }
 
-function _findModel(state: GameState, modelId: string): ModelEntity | undefined {
+function _findModel(
+  state: GameState,
+  modelId: string,
+): ModelEntity | undefined {
   return state.models.find((model) => model.id === modelId);
 }
 
-function _findServingModel(state: GameState, modelId: string): ModelEntity | undefined {
-  return state.models.find((model) => model.id === modelId && model.status === 'serving');
+function _findServingModel(
+  state: GameState,
+  modelId: string,
+): ModelEntity | undefined {
+  return state.models.find(
+    (model) => model.id === modelId && model.status === 'serving',
+  );
 }
 
 function _servableModels(state: GameState): ModelEntity[] {
@@ -5778,7 +6554,9 @@ function _maxBenchmarkCapability(state: GameState): number {
 }
 
 function _bestPlayerCapability(state: GameState): number | undefined {
-  const capabilities = _benchmarkEligibleModels(state).map((model) => model.stats.capability);
+  const capabilities = _benchmarkEligibleModels(state).map(
+    (model) => model.stats.capability,
+  );
   return capabilities.length > 0 ? Math.max(...capabilities) : undefined;
 }
 
@@ -5814,7 +6592,9 @@ function _isBadValueRelease(state: GameState, model: ModelEntity): boolean {
     return false;
   }
   const value = model.stats.capability / model.price;
-  return rivals.every((rival) => rival.capability / Math.max(rival.price, 0.01) > value);
+  return rivals.every(
+    (rival) => rival.capability / Math.max(rival.price, 0.01) > value,
+  );
 }
 
 /** The player's serving revenue booked since the quarter opened. The daily
@@ -5828,7 +6608,11 @@ function _quarterRevenueToDate(state: GameState): number {
   );
 }
 
-function _sourceTotal(state: GameState, metric: string, source: string): number {
+function _sourceTotal(
+  state: GameState,
+  metric: string,
+  source: string,
+): number {
   return (state.accrual.contributions[metric] ?? [])
     .filter((contribution) => contribution.source === source)
     .reduce((sum, contribution) => sum + contribution.amount, 0);
@@ -5845,7 +6629,10 @@ function _sourcePrefixTotal(
 }
 
 function _sumContributions(contributions: Contribution[]): number {
-  return contributions.reduce((sum, contribution) => sum + contribution.amount, 0);
+  return contributions.reduce(
+    (sum, contribution) => sum + contribution.amount,
+    0,
+  );
 }
 
 function _sumSegments(values: Record<Segment, number>): number {
@@ -5881,11 +6668,7 @@ function _cloneState(
     trainingRuns: state.trainingRuns.map((run) => _cloneTrainingRun(run)),
     research: _cloneResearchState(state.research),
     rivals: state.rivals.map((rival) =>
-      normalizeRival(
-        rival,
-        state.quarter,
-        state.dayOfQuarter,
-      ),
+      normalizeRival(rival, state.quarter, state.dayOfQuarter),
     ),
     market: { ...state.market },
     gpuMarket: {
@@ -5898,9 +6681,13 @@ function _cloneState(
     },
     hyperscalers: state.hyperscalers.map((host) => ({
       ...host,
-      pendingDeliveries: host.pendingDeliveries.map((delivery) => ({ ...delivery })),
+      pendingDeliveries: host.pendingDeliveries.map((delivery) => ({
+        ...delivery,
+      })),
     })),
-    pendingGpuDeliveries: state.pendingGpuDeliveries.map((delivery) => ({ ...delivery })),
+    pendingGpuDeliveries: state.pendingGpuDeliveries.map((delivery) => ({
+      ...delivery,
+    })),
     dataSources: [...state.dataSources],
     userMarket: options.shareUserMarket
       ? state.userMarket

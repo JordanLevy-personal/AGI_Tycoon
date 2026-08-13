@@ -5,7 +5,7 @@ import type {
   ResearchComputeRequest,
   ResearchProgram,
   ResearchProgramStatus,
-} from './contracts';
+} from './contracts.js';
 
 const RESEARCH_PROGRAM_STATUSES: ReadonlySet<ResearchProgramStatus> = new Set([
   'planned',

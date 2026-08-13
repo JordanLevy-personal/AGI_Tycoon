@@ -118,6 +118,25 @@ describe('v0.7 startup finance snapshot projection', () => {
     );
   });
 
+  it('values only public board-eligible capability', () => {
+    const source = state();
+    const publicModel = source.models[0]!;
+    publicModel.status = 'serving';
+    publicModel.stats.capability = 50;
+    source.rivals[0]!.models[0]!.status = 'serving';
+    source.rivals[0]!.models[0]!.stats.capability = 80;
+    const baseline = buildStartupFinanceSnapshot(source, 'player');
+    source.models.push({
+      ...structuredClone(publicModel),
+      id: 'hidden-ready-model',
+      status: 'ready',
+      stats: { ...publicModel.stats, capability: 100 },
+    });
+
+    expect(buildStartupFinanceSnapshot(source, 'player')).toEqual(baseline);
+    expect(baseline.frontierPosition).toBe(50 / 80);
+  });
+
   it('rejects unknown actors and capital-ineligible stages', () => {
     const source = state();
     expect(() => buildStartupFinanceSnapshot(source, 'missing')).toThrow(

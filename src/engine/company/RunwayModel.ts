@@ -1,4 +1,4 @@
-import type { RunwayInput, RunwayModel } from './contracts';
+import type { RunwayInput, RunwayModel } from './contracts.js';
 
 function requireFinite(value: number, label: string): void {
   if (!Number.isFinite(value)) {

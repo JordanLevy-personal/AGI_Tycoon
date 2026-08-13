@@ -1,4 +1,7 @@
-import { ownershipBreakdown } from './capTable.js';
+import {
+  createOptionPoolTopUpTerms,
+  ownershipBreakdown,
+} from './capTable.js';
 import type {
   FinanceSnapshot,
   FundingPolicy,
@@ -50,7 +53,13 @@ function requirePositiveInteger(value: number, label: string): void {
   }
 }
 
-function validatedRules(source: FundingPolicyRules): FundingPolicyRules {
+type ValidatedFundingPolicyRules = FundingPolicyRules & {
+  readonly optionPoolTargetPreMoneyOwnershipFraction: number;
+};
+
+function validatedRules(
+  source: FundingPolicyRules,
+): ValidatedFundingPolicyRules {
   if (!source || typeof source !== 'object') {
     throw new Error('Funding policy rules are required');
   }
@@ -129,7 +138,22 @@ function validatedRules(source: FundingPolicyRules): FundingPolicyRules {
     source.milestoneDeadlineDays,
     'Milestone deadline days',
   );
-  return frozenFinanceClone(source);
+  const optionPoolTarget =
+    source.optionPoolTargetPreMoneyOwnershipFraction;
+  if (optionPoolTarget === undefined) {
+    throw new Error('Option-pool target ownership is required');
+  }
+  requireFinite(optionPoolTarget, 'Option-pool target ownership');
+  if (
+    optionPoolTarget <= 0 ||
+    optionPoolTarget >= 1
+  ) {
+    throw new Error('Option-pool target ownership must be between 0 and 1');
+  }
+  return frozenFinanceClone({
+    ...source,
+    optionPoolTargetPreMoneyOwnershipFraction: optionPoolTarget,
+  });
 }
 
 function requireUnitRange(value: number, label: string): void {
@@ -204,7 +228,7 @@ function strength(snapshot: FinanceSnapshot): number {
 
 function totalInvestment(
   snapshot: FinanceSnapshot,
-  rules: FundingPolicyRules,
+  rules: ValidatedFundingPolicyRules,
   draw: number,
 ): number {
   const base =
@@ -237,7 +261,7 @@ function splitInvestment(
 
 function offer(
   input: FundingPolicyInput,
-  rules: FundingPolicyRules,
+  rules: ValidatedFundingPolicyRules,
   investor: 'patient' | 'protective',
   draw: number,
 ): FundingRoundOffer {
@@ -247,10 +271,13 @@ function offer(
     : rules.protectiveValuationFactor;
   const jitterSpan =
     rules.founderFriendlyValuationFactor - rules.protectiveValuationFactor;
-  const preMoneyValuation =
+  const preMoneyValuation = clamp(
     input.valuation.base *
-    valuationFactor *
-    (1 + (draw - 0.5) * jitterSpan);
+      valuationFactor *
+      (1 + (draw - 0.5) * jitterSpan),
+    input.valuation.low,
+    input.valuation.high,
+  );
   requirePositive(preMoneyValuation, 'Offer pre-money valuation');
   const total = totalInvestment(input.snapshot, rules, draw);
   const split = splitInvestment(
@@ -262,6 +289,19 @@ function offer(
   );
   const prefix = `${input.round.id}-${investor}`;
   const investorId = patient ? 'patient-capital' : 'protective-capital';
+  const commonClassId = input.capital.capTable.securityClasses
+    .filter(({ kind }) => kind === 'common')
+    .map(({ id }) => id)
+    .sort()[0];
+  if (!commonClassId) {
+    throw new Error('Funding policy requires one common security class');
+  }
+  const optionPool = createOptionPoolTopUpTerms(input.capital.capTable, {
+    holderId: 'employee-option-pool',
+    securityClassId: commonClassId,
+    targetPreMoneyOwnershipFraction:
+      rules.optionPoolTargetPreMoneyOwnershipFraction,
+  });
   const priced = priceTermSheet(input.capital.capTable, {
     id: `${prefix}-offer`,
     investorId,
@@ -269,6 +309,7 @@ function offer(
     preferredClassId: `${prefix}-preferred`,
     antiDilution: 'broad-based-weighted-average',
     liquidationPreference: STANDARD_PREFERENCE,
+    optionPool,
     tranches: [
       {
         id: `${prefix}-mau`,
@@ -309,7 +350,7 @@ function offer(
 
 function createOffers(
   input: FundingPolicyInput,
-  rules: FundingPolicyRules,
+  rules: ValidatedFundingPolicyRules,
 ): readonly FundingRoundOffer[] {
   validateSnapshot(input.snapshot);
   validateValuation(input.valuation);

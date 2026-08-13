@@ -6,7 +6,7 @@ import {
   type TalentDomainAllocation,
   type TalentRequest,
   type TalentSupply,
-} from './contracts';
+} from './contracts.js';
 
 const TALENT_DOMAIN_SET: ReadonlySet<TalentDomain> = new Set(TALENT_DOMAINS);
 

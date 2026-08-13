@@ -164,7 +164,11 @@ function decodeTelemetryEnvelopeRaw<T extends TelemetryPayloadIdentity>(
     };
   }
 
-  if (input.schemaVersion === 2 || input.schemaVersion === 3) {
+  if (
+    input.schemaVersion === 2 ||
+    input.schemaVersion === 3 ||
+    input.schemaVersion === 4
+  ) {
     return decodeIdentifiedEnvelope<T>(input, input.schemaVersion);
   }
 

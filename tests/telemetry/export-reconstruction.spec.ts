@@ -49,6 +49,17 @@ function basePayload(
   };
 }
 
+function schema4Envelope(payload: TelemetryDeltaPayload) {
+  return {
+    schemaVersion: 4,
+    gameVersion: '0.6.0-alpha.1',
+    runId: payload.runId,
+    rulesetId: payload.rulesetId,
+    difficultyId: payload.difficultyId,
+    payload,
+  };
+}
+
 describe('complete public telemetry export reconstruction', () => {
   it('merges acknowledged SQLite history and the unsynced local tail by stable keys', () => {
     const runId = 'complete-export-merge';
@@ -208,6 +219,63 @@ describe('complete public telemetry export reconstruction', () => {
     for (const stream of V06_STREAM_NAMES) {
       expect(rich.payload[stream]?.map((row) => row.seq), stream).toEqual([0, 1]);
       expect(rich.payload[stream]?.[0], stream).not.toHaveProperty('values');
+    }
+  });
+
+  it('keeps a schema-4 merged export sparse instead of inventing schema-5 streams', async () => {
+    const runId = 'schema-4-sparse-export';
+    const records = sequenceV06TelemetryRecords(makeV06TelemetryRecords());
+    const remote = basePayload(runId);
+    const local = basePayload(runId);
+    remote.cohortDailyStates = [records.cohortDailyStates[0]!];
+    local.cohortDailyStates = [records.cohortDailyStates[1]!];
+    (local as TelemetrySessionInput).recoveryBaseCursor = {
+      days: 0,
+      actions: 0,
+      events: 0,
+      reports: 0,
+      rivalDecisions: 0,
+      modelLabEvents: 0,
+      modelPerceptionUpdates: 0,
+      cohortDailyStates: 1,
+      userFlows: 0,
+      dataPolicyOutcomes: 0,
+      corpusSliceStates: 0,
+      syntheticSettlements: 0,
+    };
+    const remoteEnvelope = schema4Envelope(remote);
+    const localEnvelope = schema4Envelope(local);
+
+    const merged = mergeTelemetryExportEnvelopes(
+      remoteEnvelope,
+      localEnvelope,
+    );
+    const fetcher = vi.fn(async () =>
+      new Response(JSON.stringify(remoteEnvelope), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    const exported = await exportCompleteTelemetryEnvelope(
+      localEnvelope,
+      fetcher,
+    );
+
+    for (const envelope of [merged, exported]) {
+      expect(envelope.schemaVersion).toBe(4);
+      expect(envelope.payload.cohortDailyStates?.map((row) => row.seq)).toEqual([
+        0,
+        1,
+      ]);
+      for (const stream of [
+        'researchProgramDays',
+        'researchEffectApplications',
+        'talentDomainStates',
+        'fundingEvents',
+        'capitalSnapshots',
+      ] as const) {
+        expect(Object.hasOwn(envelope.payload, stream), stream).toBe(false);
+      }
     }
   });
 

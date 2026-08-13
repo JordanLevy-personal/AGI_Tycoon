@@ -508,6 +508,30 @@ describe('v0.7 canonical action vocabulary', () => {
       ],
     });
     expect(rivalCapital).toEqual(playerCapital);
+    const rivalCompany = actorRival(rival.state, rivalId).company;
+
+    expect(player.researchTalentFinance).toEqual([
+      {
+        day: 1,
+        actorId: 'player',
+        actorKind: 'player',
+        cash: player.state.company.cash,
+        valuation: player.state.company.valuation,
+        ownershipFraction: player.state.company.ownershipFraction,
+        capital: playerCapital,
+      },
+    ]);
+    expect(rival.researchTalentFinance).toEqual([
+      {
+        day: 1,
+        actorId: rivalId,
+        actorKind: 'rival',
+        cash: rivalCompany.cash,
+        valuation: rivalCompany.valuation,
+        ownershipFraction: rivalCompany.ownershipFraction,
+        capital: rivalCapital,
+      },
+    ]);
   });
 
   it('requires an offer id for a multi-offer v0.7 round and accepts the selected offer with exact route parity', () => {
@@ -567,6 +591,104 @@ describe('v0.7 canonical action vocabulary', () => {
     expect(player.state.company.cash - playerCashBefore).toBe(4_000_000);
     expect(rivalAfter.company.cash - rivalCashBefore).toBe(4_000_000);
     expect(cashTraceReconciles(playerCashBefore, player.state)).toBe(true);
+
+    const expectedContribution = {
+      source: 'funding',
+      label: 'On-close funding alpha-offer-close from alpha-investor',
+      amount: 4_000_000,
+    } as const;
+    const expectedEventIdentity = {
+      kind: 'offer-accepted',
+      roundId: 'funding-round-0001',
+      offerId: 'alpha-offer',
+      investorId: 'alpha-investor',
+      trancheId: 'alpha-offer-close',
+      cashProceeds: 4_000_000,
+      issuedShares: 1_000_000,
+    } as const;
+    const expectedPlayerEvent = {
+      ...expectedEventIdentity,
+      cashTrace: {
+        before: playerCashBefore,
+        contributions: [expectedContribution],
+        after: playerCashBefore + 4_000_000,
+      },
+    } as const;
+    expect(player.researchTalentFinance).toEqual([
+      {
+        day: 1,
+        actorId: 'player',
+        actorKind: 'player',
+        cash: player.state.company.cash,
+        valuation: player.state.company.valuation,
+        ownershipFraction: player.state.company.ownershipFraction,
+        funding: {
+          capital: playerCapital,
+          cashContributions: [expectedContribution],
+          fundedTrancheIds: ['alpha-offer-close'],
+          cancelledTrancheIds: [],
+          events: [expectedPlayerEvent],
+        },
+        capital: playerCapital,
+      },
+    ]);
+    expect(rival.researchTalentFinance?.[0]).toMatchObject({
+      day: 1,
+      actorId: rivalId,
+      actorKind: 'rival',
+      cash: rivalAfter.company.cash,
+      valuation: rivalAfter.company.valuation,
+      ownershipFraction: rivalAfter.company.ownershipFraction,
+      funding: {
+        cashContributions: [expectedContribution],
+        events: [
+          {
+            ...expectedEventIdentity,
+            cashTrace: {
+              before: rivalCashBefore,
+              contributions: [expectedContribution],
+              after: rivalCashBefore + 4_000_000,
+            },
+          },
+        ],
+      },
+      capital: rivalAfter.company.capital,
+    });
+    expect(
+      player.researchTalentFinance?.[0]?.funding?.cashContributions.reduce(
+        (total, contribution) => total + contribution.amount,
+        playerCashBefore,
+      ),
+    ).toBe(player.state.company.cash);
+    expect(
+      player.state.accrual.contributions.cash?.find(
+        ({ source, label }) =>
+          source === expectedContribution.source &&
+          label === expectedContribution.label,
+      ),
+    ).toEqual(expectedContribution);
+  });
+
+  it('keeps instant funding evidence in canonical action order', () => {
+    const state = v07State();
+    state.company.capital = openSeriesA(state.company.capital!);
+
+    const result = applyActions(state, [
+      canonical({ type: 'acceptFunding', offerId: 'alpha-offer' }),
+      canonical({ type: 'acceptFunding', offerId: 'zeta-offer' }),
+    ]);
+
+    expect(result.actorActions.map(({ outcome }) => outcome)).toEqual([
+      'accepted',
+      'rejected',
+    ]);
+    expect(result.researchTalentFinance).toHaveLength(1);
+    expect(result.researchTalentFinance?.[0]?.funding?.events).toEqual([
+      expect.objectContaining({
+        kind: 'offer-accepted',
+        offerId: 'alpha-offer',
+      }),
+    ]);
   });
 });
 
@@ -755,6 +877,12 @@ describe('v0.7 canonical action validation and compatibility', () => {
     expect(result.state.pendingOffer).toBeUndefined();
     expect(resolveRuleset(result.state).research.mode).toBe('legacy-nodes');
     expect(resolveRuleset(result.state).finance.mode).toBe('legacy-offer');
+    expect(Object.keys(result)).toEqual([
+      'state',
+      'warnings',
+      'actorActions',
+      'modelLabEvents',
+    ]);
   });
 
   it('does not let a legacy pending offer bypass v0.7 share-based finance', () => {

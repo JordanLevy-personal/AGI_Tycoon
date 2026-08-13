@@ -29,6 +29,13 @@ import type {
   SequencedTelemetrySyntheticSettlement,
   SequencedTelemetryUserFlow,
 } from '../src/telemetry/userData.js';
+import type {
+  SequencedTelemetryCapitalSnapshot,
+  SequencedTelemetryFundingEvent,
+  SequencedTelemetryResearchEffectApplication,
+  SequencedTelemetryResearchProgramDay,
+  SequencedTelemetryTalentDomainState,
+} from '../src/telemetry/researchTalentFinance.js';
 
 export interface TelemetryStatement {
   run(...params: unknown[]): void;
@@ -108,6 +115,8 @@ export interface TelemetryAction {
 }
 
 export interface TelemetryEvent {
+  /** Absolute schema-five stream position. Older full sessions omit it. */
+  seq?: number;
   day: number;
   kind: string;
   message: string;
@@ -143,6 +152,16 @@ export interface TelemetrySession {
   corpusSliceStates?: SequencedTelemetryCorpusSliceState[];
   /** Settled v0.6 synthetic-data programs. Absent on schema-3 input. */
   syntheticSettlements?: SequencedTelemetrySyntheticSettlement[];
+  /** Settled v0.7 funded-research programs. Absent on schemas 0-4. */
+  researchProgramDays?: SequencedTelemetryResearchProgramDay[];
+  /** One-time v0.7 typed research effects. Absent on schemas 0-4. */
+  researchEffectApplications?: SequencedTelemetryResearchEffectApplication[];
+  /** Settled v0.7 aggregate-talent state. Absent on schemas 0-4. */
+  talentDomainStates?: SequencedTelemetryTalentDomainState[];
+  /** Settled v0.7 startup-funding lifecycle events. Absent on schemas 0-4. */
+  fundingEvents?: SequencedTelemetryFundingEvent[];
+  /** Sparse v0.7 cap-table snapshots. Absent on schemas 0-4. */
+  capitalSnapshots?: SequencedTelemetryCapitalSnapshot[];
   reports?: Array<{
     quarter: number;
     actorFinance?: ActorQuarterFinanceStats[];
@@ -296,7 +315,8 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       updated_at = excluded.updated_at
   `);
   const selectRunIdentity = db.prepare(`
-    SELECT telemetry_schema_version, game_version, ruleset_id, difficulty_id
+    SELECT started_at, seed, telemetry_schema_version, game_version,
+           ruleset_id, difficulty_id
     FROM runs
     WHERE id = ?
   `);
@@ -338,9 +358,12 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
   const deleteEventsFromDay = db.prepare(
     'DELETE FROM events WHERE run_id = ? AND day >= ?',
   );
+  const deleteAllEvents = db.prepare(
+    'DELETE FROM events WHERE run_id = ?',
+  );
   const insertEvent = db.prepare(`
-    INSERT INTO events(run_id, day, kind, message)
-    VALUES (@run_id, @day, @kind, @message)
+    INSERT OR REPLACE INTO events(run_id, seq, day, kind, message)
+    VALUES (@run_id, @seq, @day, @kind, @message)
   `);
   const upsertModelLabEvent = db.prepare(`
     INSERT OR REPLACE INTO model_lab_events(
@@ -435,6 +458,91 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       @curation_strength, @reasons, @record
     )
   `);
+  const upsertResearchProgramDay = db.prepare(`
+    INSERT OR REPLACE INTO research_program_days(
+      run_id, seq, day, actor_id, actor_kind, program_id, definition_id,
+      definition_version, status, configured_cash_per_day,
+      configured_compute_per_day, requested_talent_capacity,
+      cash_requested, cash_available, cash_consumed, cash_minimum, cash_useful,
+      cash_ratio, cash_idle, cash_overcommitted,
+      compute_requested, compute_available, compute_consumed, compute_minimum,
+      compute_useful, compute_ratio, compute_idle, compute_overcommitted,
+      talent_requested, talent_available, talent_consumed, talent_minimum,
+      talent_useful, talent_ratio, talent_idle, talent_overcommitted,
+      throughput_ratio, talent_quality_factor, daily_work, limiting,
+      progress_before, progress_after, progress_trace, completed_this_day,
+      record
+    )
+    VALUES (
+      @run_id, @seq, @day, @actor_id, @actor_kind, @program_id, @definition_id,
+      @definition_version, @status, @configured_cash_per_day,
+      @configured_compute_per_day, @requested_talent_capacity,
+      @cash_requested, @cash_available, @cash_consumed, @cash_minimum,
+      @cash_useful, @cash_ratio, @cash_idle, @cash_overcommitted,
+      @compute_requested, @compute_available, @compute_consumed,
+      @compute_minimum, @compute_useful, @compute_ratio, @compute_idle,
+      @compute_overcommitted, @talent_requested, @talent_available,
+      @talent_consumed, @talent_minimum, @talent_useful, @talent_ratio,
+      @talent_idle, @talent_overcommitted, @throughput_ratio,
+      @talent_quality_factor, @daily_work, @limiting, @progress_before,
+      @progress_after, @progress_trace, @completed_this_day, @record
+    )
+  `);
+  const upsertResearchEffectApplication = db.prepare(`
+    INSERT OR REPLACE INTO research_effect_applications(
+      run_id, seq, day, actor_id, actor_kind, program_id, completed_day,
+      effect_id, effect_operation, effect_value, metric_before, metric_after,
+      metric_contributions, record
+    )
+    VALUES (
+      @run_id, @seq, @day, @actor_id, @actor_kind, @program_id, @completed_day,
+      @effect_id, @effect_operation, @effect_value, @metric_before,
+      @metric_after, @metric_contributions, @record
+    )
+  `);
+  const upsertTalentDomainState = db.prepare(`
+    INSERT OR REPLACE INTO talent_domain_states(
+      run_id, seq, day, actor_id, actor_kind, domain, headcount, quality,
+      capacity_per_head, salary_per_head_per_day, salary_cost,
+      available_capacity, requested_capacity, assigned_capacity, idle_capacity,
+      overcommitted_capacity, pending_hires, record
+    )
+    VALUES (
+      @run_id, @seq, @day, @actor_id, @actor_kind, @domain, @headcount,
+      @quality, @capacity_per_head, @salary_per_head_per_day, @salary_cost,
+      @available_capacity, @requested_capacity, @assigned_capacity,
+      @idle_capacity, @overcommitted_capacity, @pending_hires, @record
+    )
+  `);
+  const upsertFundingEvent = db.prepare(`
+    INSERT OR REPLACE INTO funding_events(
+      run_id, seq, day, actor_id, actor_kind, kind, round_id, offer_id,
+      investor_id, tranche_id, cash_proceeds, issued_shares,
+      cash_before, cash_after, cash_contributions,
+      milestone_metric_id, milestone_comparator, milestone_threshold,
+      milestone_actual, milestone_deadline_day, record
+    )
+    VALUES (
+      @run_id, @seq, @day, @actor_id, @actor_kind, @kind, @round_id,
+      @offer_id, @investor_id, @tranche_id, @cash_proceeds, @issued_shares,
+      @cash_before, @cash_after, @cash_contributions,
+      @milestone_metric_id, @milestone_comparator, @milestone_threshold,
+      @milestone_actual, @milestone_deadline_day, @record
+    )
+  `);
+  const upsertCapitalSnapshot = db.prepare(`
+    INSERT OR REPLACE INTO capital_snapshots(
+      run_id, seq, day, actor_id, actor_kind, stage, active_round_id,
+      cash, valuation, ownership_fraction, total_as_converted_shares,
+      cap_table, ownership, governance, rounds, accepted_agreements, record
+    )
+    VALUES (
+      @run_id, @seq, @day, @actor_id, @actor_kind, @stage, @active_round_id,
+      @cash, @valuation, @ownership_fraction, @total_as_converted_shares,
+      @cap_table, @ownership, @governance, @rounds, @accepted_agreements,
+      @record
+    )
+  `);
   const upsertReport = db.prepare(`
     INSERT OR REPLACE INTO quarter_reports(run_id, quarter, report)
     VALUES (@run_id, @quarter, @report)
@@ -442,14 +550,14 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
   const upsertActorQuarterFinance = db.prepare(`
     INSERT OR REPLACE INTO actor_quarter_finance(
       run_id, quarter, actor_id, actor_kind, lab_name, strategy_id,
-      closed_day, revenue, opex, research, rent, data_licenses,
+      closed_day, revenue, opex, research, talent, rent, data_licenses,
       recurring_costs_total, realized_net, net_burn, runway_quarters,
       valuation, cash, offer_amount, offer_equity_fraction, offer_valuation,
       offer_down_round, ownership_fraction, last_round_valuation
     )
     VALUES (
       @run_id, @quarter, @actor_id, @actor_kind, @lab_name, @strategy_id,
-      @closed_day, @revenue, @opex, @research, @rent, @data_licenses,
+      @closed_day, @revenue, @opex, @research, @talent, @rent, @data_licenses,
       @recurring_costs_total, @realized_net, @net_burn, @runway_quarters,
       @valuation, @cash, @offer_amount, @offer_equity_fraction, @offer_valuation,
       @offer_down_round, @ownership_fraction, @last_round_valuation
@@ -492,7 +600,8 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
     'SELECT * FROM actions WHERE run_id = ? ORDER BY seq, day',
   );
   const selectEvents = db.prepare(
-    'SELECT day, kind, message FROM events WHERE run_id = ? ORDER BY rowid',
+    'SELECT day, kind, message FROM events WHERE run_id = ? ' +
+      'ORDER BY COALESCE(seq, rowid), rowid',
   );
   const selectModelLabEvents = db.prepare(
     'SELECT record FROM model_lab_events WHERE run_id = ? ORDER BY seq',
@@ -514,6 +623,21 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
   );
   const selectSyntheticSettlements = db.prepare(
     'SELECT record FROM synthetic_settlements WHERE run_id = ? ORDER BY seq',
+  );
+  const selectResearchProgramDays = db.prepare(
+    'SELECT record FROM research_program_days WHERE run_id = ? ORDER BY seq',
+  );
+  const selectResearchEffectApplications = db.prepare(
+    'SELECT record FROM research_effect_applications WHERE run_id = ? ORDER BY seq',
+  );
+  const selectTalentDomainStates = db.prepare(
+    'SELECT record FROM talent_domain_states WHERE run_id = ? ORDER BY seq',
+  );
+  const selectFundingEvents = db.prepare(
+    'SELECT record FROM funding_events WHERE run_id = ? ORDER BY seq',
+  );
+  const selectCapitalSnapshots = db.prepare(
+    'SELECT record FROM capital_snapshots WHERE run_id = ? ORDER BY seq',
   );
   const selectReports = db.prepare(
     'SELECT report FROM quarter_reports WHERE run_id = ? ORDER BY quarter',
@@ -558,6 +682,26 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       ),
       (session.syntheticSettlements ?? []).reduce(
         (max, settlement) => Math.max(max, settlement.day),
+        0,
+      ),
+      (session.researchProgramDays ?? []).reduce(
+        (max, program) => Math.max(max, program.day),
+        0,
+      ),
+      (session.researchEffectApplications ?? []).reduce(
+        (max, effect) => Math.max(max, effect.day),
+        0,
+      ),
+      (session.talentDomainStates ?? []).reduce(
+        (max, talent) => Math.max(max, talent.day),
+        0,
+      ),
+      (session.fundingEvents ?? []).reduce(
+        (max, event) => Math.max(max, event.day),
+        0,
+      ),
+      (session.capitalSnapshots ?? []).reduce(
+        (max, snapshot) => Math.max(max, snapshot.day),
         0,
       ),
     );
@@ -790,12 +934,178 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
         record: JSON.stringify(settlement),
       });
     }
+    for (const program of session.researchProgramDays ?? []) {
+      const { settlement } = program;
+      upsertResearchProgramDay.run({
+        run_id: session.runId,
+        seq: program.seq,
+        day: program.day,
+        actor_id: program.actorId,
+        actor_kind: program.actorKind,
+        program_id: program.programId,
+        definition_id: program.definitionId,
+        definition_version: program.definitionVersion,
+        status: settlement.status,
+        configured_cash_per_day: program.configuredCashPerDay,
+        configured_compute_per_day: program.configuredComputePerDay,
+        requested_talent_capacity: program.requestedTalentCapacity,
+        cash_requested: settlement.cash.requested,
+        cash_available: settlement.cash.available,
+        cash_consumed: settlement.cash.consumed,
+        cash_minimum: settlement.cash.minimum,
+        cash_useful: settlement.cash.useful,
+        cash_ratio: settlement.cash.ratio,
+        cash_idle: settlement.cash.idle,
+        cash_overcommitted: settlement.cash.overcommitted,
+        compute_requested: settlement.compute.requested,
+        compute_available: settlement.compute.available,
+        compute_consumed: settlement.compute.consumed,
+        compute_minimum: settlement.compute.minimum,
+        compute_useful: settlement.compute.useful,
+        compute_ratio: settlement.compute.ratio,
+        compute_idle: settlement.compute.idle,
+        compute_overcommitted: settlement.compute.overcommitted,
+        talent_requested: settlement.talent.requested,
+        talent_available: settlement.talent.available,
+        talent_consumed: settlement.talent.consumed,
+        talent_minimum: settlement.talent.minimum,
+        talent_useful: settlement.talent.useful,
+        talent_ratio: settlement.talent.ratio,
+        talent_idle: settlement.talent.idle,
+        talent_overcommitted: settlement.talent.overcommitted,
+        throughput_ratio: settlement.throughputRatio,
+        talent_quality_factor: settlement.talentQualityFactor,
+        daily_work: settlement.dailyWork,
+        limiting: JSON.stringify(settlement.limiting),
+        progress_before: settlement.progressTrace.before,
+        progress_after: settlement.progressTrace.after,
+        progress_trace: JSON.stringify(settlement.progressTrace),
+        completed_this_day: Number(settlement.completedThisDay),
+        record: JSON.stringify(program),
+      });
+    }
+    for (const application of session.researchEffectApplications ?? []) {
+      upsertResearchEffectApplication.run({
+        run_id: session.runId,
+        seq: application.seq,
+        day: application.day,
+        actor_id: application.actorId,
+        actor_kind: application.actorKind,
+        program_id: application.programId,
+        completed_day: application.completedDay,
+        effect_id: application.effect.id,
+        effect_operation: application.effect.operation,
+        effect_value: Number(application.effect.value),
+        metric_before: application.metricTrace?.before ?? null,
+        metric_after: application.metricTrace?.after ?? null,
+        metric_contributions: application.metricTrace
+          ? JSON.stringify(application.metricTrace.contributions)
+          : null,
+        record: JSON.stringify(application),
+      });
+    }
+    for (const talent of session.talentDomainStates ?? []) {
+      upsertTalentDomainState.run({
+        run_id: session.runId,
+        seq: talent.seq,
+        day: talent.day,
+        actor_id: talent.actorId,
+        actor_kind: talent.actorKind,
+        domain: talent.domain,
+        headcount: talent.headcount,
+        quality: talent.quality,
+        capacity_per_head: talent.capacityPerHead,
+        salary_per_head_per_day: talent.salaryPerHeadPerDay,
+        salary_cost: talent.salaryCost,
+        available_capacity: talent.allocation.availableCapacity,
+        requested_capacity: talent.allocation.requestedCapacity,
+        assigned_capacity: talent.allocation.assignedCapacity,
+        idle_capacity: talent.allocation.idleCapacity,
+        overcommitted_capacity: talent.allocation.overcommittedCapacity,
+        pending_hires: JSON.stringify(talent.pendingHires),
+        record: JSON.stringify(talent),
+      });
+    }
+    for (const event of session.fundingEvents ?? []) {
+      upsertFundingEvent.run({
+        run_id: session.runId,
+        seq: event.seq,
+        day: event.day,
+        actor_id: event.actorId,
+        actor_kind: event.actorKind,
+        kind: event.kind,
+        round_id: event.roundId,
+        offer_id: event.offerId ?? null,
+        investor_id: event.investorId ?? null,
+        tranche_id: event.trancheId ?? null,
+        cash_proceeds: event.cashProceeds,
+        issued_shares: event.issuedShares,
+        cash_before: event.cashTrace?.before ?? null,
+        cash_after: event.cashTrace?.after ?? null,
+        cash_contributions: event.cashTrace
+          ? JSON.stringify(event.cashTrace.contributions)
+          : null,
+        milestone_metric_id: event.milestone?.metricId ?? null,
+        milestone_comparator: event.milestone?.comparator ?? null,
+        milestone_threshold: event.milestone?.threshold ?? null,
+        milestone_actual: event.milestone?.actual ?? null,
+        milestone_deadline_day: event.milestone?.deadlineDay ?? null,
+        record: JSON.stringify(event),
+      });
+    }
+    for (const snapshot of session.capitalSnapshots ?? []) {
+      upsertCapitalSnapshot.run({
+        run_id: session.runId,
+        seq: snapshot.seq,
+        day: snapshot.day,
+        actor_id: snapshot.actorId,
+        actor_kind: snapshot.actorKind,
+        stage: snapshot.stage,
+        active_round_id: snapshot.activeRoundId ?? null,
+        cash: snapshot.cash,
+        valuation: snapshot.valuation,
+        ownership_fraction: snapshot.ownershipFraction,
+        total_as_converted_shares: snapshot.totalAsConvertedShares,
+        cap_table: JSON.stringify(snapshot.capTable),
+        ownership: JSON.stringify(snapshot.ownership),
+        governance: JSON.stringify(snapshot.governance),
+        rounds: JSON.stringify(snapshot.rounds),
+        accepted_agreements: JSON.stringify(snapshot.acceptedAgreements),
+        record: JSON.stringify(snapshot),
+      });
+    }
     if (session.events.length > 0) {
-      const firstEventDay = Math.min(...session.events.map((event) => event.day));
-      deleteEventsFromDay.run(session.runId, firstEventDay);
-      for (const event of session.events) {
+      const sequencedCount = session.events.filter(
+        ({ seq }) => seq !== undefined,
+      ).length;
+      if (telemetrySchemaVersion >= 5 && sequencedCount === 0) {
+        // A direct current-schema envelope is a complete snapshot, not a tail.
+        deleteAllEvents.run(session.runId);
+      } else if (
+        telemetrySchemaVersion >= 5 &&
+        sequencedCount !== session.events.length
+      ) {
+        throw new Error('Schema-five events must all include absolute sequence ids');
+      } else if (telemetrySchemaVersion < 5) {
+        const firstEventDay = Math.min(
+          ...session.events.map((event) => event.day),
+        );
+        deleteEventsFromDay.run(session.runId, firstEventDay);
+      }
+      const sequenceIds = new Set<number>();
+      for (const [index, event] of session.events.entries()) {
+        const seq =
+          telemetrySchemaVersion >= 5 ? event.seq ?? index : null;
+        if (
+          seq !== null &&
+          (!Number.isSafeInteger(seq) || seq < 0 || sequenceIds.has(seq))
+        ) {
+          throw new Error('Telemetry event sequence must be unique and non-negative');
+        }
+        if (seq !== null) sequenceIds.add(seq);
         insertEvent.run({
           run_id: session.runId,
+          seq,
           day: event.day,
           kind: event.kind,
           message: event.message,
@@ -820,6 +1130,7 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
           revenue: actor.revenue,
           opex: actor.opex,
           research: actor.research,
+          talent: actor.talent ?? null,
           rent: actor.rent,
           data_licenses: actor.dataLicenses,
           recurring_costs_total: actor.recurringCostsTotal,
@@ -1045,6 +1356,34 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
               ),
           }
         : {}),
+      ...(schemaVersion >= 5
+        ? {
+            researchProgramDays:
+              parsedRecords<SequencedTelemetryResearchProgramDay>(
+                selectResearchProgramDays,
+                runId,
+              ),
+            researchEffectApplications:
+              parsedRecords<SequencedTelemetryResearchEffectApplication>(
+                selectResearchEffectApplications,
+                runId,
+              ),
+            talentDomainStates:
+              parsedRecords<SequencedTelemetryTalentDomainState>(
+                selectTalentDomainStates,
+                runId,
+              ),
+            fundingEvents: parsedRecords<SequencedTelemetryFundingEvent>(
+              selectFundingEvents,
+              runId,
+            ),
+            capitalSnapshots:
+              parsedRecords<SequencedTelemetryCapitalSnapshot>(
+                selectCapitalSnapshots,
+                runId,
+              ),
+          }
+        : {}),
       ...(typeof run.ending_record === 'string'
         ? { ending: JSON.parse(run.ending_record) as EndingEvaluation }
         : {}),
@@ -1085,12 +1424,25 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
           DEFAULT_DIFFICULTY_ID;
       const existing = selectRunIdentity.get(decoded.runId) as
         | {
+            started_at: string;
+            seed: number;
             telemetry_schema_version: number;
             game_version: string;
             ruleset_id: string;
             difficulty_id: string;
           }
         | undefined;
+      if (
+        existing &&
+        (existing.started_at !== decoded.payload.startedAt ||
+          existing.seed !== decoded.payload.seed)
+      ) {
+        throw new Error(
+          `Telemetry run identity mismatch for ${decoded.runId}: ` +
+            `stored start ${existing.started_at} / seed ${existing.seed}, ` +
+            `received start ${decoded.payload.startedAt} / seed ${decoded.payload.seed}.`,
+        );
+      }
       if (
         existing &&
         (existing.telemetry_schema_version !== decoded.schemaVersion ||
@@ -1204,6 +1556,7 @@ function _createSchema(db: TelemetryDatabase): void {
     );
     CREATE TABLE IF NOT EXISTS events(
       run_id TEXT,
+      seq INTEGER,
       day INTEGER,
       kind TEXT,
       message TEXT
@@ -1345,6 +1698,136 @@ function _createSchema(db: TelemetryDatabase): void {
       record TEXT NOT NULL,
       PRIMARY KEY(run_id, seq)
     );
+    CREATE TABLE IF NOT EXISTS research_program_days(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      actor_id TEXT,
+      actor_kind TEXT,
+      program_id TEXT,
+      definition_id TEXT,
+      definition_version INTEGER,
+      status TEXT,
+      configured_cash_per_day REAL,
+      configured_compute_per_day REAL,
+      requested_talent_capacity REAL,
+      cash_requested REAL,
+      cash_available REAL,
+      cash_consumed REAL,
+      cash_minimum REAL,
+      cash_useful REAL,
+      cash_ratio REAL,
+      cash_idle REAL,
+      cash_overcommitted REAL,
+      compute_requested REAL,
+      compute_available REAL,
+      compute_consumed REAL,
+      compute_minimum REAL,
+      compute_useful REAL,
+      compute_ratio REAL,
+      compute_idle REAL,
+      compute_overcommitted REAL,
+      talent_requested REAL,
+      talent_available REAL,
+      talent_consumed REAL,
+      talent_minimum REAL,
+      talent_useful REAL,
+      talent_ratio REAL,
+      talent_idle REAL,
+      talent_overcommitted REAL,
+      throughput_ratio REAL,
+      talent_quality_factor REAL,
+      daily_work REAL,
+      limiting TEXT NOT NULL,
+      progress_before REAL,
+      progress_after REAL,
+      progress_trace TEXT NOT NULL,
+      completed_this_day INTEGER,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
+    CREATE TABLE IF NOT EXISTS research_effect_applications(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      actor_id TEXT,
+      actor_kind TEXT,
+      program_id TEXT,
+      completed_day INTEGER,
+      effect_id TEXT,
+      effect_operation TEXT,
+      effect_value REAL,
+      metric_before REAL,
+      metric_after REAL,
+      metric_contributions TEXT,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
+    CREATE TABLE IF NOT EXISTS talent_domain_states(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      actor_id TEXT,
+      actor_kind TEXT,
+      domain TEXT,
+      headcount REAL,
+      quality REAL,
+      capacity_per_head REAL,
+      salary_per_head_per_day REAL,
+      salary_cost REAL,
+      available_capacity REAL,
+      requested_capacity REAL,
+      assigned_capacity REAL,
+      idle_capacity REAL,
+      overcommitted_capacity REAL,
+      pending_hires TEXT NOT NULL,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
+    CREATE TABLE IF NOT EXISTS funding_events(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      actor_id TEXT,
+      actor_kind TEXT,
+      kind TEXT,
+      round_id TEXT,
+      offer_id TEXT,
+      investor_id TEXT,
+      tranche_id TEXT,
+      cash_proceeds REAL,
+      issued_shares REAL,
+      cash_before REAL,
+      cash_after REAL,
+      cash_contributions TEXT,
+      milestone_metric_id TEXT,
+      milestone_comparator TEXT,
+      milestone_threshold REAL,
+      milestone_actual REAL,
+      milestone_deadline_day INTEGER,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
+    CREATE TABLE IF NOT EXISTS capital_snapshots(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      actor_id TEXT,
+      actor_kind TEXT,
+      stage TEXT,
+      active_round_id TEXT,
+      cash REAL,
+      valuation REAL,
+      ownership_fraction REAL,
+      total_as_converted_shares REAL,
+      cap_table TEXT NOT NULL,
+      ownership TEXT NOT NULL,
+      governance TEXT NOT NULL,
+      rounds TEXT NOT NULL,
+      accepted_agreements TEXT NOT NULL,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
     CREATE TABLE IF NOT EXISTS quarter_reports(
       run_id TEXT,
       quarter INTEGER,
@@ -1362,6 +1845,7 @@ function _createSchema(db: TelemetryDatabase): void {
       revenue REAL,
       opex REAL,
       research REAL,
+      talent REAL,
       rent REAL,
       data_licenses REAL,
       recurring_costs_total REAL,
@@ -1418,6 +1902,7 @@ function _migrateSchema(db: TelemetryDatabase): void {
     'ALTER TABLE actions ADD COLUMN origin TEXT',
     'ALTER TABLE actions ADD COLUMN status TEXT',
     'ALTER TABLE actions ADD COLUMN reason TEXT',
+    'ALTER TABLE events ADD COLUMN seq INTEGER',
     'ALTER TABLE days ADD COLUMN market_shares TEXT',
     'ALTER TABLE days ADD COLUMN record TEXT',
     'ALTER TABLE rival_decisions ADD COLUMN operating_rule_id TEXT',
@@ -1434,12 +1919,32 @@ function _migrateSchema(db: TelemetryDatabase): void {
     'ALTER TABLE data_policy_outcomes ADD COLUMN requested_satisfaction_delta REAL',
     'ALTER TABLE data_policy_outcomes ADD COLUMN applied_satisfaction_delta REAL',
     'ALTER TABLE corpus_slice_states ADD COLUMN selected INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE actor_quarter_finance ADD COLUMN talent REAL',
+    'ALTER TABLE funding_events ADD COLUMN milestone_metric_id TEXT',
+    'ALTER TABLE funding_events ADD COLUMN milestone_comparator TEXT',
+    'ALTER TABLE funding_events ADD COLUMN milestone_threshold REAL',
+    'ALTER TABLE funding_events ADD COLUMN milestone_actual REAL',
+    'ALTER TABLE funding_events ADD COLUMN milestone_deadline_day INTEGER',
+    'ALTER TABLE funding_events ADD COLUMN cash_before REAL',
+    'ALTER TABLE funding_events ADD COLUMN cash_after REAL',
+    'ALTER TABLE funding_events ADD COLUMN cash_contributions TEXT',
+    'ALTER TABLE capital_snapshots ADD COLUMN cash REAL',
+    'ALTER TABLE capital_snapshots ADD COLUMN valuation REAL',
+    'ALTER TABLE capital_snapshots ADD COLUMN ownership_fraction REAL',
   ]) {
     try {
       db.exec(statement);
     } catch {
       // Duplicate-column errors mean this migration already ran.
     }
+  }
+  try {
+    db.exec(
+      'CREATE UNIQUE INDEX IF NOT EXISTS events_run_seq ' +
+        'ON events(run_id, seq) WHERE seq IS NOT NULL',
+    );
+  } catch {
+    // A future incompatible local table should fail when it is written.
   }
 }
 

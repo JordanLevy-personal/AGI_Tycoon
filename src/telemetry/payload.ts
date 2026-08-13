@@ -32,6 +32,18 @@ import type {
   TelemetrySyntheticSettlement,
   TelemetryUserFlow,
 } from './userData.js';
+import type {
+  SequencedTelemetryCapitalSnapshot,
+  SequencedTelemetryFundingEvent,
+  SequencedTelemetryResearchEffectApplication,
+  SequencedTelemetryResearchProgramDay,
+  SequencedTelemetryTalentDomainState,
+  TelemetryCapitalSnapshot,
+  TelemetryFundingEvent,
+  TelemetryResearchEffectApplication,
+  TelemetryResearchProgramDay,
+  TelemetryTalentDomainState,
+} from './researchTalentFinance.js';
 import {
   isNormalizedUserDataTelemetry,
   type NormalizedTelemetryRow,
@@ -58,6 +70,18 @@ export type {
   TelemetrySyntheticSettlement,
   TelemetryUserFlow,
 } from './userData.js';
+export type {
+  SequencedTelemetryCapitalSnapshot,
+  SequencedTelemetryFundingEvent,
+  SequencedTelemetryResearchEffectApplication,
+  SequencedTelemetryResearchProgramDay,
+  SequencedTelemetryTalentDomainState,
+  TelemetryCapitalSnapshot,
+  TelemetryFundingEvent,
+  TelemetryResearchEffectApplication,
+  TelemetryResearchProgramDay,
+  TelemetryTalentDomainState,
+} from './researchTalentFinance.js';
 
 export type EventMode = 'off' | 'experimental';
 
@@ -86,6 +110,16 @@ export interface TelemetryCursor {
   corpusSliceStates?: number;
   /** Optional so schema-3 checkpoints remain resumable without migration. */
   syntheticSettlements?: number;
+  /** Optional so schema-4 checkpoints remain resumable without migration. */
+  researchProgramDays?: number;
+  /** Optional so schema-4 checkpoints remain resumable without migration. */
+  researchEffectApplications?: number;
+  /** Optional so schema-4 checkpoints remain resumable without migration. */
+  talentDomainStates?: number;
+  /** Optional so schema-4 checkpoints remain resumable without migration. */
+  fundingEvents?: number;
+  /** Optional so schema-4 checkpoints remain resumable without migration. */
+  capitalSnapshots?: number;
 }
 
 export interface TelemetryCheckpoint {
@@ -193,6 +227,16 @@ export interface TelemetrySessionInput {
   syntheticSettlements?: Array<
     TelemetrySyntheticSettlement | NormalizedTelemetryRow
   >;
+  /** Absent on schema-4 sessions. Current sessions initialize this to `[]`. */
+  researchProgramDays?: TelemetryResearchProgramDay[];
+  /** Absent on schema-4 sessions. Current sessions initialize this to `[]`. */
+  researchEffectApplications?: TelemetryResearchEffectApplication[];
+  /** Absent on schema-4 sessions. Current sessions initialize this to `[]`. */
+  talentDomainStates?: TelemetryTalentDomainState[];
+  /** Absent on schema-4 sessions. Current sessions initialize this to `[]`. */
+  fundingEvents?: TelemetryFundingEvent[];
+  /** Absent on schema-4 sessions. Current sessions initialize this to `[]`. */
+  capitalSnapshots?: TelemetryCapitalSnapshot[];
   /** Present only when the five schema-4 streams use normalized wire rows. */
   userDataEncoding?: 'normalized-v1';
   /** Lossless dimension and reason labels shared by normalized wire rows. */
@@ -258,7 +302,7 @@ export interface TelemetryDeltaPayload {
   guidanceFocusHistory: GuidanceFocusChange[];
   days: TelemetryDayRecord[];
   actions: Array<TelemetryActionOutcome & { seq: number }>;
-  events: TelemetryEventRecord[];
+  events: Array<TelemetryEventRecord & { seq: number }>;
   reports: TelemetryReportRecord[];
   rivalDecisions: TelemetryRivalDecisionRecord[];
   /** Absent when decoding or forwarding schema-2 telemetry. */
@@ -283,6 +327,16 @@ export interface TelemetryDeltaPayload {
   syntheticSettlements?: Array<
     SequencedTelemetrySyntheticSettlement | NormalizedTelemetryRow
   >;
+  /** Absent when decoding or forwarding schema-4 telemetry. */
+  researchProgramDays?: SequencedTelemetryResearchProgramDay[];
+  /** Absent when decoding or forwarding schema-4 telemetry. */
+  researchEffectApplications?: SequencedTelemetryResearchEffectApplication[];
+  /** Absent when decoding or forwarding schema-4 telemetry. */
+  talentDomainStates?: SequencedTelemetryTalentDomainState[];
+  /** Absent when decoding or forwarding schema-4 telemetry. */
+  fundingEvents?: SequencedTelemetryFundingEvent[];
+  /** Absent when decoding or forwarding schema-4 telemetry. */
+  capitalSnapshots?: SequencedTelemetryCapitalSnapshot[];
   /** Present only when the five schema-4 streams use normalized wire rows. */
   userDataEncoding?: 'normalized-v1';
   /** Lossless dimension and reason labels shared by normalized wire rows. */
@@ -328,6 +382,13 @@ function isCursor(value: unknown): value is TelemetryCursor {
     candidate.corpusSliceStates,
     candidate.syntheticSettlements,
   ];
+  const researchTalentFinanceCounts = [
+    candidate.researchProgramDays,
+    candidate.researchEffectApplications,
+    candidate.talentDomainStates,
+    candidate.fundingEvents,
+    candidate.capitalSnapshots,
+  ];
   return (
     baseFieldsValid &&
     (modelLabCount === undefined ||
@@ -338,7 +399,7 @@ function isCursor(value: unknown): value is TelemetryCursor {
       (typeof modelPerceptionCount === 'number' &&
         Number.isInteger(modelPerceptionCount) &&
         modelPerceptionCount >= 0)) &&
-    userDataCounts.every(
+    [...userDataCounts, ...researchTalentFinanceCounts].every(
       (count) =>
         count === undefined ||
         (typeof count === 'number' && Number.isInteger(count) && count >= 0),
@@ -419,7 +480,22 @@ export function telemetryCheckpointExceedsSession(
         (session.corpusSliceStates?.length ?? 0) ||
     (candidate.cursor.syntheticSettlements ?? 0) >
       (session.recoveryBaseCursor?.syntheticSettlements ?? 0) +
-        (session.syntheticSettlements?.length ?? 0)
+        (session.syntheticSettlements?.length ?? 0) ||
+    (candidate.cursor.researchProgramDays ?? 0) >
+      (session.recoveryBaseCursor?.researchProgramDays ?? 0) +
+        (session.researchProgramDays?.length ?? 0) ||
+    (candidate.cursor.researchEffectApplications ?? 0) >
+      (session.recoveryBaseCursor?.researchEffectApplications ?? 0) +
+        (session.researchEffectApplications?.length ?? 0) ||
+    (candidate.cursor.talentDomainStates ?? 0) >
+      (session.recoveryBaseCursor?.talentDomainStates ?? 0) +
+        (session.talentDomainStates?.length ?? 0) ||
+    (candidate.cursor.fundingEvents ?? 0) >
+      (session.recoveryBaseCursor?.fundingEvents ?? 0) +
+        (session.fundingEvents?.length ?? 0) ||
+    (candidate.cursor.capitalSnapshots ?? 0) >
+      (session.recoveryBaseCursor?.capitalSnapshots ?? 0) +
+        (session.capitalSnapshots?.length ?? 0)
   );
 }
 
@@ -492,6 +568,37 @@ export function restoreTelemetryCursor(
       (base.syntheticSettlements ?? 0) + session.syntheticSettlements.length,
     );
   }
+  if (session.researchProgramDays !== undefined) {
+    restored.researchProgramDays = Math.min(
+      candidate.cursor.researchProgramDays ?? 0,
+      (base.researchProgramDays ?? 0) + session.researchProgramDays.length,
+    );
+  }
+  if (session.researchEffectApplications !== undefined) {
+    restored.researchEffectApplications = Math.min(
+      candidate.cursor.researchEffectApplications ?? 0,
+      (base.researchEffectApplications ?? 0) +
+        session.researchEffectApplications.length,
+    );
+  }
+  if (session.talentDomainStates !== undefined) {
+    restored.talentDomainStates = Math.min(
+      candidate.cursor.talentDomainStates ?? 0,
+      (base.talentDomainStates ?? 0) + session.talentDomainStates.length,
+    );
+  }
+  if (session.fundingEvents !== undefined) {
+    restored.fundingEvents = Math.min(
+      candidate.cursor.fundingEvents ?? 0,
+      (base.fundingEvents ?? 0) + session.fundingEvents.length,
+    );
+  }
+  if (session.capitalSnapshots !== undefined) {
+    restored.capitalSnapshots = Math.min(
+      candidate.cursor.capitalSnapshots ?? 0,
+      (base.capitalSnapshots ?? 0) + session.capitalSnapshots.length,
+    );
+  }
   return restored;
 }
 
@@ -541,6 +648,28 @@ export function buildTelemetryDelta(
       (cursor.syntheticSettlements ?? 0) -
         (base.syntheticSettlements ?? 0),
     ),
+    researchProgramDays: Math.max(
+      0,
+      (cursor.researchProgramDays ?? 0) -
+        (base.researchProgramDays ?? 0),
+    ),
+    researchEffectApplications: Math.max(
+      0,
+      (cursor.researchEffectApplications ?? 0) -
+        (base.researchEffectApplications ?? 0),
+    ),
+    talentDomainStates: Math.max(
+      0,
+      (cursor.talentDomainStates ?? 0) - (base.talentDomainStates ?? 0),
+    ),
+    fundingEvents: Math.max(
+      0,
+      (cursor.fundingEvents ?? 0) - (base.fundingEvents ?? 0),
+    ),
+    capitalSnapshots: Math.max(
+      0,
+      (cursor.capitalSnapshots ?? 0) - (base.capitalSnapshots ?? 0),
+    ),
   };
   // A recovery copy contains only the unsynced tail. Sequence numbers stay
   // absolute even when a caller starts at an empty public cursor after reload.
@@ -568,6 +697,19 @@ export function buildTelemetryDelta(
     syntheticSettlements:
       (base.syntheticSettlements ?? 0) +
       (localCursor.syntheticSettlements ?? 0),
+    researchProgramDays:
+      (base.researchProgramDays ?? 0) +
+      (localCursor.researchProgramDays ?? 0),
+    researchEffectApplications:
+      (base.researchEffectApplications ?? 0) +
+      (localCursor.researchEffectApplications ?? 0),
+    talentDomainStates:
+      (base.talentDomainStates ?? 0) +
+      (localCursor.talentDomainStates ?? 0),
+    fundingEvents:
+      (base.fundingEvents ?? 0) + (localCursor.fundingEvents ?? 0),
+    capitalSnapshots:
+      (base.capitalSnapshots ?? 0) + (localCursor.capitalSnapshots ?? 0),
   };
   const payload: TelemetryDeltaPayload = {
     runId: session.runId,
@@ -582,7 +724,10 @@ export function buildTelemetryDelta(
       ...clone(outcome),
       seq: absoluteCursor.actions + index,
     })),
-    events: session.events.slice(localCursor.events).map(clone),
+    events: session.events.slice(localCursor.events).map((event, index) => ({
+      ...clone(event),
+      seq: absoluteCursor.events + index,
+    })),
     reports: session.reports.slice(localCursor.reports).map(clone),
     rivalDecisions: session.rivalDecisions
       .slice(localCursor.rivalDecisions)
@@ -681,6 +826,50 @@ export function buildTelemetryDelta(
         seq: (absoluteCursor.syntheticSettlements ?? 0) + index,
       }));
   }
+  const appendSequenced = <T extends object>(
+    values: readonly T[] | undefined,
+    localOffset: number,
+    absoluteOffset: number,
+  ): Array<T & { seq: number }> | undefined =>
+    values?.slice(localOffset).map((record, index) => ({
+      ...clone(record),
+      seq: absoluteOffset + index,
+    }));
+  if (session.researchProgramDays !== undefined) {
+    payload.researchProgramDays = appendSequenced(
+      session.researchProgramDays,
+      localCursor.researchProgramDays ?? 0,
+      absoluteCursor.researchProgramDays ?? 0,
+    );
+  }
+  if (session.researchEffectApplications !== undefined) {
+    payload.researchEffectApplications = appendSequenced(
+      session.researchEffectApplications,
+      localCursor.researchEffectApplications ?? 0,
+      absoluteCursor.researchEffectApplications ?? 0,
+    );
+  }
+  if (session.talentDomainStates !== undefined) {
+    payload.talentDomainStates = appendSequenced(
+      session.talentDomainStates,
+      localCursor.talentDomainStates ?? 0,
+      absoluteCursor.talentDomainStates ?? 0,
+    );
+  }
+  if (session.fundingEvents !== undefined) {
+    payload.fundingEvents = appendSequenced(
+      session.fundingEvents,
+      localCursor.fundingEvents ?? 0,
+      absoluteCursor.fundingEvents ?? 0,
+    );
+  }
+  if (session.capitalSnapshots !== undefined) {
+    payload.capitalSnapshots = appendSequenced(
+      session.capitalSnapshots,
+      localCursor.capitalSnapshots ?? 0,
+      absoluteCursor.capitalSnapshots ?? 0,
+    );
+  }
 
   if (terminal.ending !== undefined) {
     payload.ending = clone(terminal.ending);
@@ -724,6 +913,27 @@ export function buildTelemetryDelta(
     nextCursor.syntheticSettlements =
       (base.syntheticSettlements ?? 0) +
       session.syntheticSettlements.length;
+  }
+  if (session.researchProgramDays !== undefined) {
+    nextCursor.researchProgramDays =
+      (base.researchProgramDays ?? 0) + session.researchProgramDays.length;
+  }
+  if (session.researchEffectApplications !== undefined) {
+    nextCursor.researchEffectApplications =
+      (base.researchEffectApplications ?? 0) +
+      session.researchEffectApplications.length;
+  }
+  if (session.talentDomainStates !== undefined) {
+    nextCursor.talentDomainStates =
+      (base.talentDomainStates ?? 0) + session.talentDomainStates.length;
+  }
+  if (session.fundingEvents !== undefined) {
+    nextCursor.fundingEvents =
+      (base.fundingEvents ?? 0) + session.fundingEvents.length;
+  }
+  if (session.capitalSnapshots !== undefined) {
+    nextCursor.capitalSnapshots =
+      (base.capitalSnapshots ?? 0) + session.capitalSnapshots.length;
   }
 
   return {

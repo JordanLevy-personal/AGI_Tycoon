@@ -43,6 +43,15 @@ import {
   mapModelPerceptionUpdateToTelemetry,
 } from '../telemetry/modelPerception';
 import {
+  createResearchTalentFinanceTelemetry,
+  mapActorResearchTalentFinanceDayToTelemetry,
+  type TelemetryCapitalSnapshot,
+  type TelemetryFundingEvent,
+  type TelemetryResearchEffectApplication,
+  type TelemetryResearchProgramDay,
+  type TelemetryTalentDomainState,
+} from '../telemetry/researchTalentFinance';
+import {
   createTelemetryEnvelope,
   decodeTelemetryEnvelopePreservingNormalizedUserData,
 } from '../telemetry/envelope';
@@ -57,11 +66,13 @@ import {
   TELEMETRY_SCHEMA_VERSION,
 } from '../version';
 import {
+  canonicalStateHash,
   createSaveEnvelope,
   migrateSave,
 } from '../persistence/saveEnvelope';
 import type {
   ActorActionOutcome,
+  ActorResearchTalentFinanceDay,
   DayResult,
   DayStats,
   EndingEvaluation,
@@ -154,8 +165,16 @@ interface TelemetrySession {
   dataPolicyOutcomes: NormalizedTelemetryRow[];
   corpusSliceStates: NormalizedTelemetryRow[];
   syntheticSettlements: NormalizedTelemetryRow[];
+  researchProgramDays: TelemetryResearchProgramDay[];
+  researchEffectApplications: TelemetryResearchEffectApplication[];
+  talentDomainStates: TelemetryTalentDomainState[];
+  fundingEvents: TelemetryFundingEvent[];
+  capitalSnapshots: TelemetryCapitalSnapshot[];
   /** Absolute remote cursor preceding this compact recovery tail. */
   recoveryBaseCursor?: TelemetryCursor;
+  /** Exact durable engine state that owns this recovery tail. Presentation
+   * changes do not affect the hash. */
+  recoveryStateHash?: string;
   /** Durable game/telemetry day represented by the recovery snapshot. */
   recoveryLatestDay?: number;
 }
@@ -173,6 +192,9 @@ export interface GameStore {
   /** The latest exact data settlement. This transient presentation evidence is
    * saved so synthetic resource constraints remain truthful after reload. */
   lastDataEconomy?: DataEconomyDay;
+  /** The latest exact player research and aggregate-talent settlement. Capital-
+   * only action evidence cannot replace this presentation record. */
+  lastResearchTalentFinance?: ActorResearchTalentFinanceDay;
   /** The day the sim WOULD run next, projected without running it. Present
    * only while `lastDay` is absent — a fresh run and a save loaded at day one
    * open on a populated dashboard instead of a grid of dashes. */
@@ -220,6 +242,28 @@ export interface GameStore {
   deleteSlot: (id: string) => void;
 }
 
+/** Keep the newest settled player research row across multi-day ticks. Instant
+ * finance actions can emit a player capital row on the same day, but that row
+ * has no research settlement and must not erase the Research screen's facts. */
+export function latestPlayerResearchSettlement(
+  current: ActorResearchTalentFinanceDay | undefined,
+  evidence: readonly ActorResearchTalentFinanceDay[],
+): ActorResearchTalentFinanceDay | undefined {
+  let latest = current;
+  for (const record of evidence) {
+    if (
+      record.actorId !== 'player' ||
+      record.actorKind !== 'player' ||
+      !record.research ||
+      (latest && record.day < latest.day)
+    ) {
+      continue;
+    }
+    latest = record;
+  }
+  return latest;
+}
+
 const SAVE_KEY = 'agi-tycoon-save-v3';
 const SLOT_INDEX_KEY = 'agi-tycoon-slots-v1';
 const SLOT_KEY_PREFIX = 'agi-tycoon-slot-';
@@ -264,6 +308,11 @@ function _emptyTelemetryCursor(): TelemetryCursor {
     dataPolicyOutcomes: 0,
     corpusSliceStates: 0,
     syntheticSettlements: 0,
+    researchProgramDays: 0,
+    researchEffectApplications: 0,
+    talentDomainStates: 0,
+    fundingEvents: 0,
+    capitalSnapshots: 0,
   };
 }
 
@@ -304,6 +353,7 @@ function _createTelemetrySession(
     modelLabEvents: [],
     modelPerceptionUpdates: [],
     ...createNormalizedUserDataTelemetry(),
+    ...createResearchTalentFinanceTelemetry(),
   };
 }
 
@@ -347,6 +397,37 @@ function _actionTelemetry(
   };
 }
 
+function _appendResearchTalentFinanceTelemetry(
+  evidence: readonly ActorResearchTalentFinanceDay[],
+): boolean {
+  const streams = evidence.map(
+    mapActorResearchTalentFinanceDayToTelemetry,
+  );
+  telemetrySession.researchProgramDays.push(
+    ...streams.flatMap((stream) => stream.researchProgramDays),
+  );
+  telemetrySession.researchEffectApplications.push(
+    ...streams.flatMap((stream) => stream.researchEffectApplications),
+  );
+  telemetrySession.talentDomainStates.push(
+    ...streams.flatMap((stream) => stream.talentDomainStates),
+  );
+  telemetrySession.fundingEvents.push(
+    ...streams.flatMap((stream) => stream.fundingEvents),
+  );
+  telemetrySession.capitalSnapshots.push(
+    ...streams.flatMap((stream) => stream.capitalSnapshots),
+  );
+  return streams.some(
+    (stream) =>
+      stream.researchProgramDays.length > 0 ||
+      stream.researchEffectApplications.length > 0 ||
+      stream.talentDomainStates.length > 0 ||
+      stream.fundingEvents.length > 0 ||
+      stream.capitalSnapshots.length > 0,
+  );
+}
+
 function _telemetryInput(reports: QuarterReport[]): TelemetrySessionInput {
   const recoveryReportBase = telemetrySession.recoveryBaseCursor?.reports ?? 0;
   return {
@@ -388,6 +469,11 @@ function _latestTelemetryDay(session: Partial<TelemetrySession>): number {
   includeDatedRecords(session.dataPolicyOutcomes);
   includeDatedRecords(session.corpusSliceStates);
   includeDatedRecords(session.syntheticSettlements);
+  includeDatedRecords(session.researchProgramDays);
+  includeDatedRecords(session.researchEffectApplications);
+  includeDatedRecords(session.talentDomainStates);
+  includeDatedRecords(session.fundingEvents);
+  includeDatedRecords(session.capitalSnapshots);
   if (Array.isArray(session.reports)) {
     for (const report of session.reports) {
       if (typeof report === 'object' && report !== null) {
@@ -407,6 +493,27 @@ function _latestTelemetryDay(session: Partial<TelemetrySession>): number {
   includeDay(
     (session as Partial<TelemetrySession>).recoveryLatestDay,
   );
+  return latest;
+}
+
+/** A telemetry action can be dated for the day the game is still about to
+ * run. Only a settled day row proves that restoring that same game day would
+ * replay simulation output. */
+function _latestSettledTelemetryDay(
+  session: Pick<Partial<TelemetrySession>, 'days'>,
+): number {
+  let latest = 0;
+  if (!Array.isArray(session.days)) return latest;
+  for (const record of session.days) {
+    if (
+      typeof record === 'object' &&
+      record !== null &&
+      typeof record.day === 'number' &&
+      Number.isFinite(record.day)
+    ) {
+      latest = Math.max(latest, record.day);
+    }
+  }
   return latest;
 }
 
@@ -480,10 +587,20 @@ function _storedTelemetry(value: unknown): string {
   return compressed.length < plain.length ? compressed : plain;
 }
 
+function _canonicalSaveStateHash(state: GameState): string {
+  const projected = createSaveEnvelope(
+    state,
+    {},
+    '1970-01-01T00:00:00.000Z',
+  ).state;
+  return canonicalStateHash(projected);
+}
+
 /** Keep only rows not yet accepted by the remote sink. Absolute sequence
  * bases preserve idempotent continuation without retaining the full history
  * in quota-limited sessionStorage. The in-memory export remains complete. */
 function _telemetryRecoveryEnvelope(
+  state: GameState,
   reports: QuarterReport[],
   ending?: EndingEvaluation,
   terminalState?: ReturnType<typeof _terminalState>,
@@ -497,6 +614,7 @@ function _telemetryRecoveryEnvelope(
   return createTelemetryEnvelope({
     ...tail.payload,
     recoveryBaseCursor,
+    recoveryStateHash: _canonicalSaveStateHash(state),
     recoveryLatestDay: Math.max(
       _latestTelemetryDay(telemetrySession),
       terminalState?.day ?? 0,
@@ -529,7 +647,12 @@ function _persistTelemetry(
     _telemetryStorage().setItem(
       TELEMETRY_KEY,
       _storedTelemetry(
-        _telemetryRecoveryEnvelope(reports, ending, terminalState),
+        _telemetryRecoveryEnvelope(
+          useGame.getState().state,
+          reports,
+          ending,
+          terminalState,
+        ),
       ),
     );
     telemetryPersistedDay = latestDay;
@@ -552,7 +675,7 @@ function _scheduleTelemetryPersistence(reports: QuarterReport[]): void {
 }
 
 function _persistTelemetryCheckpoint(
-  latestDay = _latestTelemetryDay(telemetrySession),
+  latestDay = _latestSettledTelemetryDay(telemetrySession),
 ): void {
   try {
     _telemetryStorage().setItem(
@@ -634,11 +757,7 @@ function _syncTelemetry(
       );
       if (response.ok && telemetrySession.runId === syncRunId) {
         telemetryCursor = delta.cursor;
-        _persistTelemetryCheckpoint(
-          _latestTelemetryDay(
-            delta.payload as unknown as Partial<TelemetrySession>,
-          ),
-        );
+        _persistTelemetryCheckpoint();
         _persistTelemetry(reports, ending, terminalState);
       }
     })
@@ -661,6 +780,11 @@ export function telemetryDeltaHasRecords(payload: {
   readonly dataPolicyOutcomes?: readonly unknown[];
   readonly corpusSliceStates?: readonly unknown[];
   readonly syntheticSettlements?: readonly unknown[];
+  readonly researchProgramDays?: readonly unknown[];
+  readonly researchEffectApplications?: readonly unknown[];
+  readonly talentDomainStates?: readonly unknown[];
+  readonly fundingEvents?: readonly unknown[];
+  readonly capitalSnapshots?: readonly unknown[];
 }): boolean {
   return (
     payload.days.length > 0 ||
@@ -674,7 +798,12 @@ export function telemetryDeltaHasRecords(payload: {
     (payload.userFlows?.length ?? 0) > 0 ||
     (payload.dataPolicyOutcomes?.length ?? 0) > 0 ||
     (payload.corpusSliceStates?.length ?? 0) > 0 ||
-    (payload.syntheticSettlements?.length ?? 0) > 0
+    (payload.syntheticSettlements?.length ?? 0) > 0 ||
+    (payload.researchProgramDays?.length ?? 0) > 0 ||
+    (payload.researchEffectApplications?.length ?? 0) > 0 ||
+    (payload.talentDomainStates?.length ?? 0) > 0 ||
+    (payload.fundingEvents?.length ?? 0) > 0 ||
+    (payload.capitalSnapshots?.length ?? 0) > 0
   );
 }
 
@@ -794,15 +923,34 @@ function _loadTelemetry(state: GameState): TelemetrySession {
       return _replaceStoredTelemetry(state, decoded);
     }
     const restoredSaveDay = currentDay(state);
+    const recoveryStateHash =
+      typeof saved.recoveryStateHash === 'string'
+        ? saved.recoveryStateHash
+        : undefined;
+    const recoveryStateMismatch =
+      Object.hasOwn(saved, 'recoveryStateHash') &&
+      recoveryStateHash !== _canonicalSaveStateHash(state);
     const localRecoveryDay = _latestTelemetryDay(saved);
+    const localSettledTelemetryDay = _latestSettledTelemetryDay(saved);
     const syncedTelemetryDay = _loadTelemetryCheckpointLatestDay(decoded.runId);
+    const latestRecordedTelemetryDay = Math.max(
+      localRecoveryDay,
+      syncedTelemetryDay,
+    );
+    const latestSettledTelemetryDay = Math.max(
+      localSettledTelemetryDay,
+      syncedTelemetryDay,
+    );
     const remoteSequenceAhead = _loadTelemetryCheckpointExceedsSession(
       saved as TelemetrySessionInput,
     );
     if (
+      recoveryStateMismatch ||
       remoteSequenceAhead ||
       syncedTelemetryDay > localRecoveryDay ||
-      Math.max(localRecoveryDay, syncedTelemetryDay) > restoredSaveDay
+      latestRecordedTelemetryDay > restoredSaveDay ||
+      (latestSettledTelemetryDay > 0 &&
+        latestSettledTelemetryDay >= restoredSaveDay)
     ) {
       return _replaceStoredTelemetry(state, decoded, {
         archivedRaw: raw,
@@ -879,8 +1027,26 @@ function _loadTelemetry(state: GameState): TelemetrySession {
       modelPerceptionUpdates: Array.isArray(saved.modelPerceptionUpdates)
         ? structuredClone(saved.modelPerceptionUpdates)
         : [],
+      researchProgramDays: Array.isArray(saved.researchProgramDays)
+        ? structuredClone(saved.researchProgramDays)
+        : [],
+      researchEffectApplications: Array.isArray(
+        saved.researchEffectApplications,
+      )
+        ? structuredClone(saved.researchEffectApplications)
+        : [],
+      talentDomainStates: Array.isArray(saved.talentDomainStates)
+        ? structuredClone(saved.talentDomainStates)
+        : [],
+      fundingEvents: Array.isArray(saved.fundingEvents)
+        ? structuredClone(saved.fundingEvents)
+        : [],
+      capitalSnapshots: Array.isArray(saved.capitalSnapshots)
+        ? structuredClone(saved.capitalSnapshots)
+        : [],
       ...normalizedUserData,
       recoveryBaseCursor,
+      ...(recoveryStateHash ? { recoveryStateHash } : {}),
       recoveryLatestDay:
         typeof saved.recoveryLatestDay === 'number' &&
         Number.isFinite(saved.recoveryLatestDay)
@@ -938,6 +1104,7 @@ function _freshGame(
   | 'lastDay'
   | 'lastUserEconomy'
   | 'lastDataEconomy'
+  | 'lastResearchTalentFinance'
   | 'preview'
   | 'dailySeries'
   | 'marketSeries'
@@ -968,6 +1135,7 @@ function _freshGame(
     lastDay: undefined,
     lastUserEconomy: undefined,
     lastDataEconomy: undefined,
+    lastResearchTalentFinance: undefined,
     preview: _preview(state),
     dailySeries: [],
     marketSeries: emptyDailyMarketSeries(),
@@ -1001,6 +1169,7 @@ function _load(): ReturnType<typeof _freshGame> {
       preview: saved.lastDay ? undefined : _preview(state),
       lastUserEconomy: saved.lastUserEconomy,
       lastDataEconomy: saved.lastDataEconomy,
+      lastResearchTalentFinance: saved.lastResearchTalentFinance,
       guidanceFocus: saved.guidanceFocus ?? saved.runIntent,
       speed: 0,
       checkinOpen: false,
@@ -1040,6 +1209,7 @@ type PersistedGame = Pick<
   | 'lastDay'
   | 'lastUserEconomy'
   | 'lastDataEconomy'
+  | 'lastResearchTalentFinance'
   | 'dailySeries'
   | 'marketSeries'
   | 'labEvents'
@@ -1068,6 +1238,7 @@ function _snapshotPresentation(store: PersistedGame): PersistedPresentation {
     lastDay: store.lastDay,
     lastUserEconomy: store.lastUserEconomy,
     lastDataEconomy: store.lastDataEconomy,
+    lastResearchTalentFinance: store.lastResearchTalentFinance,
     dailySeries: store.dailySeries.slice(-DAILY_SERIES_CAP),
     marketSeries: store.marketSeries,
     labEvents: store.labEvents.slice(-LAB_EVENT_CAP),
@@ -1421,6 +1592,12 @@ function _tick(get: () => GameStore): void {
       .map(mapModelPerceptionUpdateToTelemetry),
   );
   telemetrySession.modelPerceptionUpdates.push(...modelPerceptionUpdates);
+  const hasResearchTalentFinanceTelemetry =
+    _appendResearchTalentFinanceTelemetry(
+      batch.results.flatMap(
+        (day) => day.researchTalentFinance ?? [],
+      ),
+    );
   const userTelemetry = batch.results.flatMap((day) => {
     const mapped = day.userEconomy
       ? [mapUserEconomyDayToTelemetry(day.userEconomy)]
@@ -1504,6 +1681,10 @@ function _tick(get: () => GameStore): void {
     lastDay: result.dayStats,
     lastUserEconomy: result.userEconomy,
     lastDataEconomy: result.dataEconomy,
+    lastResearchTalentFinance: latestPlayerResearchSettlement(
+      store.lastResearchTalentFinance,
+      batch.results.flatMap((day) => day.researchTalentFinance ?? []),
+    ),
     preview: undefined,
     dailySeries,
     marketSeries,
@@ -1529,7 +1710,8 @@ function _tick(get: () => GameStore): void {
     ending ||
     modelLabEvents.length > 0 ||
     modelPerceptionUpdates.length > 0 ||
-    hasUserDataTelemetry
+    hasUserDataTelemetry ||
+    hasResearchTalentFinanceTelemetry
   ) {
     _persistTelemetry(
       nextReports,
@@ -1594,6 +1776,10 @@ export const useGame = create<GameStore>((set, get) => ({
     telemetrySession.modelLabEvents.push(
       ...result.modelLabEvents.map(mapModelLabEventToTelemetry),
     );
+    const hasResearchTalentFinanceTelemetry =
+      _appendResearchTalentFinanceTelemetry(
+        result.researchTalentFinance ?? [],
+      );
     // Player commands land outside the tick loop, so the timeline has to be
     // written here too or the player's own releases never reach it.
     const labEvents = [
@@ -1611,12 +1797,17 @@ export const useGame = create<GameStore>((set, get) => ({
       result.state,
       get().attention,
     );
+    const lastResearchTalentFinance = latestPlayerResearchSettlement(
+      get().lastResearchTalentFinance,
+      result.researchTalentFinance ?? [],
+    );
     set({
       state: result.state,
       notices,
       labEvents,
       lastReceipt: receipt ?? get().lastReceipt,
       attention,
+      lastResearchTalentFinance,
     });
     _persist({
       ...get(),
@@ -1630,7 +1821,10 @@ export const useGame = create<GameStore>((set, get) => ({
     } else {
       _persistTelemetry(get().reports);
     }
-    if (result.modelLabEvents.length > 0) {
+    if (
+      result.modelLabEvents.length > 0 ||
+      hasResearchTalentFinanceTelemetry
+    ) {
       _syncTelemetry(get().reports);
     }
     return result.warnings;
@@ -1727,7 +1921,10 @@ export const useGame = create<GameStore>((set, get) => ({
       const recovery = storage.getItem(TELEMETRY_KEY);
       storage.setItem(
         PREV_TELEMETRY_KEY,
-        recovery ?? _storedTelemetry(_telemetryRecoveryEnvelope(get().reports)),
+        recovery ??
+          _storedTelemetry(
+            _telemetryRecoveryEnvelope(get().state, get().reports),
+          ),
       );
     } catch {
       // Telemetry archival is best-effort.
@@ -1837,6 +2034,7 @@ export const useGame = create<GameStore>((set, get) => ({
       lastDay: presentation.lastDay,
       lastUserEconomy: presentation.lastUserEconomy,
       lastDataEconomy: presentation.lastDataEconomy,
+      lastResearchTalentFinance: presentation.lastResearchTalentFinance,
       preview: presentation.lastDay ? undefined : _preview(saved.state),
       dailySeries: presentation.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
       marketSeries: _restoreMarketSeries(presentation.marketSeries),
@@ -1856,6 +2054,7 @@ export const useGame = create<GameStore>((set, get) => ({
     const syncedTelemetryDay = _loadTelemetryCheckpointLatestDay(parentRunId);
     const archivedRaw = _telemetryStorage().getItem(TELEMETRY_KEY);
     const archived = _telemetryRecoveryEnvelope(
+      previousStore.state,
       previousStore.reports,
       previousStore.ending,
       previousStore.ending

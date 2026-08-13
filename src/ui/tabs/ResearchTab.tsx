@@ -11,7 +11,11 @@ import type {
   ResearchEffect,
   ResearchProgramDefinition,
 } from '../../engine/research/contracts';
-import type { TalentDomain } from '../../engine/talent/contracts';
+import {
+  TALENT_DOMAINS,
+  type TalentDomain,
+  type TalentHiringRules,
+} from '../../engine/talent/contracts';
 import { DISTILL_DISABLED_NOTE } from '../distillPanel';
 import type {
   EconomyMultipliers,
@@ -28,6 +32,7 @@ import {
   type ResearchOpportunityView,
   type ResearchProgramView,
   type ResearchViewLimits,
+  type TalentDomainView,
 } from '../researchPortfolioView';
 import { useGame } from '../store';
 
@@ -46,6 +51,18 @@ const SEGMENT_COLORS: Record<Segment, string> = {
 };
 
 const SEGMENT_KEYS = Object.keys(SEGMENT_COLORS) as Segment[];
+
+const DEFAULT_HIRE_HEADCOUNTS = Object.freeze(
+  Object.fromEntries(TALENT_DOMAINS.map((domain) => [domain, 1])),
+) as Readonly<Record<TalentDomain, number>>;
+
+const EXACT_USD_FORMATTER = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  currencyDisplay: 'narrowSymbol',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 20,
+});
 
 export function ResearchTab() {
   const state = useGame((store) => store.state);
@@ -82,6 +99,7 @@ export function ResearchTabContent({
       act={act}
       lastResearchTalentFinance={lastResearchTalentFinance}
       limits={rules.research.fundedPrograms.limits}
+      hiringRules={rules.talent.hiring}
     />
   ) : (
     <LegacyResearchTab />
@@ -167,7 +185,14 @@ function FundedResearchTab({
   act,
   lastResearchTalentFinance,
   limits,
-}: ResearchTabContentProps & { readonly limits: ResearchViewLimits }) {
+  hiringRules,
+}: ResearchTabContentProps & {
+  readonly limits: ResearchViewLimits;
+  readonly hiringRules: TalentHiringRules;
+}) {
+  const [requestedHireHeadcounts, setRequestedHireHeadcounts] = useState(
+    DEFAULT_HIRE_HEADCOUNTS,
+  );
   const portfolio = state.research.portfolio;
   const talent = state.company.talent;
   if (!portfolio || !talent) {
@@ -190,11 +215,14 @@ function FundedResearchTab({
   const view = buildResearchPortfolioView({
     actorId: 'player',
     day,
+    hiringDay: currentDay(state),
     definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
     portfolio,
     talent,
     settlement: latestSettlement,
     limits,
+    hiringRules,
+    requestedHireHeadcounts,
   });
   const programsByDefinition = new Map(
     view.programs.map((program) => [program.definitionId, program]),
@@ -251,6 +279,13 @@ function FundedResearchTab({
         talent={view.talent}
         hasSettlement={view.hasSettlement}
         act={act}
+        onHireHeadcountChange={(domain, headcount) => {
+          setRequestedHireHeadcounts((current) =>
+            current[domain] === headcount
+              ? current
+              : { ...current, [domain]: headcount },
+          );
+        }}
       />
 
       <DataSourcesPanel />
@@ -569,12 +604,17 @@ interface ResearchTalentPanelProps {
   readonly talent: AggregateTalentView;
   readonly hasSettlement: boolean;
   readonly act: ResearchAct;
+  readonly onHireHeadcountChange: (
+    domain: TalentDomain,
+    headcount: number,
+  ) => void;
 }
 
 export function ResearchTalentPanel({
   talent,
   hasSettlement,
   act,
+  onHireHeadcountChange,
 }: ResearchTalentPanelProps) {
   return (
     <section className="panel" aria-label="Aggregate talent">
@@ -624,7 +664,13 @@ export function ResearchTalentPanel({
                 </td>
                 <td className="num">{money(domain.salaryPerHeadPerDay)}/head/day</td>
                 <td>
-                  <TalentHireForm domain={domain.domain} act={act} />
+                  <TalentHireForm
+                    talent={domain}
+                    act={act}
+                    onHeadcountChange={(headcount) =>
+                      onHireHeadcountChange(domain.domain, headcount)
+                    }
+                  />
                 </td>
               </tr>
             ))}
@@ -653,36 +699,77 @@ export function ResearchTalentPanel({
 }
 
 export function TalentHireForm({
-  domain,
+  talent,
   act,
+  onHeadcountChange,
 }: {
-  readonly domain: TalentDomain;
+  readonly talent: TalentDomainView;
   readonly act: ResearchAct;
+  readonly onHeadcountChange: (headcount: number) => void;
 }) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const submittedHeadcount = formNumber(event.currentTarget, 'headcount');
+    if (
+      !talent.hire.action.enabled ||
+      !Number.isSafeInteger(submittedHeadcount) ||
+      submittedHeadcount !== talent.hire.requestedHeadcount
+    ) {
+      return;
+    }
     act({
       type: 'hireAggregateTalent',
-      domain,
-      headcount: Math.floor(formNumber(event.currentTarget, 'headcount')),
+      domain: talent.domain,
+      headcount: submittedHeadcount,
     });
   }
 
+  const reasonId = `hire-${talent.domain}-reason`;
+  const enabledHire =
+    'recruitingCost' in talent.hire ? talent.hire : undefined;
+
   return (
-    <form aria-label={`Hire ${domain} talent`} onSubmit={submit}>
+    <form aria-label={`Hire ${talent.domain} talent`} onSubmit={submit}>
       <input
-        id={`hire-${domain}`}
-        aria-label={`${domain} headcount to hire`}
+        id={`hire-${talent.domain}`}
+        aria-label={`${talent.domain} headcount to hire`}
+        aria-describedby={reasonId}
         name="headcount"
         type="number"
         min="1"
         step="1"
-        defaultValue="1"
+        value={talent.hire.requestedHeadcount}
+        onChange={(event) => {
+          const headcount = event.currentTarget.valueAsNumber;
+          onHeadcountChange(Number.isFinite(headcount) ? headcount : 0);
+        }}
         style={{ width: 64 }}
       />
-      <button className="btn" type="submit">
+      <button
+        className="btn"
+        type="submit"
+        disabled={!enabledHire}
+      >
         HIRE
       </button>
+      {enabledHire ? (
+        <output
+          id={reasonId}
+          className="num dim"
+          aria-label={`${talent.domain} hire preview`}
+        >
+          {EXACT_USD_FORMATTER.format(enabledHire.recruitingCost)} recruiting now
+          {' · '}arrives in {enabledHire.recruitingDelayDays} days on D
+          {enabledHire.arrivesDay}
+          {' · '}adds {EXACT_USD_FORMATTER.format(
+            enabledHire.addedSalaryPerDay,
+          )}/day salary
+        </output>
+      ) : (
+        <span className="warn" id={reasonId} role="status">
+          {talent.hire.action.reason}
+        </span>
+      )}
     </form>
   );
 }

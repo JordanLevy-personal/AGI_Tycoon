@@ -11,7 +11,13 @@ import type {
   AggregateTalentState,
   PendingAggregateHire,
   TalentDomain,
+  TalentHiringRules,
 } from '../engine/talent/contracts.js';
+import {
+  assertValidAggregateTalentState,
+  settleTalentDay,
+  startAggregateHire,
+} from '../engine/talent/TalentHiringSystem.js';
 
 export interface ResearchProgramProgressView {
   readonly completed: number;
@@ -107,7 +113,28 @@ export interface TalentDomainView {
   readonly assignedCapacity?: number;
   readonly idleCapacity?: number;
   readonly overcommittedCapacity?: number;
+  readonly hire: TalentHirePreviewView;
 }
+
+export type TalentHirePreviewView =
+  | {
+      readonly requestedHeadcount: number;
+      readonly recruitingCost: number;
+      readonly recruitingDelayDays: number;
+      readonly arrivesDay: number;
+      readonly addedSalaryPerDay: number;
+      readonly action: {
+        readonly enabled: true;
+        readonly reason?: undefined;
+      };
+    }
+  | {
+      readonly requestedHeadcount: number;
+      readonly action: {
+        readonly enabled: false;
+        readonly reason: string;
+      };
+    };
 
 export interface AggregateTalentView {
   readonly providerId: 'aggregate-v1';
@@ -128,7 +155,10 @@ export interface ResearchPortfolioView {
 export interface BuildResearchPortfolioViewInput {
   /** Required when settlement is absent. */
   readonly actorId?: string;
+  /** Day of the resource evidence shown by the view. */
   readonly day: number;
+  /** Day that a new canonical hire action will use. */
+  readonly hiringDay: number;
   readonly definitions: readonly ResearchProgramDefinition[];
   readonly limits: ResearchViewLimits;
   /** Durable state keeps the screen useful before the first settled day. */
@@ -136,6 +166,12 @@ export interface BuildResearchPortfolioViewInput {
   readonly talent?: Readonly<AggregateTalentState>;
   /** When present, this exact evidence is authoritative for all daily fields. */
   readonly settlement?: ActorResearchTalentDayResult;
+  /** Canonical rules are required because the view previews the real action. */
+  readonly hiringRules: TalentHiringRules;
+  /** Missing domains preview one new hire. */
+  readonly requestedHireHeadcounts?: Readonly<
+    Partial<Record<TalentDomain, number>>
+  >;
 }
 
 function deepFreeze<T>(value: T): T {
@@ -163,6 +199,69 @@ function requirePositiveLimit(value: number, label: string): void {
 
 function activeProgramLimitReason(maximumActivePrograms: number): string {
   return `All ${maximumActivePrograms} active program slots are in use. Pause one program before starting or resuming another.`;
+}
+
+function actionErrorMessage(error: unknown): string {
+  return error instanceof Error
+    ? error.message
+    : 'This aggregate hire is not available.';
+}
+
+function buildTalentHirePreview(
+  talent: Readonly<AggregateTalentState>,
+  day: number,
+  domain: TalentDomain,
+  requestedHeadcount: number,
+  hiringRules: TalentHiringRules,
+): TalentHirePreviewView {
+  let result: ReturnType<typeof startAggregateHire>;
+  try {
+    result = startAggregateHire({
+      state: talent,
+      day,
+      domain,
+      headcount: requestedHeadcount,
+      rules: hiringRules,
+    });
+  } catch (error) {
+    return {
+      requestedHeadcount,
+      action: { enabled: false, reason: actionErrorMessage(error) },
+    };
+  }
+
+  const existingIds = new Set(talent.pendingHires.map(({ id }) => id));
+  const addedHires = result.state.pendingHires.filter(
+    ({ id }) => !existingIds.has(id),
+  );
+  if (addedHires.length !== 1) {
+    throw new Error('Canonical aggregate hiring did not add exactly one hire.');
+  }
+  const addedHire = addedHires[0]!;
+  const salaryBefore = settleTalentDay({
+    state: talent,
+    day: addedHire.arrivesDay,
+    rules: hiringRules,
+  });
+  const salaryAfter = settleTalentDay({
+    state: result.state,
+    day: addedHire.arrivesDay,
+    rules: hiringRules,
+  });
+  const addedSalaryPerDay =
+    salaryBefore.salaryCashContribution - salaryAfter.salaryCashContribution;
+  if (!Number.isFinite(addedSalaryPerDay) || addedSalaryPerDay < 0) {
+    throw new Error('Canonical aggregate hiring produced an invalid salary preview.');
+  }
+
+  return {
+    requestedHeadcount,
+    recruitingCost: addedHire.recruitingCost,
+    recruitingDelayDays: addedHire.arrivesDay - day,
+    arrivesDay: addedHire.arrivesDay,
+    addedSalaryPerDay: addedSalaryPerDay === 0 ? 0 : addedSalaryPerDay,
+    action: { enabled: true },
+  };
 }
 
 function buildResearchOpportunities(
@@ -276,7 +375,8 @@ function buildResearchOpportunities(
 /**
  * Prepare the research screen from durable actor state and, when available,
  * one canonical actor-day settlement. The builder derives display action
- * availability from supplied limits, but does not allocate or settle resources.
+ * availability from supplied limits. Hire previews run canonical systems on
+ * detached state; the builder does not mutate or settle the durable actor.
  */
 export function buildResearchPortfolioView(
   input: BuildResearchPortfolioViewInput,
@@ -295,6 +395,7 @@ export function buildResearchPortfolioView(
       'Research view requires a settlement or durable actor, portfolio, and talent state.',
     );
   }
+  assertValidAggregateTalentState(talent, input.hiringRules);
   const opportunities = buildResearchOpportunities(
     input.definitions,
     portfolio,
@@ -345,6 +446,13 @@ export function buildResearchPortfolioView(
       assignedCapacity: undefined,
       idleCapacity: undefined,
       overcommittedCapacity: undefined,
+      hire: buildTalentHirePreview(
+        talent,
+        input.hiringDay,
+        domain.domain,
+        input.requestedHireHeadcounts?.[domain.domain] ?? 1,
+        input.hiringRules,
+      ),
     }));
     return deepFreeze({
       actorId,
@@ -436,6 +544,13 @@ export function buildResearchPortfolioView(
       assignedCapacity: allocation?.assignedCapacity,
       idleCapacity: allocation?.idleCapacity,
       overcommittedCapacity: allocation?.overcommittedCapacity,
+      hire: buildTalentHirePreview(
+        talent,
+        input.hiringDay,
+        domain.domain,
+        input.requestedHireHeadcounts?.[domain.domain] ?? 1,
+        input.hiringRules,
+      ),
     };
   });
 

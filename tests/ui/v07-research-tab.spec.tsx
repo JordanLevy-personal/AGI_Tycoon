@@ -125,6 +125,7 @@ function settledResearchFixture(): {
   });
   state.research.portfolio = structuredClone(research.portfolio);
   state.company.talent = structuredClone(research.talent);
+  state.dayOfQuarter = 43;
   return {
     state,
     evidence: {
@@ -156,6 +157,7 @@ describe('v0.7 Research tab', () => {
     expect(html).toContain('TECH TREE');
     expect(html).toContain('DATA SOURCES');
     expect(html).not.toContain('FUNDED RESEARCH PROGRAMS');
+    expect(html).not.toContain('hire preview');
   });
 
   it('renders the funded catalog and durable aggregate talent before the first settled day', () => {
@@ -179,6 +181,16 @@ describe('v0.7 Research tab', () => {
     expect(html).toContain('alignment');
     expect(html).toContain('Pending hires');
     expect(html).toContain('Hire alignment talent');
+    expect(html).toContain(
+      '$250,000 recruiting now · arrives in 30 days on D31 · adds $1,100/day salary',
+    );
+    expect(html).toContain(
+      '$250,000 recruiting now · arrives in 30 days on D31 · adds $1,400/day salary',
+    );
+    expect(html.match(/aria-label="[a-z]+ hire preview"/gu)).toHaveLength(6);
+    expect(
+      html.match(/\$250,000 recruiting now · arrives in 30 days on D31/gu),
+    ).toHaveLength(6);
     expect(html).not.toContain('TECH TREE');
   });
 
@@ -214,9 +226,11 @@ describe('v0.7 Research tab', () => {
     const fixture = settledResearchFixture();
     const view = buildResearchPortfolioView({
       day: fixture.evidence.day,
+      hiringDay: 43,
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
       settlement: fixture.evidence.research!,
       limits: RULES.research.fundedPrograms.limits,
+      hiringRules: RULES.talent.hiring,
     });
     const actions: PlayerAction[] = [];
     const card = FundedResearchProgramCard({
@@ -277,9 +291,12 @@ describe('v0.7 Research tab', () => {
     const fixture = settledResearchFixture();
     const view = buildResearchPortfolioView({
       day: fixture.evidence.day,
+      hiringDay: 43,
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
       settlement: fixture.evidence.research!,
       limits: RULES.research.fundedPrograms.limits,
+      hiringRules: RULES.talent.hiring,
+      requestedHireHeadcounts: { alignment: 4 },
     });
     const actions: PlayerAction[] = [];
     const act = (action: PlayerAction) => {
@@ -310,8 +327,20 @@ describe('v0.7 Research tab', () => {
       }),
     );
 
-    ResearchTalentPanel({ talent: view.talent, hasSettlement: true, act });
-    const talent = TalentHireForm({ domain: 'alignment', act });
+    ResearchTalentPanel({
+      talent: view.talent,
+      hasSettlement: true,
+      act,
+      onHireHeadcountChange: () => undefined,
+    });
+    const alignmentTalent = view.talent.domains.find(
+      ({ domain }) => domain === 'alignment',
+    )!;
+    const talent = TalentHireForm({
+      talent: alignmentTalent,
+      act,
+      onHeadcountChange: () => undefined,
+    });
     const hire = findElement(
       talent,
       (element) =>
@@ -320,6 +349,12 @@ describe('v0.7 Research tab', () => {
     );
     const onHire = hire?.props.onSubmit as
       ((event: FormEvent<HTMLFormElement>) => void) | undefined;
+    const talentHtml = renderToStaticMarkup(talent);
+    expect(talentHtml).toContain(
+      '$1,000,000 recruiting now · arrives in 30 days on D73 · adds $4,000/day salary',
+    );
+    onHire?.(fakeSubmit({ headcount: 5 }));
+    expect(actions).toHaveLength(1);
     onHire?.(fakeSubmit({ headcount: 4 }));
 
     expect(actions).toEqual([
@@ -379,10 +414,12 @@ describe('v0.7 Research tab', () => {
     const view = buildResearchPortfolioView({
       actorId: 'player',
       day: 1,
+      hiringDay: 1,
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
       portfolio,
       talent: state.company.talent!,
       limits: RULES.research.fundedPrograms.limits,
+      hiringRules: RULES.talent.hiring,
     });
     const opportunity = view.opportunities.find(
       ({ definitionId }) => definitionId === alignment.id,
@@ -444,6 +481,52 @@ describe('v0.7 Research tab', () => {
         requestedTalentCapacity: startDefinition.talent.usefulCapacity,
       }),
     );
+    expect(actions).toEqual([]);
+  });
+
+  it('does not dispatch a disabled or mismatched aggregate hire preview', () => {
+    const state = createInitialState(707_104, {
+      rulesetId: V07_RULESET_ID,
+    });
+    const view = buildResearchPortfolioView({
+      actorId: 'player',
+      day: 9,
+      hiringDay: 9,
+      definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      portfolio: state.research.portfolio!,
+      talent: state.company.talent!,
+      limits: RULES.research.fundedPrograms.limits,
+      hiringRules: RULES.talent.hiring,
+      requestedHireHeadcounts: { alignment: 0 },
+    });
+    const actions: PlayerAction[] = [];
+    const form = TalentHireForm({
+      talent: view.talent.domains.find(
+        ({ domain }) => domain === 'alignment',
+      )!,
+      act: (action) => {
+        actions.push(action);
+        return [];
+      },
+      onHeadcountChange: () => undefined,
+    });
+    const html = renderToStaticMarkup(form);
+    const hire = findElement(
+      form,
+      (element) =>
+        element.type === 'form' &&
+        element.props['aria-label'] === 'Hire alignment talent',
+    );
+    const onHire = hire?.props.onSubmit as
+      | ((event: FormEvent<HTMLFormElement>) => void)
+      | undefined;
+
+    expect(html).toMatch(/<button[^>]+disabled=""[^>]*>HIRE<\/button>/);
+    expect(html).toContain(
+      'Requested aggregate headcount must be a positive safe integer.',
+    );
+    onHire?.(fakeSubmit({ headcount: 0 }));
+    onHire?.(fakeSubmit({ headcount: 1 }));
     expect(actions).toEqual([]);
   });
 });

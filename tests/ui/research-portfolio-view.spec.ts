@@ -49,10 +49,13 @@ describe('v0.7 research portfolio pure view', () => {
     const view = buildResearchPortfolioView({
       actorId: 'player',
       day: 1,
+      hiringDay: 1,
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
       portfolio,
       talent,
       limits: RULES.research.fundedPrograms.limits,
+      hiringRules: RULES.talent.hiring,
+      requestedHireHeadcounts: { alignment: 3 },
     });
 
     expect(view.hasSettlement).toBe(false);
@@ -74,6 +77,14 @@ describe('v0.7 research portfolio pure view', () => {
         assignedCapacity: undefined,
         idleCapacity: undefined,
         overcommittedCapacity: undefined,
+        hire: {
+          requestedHeadcount: 3,
+          recruitingCost: 750_000,
+          recruitingDelayDays: 30,
+          arrivesDay: 31,
+          addedSalaryPerDay: 3_300,
+          action: { enabled: true },
+        },
       }),
     );
     expect(view.talent.pendingHires).toEqual([
@@ -157,11 +168,13 @@ describe('v0.7 research portfolio pure view', () => {
 
     const view = buildResearchPortfolioView({
       day: 42,
+      hiringDay: 43,
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
       settlement,
       portfolio: settlement.portfolio,
       talent: currentTalent,
       limits: RULES.research.fundedPrograms.limits,
+      hiringRules: RULES.talent.hiring,
     });
 
     expect(view.hasSettlement).toBe(true);
@@ -239,9 +252,11 @@ describe('v0.7 research portfolio pure view', () => {
     });
     const protectedView = buildResearchPortfolioView({
       day: 42,
+      hiringDay: 43,
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
       settlement: protectedSettlement,
       limits: RULES.research.fundedPrograms.limits,
+      hiringRules: RULES.talent.hiring,
     });
     expect(protectedView.programs[0]?.cash).toEqual({
       configuredPerDay: DEFINITION.usefulCashPerDay,
@@ -267,10 +282,12 @@ describe('v0.7 research portfolio pure view', () => {
     const prerequisiteView = buildResearchPortfolioView({
       actorId: 'player',
       day: 1,
+      hiringDay: 1,
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
       portfolio: empty,
       talent,
       limits: RULES.research.fundedPrograms.limits,
+      hiringRules: RULES.talent.hiring,
     });
 
     expect(
@@ -317,6 +334,7 @@ describe('v0.7 research portfolio pure view', () => {
     const portfolioCapView = buildResearchPortfolioView({
       actorId: 'player',
       day: 1,
+      hiringDay: 1,
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
       portfolio: oneProgram,
       talent,
@@ -325,6 +343,7 @@ describe('v0.7 research portfolio pure view', () => {
         maximumPrograms: 1,
         maximumActivePrograms: 1,
       },
+      hiringRules: RULES.talent.hiring,
     });
 
     expect(
@@ -373,10 +392,12 @@ describe('v0.7 research portfolio pure view', () => {
     const activeCapView = buildResearchPortfolioView({
       actorId: 'player',
       day: 1,
+      hiringDay: 1,
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
       portfolio: activeCapPortfolio,
       talent,
       limits: RULES.research.fundedPrograms.limits,
+      hiringRules: RULES.talent.hiring,
     });
 
     expect(
@@ -397,5 +418,44 @@ describe('v0.7 research portfolio pure view', () => {
         ({ definitionId }) => definitionId === activeDefinitions[0]!.id,
       )?.action,
     ).toEqual({ kind: 'pause', enabled: true });
+  });
+
+  it('disables a hire preview from canonical durable pending-state limits', () => {
+    const talent: AggregateTalentState = {
+      providerId: 'aggregate-v1',
+      domains: RULES.talent.openingDomains.map((domain) => ({ ...domain })),
+      pendingHires: Array.from(
+        { length: RULES.talent.hiring.maximumPendingHires },
+        (_, index) => ({
+          id: `aggregate-hire-${String(index + 1).padStart(6, '0')}`,
+          domain: 'automation' as const,
+          headcount: 1,
+          arrivesDay: 31 + index,
+          recruitingCost: RULES.talent.hiring.recruitingCostPerHead,
+        }),
+      ),
+      nextHireSequence: RULES.talent.hiring.maximumPendingHires + 1,
+    };
+    const view = buildResearchPortfolioView({
+      actorId: 'player',
+      day: 7,
+      hiringDay: 7,
+      definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      portfolio: { programs: [], effectFacts: [], nextProgramSequence: 1 },
+      talent,
+      limits: RULES.research.fundedPrograms.limits,
+      hiringRules: RULES.talent.hiring,
+      requestedHireHeadcounts: { alignment: 1 },
+    });
+
+    expect(
+      view.talent.domains.find(({ domain }) => domain === 'alignment')?.hire,
+    ).toEqual({
+      requestedHeadcount: 1,
+      action: {
+        enabled: false,
+        reason: 'Cannot start aggregate hire: pending hire limit reached.',
+      },
+    });
   });
 });

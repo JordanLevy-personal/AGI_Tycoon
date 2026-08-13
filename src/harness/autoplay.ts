@@ -1034,16 +1034,33 @@ const CROWN_ORDER: CrownEndingId[] = [
 ];
 
 /** Maintained identity policies have an explicit crown that their balance
- * contract exercises. The v0.6 comparison policies extend one of those
- * identities with a user/data stance, so they keep the base identity target.
- * Controls and probes have no crown target. */
-const POLICY_CROWN_TARGET: Readonly<Partial<Record<string, CrownEndingId>>> = {
+ * contract exercises. Controls and probes have no crown target. */
+const CORE_POLICY_CROWN_TARGET: Readonly<
+  Partial<Record<string, CrownEndingId>>
+> = {
   frontier: 'frontierLab',
   cheap: 'efficientUtility',
   open: 'openEcosystem',
   enterprise: 'trustedEnterprise',
+};
+
+/** Frozen v0.6 comparison policies extend a core identity with a user/data
+ * stance, so both retain the base identity target in archived reports. */
+const LEGACY_V06_POLICY_CROWN_TARGET: Readonly<
+  Partial<Record<string, CrownEndingId>>
+> = {
+  ...CORE_POLICY_CROWN_TARGET,
   'privacy-enterprise': 'trustedEnterprise',
   'consumer-flywheel': 'efficientUtility',
+};
+
+/** v0.7 keeps the privacy comparison attached to enterprise trust. The
+ * consumer flywheel is a viable comparison outcome, not a scripted crown. */
+const V07_POLICY_CROWN_TARGET: Readonly<
+  Partial<Record<string, CrownEndingId>>
+> = {
+  ...CORE_POLICY_CROWN_TARGET,
+  'privacy-enterprise': 'trustedEnterprise',
 };
 
 const RANK_GLYPHS = ['█', '▇', '▅', '▃', '▁'];
@@ -1101,7 +1118,7 @@ export function renderAutoplayReport(
   ];
   lines.push(..._anomaliesSection(groupedRuns, policies));
   lines.push(..._headlineEndingsSection(groupedRuns, policies));
-  lines.push(..._achievedCrownsSection(groupedRuns, policies));
+  lines.push(..._achievedCrownsSection(groupedRuns, policies, rulesetId));
   lines.push(..._outcomesSection(groupedRuns, policies));
   lines.push(..._userDataSection(groupedRuns, policies));
   lines.push(..._segmentShareSection(groupedRuns, policies));
@@ -1211,10 +1228,11 @@ function _headlineEndingsSection(
 function _achievedCrownsSection(
   runs: AutoplayRun[],
   policies: string[],
+  rulesetId: string,
 ): string[] {
   const rows = policies.map((policy) => {
     const mine = runs.filter((run) => run.policy === policy);
-    const target = _targetCrown(policy);
+    const target = _targetCrown(policy, rulesetId);
     const targetCount = target
       ? mine.filter((run) => run.ending?.achieved?.includes(target)).length
       : undefined;
@@ -1250,9 +1268,16 @@ function _achievedCrownsSection(
   ];
 }
 
-function _targetCrown(policy: string): CrownEndingId | undefined {
+function _targetCrown(
+  policy: string,
+  rulesetId: string,
+): CrownEndingId | undefined {
   const policyId = policy.includes('/') ? policy.split('/', 2)[1]! : policy;
-  return POLICY_CROWN_TARGET[policyId];
+  const targets =
+    rulesetId === V07_RULESET_ID
+      ? V07_POLICY_CROWN_TARGET
+      : LEGACY_V06_POLICY_CROWN_TARGET;
+  return targets[policyId];
 }
 
 function _outcomesSection(runs: AutoplayRun[], policies: string[]): string[] {

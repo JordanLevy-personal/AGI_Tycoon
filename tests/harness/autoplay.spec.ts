@@ -451,6 +451,30 @@ describe('renderAutoplayReport', () => {
     );
   });
 
+  it('reports the v0.7 consumer flywheel without a required crown', () => {
+    const run = fixtureRun('consumer-flywheel', 1, 'efficientUtility', {
+      config: {
+        days: FULL_RUN,
+        eventsEnabled: false,
+        rulesetId: V07_RULESET_ID,
+        difficultyId: 'challenger',
+      },
+      ending: {
+        primary: 'efficientUtility',
+        achieved: ['efficientUtility'],
+      },
+    });
+
+    const report = renderAutoplayReport([run], { runstamp: 'v0.7-targets' });
+    const achievedSection = report
+      .split('## Achieved crowns')[1]!
+      .split('## Outcomes')[0]!;
+
+    expect(achievedSection).toContain(
+      '| consumer-flywheel | 1 | - | - | 0 | 1 | 0 | 0 |',
+    );
+  });
+
   it('keeps target achievement attached to difficulty-prefixed matrix rows', () => {
     const matrixRuns: AutoplayRun[] = [
       fixtureRun('open', 1, 'efficientUtility', {

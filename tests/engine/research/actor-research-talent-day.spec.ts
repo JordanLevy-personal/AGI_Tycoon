@@ -12,6 +12,7 @@ const RULES = resolveRuleset(V07_RULESET_ID, 'challenger');
 const DEFINITION = V07_RESEARCH_PROGRAM_DEFINITIONS.find(
   ({ id }) => id === 'architecture-recipes',
 )!;
+const FIXTURE_ARCHITECTURE_HEADCOUNT_BEFORE_HIRE = 5;
 
 function program(
   actorId: string,
@@ -46,7 +47,13 @@ function portfolio(
 function talent(): AggregateTalentState {
   return {
     providerId: 'aggregate-v1',
-    domains: RULES.talent.openingDomains.map((row) => ({ ...row })),
+    domains: RULES.talent.openingDomains.map((row) => ({
+      ...row,
+      headcount:
+        row.domain === 'architectures'
+          ? FIXTURE_ARCHITECTURE_HEADCOUNT_BEFORE_HIRE
+          : row.headcount,
+    })),
     pendingHires: [
       {
         id: 'aggregate-hire-000001',
@@ -269,7 +276,7 @@ describe('ActorResearchTalentDay', () => {
   it('clamps completion and emits effects once across repeated settlement', () => {
     const first = settle('player', {
       portfolio: portfolio('player', {
-        // Opening architecture supply plus the due hire delivers 0.63 work.
+        // Fixture architecture supply plus the due hire delivers 0.63 work.
         // Put the program inside that exact remaining-work boundary.
         progress: DEFINITION.requiredWork - 0.5,
       }),

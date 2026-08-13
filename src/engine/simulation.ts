@@ -153,6 +153,21 @@ import type {
 } from './training/contracts';
 import { TRAINING_ALLOCATION_EPSILON } from './training/TrainingAllocator.js';
 import { dailyResearchSystem } from './research/DailyResearchSystem';
+import {
+  setResearchProgramActive,
+  setResearchProgramCashBudget,
+  setResearchProgramComputeBudget,
+  setResearchProgramRequestedTalent,
+  startResearchProgram,
+} from './research/ResearchProgramActions.js';
+import type {
+  ResearchPortfolioState,
+  ResearchProgramActionContext,
+} from './research/contracts.js';
+import { V07_RESEARCH_PROGRAM_DEFINITIONS } from './research/programCatalog.js';
+import { startAggregateHire } from './talent/TalentHiringSystem.js';
+import { createFundingRoundSystem } from './company/FundingRoundSystem.js';
+import { ownershipBreakdown } from './company/capTable.js';
 import { findDataSource } from './data/dataSources';
 import { reconcileAcquiredDataSourceCorpus } from './data/AcquiredDataSourceCorpus.js';
 import { createCorpusQualityModel } from './data/CorpusQualityModel.js';
@@ -971,6 +986,78 @@ function _validateSyntheticProgramAction(
   return false;
 }
 
+const FUNDING_ROUND_WINDOW_DAYS = 30;
+
+function _applyDomainAction<T>(
+  state: GameState,
+  actionType: PlayerAction['type'],
+  transition: () => T,
+): T | undefined {
+  try {
+    return transition();
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    _warn(state, `${actionType} rejected: ${detail}`);
+    return undefined;
+  }
+}
+
+function _fundedResearchContext(
+  state: GameState,
+  rules: Ruleset,
+  portfolio: Readonly<ResearchPortfolioState> | undefined =
+    state.research.portfolio,
+): ResearchProgramActionContext {
+  if (rules.research.mode !== 'funded-programs') {
+    throw new Error(
+      'v0.7 funded research actions are unavailable under legacy research rules',
+    );
+  }
+  if (!portfolio) {
+    throw new Error('v0.7 funded research portfolio is missing');
+  }
+  return {
+    portfolio,
+    definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+    completedDefinitionIds: [],
+    day: currentDay(state),
+    rules: rules.research.fundedPrograms.settlement,
+  };
+}
+
+function _requireProgramResource(
+  label: string,
+  value: number,
+  maximum: number,
+): void {
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError(`${label} must be finite non-negative`);
+  }
+  if (value > maximum) {
+    throw new RangeError(`${label} exceeds the resolved rules maximum`);
+  }
+}
+
+function _requireProgramActivationRoom(
+  portfolio: Readonly<ResearchPortfolioState>,
+  maximumActivePrograms: number,
+  programId?: string,
+): void {
+  const target = programId === undefined
+    ? undefined
+    : portfolio.programs.find((program) => program.id === programId);
+  if (programId !== undefined && !target) {
+    throw new Error(`Unknown research program ${programId}.`);
+  }
+  if (target?.active) return;
+  const active = portfolio.programs.filter(
+    (program) => program.active && program.completedDay === undefined,
+  ).length;
+  if (active >= maximumActivePrograms) {
+    throw new RangeError('Cannot activate research: active program limit reached');
+  }
+}
+
 function _applyActions(
   state: GameState,
   actions: PlayerAction[],
@@ -1092,6 +1179,13 @@ function _applyActions(
       }
 
       case 'setResearchBudget':
+        if (_rulesForState(state).research.mode !== 'legacy-nodes') {
+          _warn(
+            state,
+            'setResearchBudget rejected: legacy research controls are unavailable under v0.7 funded-program rules',
+          );
+          break;
+        }
         if (action.dollarsPerQuarter < 0) {
           _warn(state, 'setResearchBudget rejected: budget must be non-negative');
           break;
@@ -1100,6 +1194,13 @@ function _applyActions(
         break;
 
       case 'setResearchFocus': {
+        if (_rulesForState(state).research.mode !== 'legacy-nodes') {
+          _warn(
+            state,
+            'setResearchFocus rejected: legacy research controls are unavailable under v0.7 funded-program rules',
+          );
+          break;
+        }
         const focus = canFocus(action.nodeId, state.research.unlocked);
         if (!focus.ok) {
           _warn(state, focus.reason ?? `setResearchFocus rejected: unknown node ${action.nodeId}`);
@@ -1110,6 +1211,13 @@ function _applyActions(
       }
 
       case 'setResearchQueue': {
+        if (_rulesForState(state).research.mode !== 'legacy-nodes') {
+          _warn(
+            state,
+            'setResearchQueue rejected: legacy research controls are unavailable under v0.7 funded-program rules',
+          );
+          break;
+        }
         const queue: string[] = [];
         for (const nodeId of action.nodeIds) {
           const node = findTechNode(nodeId);
@@ -1133,6 +1241,205 @@ function _applyActions(
           queue.push(node.id);
         }
         state.research.queue = queue;
+        break;
+      }
+
+      case 'startResearchProgram': {
+        const rules = _rulesForState(state);
+        const portfolio = _applyDomainAction(state, action.type, () => {
+          const context = _fundedResearchContext(state, rules);
+          const limits = rules.research.fundedPrograms.limits;
+          _requireProgramResource(
+            'Research cash budget per day',
+            action.cashBudgetPerDay,
+            limits.maximumCashPerDay,
+          );
+          _requireProgramResource(
+            'Research compute budget per day',
+            action.computeBudgetPerDay,
+            limits.maximumComputePerDay,
+          );
+          _requireProgramResource(
+            'Requested research talent capacity',
+            action.requestedTalentCapacity,
+            limits.maximumTalentCapacity,
+          );
+          _requireProgramActivationRoom(
+            context.portfolio,
+            limits.maximumActivePrograms,
+          );
+          const definition = V07_RESEARCH_PROGRAM_DEFINITIONS.find(
+            (candidate) => candidate.id === action.definitionId,
+          );
+          if (!definition) {
+            throw new Error(
+              `Unknown research definition ${action.definitionId}.`,
+            );
+          }
+          let next = startResearchProgram({
+            ...context,
+            actorId,
+            definitionId: definition.id,
+            definitionVersion: definition.version,
+          });
+          const programId = next.programs.find(
+            (program) => program.definitionId === definition.id,
+          )!.id;
+          next = setResearchProgramCashBudget({
+            ..._fundedResearchContext(state, rules, next),
+            programId,
+            cashBudgetPerDay: action.cashBudgetPerDay,
+          });
+          next = setResearchProgramComputeBudget({
+            ..._fundedResearchContext(state, rules, next),
+            programId,
+            computeBudgetPerDay: action.computeBudgetPerDay,
+          });
+          next = setResearchProgramRequestedTalent({
+            ..._fundedResearchContext(state, rules, next),
+            programId,
+            requestedTalentCapacity: action.requestedTalentCapacity,
+          });
+          return setResearchProgramActive({
+            ..._fundedResearchContext(state, rules, next),
+            programId,
+            active: true,
+          });
+        });
+        if (portfolio) state.research.portfolio = portfolio;
+        break;
+      }
+
+      case 'setResearchProgramBudgets': {
+        const rules = _rulesForState(state);
+        const portfolio = _applyDomainAction(state, action.type, () => {
+          const context = _fundedResearchContext(state, rules);
+          const limits = rules.research.fundedPrograms.limits;
+          _requireProgramResource(
+            'Research cash budget per day',
+            action.cashBudgetPerDay,
+            limits.maximumCashPerDay,
+          );
+          _requireProgramResource(
+            'Research compute budget per day',
+            action.computeBudgetPerDay,
+            limits.maximumComputePerDay,
+          );
+          const withCash = setResearchProgramCashBudget({
+            ...context,
+            programId: action.programId,
+            cashBudgetPerDay: action.cashBudgetPerDay,
+          });
+          return setResearchProgramComputeBudget({
+            ..._fundedResearchContext(state, rules, withCash),
+            programId: action.programId,
+            computeBudgetPerDay: action.computeBudgetPerDay,
+          });
+        });
+        if (portfolio) state.research.portfolio = portfolio;
+        break;
+      }
+
+      case 'setResearchTalentAllocation': {
+        const rules = _rulesForState(state);
+        const portfolio = _applyDomainAction(state, action.type, () => {
+          const context = _fundedResearchContext(state, rules);
+          _requireProgramResource(
+            'Requested research talent capacity',
+            action.requestedTalentCapacity,
+            rules.research.fundedPrograms.limits.maximumTalentCapacity,
+          );
+          return setResearchProgramRequestedTalent({
+            ...context,
+            programId: action.programId,
+            requestedTalentCapacity: action.requestedTalentCapacity,
+          });
+        });
+        if (portfolio) state.research.portfolio = portfolio;
+        break;
+      }
+
+      case 'setResearchProgramActive': {
+        const rules = _rulesForState(state);
+        const portfolio = _applyDomainAction(state, action.type, () => {
+          const context = _fundedResearchContext(state, rules);
+          if (action.active) {
+            _requireProgramActivationRoom(
+              context.portfolio,
+              rules.research.fundedPrograms.limits.maximumActivePrograms,
+              action.programId,
+            );
+          }
+          return setResearchProgramActive({
+            ...context,
+            programId: action.programId,
+            active: action.active,
+          });
+        });
+        if (portfolio) state.research.portfolio = portfolio;
+        break;
+      }
+
+      case 'hireAggregateTalent': {
+        const rules = _rulesForState(state);
+        const result = _applyDomainAction(state, action.type, () => {
+          if (rules.talent.mode !== 'aggregate') {
+            throw new Error(
+              'v0.7 aggregate hiring is unavailable under legacy talent rules',
+            );
+          }
+          if (!state.company.talent) {
+            throw new Error('v0.7 aggregate talent state is missing');
+          }
+          return startAggregateHire({
+            state: state.company.talent,
+            day: currentDay(state),
+            domain: action.domain,
+            headcount: action.headcount,
+            rules: rules.talent.hiring,
+          });
+        });
+        if (result) {
+          state.company.talent = result.state;
+          _mutateCash(
+            state,
+            'talent:recruiting',
+            `Recruiting ${action.headcount} ${action.domain} talent`,
+            result.recruitingCashContribution,
+          );
+        }
+        break;
+      }
+
+      case 'startFundingRound': {
+        const rules = _rulesForState(state);
+        const capital = _applyDomainAction(state, action.type, () => {
+          if (rules.finance.mode !== 'startup-rounds') {
+            throw new Error(
+              'v0.7 startup rounds are unavailable under legacy finance rules',
+            );
+          }
+          if (!state.company.capital) {
+            throw new Error('v0.7 company capital state is missing');
+          }
+          const day = currentDay(state);
+          const next = createFundingRoundSystem(
+            rules.finance.startupRounds.lifecycle,
+          ).startFundingRound(state.company.capital, {
+            openedDay: day,
+            closesDay: day + FUNDING_ROUND_WINDOW_DAYS,
+          });
+          const active = next.rounds.find(
+            (round) => round.id === next.activeRoundId,
+          );
+          if (active?.stage !== action.stage) {
+            throw new Error(
+              `requested ${action.stage} but the next funding stage is ${active?.stage ?? 'unavailable'}`,
+            );
+          }
+          return next;
+        });
+        if (capital) state.company.capital = capital;
         break;
       }
 
@@ -1852,6 +2159,52 @@ function _applyActions(
       }
 
       case 'acceptFunding': {
+        const rules = _rulesForState(state);
+        if (rules.finance.mode === 'startup-rounds') {
+          const result = _applyDomainAction(state, action.type, () => {
+            const capital = state.company.capital;
+            if (!capital) {
+              throw new Error('v0.7 company capital state is missing');
+            }
+            const active = capital.rounds.find(
+              (round) => round.id === capital.activeRoundId,
+            );
+            if (!active || active.status !== 'open') {
+              throw new Error('company has no active open v0.7 funding round');
+            }
+            let offerId = action.offerId;
+            if (offerId === undefined) {
+              if (active.offers.length !== 1) {
+                throw new Error(
+                  'offerId is required when a v0.7 round has multiple offers',
+                );
+              }
+              offerId = active.offers[0]!.id;
+            }
+            const transition = createFundingRoundSystem(
+              rules.finance.startupRounds.lifecycle,
+            ).acceptFundingOffer(capital, offerId, {
+              day: currentDay(state),
+              metrics: {},
+            });
+            const founderOwnership =
+              ownershipBreakdown(transition.state.capTable).positions.find(
+                (position) => position.holderId === 'founder',
+              )?.ownershipFraction ?? 0;
+            return { transition, founderOwnership };
+          });
+          if (result) {
+            state.company.capital = result.transition.state;
+            _mutateCash(
+              state,
+              'funding',
+              'Funding round proceeds',
+              result.transition.cashProceeds,
+            );
+            state.company.ownershipFraction = result.founderOwnership;
+          }
+          break;
+        }
         const offer = state.pendingOffer;
         if (!offer) {
           _warn(state, 'acceptFunding rejected: no funding offer pending');

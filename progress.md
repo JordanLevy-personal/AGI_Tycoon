@@ -1429,5 +1429,12 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
 - A nonempty native v0.7 roundtrip is Green with completed and active research,
   a pending hire, one accepted round with a pending milestone, an open successor
   round, board terms, exact detached state, and an unchanged canonical hash.
-  Canonical actions and daily attributed settlement are the next Red/Green
-  integration slice.
+- The canonical action union and shared executor now route program creation,
+  budgets, talent requests, activation, aggregate hiring, funding-round starts,
+  and selected-offer acceptance for both player and rival actors. Invalid and
+  legacy-mode commands reject atomically; recruiting costs and funding proceeds
+  reconcile through the cash accrual trace. Per-program and funding control
+  slots retain deterministic rival action arbitration.
+- Daily talent arrival and salary, research compute and talent allocation,
+  program settlement, effect projection, and tranche evaluation are the next
+  Red/Green integration slice.

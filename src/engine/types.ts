@@ -957,9 +957,41 @@ export type PlayerAction =
       selectedSourceIds: string[];
       curationStrength: number;
     }
+  | {
+      type: 'startResearchProgram';
+      definitionId: string;
+      cashBudgetPerDay: number;
+      computeBudgetPerDay: number;
+      requestedTalentCapacity: number;
+    }
+  | {
+      type: 'setResearchProgramBudgets';
+      programId: string;
+      cashBudgetPerDay: number;
+      computeBudgetPerDay: number;
+    }
+  | {
+      type: 'setResearchTalentAllocation';
+      programId: string;
+      requestedTalentCapacity: number;
+    }
+  | {
+      type: 'setResearchProgramActive';
+      programId: string;
+      active: boolean;
+    }
+  | {
+      type: 'hireAggregateTalent';
+      domain: import('./talent/contracts.js').TalentDomain;
+      headcount: number;
+    }
+  | {
+      type: 'startFundingRound';
+      stage: 'series-a' | 'series-b' | 'growth';
+    }
   | { type: 'setResearchBudget'; dollarsPerQuarter: number }
   | { type: 'distill'; sourceModelId: string; name: string; reservedGpus?: number; autoReserve?: boolean }
-  | { type: 'acceptFunding' };
+  | { type: 'acceptFunding'; offerId?: string };
 
 /** One attempt through the canonical action executor. Player and autonomous
  * rivals deliberately share this vocabulary and outcome shape. */

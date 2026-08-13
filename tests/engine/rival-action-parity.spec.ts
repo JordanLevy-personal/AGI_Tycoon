@@ -49,7 +49,16 @@ type ParityOwner =
   | 'auto-rent'
   | 'v06-acquired-data-corpus'
   | 'v06-commercial-price-authority'
-  | 'v06-user-data-actions';
+  | 'v06-user-data-actions'
+  | 'v07-canonical-actions';
+
+type V07ActionType =
+  | 'startResearchProgram'
+  | 'setResearchProgramBudgets'
+  | 'setResearchTalentAllocation'
+  | 'setResearchProgramActive'
+  | 'hireAggregateTalent'
+  | 'startFundingRound';
 
 const ACTION_PARITY_OWNERS = {
   startPretrain: 'model-laboratory-integration',
@@ -77,7 +86,13 @@ const ACTION_PARITY_OWNERS = {
   setResearchBudget: 'rival-action-parity',
   distill: 'rival-action-parity',
   acceptFunding: 'rival-action-parity',
-} as const satisfies Record<PlayerAction['type'], ParityOwner>;
+  startResearchProgram: 'v07-canonical-actions',
+  setResearchProgramBudgets: 'v07-canonical-actions',
+  setResearchTalentAllocation: 'v07-canonical-actions',
+  setResearchProgramActive: 'v07-canonical-actions',
+  hireAggregateTalent: 'v07-canonical-actions',
+  startFundingRound: 'v07-canonical-actions',
+} as const satisfies Record<PlayerAction['type'] | V07ActionType, ParityOwner>;
 
 function declaredPlayerActionTypes(): string[] {
   const source = readFileSync(

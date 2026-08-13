@@ -4,6 +4,16 @@ import {
   REFERENCE_PARAMS_B,
   TRUST_WIN_THRESHOLD,
 } from '../../src/engine/constants';
+import { priceTermSheet } from '../../src/engine/company/funding';
+import { createFundingRoundSystem } from '../../src/engine/company/FundingRoundSystem';
+import type {
+  CompanyCapitalState,
+  FundingRoundOffer,
+} from '../../src/engine/company/contracts';
+import {
+  resolveRuleset,
+  V07_RULESET_ID,
+} from '../../src/engine/core/rules';
 import { buildActionReceipt } from '../../src/engine/guidance/actionReceipt';
 import {
   buildOpeningDecision,
@@ -68,6 +78,75 @@ function acceptedAction(
     `${action.type} fixture must be accepted before its receipt is tested: ${result.warnings.join('; ')}`,
   ).toBe('accepted');
   return { before, after: result.state, outcome };
+}
+
+function v07Initial(): GameState {
+  return createInitialState(707, { rulesetId: V07_RULESET_ID });
+}
+
+function v07ResearchState(): GameState {
+  return acceptedAction(v07Initial(), {
+    type: 'startResearchProgram',
+    definitionId: 'architecture-recipes',
+    cashBudgetPerDay: 100_000,
+    computeBudgetPerDay: 16,
+    requestedTalentCapacity: 10,
+  }).after;
+}
+
+function v07FundingOffer(
+  capital: CompanyCapitalState,
+  roundId: string,
+  id: string,
+  investorId: string,
+  investment: number,
+): FundingRoundOffer {
+  return {
+    ...priceTermSheet(capital.capTable, {
+      id,
+      investorId,
+      preMoneyValuation: 40_000_000,
+      preferredClassId: `${id}-preferred`,
+      antiDilution: 'broad-based-weighted-average',
+      liquidationPreference: {
+        multiple: 1,
+        participation: 'non-participating',
+      },
+      tranches: [
+        {
+          id: `${id}-close`,
+          investment,
+          condition: { kind: 'on-close' },
+        },
+      ],
+    }),
+    roundId,
+    stage: 'series-a',
+    governance: {
+      founderSeats: 1,
+      investorSeats: 1,
+      independentSeats: 1,
+      protectedDecisions: ['new-financing', 'sale'],
+    },
+    expiresDay: 20,
+  };
+}
+
+function v07OpenFundingState(): GameState {
+  const state = v07Initial();
+  const system = createFundingRoundSystem(
+    resolveRuleset(state).finance.startupRounds.lifecycle,
+  );
+  const preparing = system.startFundingRound(state.company.capital!, {
+    openedDay: 1,
+    closesDay: 31,
+  });
+  const roundId = preparing.activeRoundId!;
+  state.company.capital = system.publishFundingOffers(preparing, [
+    v07FundingOffer(preparing, roundId, 'alpha-offer', 'alpha-capital', 4_000_000),
+    v07FundingOffer(preparing, roundId, 'zeta-offer', 'zeta-capital', 5_000_000),
+  ]);
+  return state;
 }
 
 describe('Cycle 3 decision guidance contract', () => {
@@ -487,5 +566,195 @@ describe('Cycle 3 accepted action receipts contract', () => {
         outcome: { ...player.outcome, actorId: 'cheapmind', origin: 'rival' },
       }),
     ).toBeUndefined();
+  });
+});
+
+describe('v0.7 accepted action receipts contract', () => {
+  const cases: ReadonlyArray<{
+    name: string;
+    setup: () => { before: GameState; action: PlayerAction };
+    expected: {
+      tone: 'success';
+      actionType: PlayerAction['type'];
+      title: string;
+      detail: string;
+    };
+  }> = [
+    {
+      name: 'program start',
+      setup: () => ({
+        before: v07Initial(),
+        action: {
+          type: 'startResearchProgram',
+          definitionId: 'architecture-recipes',
+          cashBudgetPerDay: 100_000,
+          computeBudgetPerDay: 16,
+          requestedTalentCapacity: 10,
+        },
+      }),
+      expected: {
+        tone: 'success',
+        actionType: 'startResearchProgram',
+        title: 'Research program started',
+        detail:
+          'Architecture Scaling Recipes started at $100K/day, 16 GPUs/day, and 10 talent capacity.',
+      },
+    },
+    {
+      name: 'program budgets',
+      setup: () => ({
+        before: v07ResearchState(),
+        action: {
+          type: 'setResearchProgramBudgets',
+          programId: 'player-research-000001',
+          cashBudgetPerDay: 90_000,
+          computeBudgetPerDay: 14,
+        },
+      }),
+      expected: {
+        tone: 'success',
+        actionType: 'setResearchProgramBudgets',
+        title: 'Research budgets updated',
+        detail:
+          'Architecture Scaling Recipes now has $90K/day and 14 GPUs/day.',
+      },
+    },
+    {
+      name: 'program talent',
+      setup: () => ({
+        before: v07ResearchState(),
+        action: {
+          type: 'setResearchTalentAllocation',
+          programId: 'player-research-000001',
+          requestedTalentCapacity: 8,
+        },
+      }),
+      expected: {
+        tone: 'success',
+        actionType: 'setResearchTalentAllocation',
+        title: 'Research talent updated',
+        detail: 'Architecture Scaling Recipes now requests 8 talent capacity.',
+      },
+    },
+    {
+      name: 'program pause',
+      setup: () => ({
+        before: v07ResearchState(),
+        action: {
+          type: 'setResearchProgramActive',
+          programId: 'player-research-000001',
+          active: false,
+        },
+      }),
+      expected: {
+        tone: 'success',
+        actionType: 'setResearchProgramActive',
+        title: 'Research program paused',
+        detail: 'Architecture Scaling Recipes will stop daily resource use.',
+      },
+    },
+    {
+      name: 'program resume',
+      setup: () => {
+        const before = acceptedAction(v07ResearchState(), {
+          type: 'setResearchProgramActive',
+          programId: 'player-research-000001',
+          active: false,
+        }).after;
+        return {
+          before,
+          action: {
+            type: 'setResearchProgramActive',
+            programId: 'player-research-000001',
+            active: true,
+          },
+        };
+      },
+      expected: {
+        tone: 'success',
+        actionType: 'setResearchProgramActive',
+        title: 'Research program resumed',
+        detail: 'Architecture Scaling Recipes will use its configured resources.',
+      },
+    },
+    {
+      name: 'aggregate hire',
+      setup: () => ({
+        before: v07Initial(),
+        action: {
+          type: 'hireAggregateTalent',
+          domain: 'architectures',
+          headcount: 2,
+        },
+      }),
+      expected: {
+        tone: 'success',
+        actionType: 'hireAggregateTalent',
+        title: 'Talent search started',
+        detail:
+          '2 architecture hires are due on day 31; $500K recruiting cost booked.',
+      },
+    },
+    {
+      name: 'funding-round start',
+      setup: () => ({
+        before: v07Initial(),
+        action: { type: 'startFundingRound', stage: 'series-a' },
+      }),
+      expected: {
+        tone: 'success',
+        actionType: 'startFundingRound',
+        title: 'Series A round started',
+        detail: 'Series A is preparing and closes on day 31.',
+      },
+    },
+  ];
+
+  it.each(cases)('formats the accepted $name result', ({ setup, expected }) => {
+    const { before, action } = setup();
+    expect(buildActionReceipt(acceptedAction(before, action))).toEqual(expected);
+  });
+
+  it('names the selected v0.7 offer, immediate proceeds, stage, and derived founder ownership', () => {
+    const before = v07OpenFundingState();
+    before.pendingOffer = {
+      amount: 1_000_000,
+      equityFraction: 0.5,
+      valuation: 2_000_000,
+      downRound: false,
+    };
+    const input = acceptedAction(before, {
+      type: 'acceptFunding',
+      offerId: 'alpha-offer',
+    });
+
+    expect(buildActionReceipt(input)).toEqual({
+      tone: 'success',
+      actionType: 'acceptFunding',
+      title: 'Funding accepted',
+      detail:
+        '$4.0M added from alpha-capital in Series A; founder ownership is 90.9%.',
+    });
+  });
+
+  it('preserves the exact legacy funding receipt', () => {
+    const before = createInitialState(73);
+    before.pendingOffer = {
+      amount: 10_000_000,
+      equityFraction: 0.2,
+      valuation: 50_000_000,
+      downRound: false,
+    };
+
+    expect(
+      buildActionReceipt(
+        acceptedAction(before, { type: 'acceptFunding' }),
+      ),
+    ).toEqual({
+      tone: 'success',
+      actionType: 'acceptFunding',
+      title: 'Funding accepted',
+      detail: '$10.0M added for 20% equity.',
+    });
   });
 });

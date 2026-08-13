@@ -7,6 +7,10 @@ import {
 } from '../../src/engine/ai/RivalActionComposer';
 import type { PlayerAction } from '../../src/engine/types';
 
+function v07Action(action: object): PlayerAction {
+  return action as PlayerAction;
+}
+
 describe('rival action composer', () => {
   it('gives funding highest priority while retaining lower-priority action groups', () => {
     const groups: RivalActionGroup[] = [
@@ -152,6 +156,97 @@ describe('rival action composer', () => {
       'research:focus',
       'research:budget',
       'research:queue',
+    ]);
+  });
+
+  it('arbitrates each funded-program setting per program and one funding-round start', () => {
+    const result = composeRivalActions([
+      {
+        source: 'program',
+        actions: [
+          v07Action({
+            type: 'setResearchProgramBudgets',
+            programId: 'research-1',
+            cashBudgetPerDay: 10,
+            computeBudgetPerDay: 2,
+          }),
+          v07Action({
+            type: 'setResearchProgramBudgets',
+            programId: 'research-2',
+            cashBudgetPerDay: 20,
+            computeBudgetPerDay: 4,
+          }),
+          v07Action({ type: 'startFundingRound', stage: 'series-b' }),
+        ],
+      },
+      {
+        source: 'core',
+        actions: [
+          v07Action({
+            type: 'setResearchTalentAllocation',
+            programId: 'research-1',
+            requestedTalentCapacity: 8,
+          }),
+          v07Action({
+            type: 'setResearchProgramActive',
+            programId: 'research-1',
+            active: false,
+          }),
+          v07Action({ type: 'startFundingRound', stage: 'series-a' }),
+        ],
+      },
+      {
+        source: 'service',
+        actions: [
+          v07Action({
+            type: 'setResearchProgramBudgets',
+            programId: 'research-1',
+            cashBudgetPerDay: 90,
+            computeBudgetPerDay: 9,
+          }),
+        ],
+      },
+      {
+        source: 'funding',
+        actions: [
+          v07Action({ type: 'startFundingRound', stage: 'growth' }),
+        ],
+      },
+    ]);
+
+    expect(result).toEqual([
+      { type: 'startFundingRound', stage: 'growth' },
+      {
+        type: 'setResearchProgramBudgets',
+        programId: 'research-1',
+        cashBudgetPerDay: 90,
+        computeBudgetPerDay: 9,
+      },
+      {
+        type: 'setResearchTalentAllocation',
+        programId: 'research-1',
+        requestedTalentCapacity: 8,
+      },
+      {
+        type: 'setResearchProgramActive',
+        programId: 'research-1',
+        active: false,
+      },
+      {
+        type: 'setResearchProgramBudgets',
+        programId: 'research-2',
+        cashBudgetPerDay: 20,
+        computeBudgetPerDay: 4,
+      },
+    ]);
+    expect(
+      result.map((action) => actionControlSlot(action)),
+    ).toEqual([
+      'funding:start',
+      'research:program:research-1:budgets',
+      'research:program:research-1:talent',
+      'research:program:research-1:active',
+      'research:program:research-2:budgets',
     ]);
   });
 

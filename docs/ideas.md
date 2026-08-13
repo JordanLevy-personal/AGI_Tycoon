@@ -131,7 +131,9 @@ differently. The next depth comes from:
    and effect-reader seams are Green. Selectable v0.7 rules and detached
    player/rival opening state are integrated without changing the v0.6
    default. Schema-five migration and native nonempty lifecycle validation are
-   focused Green; canonical action and daily attribution wiring remain in
+   Green. The shared player/rival executor now owns program controls, aggregate
+   hiring, and startup-round actions with exact cash traces and legacy-mode
+   rejection. Daily resource settlement and effect attribution remain in
    flight.
 
 2. **v0.7 startup rounds and incumbent finance** (started 2026-08-12) — use
@@ -143,8 +145,10 @@ differently. The next depth comes from:
    obligations, capital budgets, and delay instead of free capability. SAFEs,
    debt, and hard normal-operation vetoes stay outside the first slice. Pure
    cap-table, tranche, exit, runway, valuation, and rule-injected funding-round
-   lifecycle modules are Green. The next integration step routes round actions
-   and cash proceeds through the shared canonical executor and accrual trace.
+   lifecycle modules are Green. Round starts and selected-offer acceptance now
+   use the shared canonical executor, book proceeds through the accrual trace,
+   and preserve the legacy offer path. Daily tranche settlement and product
+   presentation remain in flight.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

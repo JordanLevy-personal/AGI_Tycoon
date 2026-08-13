@@ -76,6 +76,8 @@ export function actionControlSlot(
   switch (action.type) {
     case 'acceptFunding':
       return 'funding:accept';
+    case 'startFundingRound':
+      return 'funding:start';
     case 'setRentedGpus':
       return 'compute:rental';
     case 'buyGpus':
@@ -103,6 +105,12 @@ export function actionControlSlot(
       return 'research:focus';
     case 'setResearchQueue':
       return 'research:queue';
+    case 'setResearchProgramBudgets':
+      return `research:program:${action.programId}:budgets`;
+    case 'setResearchTalentAllocation':
+      return `research:program:${action.programId}:talent`;
+    case 'setResearchProgramActive':
+      return `research:program:${action.programId}:active`;
     case 'setTrainingReservation':
     case 'setTrainingAutoReserve':
       return `training-allocation:${action.runId}`;

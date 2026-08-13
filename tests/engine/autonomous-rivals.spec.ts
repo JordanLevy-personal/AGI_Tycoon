@@ -35,6 +35,14 @@ type ObservedDay = {
 
 type PretrainAction = Extract<PlayerAction, { type: 'startPretrain' }>;
 
+type V07ActionType =
+  | 'startResearchProgram'
+  | 'setResearchProgramBudgets'
+  | 'setResearchTalentAllocation'
+  | 'setResearchProgramActive'
+  | 'hireAggregateTalent'
+  | 'startFundingRound';
+
 function pretrainComputeBudget(action: PretrainAction): number {
   return 'plan' in action
     ? action.plan.computeBudgetGpuDays
@@ -54,7 +62,7 @@ function pretrainAllocation(action: PretrainAction): number {
     : action.initialAllocationSharePercent;
 }
 
-const CANONICAL_ACTION_TYPES = new Set<PlayerAction['type']>([
+const CANONICAL_ACTION_TYPES = new Set<PlayerAction['type'] | V07ActionType>([
   'startPretrain',
   'startPosttrain',
   'setTrainingReservation',
@@ -80,6 +88,12 @@ const CANONICAL_ACTION_TYPES = new Set<PlayerAction['type']>([
   'setResearchBudget',
   'distill',
   'acceptFunding',
+  'startResearchProgram',
+  'setResearchProgramBudgets',
+  'setResearchTalentAllocation',
+  'setResearchProgramActive',
+  'hireAggregateTalent',
+  'startFundingRound',
 ]);
 
 function actorActions(result: DayResult): ActorActionTelemetry[] {

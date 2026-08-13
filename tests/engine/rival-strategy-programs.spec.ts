@@ -25,7 +25,16 @@ type StrategicFamily =
   | 'compute'
   | 'research'
   | 'data'
-  | 'capital';
+  | 'capital'
+  | 'talent';
+
+type V07ActionType =
+  | 'startResearchProgram'
+  | 'setResearchProgramBudgets'
+  | 'setResearchTalentAllocation'
+  | 'setResearchProgramActive'
+  | 'hireAggregateTalent'
+  | 'startFundingRound';
 
 type RivalTraceEntry = ActorActionOutcome & {
   day: number;
@@ -47,7 +56,9 @@ function pretrainComputeBudget(action: PretrainAction): number {
     : action.targetGpuDays;
 }
 
-const STRATEGIC_FAMILY: Readonly<Record<PlayerAction['type'], StrategicFamily>> = {
+const STRATEGIC_FAMILY: Readonly<
+  Record<PlayerAction['type'] | V07ActionType, StrategicFamily>
+> = {
   startPretrain: 'training',
   startPosttrain: 'training',
   setTrainingReservation: 'training',
@@ -73,6 +84,12 @@ const STRATEGIC_FAMILY: Readonly<Record<PlayerAction['type'], StrategicFamily>> 
   stopSyntheticDataProgram: 'data',
   setCorpusSelection: 'data',
   acceptFunding: 'capital',
+  startResearchProgram: 'research',
+  setResearchProgramBudgets: 'research',
+  setResearchTalentAllocation: 'research',
+  setResearchProgramActive: 'research',
+  hireAggregateTalent: 'talent',
+  startFundingRound: 'capital',
 };
 
 function quarterForDay(day: number): number {

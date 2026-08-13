@@ -18,6 +18,7 @@ import {
   CURRENT_RULESET_ID,
   DEFAULT_DIFFICULTY_ID,
   LEGACY_V06_RULESET_ID,
+  V07_RULESET_ID,
   resolveRuleset,
   type DifficultyId,
   type RulesetId,
@@ -50,6 +51,10 @@ import {
   type Anomaly,
 } from './anomalies';
 import { decidesDaily, POLICY_IDS, policyById } from './policies';
+import {
+  createV07AutoplayEvidenceCollector,
+  type V07AutoplayReleaseEvidence,
+} from './v07AutoplayEvidence';
 
 // Headless autoplay: the measuring stick for balance work. Every run goes
 // through the real `runDay` and the engine's own run-over policy, so a harness
@@ -350,6 +355,8 @@ export interface AutoplayRun {
   userData: AutoplayUserDataSummary;
   /** Every day the run could not explain to itself. Empty is the goal. */
   anomalies: Anomaly[];
+  /** Compact release-gate evidence. Exact v0.6 artifacts omit this key. */
+  releaseEvidence?: V07AutoplayReleaseEvidence;
 }
 
 export interface AutoplayUserDataSummary {
@@ -397,6 +404,10 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     }),
     eventsEnabled,
   };
+  const releaseEvidenceCollector =
+    rulesetId === V07_RULESET_ID
+      ? createV07AutoplayEvidenceCollector(state)
+      : undefined;
 
   const quarters: AutoplayQuarterSample[] = [];
   const compute: AutoplayComputeSummary = {
@@ -454,6 +465,7 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
       ...v07AutoplayResourceActions(state, options.policyId),
     ];
     const result = runDay(state, actions);
+    releaseEvidenceCollector?.recordDay(result);
     anomalies.push(
       ...scanDayForAnomalies({
         day: result.dayStats.day,
@@ -511,6 +523,9 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     rivalOperations: _summariseRivalOperations(rivalOps, compute),
     userData: _summariseUserData(last, userDataReadings),
     anomalies,
+    ...(releaseEvidenceCollector
+      ? { releaseEvidence: releaseEvidenceCollector.finish(last) }
+      : {}),
   };
 }
 

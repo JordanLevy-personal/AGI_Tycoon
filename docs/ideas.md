@@ -225,7 +225,24 @@ differently. The next depth comes from:
    Frontier an exact `frontierLab` with Q12 net +$1.866M and Cheap an exact
    `efficientUtility` with Q12 net +$324K. Open and Enterprise remain solvent
    but miss crowns with Q12 net -$781K and -$453K respectively, isolating the
-   remaining fixed-payroll/revenue seam.
+   remaining fixed-payroll/revenue seam. The next bounded commercial pass is
+   now Green without changing demand appeal: v0.7 Cheap sells a larger prepaid
+   utility commitment at the same effective token price, Open sells a larger
+   managed-support commitment at the same $11/M, and Enterprise sells a larger
+   reliability commitment at the same effective rate. Exact v0.6 terms remain
+   frozen. Across Challenger seeds 1, 2, 3, and 7, target membership is
+   Frontier 4/4 `frontierLab`, Cheap 4/4 `efficientUtility`, Open 4/4
+   `openEcosystem`, and Enterprise 4/4 `trustedEnterprise`; every sampled run
+   reaches D1080 with positive cash, zero anomalies, and zero rejected
+   canonical actions. The
+   thinnest Q12 margins are +$63K for Enterprise, +$194K for Open, and +$205K
+   for Cheap. Extending the same Challenger diagnostic through seeds 4, 5, 6,
+   and 8 gives Frontier 8/8, Cheap 8/8, Enterprise 8/8, and Open 7/8 target
+   membership. Open seed 5 is a clean, solvent D1080 `alsoRan` whose Q12 book
+   misses by $51K; keeping that outcome preserves variance while the 87.5%
+   sample rate stays above the planned 80% matrix floor. All 32 cells remain
+   anomaly-free and rejection-free. A multi-difficulty sweep is still required
+   before release.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

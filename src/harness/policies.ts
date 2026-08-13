@@ -2,7 +2,7 @@ import {
   GAME_LENGTH_QUARTERS,
   RESEARCH_DOLLARS_PER_POINT,
 } from '../engine/constants';
-import { resolveRuleset } from '../engine/core/rules';
+import { V07_RULESET_ID, resolveRuleset } from '../engine/core/rules';
 
 import { runDay } from '../engine/simulation';
 import { createInitialState, currentDay } from '../engine/state';
@@ -677,7 +677,7 @@ function _frontierCommercialActions(
   );
 }
 
-const CHEAP_CONSUMER_PACKAGE: PaidApiPackageTerms = {
+const CHEAP_V06_CONSUMER_PACKAGE: PaidApiPackageTerms = {
   // Keep the exact $52 / 28M value rate while selling a package large enough
   // for this high-volume utility business to cover its fixed platform cost.
   pricePerMonth: 140,
@@ -686,24 +686,81 @@ const CHEAP_CONSUMER_PACKAGE: PaidApiPackageTerms = {
   dataPolicyId: 'player-opt-in-retention',
 };
 
+const CHEAP_V07_CONSUMER_PACKAGE: PaidApiPackageTerms = {
+  // The v0.7 utility plan commits more high-volume usage at the same public
+  // effective rate. Price and allowance scale together, so demand does not.
+  pricePerMonth: 300,
+  includedTokens: 161_538_461,
+  overagePrice: 0,
+  dataPolicyId: 'player-opt-in-retention',
+};
+
 /** The efficient lab sells a prepaid high-usage consumer package near the
  * effective token price of its metered API. */
 function _cheapCommercialActions(state: GameState): PlayerAction[] {
   if (!_currentUserDataActions(state)) return [];
-  return _repricePaidApiSegment(state, 'massMarket', CHEAP_CONSUMER_PACKAGE);
+  return _repricePaidApiSegment(
+    state,
+    'massMarket',
+    resolveRuleset(state).id === V07_RULESET_ID
+      ? CHEAP_V07_CONSUMER_PACKAGE
+      : CHEAP_V06_CONSUMER_PACKAGE,
+  );
 }
 
 const ENTERPRISE_V06_API_PRICE = 20;
-const ENTERPRISE_CONTRACT_PRICE_PER_MONTH = 600_000;
-// Scale the allowance with the contract so its public effective rate remains
-// the measured $449K / 56B plus $8/M overage.
-const ENTERPRISE_CONTRACT_INCLUDED_TOKENS = 74_832_962_138;
-const ENTERPRISE_CONTRACT_OVERAGE_PRICE = 8;
-const ENTERPRISE_CONTRACT_DURATION_DAYS = 540;
 
-const OPEN_SUPPORT_PRICE_PER_MONTH = 300_000;
-const OPEN_SUPPORT_INCLUDED_TOKENS = 27_272_727_273;
-const OPEN_SUPPORT_DURATION_DAYS = 540;
+interface CommercialContractTerms {
+  readonly pricePerMonth: number;
+  readonly includedTokens: number;
+  readonly overagePrice: number;
+  readonly durationDays: number;
+  readonly dataPolicyId: string;
+}
+
+const ENTERPRISE_V06_CONTRACT: CommercialContractTerms = {
+  pricePerMonth: 600_000,
+  includedTokens: 74_832_962_138,
+  overagePrice: 8,
+  durationDays: 540,
+  dataPolicyId: 'player-zero-retention',
+};
+
+const ENTERPRISE_V07_CONTRACT: CommercialContractTerms = {
+  // A larger reliability agreement, not a demand subsidy. Price and included
+  // usage rise together, preserving the v0.6 public effective rate.
+  pricePerMonth: 800_000,
+  includedTokens: 99_777_282_851,
+  overagePrice: 8,
+  durationDays: 540,
+  dataPolicyId: 'player-zero-retention',
+};
+
+const OPEN_V06_SUPPORT_CONTRACT: CommercialContractTerms = {
+  pricePerMonth: 300_000,
+  includedTokens: 27_272_727_273,
+  overagePrice: 0,
+  durationDays: 540,
+  dataPolicyId: 'player-opt-in-retention',
+};
+
+const OPEN_V07_SUPPORT_CONTRACT: CommercialContractTerms = {
+  // v0.7 sells a larger managed-support commitment at the same $11/M public
+  // rate. This changes contract scale without changing allocation appeal.
+  pricePerMonth: 800_000,
+  includedTokens: 72_727_272_728,
+  overagePrice: 0,
+  durationDays: 540,
+  dataPolicyId: 'player-opt-in-retention',
+};
+
+function _versionedContractTerms(
+  state: GameState,
+  legacy: CommercialContractTerms,
+  v07: CommercialContractTerms,
+): CommercialContractTerms {
+  return resolveRuleset(state).id === V07_RULESET_ID ? v07 : legacy;
+}
 
 /** Open weights keep the ordinary hosted API entirely metered at $11/M. Each
  * shipped generation can also sell one finite enterprise support contract at
@@ -722,17 +779,18 @@ function _openSupportContractActions(
       plan.kind === 'enterprise-contract',
   );
   if (alreadyPublished) return [];
+  const terms = _versionedContractTerms(
+    state,
+    OPEN_V06_SUPPORT_CONTRACT,
+    OPEN_V07_SUPPORT_CONTRACT,
+  );
   return [
     {
       type: 'publishSubscriptionOffer',
       modelId,
       segmentId: 'enterprise',
       kind: 'enterprise-contract',
-      pricePerMonth: OPEN_SUPPORT_PRICE_PER_MONTH,
-      includedTokens: OPEN_SUPPORT_INCLUDED_TOKENS,
-      overagePrice: 0,
-      durationDays: OPEN_SUPPORT_DURATION_DAYS,
-      dataPolicyId: 'player-opt-in-retention',
+      ...terms,
     },
   ];
 }
@@ -800,17 +858,18 @@ function _enterpriseContractActions(
       plan.kind === 'enterprise-contract',
   );
   if (alreadyPublished) return [];
+  const terms = _versionedContractTerms(
+    state,
+    ENTERPRISE_V06_CONTRACT,
+    ENTERPRISE_V07_CONTRACT,
+  );
   return [
     {
       type: 'publishSubscriptionOffer',
       modelId,
       segmentId: 'enterprise',
       kind: 'enterprise-contract',
-      pricePerMonth: ENTERPRISE_CONTRACT_PRICE_PER_MONTH,
-      includedTokens: ENTERPRISE_CONTRACT_INCLUDED_TOKENS,
-      overagePrice: ENTERPRISE_CONTRACT_OVERAGE_PRICE,
-      durationDays: ENTERPRISE_CONTRACT_DURATION_DAYS,
-      dataPolicyId: 'player-zero-retention',
+      ...terms,
     },
   ];
 }

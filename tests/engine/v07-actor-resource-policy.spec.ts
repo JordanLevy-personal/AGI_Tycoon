@@ -61,10 +61,6 @@ const DOCTRINE: ActorResearchTalentFinanceDoctrine = {
       requestedTalentCapacity: 4,
     },
   ],
-  talentTargets: [
-    { domain: 'architectures', headcount: 6 },
-    { domain: 'automation', headcount: 4 },
-  ],
   funding: {
     earliestQuarterByStage: {
       founder: 1,
@@ -228,7 +224,7 @@ describe('v0.7 actor-neutral research, talent, and finance policy', () => {
             ],
           }),
         }),
-        { ...DOCTRINE, programs: [], talentTargets: [] },
+        { ...DOCTRINE, programs: [] },
         new FounderControlOfferSelector(),
       ),
     ).toEqual([]);
@@ -321,6 +317,171 @@ describe('v0.7 actor-neutral research, talent, and finance policy', () => {
     expect(Object.isFrozen(actions)).toBe(true);
   });
 
+  it('starts a talent-blocked program at zero cash and hires only its exact capacity shortfall', () => {
+    const sourceTalent = talent();
+    sourceTalent.domains[0] = {
+      ...sourceTalent.domains[0]!,
+      headcount: 0,
+      capacityPerHead: 2,
+    };
+
+    expect(
+      planV07ResearchTalentFinance(
+        observation({ talent: sourceTalent }),
+        { ...DOCTRINE, funding: { earliestQuarterByStage: {} } },
+        new FounderControlOfferSelector(),
+      ),
+    ).toEqual([
+      {
+        type: 'startResearchProgram',
+        definitionId: 'architecture-recipes',
+        cashBudgetPerDay: 0,
+        computeBudgetPerDay: 4,
+        requestedTalentCapacity: 4,
+      },
+      {
+        type: 'hireAggregateTalent',
+        domain: 'architectures',
+        headcount: 2,
+      },
+    ]);
+  });
+
+  it('does not duplicate a sufficient pending hire or fund research before talent arrives', () => {
+    const sourceTalent = talent();
+    sourceTalent.domains[0] = {
+      ...sourceTalent.domains[0]!,
+      headcount: 0,
+      capacityPerHead: 2,
+    };
+    sourceTalent.pendingHires.push({
+      id: 'player-hire-0001',
+      domain: 'architectures',
+      headcount: 2,
+      arrivesDay: 31,
+      recruitingCost: 10,
+    });
+
+    const actions = planV07ResearchTalentFinance(
+      observation({ talent: sourceTalent }),
+      { ...DOCTRINE, funding: { earliestQuarterByStage: {} } },
+      new FounderControlOfferSelector(),
+    );
+
+    expect(actions).toEqual([
+      {
+        type: 'startResearchProgram',
+        definitionId: 'architecture-recipes',
+        cashBudgetPerDay: 0,
+        computeBudgetPerDay: 4,
+        requestedTalentCapacity: 4,
+      },
+    ]);
+  });
+
+  it('restores the doctrine cash budget only after arrived talent can progress', () => {
+    const blockedProgram = {
+      id: 'player-program-0001',
+      definitionId: 'architecture-recipes',
+      definitionVersion: 1,
+      createdDay: 1,
+      cashBudgetPerDay: 0,
+      computeBudgetPerDay: 4,
+      requestedTalentCapacity: 4,
+      progress: 0,
+      active: true,
+      status: 'funding-limited' as const,
+    };
+    const sourceTalent = talent();
+    sourceTalent.domains[0] = {
+      ...sourceTalent.domains[0]!,
+      headcount: 2,
+      capacityPerHead: 2,
+    };
+
+    expect(
+      planV07ResearchTalentFinance(
+        observation({
+          portfolio: {
+            programs: [blockedProgram],
+            effectFacts: [],
+            nextProgramSequence: 2,
+          },
+          talent: sourceTalent,
+        }),
+        { ...DOCTRINE, funding: { earliestQuarterByStage: {} } },
+        new FounderControlOfferSelector(),
+      ),
+    ).toEqual([
+      {
+        type: 'setResearchProgramBudgets',
+        programId: blockedProgram.id,
+        cashBudgetPerDay: 40,
+        computeBudgetPerDay: 4,
+      },
+    ]);
+  });
+
+  it('funds at catalog minimum talent while an identity-specific hire matures', () => {
+    const sourceTalent = talent();
+    sourceTalent.domains[0] = {
+      ...sourceTalent.domains[0]!,
+      headcount: 1,
+      capacityPerHead: 1,
+    };
+    sourceTalent.pendingHires.push({
+      id: 'player-hire-0001',
+      domain: 'architectures',
+      headcount: 3,
+      arrivesDay: 31,
+      recruitingCost: 10,
+    });
+
+    expect(
+      planV07ResearchTalentFinance(
+        observation({ talent: sourceTalent }),
+        { ...DOCTRINE, funding: { earliestQuarterByStage: {} } },
+        new FounderControlOfferSelector(),
+      ),
+    ).toEqual([
+      {
+        type: 'startResearchProgram',
+        definitionId: 'architecture-recipes',
+        cashBudgetPerDay: 40,
+        computeBudgetPerDay: 4,
+        requestedTalentCapacity: 4,
+      },
+    ]);
+  });
+
+  it('keeps cash at zero when configured compute or talent cannot meet the catalog minimum', () => {
+    for (const blockedProgram of [
+      { computeBudgetPerDay: 0, requestedTalentCapacity: 4 },
+      { computeBudgetPerDay: 4, requestedTalentCapacity: 0 },
+    ]) {
+      const actions = planV07ResearchTalentFinance(
+        observation(),
+        {
+          ...DOCTRINE,
+          programs: [
+            {
+              definitionId: 'architecture-recipes',
+              cashBudgetPerDay: 40,
+              ...blockedProgram,
+            },
+          ],
+          funding: { earliestQuarterByStage: {} },
+        },
+        new FounderControlOfferSelector(),
+      );
+
+      expect(actions[0]).toMatchObject({
+        type: 'startResearchProgram',
+        cashBudgetPerDay: 0,
+      });
+    }
+  });
+
   it('updates only drifted program controls and respects active and durable caps', () => {
     const program = {
       id: 'player-program-0001',
@@ -383,8 +544,13 @@ describe('v0.7 actor-neutral research, talent, and finance policy', () => {
     ).toBe(false);
   });
 
-  it('counts pending hires and emits one bounded shortfall hire', () => {
+  it('counts pending capacity and emits one bounded selected-program shortfall hire', () => {
     const sourceTalent = talent();
+    sourceTalent.domains[0] = {
+      ...sourceTalent.domains[0]!,
+      headcount: 1,
+      capacityPerHead: 1,
+    };
     sourceTalent.pendingHires.push({
       id: 'player-hire-0001',
       domain: 'architectures',
@@ -395,12 +561,24 @@ describe('v0.7 actor-neutral research, talent, and finance policy', () => {
     expect(
       planV07ResearchTalentFinance(
         observation({ talent: sourceTalent }),
+        { ...DOCTRINE, funding: { earliestQuarterByStage: {} } },
+        new FounderControlOfferSelector(),
+      ),
+    ).toContainEqual({
+      type: 'hireAggregateTalent',
+      domain: 'architectures',
+      headcount: 1,
+    });
+  });
+
+  it('does not hire an unrelated doctrine target without a selected program', () => {
+    expect(
+      planV07ResearchTalentFinance(
+        observation(),
         { ...DOCTRINE, programs: [], funding: { earliestQuarterByStage: {} } },
         new FounderControlOfferSelector(),
       ),
-    ).toEqual([
-      { type: 'hireAggregateTalent', domain: 'architectures', headcount: 1 },
-    ]);
+    ).toEqual([]);
   });
 
   it('respects injected program and pending-hire limits before issuing commands', () => {
@@ -453,21 +631,21 @@ describe('v0.7 actor-neutral research, talent, and finance policy', () => {
     expect(
       planV07ResearchTalentFinance(
         observation({ quarter: 2, capital: capital({ stage: 'series-a' }) }),
-        { ...DOCTRINE, programs: [], talentTargets: [] },
+        { ...DOCTRINE, programs: [] },
         new FounderControlOfferSelector(),
       ),
     ).toEqual([]);
     expect(
       planV07ResearchTalentFinance(
         observation({ quarter: 3, capital: capital({ stage: 'series-a' }) }),
-        { ...DOCTRINE, programs: [], talentTargets: [] },
+        { ...DOCTRINE, programs: [] },
         new FounderControlOfferSelector(),
       ),
     ).toEqual([{ type: 'startFundingRound', stage: 'series-b' }]);
     expect(
       planV07ResearchTalentFinance(
         observation({ quarter: 12, capital: capital({ stage: 'growth' }) }),
-        { ...DOCTRINE, programs: [], talentTargets: [] },
+        { ...DOCTRINE, programs: [] },
         new FounderControlOfferSelector(),
       ),
     ).toEqual([]);

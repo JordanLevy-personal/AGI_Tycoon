@@ -142,21 +142,34 @@ describe('v0.7 autonomous rival resource policy', () => {
     }
   });
 
-  it('advances one bounded v0.7 market through D450 after a rival becomes insolvent', () => {
+  it('advances one bounded v0.7 market through D450 with legal rival solvency states', () => {
     let state = createInitialState(70_713, { rulesetId: V07_RULESET_ID });
-    let observedNegativeRivalCash = false;
     let lastDay = 0;
+    const rejected: string[] = [];
 
     for (let day = 1; day <= 450; day += 1) {
       const result = runDay(state, []);
       lastDay = result.dayStats.day;
       state = result.state;
-      observedNegativeRivalCash ||= state.rivals.some(
-        (rival) => rival.company.cash < 0,
+      rejected.push(
+        ...result.actorActions
+          .filter(
+            (entry) => entry.origin === 'rival' && entry.outcome === 'rejected',
+          )
+          .map(
+            (entry) =>
+              `${entry.actorId}:${entry.action.type}:${entry.reason}`,
+          ),
       );
     }
 
     expect(lastDay).toBe(450);
-    expect(observedNegativeRivalCash).toBe(true);
+    expect(rejected).toEqual([]);
+    for (const rival of state.rivals) {
+      expect(
+        rival.company.cash >= 0 || rival.solvency.status !== 'trading',
+        rival.id,
+      ).toBe(true);
+    }
   });
 });

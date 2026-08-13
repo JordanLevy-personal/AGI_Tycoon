@@ -7,6 +7,7 @@ import type {
 } from '../company/contracts.js';
 import type {
   ResearchPortfolioState,
+  ResearchProgram,
   ResearchProgramDefinition,
 } from '../research/contracts.js';
 import type {
@@ -20,11 +21,6 @@ export interface ActorProgramDoctrine {
   readonly cashBudgetPerDay: number;
   readonly computeBudgetPerDay: number;
   readonly requestedTalentCapacity: number;
-}
-
-export interface ActorTalentTarget {
-  readonly domain: TalentDomain;
-  readonly headcount: number;
 }
 
 export interface ActorFundingDoctrine {
@@ -42,7 +38,6 @@ export interface ActorFundingDoctrine {
 export interface ActorResearchTalentFinanceDoctrine {
   readonly id: string;
   readonly programs: readonly ActorProgramDoctrine[];
-  readonly talentTargets: readonly ActorTalentTarget[];
   readonly funding: ActorFundingDoctrine;
 }
 
@@ -236,13 +231,6 @@ function validateInputs(
       }
     });
   }
-  for (const target of doctrine.talentTargets) {
-    if (!Number.isSafeInteger(target.headcount) || target.headcount < 0) {
-      throw new RangeError(
-        'Talent target must be a non-negative safe integer.',
-      );
-    }
-  }
 }
 
 function activeRound(
@@ -321,11 +309,16 @@ function fundingActions(
   return { actions: [], openOfferHandled: false };
 }
 
-function researchActions(
+interface SelectedProgram {
+  readonly desired: ActorProgramDoctrine;
+  readonly definition: ResearchProgramDefinition;
+  readonly program?: Readonly<ResearchProgram>;
+}
+
+function selectProgram(
   observation: ActorResearchTalentFinanceObservation,
   doctrine: ActorResearchTalentFinanceDoctrine,
-): PlayerAction[] {
-  const actions: PlayerAction[] = [];
+): SelectedProgram | undefined {
   const definitions = new Map(
     observation.definitions.map((definition) => [definition.id, definition]),
   );
@@ -334,10 +327,6 @@ function researchActions(
       .filter(({ completedDay }) => completedDay !== undefined)
       .map(({ definitionId }) => definitionId),
   );
-  const activeCount = observation.portfolio.programs.filter(
-    (program) => program.active && program.completedDay === undefined,
-  ).length;
-
   for (const desired of doctrine.programs) {
     const definition = definitions.get(desired.definitionId);
     if (!definition) {
@@ -355,57 +344,142 @@ function researchActions(
     const program = observation.portfolio.programs.find(
       ({ definitionId }) => definitionId === desired.definitionId,
     );
-    if (!program) {
-      if (
-        observation.portfolio.programs.length <
-          observation.limits.maximumPrograms &&
-        activeCount < observation.limits.maximumActivePrograms
-      ) {
-        actions.push({
-          type: 'startResearchProgram',
-          definitionId: desired.definitionId,
-          cashBudgetPerDay: desired.cashBudgetPerDay,
-          computeBudgetPerDay: desired.computeBudgetPerDay,
-          requestedTalentCapacity: desired.requestedTalentCapacity,
-        });
-      }
-      break;
-    }
+    if (!program) return { desired, definition };
     if (program.completedDay !== undefined) continue;
-    if (
-      program.cashBudgetPerDay !== desired.cashBudgetPerDay ||
-      program.computeBudgetPerDay !== desired.computeBudgetPerDay
-    ) {
-      actions.push({
-        type: 'setResearchProgramBudgets',
-        programId: program.id,
-        cashBudgetPerDay: desired.cashBudgetPerDay,
-        computeBudgetPerDay: desired.computeBudgetPerDay,
-      });
-    }
-    if (program.requestedTalentCapacity !== desired.requestedTalentCapacity) {
-      actions.push({
-        type: 'setResearchTalentAllocation',
-        programId: program.id,
-        requestedTalentCapacity: desired.requestedTalentCapacity,
-      });
-    }
-    if (!program.active && activeCount < observation.limits.maximumActivePrograms) {
-      actions.push({
-        type: 'setResearchProgramActive',
-        programId: program.id,
-        active: true,
-      });
-    }
-    break;
+    return { desired, definition, program };
+  }
+  return undefined;
+}
+
+function domainCapacity(
+  observation: ActorResearchTalentFinanceObservation,
+  domain: TalentDomain,
+): {
+  readonly arrived: number;
+  readonly arrivedAndPending: number;
+  readonly headcount: number;
+  readonly pendingHeadcount: number;
+  readonly capacityPerHead: number;
+} {
+  const row = observation.talent.domains.find(
+    (candidate) => candidate.domain === domain,
+  );
+  const capacityPerHead = row?.capacityPerHead ?? 0;
+  const headcount = row?.headcount ?? 0;
+  const pendingHeadcount = observation.talent.pendingHires
+    .filter((hire) => hire.domain === domain)
+    .reduce((sum, hire) => sum + hire.headcount, 0);
+  const arrived = headcount * capacityPerHead;
+  return {
+    arrived,
+    arrivedAndPending: arrived + pendingHeadcount * capacityPerHead,
+    headcount,
+    pendingHeadcount,
+    capacityPerHead,
+  };
+}
+
+function canReceiveActions(
+  observation: ActorResearchTalentFinanceObservation,
+  selected: SelectedProgram,
+): boolean {
+  if (selected.program !== undefined) return true;
+  const activeCount = observation.portfolio.programs.filter(
+    (program) => program.active && program.completedDay === undefined,
+  ).length;
+  return (
+    observation.portfolio.programs.length <
+      observation.limits.maximumPrograms &&
+    activeCount < observation.limits.maximumActivePrograms
+  );
+}
+
+function effectiveCashBudget(
+  observation: ActorResearchTalentFinanceObservation,
+  selected: SelectedProgram,
+): number {
+  const arrived = domainCapacity(
+    observation,
+    selected.definition.talent.domain,
+  ).arrived;
+  if (
+    arrived < selected.definition.talent.minimumCapacity ||
+    selected.desired.requestedTalentCapacity <
+      selected.definition.talent.minimumCapacity ||
+    selected.desired.computeBudgetPerDay <
+      selected.definition.minimumComputePerDay
+  ) {
+    return 0;
+  }
+  return selected.desired.cashBudgetPerDay;
+}
+
+function researchActions(
+  observation: ActorResearchTalentFinanceObservation,
+  selected: SelectedProgram | undefined,
+): PlayerAction[] {
+  if (selected === undefined || !canReceiveActions(observation, selected)) {
+    return [];
+  }
+  const cashBudgetPerDay = effectiveCashBudget(observation, selected);
+  const program = selected.program;
+  if (program === undefined) {
+    return [
+      {
+        type: 'startResearchProgram',
+        definitionId: selected.desired.definitionId,
+        cashBudgetPerDay,
+        computeBudgetPerDay: selected.desired.computeBudgetPerDay,
+        requestedTalentCapacity: selected.desired.requestedTalentCapacity,
+      },
+    ];
+  }
+
+  const actions: PlayerAction[] = [];
+  if (
+    program.cashBudgetPerDay !== cashBudgetPerDay ||
+    program.computeBudgetPerDay !== selected.desired.computeBudgetPerDay
+  ) {
+    actions.push({
+      type: 'setResearchProgramBudgets',
+      programId: program.id,
+      cashBudgetPerDay,
+      computeBudgetPerDay: selected.desired.computeBudgetPerDay,
+    });
+  }
+  if (
+    program.requestedTalentCapacity !==
+    selected.desired.requestedTalentCapacity
+  ) {
+    actions.push({
+      type: 'setResearchTalentAllocation',
+      programId: program.id,
+      requestedTalentCapacity: selected.desired.requestedTalentCapacity,
+    });
+  }
+  const activeCount = observation.portfolio.programs.filter(
+    (candidate) => candidate.active && candidate.completedDay === undefined,
+  ).length;
+  if (
+    !program.active &&
+    activeCount < observation.limits.maximumActivePrograms
+  ) {
+    actions.push({
+      type: 'setResearchProgramActive',
+      programId: program.id,
+      active: true,
+    });
   }
   return actions;
 }
 
 function talentActions(
   observation: ActorResearchTalentFinanceObservation,
-  doctrine: ActorResearchTalentFinanceDoctrine,
+  selected: SelectedProgram | undefined,
 ): PlayerAction[] {
+  if (selected === undefined || !canReceiveActions(observation, selected)) {
+    return [];
+  }
   if (
     observation.limits.maximumPendingHires !== undefined &&
     observation.talent.pendingHires.length >=
@@ -413,29 +487,32 @@ function talentActions(
   ) {
     return [];
   }
-  for (const target of doctrine.talentTargets) {
-    const arrived =
-      observation.talent.domains.find(({ domain }) => domain === target.domain)
-        ?.headcount ?? 0;
-    const pending = observation.talent.pendingHires
-      .filter(({ domain }) => domain === target.domain)
-      .reduce((sum, hire) => sum + hire.headcount, 0);
-    const shortfall = Math.min(
-      Math.max(0, target.headcount - arrived - pending),
-      Math.max(
-        0,
-        observation.limits.maximumHeadcountPerDomain - arrived - pending,
-      ),
-    );
-    if (shortfall > 0) {
-      return [
-        {
-          type: 'hireAggregateTalent',
-          domain: target.domain,
-          headcount: shortfall,
-        },
-      ];
-    }
+  const capacity = domainCapacity(
+    observation,
+    selected.definition.talent.domain,
+  );
+  if (capacity.capacityPerHead <= 0) return [];
+  const capacityShortfall = Math.max(
+    0,
+    selected.desired.requestedTalentCapacity - capacity.arrivedAndPending,
+  );
+  const shortfall = Math.min(
+    Math.ceil(capacityShortfall / capacity.capacityPerHead),
+    Math.max(
+      0,
+      observation.limits.maximumHeadcountPerDomain -
+        capacity.headcount -
+        capacity.pendingHeadcount,
+    ),
+  );
+  if (shortfall > 0) {
+    return [
+      {
+        type: 'hireAggregateTalent',
+        domain: selected.definition.talent.domain,
+        headcount: shortfall,
+      },
+    ];
   }
   return [];
 }
@@ -454,9 +531,10 @@ export function planV07ResearchTalentFinance(
   if (funding.openOfferHandled || observation.cash < 0) {
     return deepFreeze(funding.actions);
   }
+  const selected = selectProgram(observation, doctrine);
   return deepFreeze([
     ...funding.actions,
-    ...researchActions(observation, doctrine),
-    ...talentActions(observation, doctrine),
+    ...researchActions(observation, selected),
+    ...talentActions(observation, selected),
   ]);
 }

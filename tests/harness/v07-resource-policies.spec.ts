@@ -42,14 +42,8 @@ describe('v0.7 autoplay resource policy hook', () => {
       V07_RESOURCE_POLICY_PROFILES,
     )) {
       const completed = new Set<string>();
-      const targetHeadcount = new Map(
-        profile.doctrine.talentTargets.map((target) => [
-          target.domain,
-          target.headcount,
-        ]),
-      );
 
-      for (const program of profile.doctrine.programs) {
+      for (const [programIndex, program] of profile.doctrine.programs.entries()) {
         const definition = definitions.get(program.definitionId);
         expect(definition, `${profileId}:${program.definitionId}`).toBeDefined();
         if (!definition) continue;
@@ -57,12 +51,23 @@ describe('v0.7 autoplay resource policy hook', () => {
           definition.prerequisiteDefinitionIds.every((id) => completed.has(id)),
           `${profileId}:${program.definitionId} has an unreachable prerequisite`,
         ).toBe(true);
-        expect(
-          targetHeadcount.get(definition.domain) ??
-            openingHeadcount.get(definition.domain) ??
-            0,
-          `${profileId}:${program.definitionId} lacks minimum domain talent`,
-        ).toBeGreaterThanOrEqual(definition.talent.minimumCapacity);
+        expect(program).toMatchObject({
+          cashBudgetPerDay: definition.minimumCashPerDay,
+          computeBudgetPerDay: definition.minimumComputePerDay,
+        });
+        expect(program.requestedTalentCapacity).toBeGreaterThanOrEqual(
+          definition.talent.minimumCapacity,
+        );
+        expect(program.requestedTalentCapacity).toBeLessThanOrEqual(
+          definition.talent.usefulCapacity,
+        );
+        if (programIndex === 0) {
+          const openingCapacity = openingHeadcount.get(definition.domain) ?? 0;
+          expect(openingCapacity).toBeGreaterThanOrEqual(
+            definition.talent.minimumCapacity,
+          );
+          expect(program.requestedTalentCapacity).toBeGreaterThan(openingCapacity);
+        }
         completed.add(definition.id);
       }
     }

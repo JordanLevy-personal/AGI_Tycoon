@@ -183,8 +183,18 @@ differently. The next depth comes from:
    frozen legacy finance UI remains unchanged. Autonomous startup selection,
    the employee option-pool top-up and pro forma dilution, several preferred
    classes, exact stage-history validation, and deterministic exit-waterfall
-   projection are Green. Public-incumbent finance and seeded balance remain in
-   flight.
+   projection are Green. Public-incumbent authority, autonomy, UI facts, save
+   chronology, and dedicated schema-five telemetry are now integrated. Funding
+   state now rejects skipped active-round stages, missing durable publication,
+   contracted-governance drift, and future publication history.
+   The first real v0.7 balance matrix is also Red: all 16 maintained Challenger
+   cells go bankrupt before day 380 because research and aggregate talent
+   create most of the daily deficit. The next correction belongs in the
+   actor-neutral resource doctrine before any global cost or funding retune.
+   That first correction is Green: policies select one reachable program, use
+   catalog-minimum cash and compute, hire only its bounded domain shortfall,
+   and do not spend program cash before minimum talent can make progress.
+   Seeded remeasurement and any later resource ramp remain in flight.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

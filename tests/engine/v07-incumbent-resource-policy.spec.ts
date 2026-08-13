@@ -14,7 +14,6 @@ import { V07_RESOURCE_POLICY_PROFILES } from '../../src/engine/strategy/V07Resou
 const PUBLIC_INCUMBENT_DOCTRINE = {
   id: 'test-public-incumbent',
   programs: [],
-  talentTargets: [],
   funding: {
     earliestQuarterByStage: {},
     publicIncumbent: {

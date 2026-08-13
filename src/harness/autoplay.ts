@@ -178,6 +178,10 @@ export function v07AutoplayResourceActions(
       talent: state.company.talent,
       capital: state.company.capital,
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      programHorizon: {
+        finalDay: GAME_LENGTH_QUARTERS * rules.research.daysPerQuarter,
+        settlementRules: rules.research.fundedPrograms.settlement,
+      },
       limits: {
         ...rules.research.fundedPrograms.limits,
         maximumPendingHires: rules.talent.hiring.maximumPendingHires,

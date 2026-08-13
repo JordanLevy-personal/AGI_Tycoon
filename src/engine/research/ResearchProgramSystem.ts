@@ -6,6 +6,10 @@ import {
   type ResearchCashAllocationReason,
   type ResearchCashAllocator,
 } from './ResearchCashAllocator.js';
+import {
+  calculateResearchDailyWork,
+  researchResourceRatio,
+} from './ResearchProgramProjection.js';
 import type {
   ResearchBottleneck,
   ResearchEffect,
@@ -548,10 +552,7 @@ function resourceSettlement(
   allocationReason?: ResearchCashAllocationReason,
 ): ResearchResourceSettlement {
   const consumed = Math.min(requested, available);
-  const ratio =
-    consumed + RATIO_EPSILON < minimum
-      ? 0
-      : Math.min(1, consumed / useful);
+  const ratio = researchResourceRatio(consumed, minimum, useful);
   return {
     requested,
     available,
@@ -606,16 +607,6 @@ function contributionToExactTarget(before: number, target: number): number {
     throw new RangeError('Research progress cannot reconcile to its target.');
   }
   return contribution;
-}
-
-function qualityFactor(
-  quality: number,
-  rules: ResearchProgramRules,
-): number {
-  return Math.min(
-    rules.maximumTalentQualityFactor,
-    Math.max(rules.minimumTalentQualityFactor, quality),
-  );
 }
 
 function limitingResources(
@@ -798,14 +789,22 @@ function settleDay(
       definition.talent.minimumCapacity,
       definition.talent.usefulCapacity,
     );
-    const throughputRatio = Math.min(cash.ratio, compute.ratio, talent.ratio);
-    const talentQualityFactor = qualityFactor(
-      grant?.talentQuality ?? 0,
-      input.rules,
-    );
-    const unclampedDailyWork =
-      input.rules.baseDailyWork * throughputRatio * talentQualityFactor;
-    requireFiniteNonnegative(`${program.id} daily work`, unclampedDailyWork);
+    const work = calculateResearchDailyWork({
+      resourceRatios: {
+        cash: cash.ratio,
+        compute: compute.ratio,
+        talent: talent.ratio,
+      },
+      talentQuality: grant?.talentQuality ?? 0,
+      baseDailyWork: input.rules.baseDailyWork,
+      minimumTalentQualityFactor: input.rules.minimumTalentQualityFactor,
+      maximumTalentQualityFactor: input.rules.maximumTalentQualityFactor,
+    });
+    const {
+      throughputRatio,
+      talentQualityFactor,
+      dailyWork: unclampedDailyWork,
+    } = work;
     const remainingWork = definition.requiredWork - program.progress;
     const preliminaryContribution = Math.min(
       remainingWork,

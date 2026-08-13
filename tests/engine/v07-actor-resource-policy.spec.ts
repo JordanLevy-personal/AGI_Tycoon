@@ -13,6 +13,17 @@ import {
 } from '../../src/engine/strategy/ActorResearchTalentFinancePolicy';
 import type { ResearchProgramDefinition } from '../../src/engine/research/contracts';
 import type { AggregateTalentState } from '../../src/engine/talent/contracts';
+import { V07_RESEARCH_PROGRAM_DEFINITIONS } from '../../src/engine/research/programCatalog';
+import { V07_RESOURCE_POLICY_PROFILES } from '../../src/engine/strategy/V07ResourceDoctrines';
+
+const HORIZON_RULES = {
+  baseDailyWork: 1,
+  minimumTalentQualityFactor: 0.5,
+  maximumTalentQualityFactor: 1.5,
+  maximumPrograms: 8,
+  maximumEffectFacts: 32,
+  maximumProgramSequence: 1_000_000,
+} as const;
 
 const DEFINITIONS: readonly ResearchProgramDefinition[] = [
   {
@@ -162,12 +173,61 @@ function observation(
     talent: talent(),
     capital: capital(),
     definitions: DEFINITIONS,
+    programHorizon: {
+      finalDay: 1_080,
+      settlementRules: HORIZON_RULES,
+    },
     limits: {
       maximumPrograms: 8,
       maximumActivePrograms: 4,
       maximumHeadcountPerDomain: 100,
     },
     ...overrides,
+  };
+}
+
+function completedProgram(
+  definitionId: string,
+  completedDay: number,
+) {
+  const definition = V07_RESEARCH_PROGRAM_DEFINITIONS.find(
+    (candidate) => candidate.id === definitionId,
+  );
+  if (!definition) throw new Error(`Missing ${definitionId}.`);
+  return {
+    id: `player-${definitionId}`,
+    definitionId,
+    definitionVersion: definition.version,
+    createdDay: 1,
+    cashBudgetPerDay: definition.minimumCashPerDay,
+    computeBudgetPerDay: definition.minimumComputePerDay,
+    requestedTalentCapacity: definition.talent.minimumCapacity,
+    progress: definition.requiredWork,
+    active: false,
+    status: 'complete' as const,
+    completedDay,
+  };
+}
+
+function horizonTalent(): AggregateTalentState {
+  return {
+    providerId: 'aggregate-v1',
+    domains: [
+      'alignment',
+      'architectures',
+      'automation',
+      'data',
+      'efficiency',
+      'systems',
+    ].map((domain) => ({
+      domain: domain as AggregateTalentState['domains'][number]['domain'],
+      headcount: 0,
+      quality: domain === 'architectures' ? 1.05 : 1,
+      capacityPerHead: 1,
+      salaryPerHeadPerDay: 1,
+    })),
+    pendingHires: [],
+    nextHireSequence: 1,
   };
 }
 
@@ -364,6 +424,219 @@ describe('v0.7 actor-neutral research, talent, and finance policy', () => {
     ).toBe(false);
     expect(source).toEqual(snapshot);
     expect(Object.isFrozen(actions)).toBe(true);
+  });
+
+  it('skips current doctrine starts that cannot finish by D1080 and preserves prerequisite starts that can', () => {
+    const cases = [
+      {
+        id: 'frontier-automation-D837',
+        day: 837,
+        profile: V07_RESOURCE_POLICY_PROFILES.frontier,
+        completed: [completedProgram('architecture-recipes', 836)],
+        expectedDefinitionId: 'automation-research',
+        starts: false,
+      },
+      {
+        id: 'cheap-efficiency-D666',
+        day: 666,
+        profile: V07_RESOURCE_POLICY_PROFILES.cheap,
+        completed: [completedProgram('architecture-recipes', 665)],
+        expectedDefinitionId: 'efficiency-inference',
+        starts: false,
+      },
+      {
+        id: 'open-architecture-D631',
+        day: 631,
+        profile: V07_RESOURCE_POLICY_PROFILES.open,
+        completed: [completedProgram('data-synthetic-curricula', 630)],
+        expectedDefinitionId: 'architecture-recipes',
+        starts: true,
+      },
+      {
+        id: 'open-automation-D1012',
+        day: 1_012,
+        profile: V07_RESOURCE_POLICY_PROFILES.open,
+        completed: [
+          completedProgram('data-synthetic-curricula', 630),
+          completedProgram('architecture-recipes', 1_011),
+        ],
+        expectedDefinitionId: 'automation-research',
+        starts: false,
+      },
+      {
+        id: 'enterprise-alignment-D1',
+        day: 1,
+        profile: V07_RESOURCE_POLICY_PROFILES.enterprise,
+        completed: [],
+        expectedDefinitionId: 'alignment-control',
+        starts: true,
+      },
+      {
+        id: 'enterprise-architecture-D481',
+        day: 481,
+        profile: V07_RESOURCE_POLICY_PROFILES.enterprise,
+        completed: [completedProgram('alignment-control', 480)],
+        expectedDefinitionId: 'architecture-recipes',
+        starts: true,
+      },
+      {
+        id: 'enterprise-efficiency-D862',
+        day: 862,
+        profile: V07_RESOURCE_POLICY_PROFILES.enterprise,
+        completed: [
+          completedProgram('alignment-control', 480),
+          completedProgram('architecture-recipes', 861),
+        ],
+        expectedDefinitionId: 'efficiency-inference',
+        starts: false,
+      },
+    ] as const;
+
+    for (const source of cases) {
+      const actions = planV07ResearchTalentFinance(
+        observation({
+          day: source.day,
+          quarter: Math.ceil(source.day / 90),
+          capital: capital({ stage: 'growth' }),
+          portfolio: {
+            programs: [...source.completed],
+            effectFacts: [],
+            nextProgramSequence: source.completed.length + 1,
+          },
+          talent: horizonTalent(),
+          definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+        }),
+        source.profile.doctrine,
+        new FounderControlOfferSelector(),
+      );
+      const started = actions.some(
+        (action) =>
+          action.type === 'startResearchProgram' &&
+          action.definitionId === source.expectedDefinitionId,
+      );
+
+      expect(started, source.id).toBe(source.starts);
+    }
+  });
+
+  it('uses a completed automation effect when it projects a new program', () => {
+    const architecture = completedProgram('architecture-recipes', 100);
+    const automation = completedProgram('automation-research', 200);
+    const definition: ResearchProgramDefinition = {
+      id: 'post-automation-program',
+      version: 1,
+      name: 'Post-automation program',
+      domain: 'automation',
+      prerequisiteDefinitionIds: ['automation-research'],
+      requiredWork: 6,
+      minimumCashPerDay: 1,
+      usefulCashPerDay: 1,
+      minimumComputePerDay: 1,
+      usefulComputePerDay: 1,
+      talent: { domain: 'automation', minimumCapacity: 1, usefulCapacity: 1 },
+      effects: [],
+    };
+    const doctrine: ActorResearchTalentFinanceDoctrine = {
+      id: 'post-automation',
+      programs: [
+        {
+          definitionId: definition.id,
+          cashBudgetPerDay: 1,
+          computeBudgetPerDay: 1,
+          requestedTalentCapacity: 1,
+        },
+      ],
+      funding: { earliestQuarterByStage: {} },
+    };
+    const source = observation({
+      day: 1_076,
+      quarter: 12,
+      capital: capital({ stage: 'growth' }),
+      portfolio: {
+        programs: [architecture, automation],
+        effectFacts: [
+          {
+            sourceProgramId: automation.id,
+            completedDay: automation.completedDay,
+            effect: {
+              id: 'automation.research-efficiency',
+              operation: 'multiply',
+              value: 1.2,
+            },
+          },
+        ],
+        nextProgramSequence: 3,
+      },
+      talent: horizonTalent(),
+      definitions: [...V07_RESEARCH_PROGRAM_DEFINITIONS, definition],
+    });
+
+    expect(
+      planV07ResearchTalentFinance(
+        source,
+        doctrine,
+        new FounderControlOfferSelector(),
+      ),
+    ).toContainEqual({
+      type: 'startResearchProgram',
+      definitionId: definition.id,
+      cashBudgetPerDay: 0,
+      computeBudgetPerDay: 1,
+      requestedTalentCapacity: 1,
+    });
+  });
+
+  it('keeps correcting, activating, and hiring for an existing late program', () => {
+    const late = {
+      id: 'player-program-0001',
+      definitionId: 'architecture-recipes',
+      definitionVersion: 1,
+      createdDay: 1_080,
+      cashBudgetPerDay: 0,
+      computeBudgetPerDay: 1,
+      requestedTalentCapacity: 1,
+      progress: 0,
+      active: false,
+      status: 'planned' as const,
+    };
+    const sourceTalent = talent();
+    sourceTalent.domains[0] = {
+      ...sourceTalent.domains[0]!,
+      headcount: 0,
+      capacityPerHead: 1,
+    };
+
+    expect(
+      planV07ResearchTalentFinance(
+        observation({
+          day: 1_080,
+          quarter: 12,
+          capital: capital({ stage: 'growth' }),
+          portfolio: {
+            programs: [late],
+            effectFacts: [],
+            nextProgramSequence: 2,
+          },
+          talent: sourceTalent,
+        }),
+        { ...DOCTRINE, funding: { earliestQuarterByStage: {} } },
+        new FounderControlOfferSelector(),
+      ),
+    ).toEqual([
+      {
+        type: 'setResearchProgramBudgets',
+        programId: late.id,
+        cashBudgetPerDay: 0,
+        computeBudgetPerDay: 4,
+      },
+      {
+        type: 'setResearchTalentAllocation',
+        programId: late.id,
+        requestedTalentCapacity: 4,
+      },
+      { type: 'setResearchProgramActive', programId: late.id, active: true },
+      { type: 'hireAggregateTalent', domain: 'architectures', headcount: 4 },
+    ]);
   });
 
   it('starts a talent-blocked program at zero cash and hires only its exact capacity shortfall', () => {

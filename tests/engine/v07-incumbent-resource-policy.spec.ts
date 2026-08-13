@@ -81,6 +81,17 @@ function observation(
       nextHireSequence: 1,
     },
     definitions: [],
+    programHorizon: {
+      finalDay: 1_080,
+      settlementRules: {
+        baseDailyWork: 1,
+        minimumTalentQualityFactor: 0.5,
+        maximumTalentQualityFactor: 1.5,
+        maximumPrograms: 8,
+        maximumEffectFacts: 32,
+        maximumProgramSequence: 1_000_000,
+      },
+    },
     limits: {
       maximumPrograms: 8,
       maximumActivePrograms: 4,

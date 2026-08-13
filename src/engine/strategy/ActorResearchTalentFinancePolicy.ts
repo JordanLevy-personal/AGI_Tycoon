@@ -9,7 +9,10 @@ import type {
   ResearchPortfolioState,
   ResearchProgram,
   ResearchProgramDefinition,
+  ResearchProgramRules,
 } from '../research/contracts.js';
+import { ProgramResearchEffectReader } from '../research/ResearchEffectReader.js';
+import { projectResearchProgramCompletion } from '../research/ResearchProgramProjection.js';
 import type {
   AggregateTalentState,
   TalentDomain,
@@ -61,6 +64,12 @@ export interface ActorResearchTalentFinanceObservation {
   /** Public incumbents supply this authority instead of a startup cap table. */
   readonly incumbentFinance?: Readonly<IncumbentFinanceState>;
   readonly definitions: readonly ResearchProgramDefinition[];
+  /** Explicit run horizon and funded-program law. The planner never reads a
+   * mutable current-rules alias. */
+  readonly programHorizon: {
+    readonly finalDay: number;
+    readonly settlementRules: Readonly<ResearchProgramRules>;
+  };
   readonly limits: {
     readonly maximumPrograms: number;
     readonly maximumActivePrograms: number;
@@ -174,6 +183,14 @@ function validateInputs(
   }
   if (!Number.isFinite(observation.cash)) {
     throw new RangeError('Actor cash must be finite.');
+  }
+  if (
+    !Number.isSafeInteger(observation.programHorizon.finalDay) ||
+    observation.programHorizon.finalDay < 1
+  ) {
+    throw new RangeError(
+      'Actor resource policy final day must be a positive integer.',
+    );
   }
   if (
     observation.capital !== undefined &&
@@ -426,6 +443,7 @@ function domainCapacity(
   readonly headcount: number;
   readonly pendingHeadcount: number;
   readonly capacityPerHead: number;
+  readonly quality: number;
 } {
   const row = observation.talent.domains.find(
     (candidate) => candidate.domain === domain,
@@ -442,7 +460,37 @@ function domainCapacity(
     headcount,
     pendingHeadcount,
     capacityPerHead,
+    quality: row?.quality ?? 0,
   };
+}
+
+function canCompleteNewProgram(
+  observation: ActorResearchTalentFinanceObservation,
+  selected: SelectedProgram,
+): boolean {
+  if (selected.program !== undefined) return true;
+  const automationMultiplier = new ProgramResearchEffectReader(
+    observation.portfolio,
+  ).read('automation.research-efficiency', 1).after;
+  const domain = domainCapacity(
+    observation,
+    selected.definition.talent.domain,
+  );
+  const projection = projectResearchProgramCompletion({
+    definition: selected.definition,
+    progress: 0,
+    cashPerDay: selected.desired.cashBudgetPerDay,
+    computePerDay: selected.desired.computeBudgetPerDay,
+    requestedTalentCapacity: selected.desired.requestedTalentCapacity,
+    talentQuality: domain.quality,
+    rules: observation.programHorizon.settlementRules,
+    researchAutomationMultiplier: automationMultiplier,
+    startDay: observation.day,
+    finalDay: observation.programHorizon.finalDay,
+  });
+  // This gate owns horizon waste only. The existing resource-policy path keeps
+  // authority over zero-work configurations, zero-cash starts, and hiring.
+  return projection.dailyWork === 0 || projection.canComplete;
 }
 
 function canReceiveActions(
@@ -598,9 +646,13 @@ export function planV07ResearchTalentFinance(
     return deepFreeze(funding.actions);
   }
   const selected = selectProgram(observation, doctrine);
+  const actionableSelected =
+    selected === undefined || canCompleteNewProgram(observation, selected)
+      ? selected
+      : undefined;
   return deepFreeze([
     ...funding.actions,
-    ...researchActions(observation, selected),
-    ...talentActions(observation, selected),
+    ...researchActions(observation, actionableSelected),
+    ...talentActions(observation, actionableSelected),
   ]);
 }

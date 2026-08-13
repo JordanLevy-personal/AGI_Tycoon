@@ -1,5 +1,6 @@
 import {
   GPU_RENT_PER_QUARTER,
+  GAME_LENGTH_QUARTERS,
   REFERENCE_PARAMS_B,
   RIVAL_BENCH_PRESSURE_BONUS,
   RIVAL_IDLE_TRAINING_GPUS,
@@ -938,6 +939,12 @@ function v07ResourceActions(observation: RivalObservation): PlayerAction[] {
           ? { incumbentFinance: rival.company.incumbentFinance }
           : {}),
         definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+        programHorizon: {
+          finalDay:
+            GAME_LENGTH_QUARTERS * resourceRules.research.daysPerQuarter,
+          settlementRules:
+            resourceRules.research.fundedPrograms.settlement,
+        },
         limits: {
           ...resourceRules.research.fundedPrograms.limits,
           maximumPendingHires:

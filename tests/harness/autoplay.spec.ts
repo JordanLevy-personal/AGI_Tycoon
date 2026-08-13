@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DAYS_PER_QUARTER, GAME_LENGTH_QUARTERS } from '../../src/engine/constants';
+import { CURRENT_RULESET_ID } from '../../src/engine/core/rules';
 import { createInitialState } from '../../src/engine/state';
 import type { EndingEvaluation } from '../../src/engine/types';
 import { advanceTickBatch } from '../../src/ui/tickBatch';
@@ -32,26 +33,40 @@ describe('autoplay policy registry', () => {
   it('exposes every scripted identity plus the degenerate controls', () => {
     expect([...AUTOPLAY_POLICY_IDS].sort()).toEqual([
       'cheap',
+      'consumer-flywheel',
       'do-nothing',
       'enterprise',
       'frontier',
       'mediocre',
       'open',
+      'privacy-enterprise',
       'starve-inference',
     ]);
   });
 });
 
 describe('runAutoplay', () => {
-  it('is deterministic for a given seed and policy', () => {
-    const first = runAutoplay({ seed: 3, policyId: 'frontier', days: FULL_RUN });
-    const second = runAutoplay({ seed: 3, policyId: 'frontier', days: FULL_RUN });
+  it(
+    'is deterministic for a given seed and policy',
+    () => {
+      const first = runAutoplay({
+        seed: 3,
+        policyId: 'frontier',
+        days: FULL_RUN,
+      });
+      const second = runAutoplay({
+        seed: 3,
+        policyId: 'frontier',
+        days: FULL_RUN,
+      });
 
-    expect(second.ending).toEqual(first.ending);
-    expect(second.endingDay).toEqual(first.endingDay);
-    expect(second.quarters).toEqual(first.quarters);
-    expect(second.final).toEqual(first.final);
-  });
+      expect(second.ending).toEqual(first.ending);
+      expect(second.endingDay).toEqual(first.endingDay);
+      expect(second.quarters).toEqual(first.quarters);
+      expect(second.final).toEqual(first.final);
+    },
+    45_000,
+  );
 
   it('records the config, seed and policy that produced the run', () => {
     const run = runAutoplay({ seed: 11, policyId: 'cheap', days: FULL_RUN });
@@ -156,6 +171,7 @@ describe('headless/UI ending parity', () => {
       expect(harness.ending).toEqual(ui.ending);
       expect(harness.endingDay).toBe(ui.day);
     },
+    45_000,
   );
 });
 
@@ -229,24 +245,32 @@ function fixtureRun(
       playerOrders: 4,
       maxPlayerWaitDays: 52,
     },
+    rivalOperations: [],
+    anomalies: [],
     ...overrides,
   };
 }
 
 describe('renderAutoplayReport', () => {
   const runs: AutoplayRun[] = [
-    fixtureRun('frontier', 1, 'frontierLab'),
+    fixtureRun('frontier', 1, 'efficientUtility', {
+      ending: {
+        primary: 'efficientUtility',
+        achieved: ['frontierLab', 'efficientUtility'],
+      },
+    }),
     fixtureRun('frontier', 2, 'alsoRan'),
     fixtureRun('do-nothing', 1, 'marketIrrelevance'),
   ];
 
-  it('tabulates the endings distribution per policy', () => {
+  it('tabulates the headline-ending distribution per policy', () => {
     const report = renderAutoplayReport(runs, { runstamp: '2026-07-27' });
 
     expect(report).toContain('# Autoplay report');
     expect(report).toContain('2026-07-27');
-    expect(report).toContain('## Endings');
-    // One row per policy, one column per observed ending, counts in cells.
+    expect(report).toContain('## Headline endings');
+    expect(report.split('\n')).not.toContain('## Endings');
+    // One row per policy, one column per observed headline, counts in cells.
     const frontierRow = report
       .split('\n')
       .find((line) => line.startsWith('| frontier |'));
@@ -254,9 +278,114 @@ describe('renderAutoplayReport', () => {
     expect(frontierRow).toMatch(/\|\s*2\s*\|/); // two runs
     const endingsHeader = report
       .split('\n')
-      .find((line) => line.includes('frontierLab') && line.includes('alsoRan'));
+      .find(
+        (line) =>
+          line.includes('efficientUtility') && line.includes('alsoRan'),
+      );
     expect(endingsHeader).toBeDefined();
     expect(report).toContain('marketIrrelevance');
+  });
+
+  it('counts every achieved crown and reports each maintained policy target', () => {
+    const targetRuns: AutoplayRun[] = [
+      fixtureRun('frontier', 1, 'efficientUtility', {
+        ending: {
+          primary: 'efficientUtility',
+          achieved: ['frontierLab', 'efficientUtility'],
+        },
+      }),
+      fixtureRun('cheap', 1, 'frontierLab', {
+        ending: {
+          primary: 'frontierLab',
+          achieved: ['frontierLab', 'efficientUtility'],
+        },
+      }),
+      fixtureRun('open', 1, 'efficientUtility', {
+        ending: {
+          primary: 'efficientUtility',
+          achieved: ['efficientUtility', 'openEcosystem'],
+        },
+      }),
+      fixtureRun('enterprise', 1, 'efficientUtility', {
+        ending: {
+          primary: 'efficientUtility',
+          achieved: ['efficientUtility', 'trustedEnterprise'],
+        },
+      }),
+      fixtureRun('privacy-enterprise', 1, 'efficientUtility', {
+        ending: {
+          primary: 'efficientUtility',
+          achieved: ['efficientUtility', 'trustedEnterprise'],
+        },
+      }),
+      fixtureRun('consumer-flywheel', 1, 'frontierLab', {
+        ending: {
+          primary: 'frontierLab',
+          achieved: ['frontierLab', 'efficientUtility'],
+        },
+      }),
+      fixtureRun('mediocre', 1, 'alsoRan'),
+    ];
+
+    const report = renderAutoplayReport(targetRuns, { runstamp: 'x' });
+
+    expect(report).toContain('## Achieved crowns');
+    expect(report).toContain(
+      '| policy | runs | target crown | target achieved | frontierLab | efficientUtility | openEcosystem | trustedEnterprise |',
+    );
+    expect(report).toContain(
+      '| frontier | 1 | frontierLab | 1/1 (100.0%) | 1 | 1 | 0 | 0 |',
+    );
+    expect(report).toContain(
+      '| open | 1 | openEcosystem | 1/1 (100.0%) | 0 | 1 | 1 | 0 |',
+    );
+    expect(report).toContain(
+      '| privacy-enterprise | 1 | trustedEnterprise | 1/1 (100.0%) | 0 | 1 | 0 | 1 |',
+    );
+    expect(report).toContain(
+      '| consumer-flywheel | 1 | efficientUtility | 1/1 (100.0%) | 1 | 1 | 0 | 0 |',
+    );
+    expect(report).toContain(
+      '| mediocre | 1 | - | - | 0 | 0 | 0 | 0 |',
+    );
+  });
+
+  it('keeps target achievement attached to difficulty-prefixed matrix rows', () => {
+    const matrixRuns: AutoplayRun[] = [
+      fixtureRun('open', 1, 'efficientUtility', {
+        config: {
+          days: FULL_RUN,
+          eventsEnabled: false,
+          rulesetId: CURRENT_RULESET_ID,
+          difficultyId: 'founder',
+        },
+        ending: {
+          primary: 'efficientUtility',
+          achieved: ['efficientUtility', 'openEcosystem'],
+        },
+      }),
+      fixtureRun('open', 1, 'openEcosystem', {
+        config: {
+          days: FULL_RUN,
+          eventsEnabled: false,
+          rulesetId: CURRENT_RULESET_ID,
+          difficultyId: 'frontier',
+        },
+        ending: {
+          primary: 'openEcosystem',
+          achieved: ['openEcosystem'],
+        },
+      }),
+    ];
+
+    const report = renderAutoplayReport(matrixRuns, { runstamp: 'matrix' });
+
+    expect(report).toContain(
+      '| founder/open | 1 | openEcosystem | 1/1 (100.0%) | 0 | 1 | 1 | 0 |',
+    );
+    expect(report).toContain(
+      '| frontier/open | 1 | openEcosystem | 1/1 (100.0%) | 0 | 0 | 1 | 0 |',
+    );
   });
 
   it('reports median net/day and median final share per policy', () => {

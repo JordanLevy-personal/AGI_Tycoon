@@ -19,13 +19,27 @@ import type {
   ModelIdentityGeneratorRules,
 } from '../models/contracts.js';
 import type { EarnedPerceptionRules } from '../models/EarnedPerceptionUpdater.js';
+import type { CohortDemandRules } from '../users/CohortDemandModel.js';
+import type { DemandAllocatorRules } from '../users/DemandAllocator.js';
+import type { LoyaltyRules } from '../users/LoyaltyModel.js';
+import type { PopulationSeederRules } from '../users/PopulationSeeder.js';
+import type { RetentionRules } from '../users/RetentionModel.js';
+import type {
+  DataDomain,
+  DataEconomyRules,
+  DataProvenance,
+  DataRetention,
+  SyntheticDataRules,
+} from '../data/contracts.js';
+import type { Segment } from '../types.js';
 
 export type DifficultyId = 'founder' | 'challenger' | 'frontier';
-export type RulesetId = 'v0.3.1' | 'v0.4.0' | 'v0.5.0';
+export type RulesetId = 'v0.3.1' | 'v0.4.0' | 'v0.5.0' | 'v0.6.0';
 
 export const LEGACY_V031_RULESET_ID: RulesetId = 'v0.3.1';
 export const LEGACY_V04_RULESET_ID: RulesetId = 'v0.4.0';
-export const CURRENT_RULESET_ID: RulesetId = 'v0.5.0';
+export const LEGACY_V05_RULESET_ID: RulesetId = 'v0.5.0';
+export const CURRENT_RULESET_ID: RulesetId = 'v0.6.0';
 export const DEFAULT_DIFFICULTY_ID: DifficultyId = 'challenger';
 
 export interface MarketRules {
@@ -64,6 +78,11 @@ export interface ComputeRules {
 
 export interface FinanceRules {
   readonly openingCash: number;
+  readonly userQuality?: {
+    readonly valuePerMonthlyActiveUser: number;
+    readonly relationshipQualityPremium: number;
+    readonly maximumUserAssetValue: number;
+  };
 }
 
 export interface ResearchRules {
@@ -83,6 +102,97 @@ export interface ModelLabRules {
   readonly allocationPolicyIds: readonly string[];
 }
 
+/** Version gate for finite cohorts and cohort-derived token demand. */
+export interface UserEconomyRules {
+  readonly enabled: boolean;
+  readonly population: PopulationSeederRules;
+  readonly demand: CohortDemandRules;
+  readonly allocation: DemandAllocatorRules;
+  readonly retention: RetentionRules;
+  readonly loyalty: LoyaltyRules;
+  readonly initialAllocatedFraction: number;
+  readonly initialWeeklyActiveFraction: number;
+  readonly initialMonthlyActiveFraction: number;
+  readonly daysPerMonth: number;
+}
+
+export interface DataRetentionLaw {
+  readonly eligibleFraction: number;
+  readonly consentRate: number;
+  readonly consentQuality: number;
+  readonly sourceQuality: number;
+  readonly trustDelta: number;
+  readonly relationshipHarmSeverity: number;
+}
+
+export type DurableLegacyDataSourceId =
+  | 'refinedCrawl'
+  | 'codeArchive'
+  | 'publisherDeal'
+  | 'scientificCorpus'
+  | 'interactionLogs';
+
+export interface AcquiredSourceCorpusProfile {
+  readonly provenance: DataProvenance;
+  readonly domain: DataDomain;
+  readonly tokensB: number;
+  readonly freshness: number;
+  readonly consentQuality: number;
+}
+
+export type AcquiredSourceProfileRules = Readonly<
+  Record<DurableLegacyDataSourceId, AcquiredSourceCorpusProfile>
+>;
+
+export type AcquiredSourceModelLabCorpusId =
+  | 'refined-web'
+  | 'licensed-code'
+  | 'publisher-text'
+  | 'scientific-literature'
+  | 'conversation-mix';
+
+export type AcquiredSourceModelLabCorpusIdRules = Readonly<
+  Record<DurableLegacyDataSourceId, AcquiredSourceModelLabCorpusId>
+>;
+
+/** Versioned provenance, consent, curation, and synthetic-data law. */
+export interface DataEconomyFeatureRules {
+  readonly enabled: boolean;
+  /** Durable per-lab work and history limits. These are replay laws, not UI limits. */
+  readonly limits: {
+    readonly maximumDataActors: number;
+    readonly maximumActiveSyntheticPrograms: number;
+    readonly maximumCorpusSlices: number;
+    readonly maximumSyntheticCorpusSlices: number;
+    readonly maximumSubscriptionPlans: number;
+    readonly maximumSubscriptionPriceChanges: number;
+  };
+  /** Corpus meaning for durable acquisition IDs under this replay law. */
+  readonly acquiredSourceProfiles: AcquiredSourceProfileRules;
+  /** Canonical model-lab identity for each durable acquired source. */
+  readonly acquiredSourceModelLabCorpusIds: AcquiredSourceModelLabCorpusIdRules;
+  readonly userData: {
+    /** The serving engine records millions of tokens; corpus assets use billions. */
+    readonly engineTokenUnitsPerCorpusBillion: number;
+    /** Privacy expectations differ by customer segment. */
+    readonly segmentSensitivity: Readonly<
+      Record<
+        Segment,
+        {
+          readonly trustMultiplier: number;
+          readonly relationshipMultiplier: number;
+        }
+      >
+    >;
+    readonly retention: Readonly<Record<DataRetention, DataRetentionLaw>>;
+  };
+  readonly corpusQuality: DataEconomyRules;
+  readonly synthetic: SyntheticDataRules & {
+    readonly sliceFreshness: number;
+    readonly sliceConsentQuality: number;
+  };
+}
+
 /** AGI rules are introduced with the takeoff system. The typed record exists
  * now so later systems can extend the ruleset without changing its shape. */
 export type AgiRules = Readonly<Record<string, never>>;
@@ -97,6 +207,8 @@ export interface Ruleset {
   readonly finance: FinanceRules;
   readonly research: ResearchRules;
   readonly modelLab: ModelLabRules;
+  readonly users: UserEconomyRules;
+  readonly dataEconomy: DataEconomyFeatureRules;
   readonly agi: AgiRules;
 }
 
@@ -120,7 +232,12 @@ function freezeRuleset(rules: Ruleset): Ruleset {
     training: Object.freeze({ ...rules.training }),
     rivals: Object.freeze({ ...rules.rivals }),
     compute: Object.freeze({ ...rules.compute }),
-    finance: Object.freeze({ ...rules.finance }),
+    finance: Object.freeze({
+      ...rules.finance,
+      userQuality: rules.finance.userQuality
+        ? Object.freeze({ ...rules.finance.userQuality })
+        : undefined,
+    }),
     research: Object.freeze({ ...rules.research }),
     modelLab: Object.freeze({
       ...rules.modelLab,
@@ -193,6 +310,114 @@ function freezeRuleset(rules: Ruleset): Ruleset {
       allocationPolicyIds: Object.freeze([
         ...rules.modelLab.allocationPolicyIds,
       ]),
+    }),
+    users: Object.freeze({
+      ...rules.users,
+      population: Object.freeze({
+        ...rules.users.population,
+        segments: Object.freeze(
+          rules.users.population.segments.map((segment) =>
+            Object.freeze({
+              ...segment,
+              initialRelationship: Object.freeze({
+                ...segment.initialRelationship,
+              }),
+              usage: Object.freeze({ ...segment.usage }),
+            }),
+          ),
+        ),
+      }),
+      demand: Object.freeze({ ...rules.users.demand }),
+      allocation: Object.freeze({
+        acquisition: Object.freeze({ ...rules.users.allocation.acquisition }),
+        switching: Object.freeze({ ...rules.users.allocation.switching }),
+        scoreWeights: Object.freeze({ ...rules.users.allocation.scoreWeights }),
+      }),
+      retention: Object.freeze({
+        activity: Object.freeze({ ...rules.users.retention.activity }),
+        churn: Object.freeze({ ...rules.users.retention.churn }),
+      }),
+      loyalty: Object.freeze({
+        bounds: Object.freeze({ ...rules.users.loyalty.bounds }),
+        reliability: Object.freeze({
+          ...rules.users.loyalty.reliability,
+          deltaPerSignal: Object.freeze({
+            ...rules.users.loyalty.reliability.deltaPerSignal,
+          }),
+        }),
+        value: Object.freeze({
+          ...rules.users.loyalty.value,
+          deltaPerSignal: Object.freeze({
+            ...rules.users.loyalty.value.deltaPerSignal,
+          }),
+        }),
+        trust: Object.freeze({
+          ...rules.users.loyalty.trust,
+          deltaPerSignal: Object.freeze({
+            ...rules.users.loyalty.trust.deltaPerSignal,
+          }),
+        }),
+        identity: Object.freeze({
+          ...rules.users.loyalty.identity,
+          deltaPerSignal: Object.freeze({
+            ...rules.users.loyalty.identity.deltaPerSignal,
+          }),
+        }),
+        incidents: Object.freeze({
+          ...rules.users.loyalty.incidents,
+          deltaPerSeverity: Object.freeze({
+            ...rules.users.loyalty.incidents.deltaPerSeverity,
+          }),
+        }),
+        abruptPriceIncrease: Object.freeze({
+          ...rules.users.loyalty.abruptPriceIncrease,
+          deltaPerExcessFraction: Object.freeze({
+            ...rules.users.loyalty.abruptPriceIncrease.deltaPerExcessFraction,
+          }),
+        }),
+        harmfulDataPolicy: Object.freeze({
+          deltaPerSeverity: Object.freeze({
+            ...rules.users.loyalty.harmfulDataPolicy.deltaPerSeverity,
+          }),
+        }),
+        switching: Object.freeze({ ...rules.users.loyalty.switching }),
+      }),
+    }),
+    dataEconomy: Object.freeze({
+      ...rules.dataEconomy,
+      limits: Object.freeze({ ...rules.dataEconomy.limits }),
+      acquiredSourceProfiles: Object.freeze(
+        Object.fromEntries(
+          Object.entries(rules.dataEconomy.acquiredSourceProfiles).map(
+            ([sourceId, profile]) => [sourceId, Object.freeze({ ...profile })],
+          ),
+        ),
+      ) as unknown as AcquiredSourceProfileRules,
+      acquiredSourceModelLabCorpusIds: Object.freeze({
+        ...rules.dataEconomy.acquiredSourceModelLabCorpusIds,
+      }),
+      userData: Object.freeze({
+        ...rules.dataEconomy.userData,
+        segmentSensitivity: Object.freeze(
+          Object.fromEntries(
+            Object.entries(rules.dataEconomy.userData.segmentSensitivity).map(
+              ([segment, sensitivity]) => [
+                segment,
+                Object.freeze({ ...sensitivity }),
+              ],
+            ),
+          ) as unknown as DataEconomyFeatureRules['userData']['segmentSensitivity'],
+        ),
+        retention: Object.freeze(
+          Object.fromEntries(
+            Object.entries(rules.dataEconomy.userData.retention).map(
+              ([retention, law]) => [retention, Object.freeze({ ...law })],
+            ),
+          ) as unknown as DataEconomyFeatureRules['userData']['retention'],
+        ),
+      }),
+      corpusQuality: Object.freeze({ ...rules.dataEconomy.corpusQuality }),
+      synthetic: Object.freeze({ ...rules.dataEconomy.synthetic }),
     }),
     agi: Object.freeze({ ...rules.agi }),
   });
@@ -308,6 +533,302 @@ const MODEL_LAB_RULES: ModelLabRules = {
   allocationPolicyIds: ['weighted-idle'],
 };
 
+const USER_ECONOMY_RULES: UserEconomyRules = {
+  enabled: false,
+  population: {
+    maximumCohorts: 256,
+    segments: [
+      {
+        segmentId: 'developers',
+        initialUsers: 15_000,
+        initialVariationFraction: 0.08,
+        maximumUsers: 30_000,
+        organicUsersPerDay: 20,
+        organicVariationFraction: 0.2,
+        initialRelationship: {
+          loyalty: 0.25,
+          satisfaction: 0.6,
+          switchingFriction: 0.2,
+        },
+        usage: {
+          medianTokensPerActiveUser: 100_000,
+          tailShape: 1,
+          maximumTokensPerUser: 1_000_000,
+        },
+      },
+      {
+        segmentId: 'enterprise',
+        initialUsers: 5_000,
+        initialVariationFraction: 0.05,
+        maximumUsers: 10_000,
+        organicUsersPerDay: 5,
+        organicVariationFraction: 0.15,
+        initialRelationship: {
+          loyalty: 0.4,
+          satisfaction: 0.68,
+          switchingFriction: 0.4,
+        },
+        usage: {
+          medianTokensPerActiveUser: 300_000,
+          tailShape: 0.5,
+          maximumTokensPerUser: 3_000_000,
+        },
+      },
+      {
+        segmentId: 'massMarket',
+        initialUsers: 50_000,
+        initialVariationFraction: 0.1,
+        maximumUsers: 120_000,
+        organicUsersPerDay: 100,
+        organicVariationFraction: 0.25,
+        initialRelationship: {
+          loyalty: 0.15,
+          satisfaction: 0.52,
+          switchingFriction: 0.12,
+        },
+        usage: {
+          medianTokensPerActiveUser: 20_000,
+          tailShape: 1.5,
+          maximumTokensPerUser: 300_000,
+        },
+      },
+    ],
+  },
+  demand: {
+    activeWindowDays: 7,
+    tokensPerEngineUnit: 1_000_000,
+    tailShapeSaturation: 1,
+    maximumTailShape: 4,
+  },
+  allocation: {
+    acquisition: { maximumUnallocatedFractionPerDay: 0.025 },
+    switching: {
+      minimumMovableFraction: 0.001,
+      maximumMovableFractionPerDay: 0.02,
+      offerAdvantageForMaximumRate: 0.75,
+    },
+    scoreWeights: {
+      awareness: 0.2,
+      reliability: 0.2,
+      offerValue: 0.25,
+      trust: 0.15,
+      identityFit: 0.2,
+    },
+  },
+  retention: {
+    activity: {
+      weeklyWindowDays: 7,
+      monthlyWindowDays: 30,
+      maximumBuckets: 30,
+      baseDailyRate: 0.1,
+      reliabilityWeight: 0.03,
+      satisfactionWeight: 0.02,
+      offerValueWeight: 0.015,
+      trustWeight: 0.015,
+      incidentSeverityWeight: 0.08,
+    },
+    churn: {
+      baseDailyRate: 0.0005,
+      reliabilityWeight: 0.01,
+      satisfactionWeight: 0.006,
+      offerValueWeight: 0.004,
+      trustWeight: 0.004,
+      incidentSeverityWeight: 0.02,
+      maximumDailyRate: 0.08,
+    },
+  },
+  loyalty: {
+    bounds: {
+      minimum: 0,
+      maximum: 1,
+      maximumAbsoluteChangePerDay: 0.03,
+    },
+    reliability: {
+      targetServiceRate: 0.98,
+      deltaPerSignal: {
+        loyalty: 0.01,
+        satisfaction: 0.02,
+        switchingFriction: 0.006,
+      },
+    },
+    value: {
+      neutralOfferValue: 1,
+      maximumAbsoluteSignal: 1,
+      deltaPerSignal: {
+        loyalty: 0.008,
+        satisfaction: 0.014,
+        switchingFriction: 0.004,
+      },
+    },
+    trust: {
+      neutralTrust: 0.5,
+      maximumAbsoluteSignal: 0.5,
+      deltaPerSignal: {
+        loyalty: 0.012,
+        satisfaction: 0.008,
+        switchingFriction: 0.006,
+      },
+    },
+    identity: {
+      neutralFit: 0.5,
+      maximumAbsoluteSignal: 0.5,
+      deltaPerSignal: {
+        loyalty: 0.012,
+        satisfaction: 0.008,
+        switchingFriction: 0.008,
+      },
+    },
+    incidents: {
+      maximumSeverityPerIncident: 1,
+      deltaPerSeverity: {
+        loyalty: -0.05,
+        satisfaction: -0.08,
+        switchingFriction: -0.03,
+      },
+    },
+    abruptPriceIncrease: {
+      thresholdFraction: 0.1,
+      deltaPerExcessFraction: {
+        loyalty: -0.04,
+        satisfaction: -0.06,
+        switchingFriction: -0.03,
+      },
+    },
+    harmfulDataPolicy: {
+      deltaPerSeverity: {
+        loyalty: -0.035,
+        satisfaction: -0.03,
+        switchingFriction: -0.025,
+      },
+    },
+    switching: {
+      minimumMovableFraction: 0.001,
+      maximumDecisionDays: 30,
+      offerAdvantageForMaximumRate: 0.75,
+    },
+  },
+  initialAllocatedFraction: 0.9,
+  initialWeeklyActiveFraction: 0.7,
+  initialMonthlyActiveFraction: 0.9,
+  daysPerMonth: 30,
+};
+
+const DATA_ECONOMY_RULES: DataEconomyFeatureRules = {
+  enabled: false,
+  limits: {
+    maximumDataActors: 5,
+    maximumActiveSyntheticPrograms: 4,
+    maximumCorpusSlices: 80,
+    maximumSyntheticCorpusSlices: 64,
+    maximumSubscriptionPlans: 512,
+    maximumSubscriptionPriceChanges: 256,
+  },
+  acquiredSourceProfiles: {
+    refinedCrawl: {
+      provenance: 'public',
+      domain: 'general',
+      tokensB: 20_000,
+      freshness: 0.75,
+      consentQuality: 0.55,
+    },
+    codeArchive: {
+      provenance: 'licensed',
+      domain: 'code',
+      tokensB: 8_000,
+      freshness: 0.8,
+      consentQuality: 1,
+    },
+    publisherDeal: {
+      provenance: 'licensed',
+      domain: 'general',
+      tokensB: 8_000,
+      freshness: 0.9,
+      consentQuality: 1,
+    },
+    scientificCorpus: {
+      provenance: 'licensed',
+      domain: 'reasoning',
+      tokensB: 6_000,
+      freshness: 0.8,
+      consentQuality: 1,
+    },
+    interactionLogs: {
+      provenance: 'user',
+      domain: 'interaction',
+      tokensB: 12_000,
+      freshness: 0.9,
+      consentQuality: 1,
+    },
+  },
+  acquiredSourceModelLabCorpusIds: {
+    refinedCrawl: 'refined-web',
+    codeArchive: 'licensed-code',
+    publisherDeal: 'publisher-text',
+    scientificCorpus: 'scientific-literature',
+    interactionLogs: 'conversation-mix',
+  },
+  userData: {
+    engineTokenUnitsPerCorpusBillion: 1_000,
+    segmentSensitivity: {
+      developers: {
+        trustMultiplier: 1,
+        relationshipMultiplier: 1,
+      },
+      enterprise: {
+        trustMultiplier: 1.5,
+        relationshipMultiplier: 1.5,
+      },
+      massMarket: {
+        trustMultiplier: 0.75,
+        relationshipMultiplier: 0.75,
+      },
+    },
+    retention: {
+      'zero-retention': {
+        eligibleFraction: 0,
+        consentRate: 0,
+        consentQuality: 1,
+        sourceQuality: 1,
+        trustDelta: 0.15,
+        relationshipHarmSeverity: 0,
+      },
+      'opt-in-retention': {
+        eligibleFraction: 1,
+        consentRate: 0.25,
+        consentQuality: 0.95,
+        sourceQuality: 1.1,
+        trustDelta: 0.05,
+        relationshipHarmSeverity: 0.1,
+      },
+      'standard-retention': {
+        eligibleFraction: 1,
+        consentRate: 0.8,
+        consentQuality: 0.65,
+        sourceQuality: 0.9,
+        trustDelta: -0.25,
+        relationshipHarmSeverity: 0.5,
+      },
+    },
+  },
+  corpusQuality: {
+    minimumQuality: 0,
+    maximumQuality: 2,
+    freshnessWeight: 0.25,
+    consentWeight: 0.2,
+    freshRealDataThreshold: 0.35,
+    syntheticShareThreshold: 0.5,
+    maximumCollapseRisk: 1,
+  },
+  synthetic: {
+    outputTokensBPerCompute: 0.025,
+    cashPerCompute: 400,
+    maximumGeneratorQuality: 2,
+    maximumCurationStrength: 1,
+    sliceFreshness: 1,
+    sliceConsentQuality: 1,
+  },
+};
+
 /** Frozen Challenger laws from v0.3.1. This export remains the replay baseline. */
 export const BASE_RULESET: Ruleset = freezeRuleset({
   id: LEGACY_V031_RULESET_ID,
@@ -340,6 +861,8 @@ export const BASE_RULESET: Ruleset = freezeRuleset({
     daysPerQuarter: DAYS_PER_QUARTER,
   },
   modelLab: MODEL_LAB_RULES,
+  users: USER_ECONOMY_RULES,
+  dataEconomy: DATA_ECONOMY_RULES,
   agi: {},
 });
 
@@ -362,11 +885,27 @@ export const LEGACY_V04_RULESET: Ruleset = freezeRuleset({
   },
 });
 
-/** Current Challenger laws. v0.5 adds the model lab without retuning v0.4. */
-export const CURRENT_BASE_RULESET: Ruleset = freezeRuleset({
+/** Frozen v0.5 laws keep the model lab and abstract demand replay exact. */
+export const LEGACY_V05_RULESET: Ruleset = freezeRuleset({
   ...LEGACY_V04_RULESET,
-  id: CURRENT_RULESET_ID,
+  id: LEGACY_V05_RULESET_ID,
   modelLab: { ...MODEL_LAB_RULES, enabled: true },
+});
+
+/** Current Challenger laws. v0.6 enables users and data without retuning v0.5. */
+export const CURRENT_BASE_RULESET: Ruleset = freezeRuleset({
+  ...LEGACY_V05_RULESET,
+  id: CURRENT_RULESET_ID,
+  finance: {
+    ...LEGACY_V05_RULESET.finance,
+    userQuality: {
+      valuePerMonthlyActiveUser: 30,
+      relationshipQualityPremium: 0.5,
+      maximumUserAssetValue: 15_000_000,
+    },
+  },
+  users: { ...USER_ECONOMY_RULES, enabled: true },
+  dataEconomy: { ...DATA_ECONOMY_RULES, enabled: true },
 });
 
 export const LEGACY_V031_RULESET = BASE_RULESET;
@@ -511,6 +1050,9 @@ export function resolveRuleset(
   }
   if (rulesetId === LEGACY_V04_RULESET_ID) {
     return resolvedPreset(LEGACY_V04_RULESET, difficultyId);
+  }
+  if (rulesetId === LEGACY_V05_RULESET_ID) {
+    return resolvedPreset(LEGACY_V05_RULESET, difficultyId);
   }
   if (rulesetId === CURRENT_RULESET_ID) {
     return resolvedPreset(CURRENT_BASE_RULESET, difficultyId);

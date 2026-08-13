@@ -44,8 +44,9 @@ import {
 } from '../telemetry/modelPerception';
 import {
   createTelemetryEnvelope,
-  decodeTelemetryEnvelope,
+  decodeTelemetryEnvelopePreservingNormalizedUserData,
 } from '../telemetry/envelope';
+import { exportCompleteTelemetryEnvelope } from '../telemetry/export';
 import { buildTelemetryRequest } from '../telemetry/transport';
 import {
   decodeTelemetryStorage,
@@ -85,6 +86,21 @@ import { advanceTickBatch } from './tickBatch';
 import { todayVitals, type TodayVitals } from './todayVitals';
 import { randomRunId } from './uuid';
 import { reconcileModelReadyAttention } from './modelReadyAttention';
+import type { UserEconomyDay } from '../engine/users/UserEconomySystem';
+import type { DataEconomyDay } from '../engine/data/DataEconomySystem';
+import {
+  mapDataEconomyDayToTelemetry,
+  mapUserEconomyDayToTelemetry,
+} from '../telemetry/userDataMapper';
+import {
+  appendNormalizedUserDataTelemetry,
+  createNormalizedUserDataTelemetry,
+  normalizeUserDataTelemetry,
+  type NormalizedTelemetryRow,
+  type NormalizedUserDataDictionary,
+  type NormalizedUserDataTelemetry,
+  type RichUserDataTelemetry,
+} from '../telemetry/userDataNormalization';
 
 export interface HistoryPoint {
   quarter: number;
@@ -131,6 +147,17 @@ interface TelemetrySession {
   rivalDecisions: TelemetryRivalDecisionRecord[];
   modelLabEvents: TelemetryModelLabEvent[];
   modelPerceptionUpdates: TelemetryModelPerceptionUpdate[];
+  userDataEncoding: 'normalized-v1';
+  userDataDictionary: NormalizedUserDataDictionary;
+  cohortDailyStates: NormalizedTelemetryRow[];
+  userFlows: NormalizedTelemetryRow[];
+  dataPolicyOutcomes: NormalizedTelemetryRow[];
+  corpusSliceStates: NormalizedTelemetryRow[];
+  syntheticSettlements: NormalizedTelemetryRow[];
+  /** Absolute remote cursor preceding this compact recovery tail. */
+  recoveryBaseCursor?: TelemetryCursor;
+  /** Durable game/telemetry day represented by the recovery snapshot. */
+  recoveryLatestDay?: number;
 }
 
 export interface GameStore {
@@ -140,6 +167,12 @@ export interface GameStore {
   reports: QuarterReport[];
   history: HistoryPoint[];
   lastDay?: DayStats;
+  /** The latest exact cohort settlement. It is presentation evidence, not
+   * simulation state, and is saved so reason terms survive a reload. */
+  lastUserEconomy?: UserEconomyDay;
+  /** The latest exact data settlement. This transient presentation evidence is
+   * saved so synthetic resource constraints remain truthful after reload. */
+  lastDataEconomy?: DataEconomyDay;
   /** The day the sim WOULD run next, projected without running it. Present
    * only while `lastDay` is absent — a fresh run and a save loaded at day one
    * open on a populated dashboard instead of a grid of dashes. */
@@ -174,7 +207,7 @@ export interface GameStore {
   dismissReceipt: () => void;
   clearAttention: () => void;
   clearFeed: () => void;
-  exportTelemetry: () => string;
+  exportTelemetry: () => Promise<string>;
   pause: () => void;
   resume: () => void;
   setSpeed: (s: 0 | 1 | 2 | 4) => void;
@@ -217,13 +250,24 @@ let rememberedSpeed: Exclude<GameStore['speed'], 0> = 1;
 let telemetrySession: TelemetrySession;
 let telemetryPersistedDay = 0;
 let telemetryActionPersistTimer: ReturnType<typeof setTimeout> | undefined;
-let telemetryCursor: TelemetryCursor = {
-  days: 0,
-  actions: 0,
-  events: 0,
-  reports: 0,
-  rivalDecisions: 0,
-};
+function _emptyTelemetryCursor(): TelemetryCursor {
+  return {
+    days: 0,
+    actions: 0,
+    events: 0,
+    reports: 0,
+    rivalDecisions: 0,
+    modelLabEvents: 0,
+    modelPerceptionUpdates: 0,
+    cohortDailyStates: 0,
+    userFlows: 0,
+    dataPolicyOutcomes: 0,
+    corpusSliceStates: 0,
+    syntheticSettlements: 0,
+  };
+}
+
+let telemetryCursor: TelemetryCursor = _emptyTelemetryCursor();
 let telemetrySyncQueue: Promise<void> = Promise.resolve();
 
 /**
@@ -259,6 +303,7 @@ function _createTelemetrySession(
     rivalDecisions: [],
     modelLabEvents: [],
     modelPerceptionUpdates: [],
+    ...createNormalizedUserDataTelemetry(),
   };
 }
 
@@ -303,9 +348,10 @@ function _actionTelemetry(
 }
 
 function _telemetryInput(reports: QuarterReport[]): TelemetrySessionInput {
+  const recoveryReportBase = telemetrySession.recoveryBaseCursor?.reports ?? 0;
   return {
     ...telemetrySession,
-    reports: reports as unknown as TelemetrySessionInput['reports'],
+    reports: reports.slice(recoveryReportBase) as unknown as TelemetrySessionInput['reports'],
   };
 }
 
@@ -320,7 +366,12 @@ function _latestTelemetryDay(session: Partial<TelemetrySession>): number {
     if (!Array.isArray(records)) return;
     for (const record of records) {
       if (typeof record === 'object' && record !== null) {
-        includeDay((record as { day?: unknown }).day);
+        const candidate = record as {
+          day?: unknown;
+          values?: unknown;
+        };
+        includeDay(candidate.day);
+        if (Array.isArray(candidate.values)) includeDay(candidate.values[0]);
       }
     }
   };
@@ -332,6 +383,11 @@ function _latestTelemetryDay(session: Partial<TelemetrySession>): number {
   includeDatedRecords(session.rivalDecisions);
   includeDatedRecords(session.modelLabEvents);
   includeDatedRecords(session.modelPerceptionUpdates);
+  includeDatedRecords(session.cohortDailyStates);
+  includeDatedRecords(session.userFlows);
+  includeDatedRecords(session.dataPolicyOutcomes);
+  includeDatedRecords(session.corpusSliceStates);
+  includeDatedRecords(session.syntheticSettlements);
   if (Array.isArray(session.reports)) {
     for (const report of session.reports) {
       if (typeof report === 'object' && report !== null) {
@@ -348,6 +404,9 @@ function _latestTelemetryDay(session: Partial<TelemetrySession>): number {
     }
   ).terminalState;
   includeDay(terminalState?.day);
+  includeDay(
+    (session as Partial<TelemetrySession>).recoveryLatestDay,
+  );
   return latest;
 }
 
@@ -421,6 +480,30 @@ function _storedTelemetry(value: unknown): string {
   return compressed.length < plain.length ? compressed : plain;
 }
 
+/** Keep only rows not yet accepted by the remote sink. Absolute sequence
+ * bases preserve idempotent continuation without retaining the full history
+ * in quota-limited sessionStorage. The in-memory export remains complete. */
+function _telemetryRecoveryEnvelope(
+  reports: QuarterReport[],
+  ending?: EndingEvaluation,
+  terminalState?: ReturnType<typeof _terminalState>,
+) {
+  const recoveryBaseCursor = structuredClone(telemetryCursor);
+  const tail = buildTelemetryDelta(
+    _telemetryInput(reports),
+    recoveryBaseCursor,
+    { ending, terminalState },
+  );
+  return createTelemetryEnvelope({
+    ...tail.payload,
+    recoveryBaseCursor,
+    recoveryLatestDay: Math.max(
+      _latestTelemetryDay(telemetrySession),
+      terminalState?.day ?? 0,
+    ),
+  });
+}
+
 function _persistTelemetry(
   reports: QuarterReport[],
   ending?: EndingEvaluation,
@@ -446,12 +529,7 @@ function _persistTelemetry(
     _telemetryStorage().setItem(
       TELEMETRY_KEY,
       _storedTelemetry(
-        createTelemetryEnvelope({
-          ...telemetrySession,
-          reports,
-          ending,
-          terminalState,
-        }),
+        _telemetryRecoveryEnvelope(reports, ending, terminalState),
       ),
     );
     telemetryPersistedDay = latestDay;
@@ -561,6 +639,7 @@ function _syncTelemetry(
             delta.payload as unknown as Partial<TelemetrySession>,
           ),
         );
+        _persistTelemetry(reports, ending, terminalState);
       }
     })
     .catch(() => {
@@ -577,6 +656,11 @@ export function telemetryDeltaHasRecords(payload: {
   readonly rivalDecisions: readonly unknown[];
   readonly modelLabEvents?: readonly unknown[];
   readonly modelPerceptionUpdates?: readonly unknown[];
+  readonly cohortDailyStates?: readonly unknown[];
+  readonly userFlows?: readonly unknown[];
+  readonly dataPolicyOutcomes?: readonly unknown[];
+  readonly corpusSliceStates?: readonly unknown[];
+  readonly syntheticSettlements?: readonly unknown[];
 }): boolean {
   return (
     payload.days.length > 0 ||
@@ -585,7 +669,12 @@ export function telemetryDeltaHasRecords(payload: {
     payload.reports.length > 0 ||
     payload.rivalDecisions.length > 0 ||
     (payload.modelLabEvents?.length ?? 0) > 0 ||
-    (payload.modelPerceptionUpdates?.length ?? 0) > 0
+    (payload.modelPerceptionUpdates?.length ?? 0) > 0 ||
+    (payload.cohortDailyStates?.length ?? 0) > 0 ||
+    (payload.userFlows?.length ?? 0) > 0 ||
+    (payload.dataPolicyOutcomes?.length ?? 0) > 0 ||
+    (payload.corpusSliceStates?.length ?? 0) > 0 ||
+    (payload.syntheticSettlements?.length ?? 0) > 0
   );
 }
 
@@ -679,7 +768,10 @@ function _loadTelemetry(state: GameState): TelemetrySession {
     raw = _telemetryStorage().getItem(TELEMETRY_KEY);
     if (!raw) return _createTelemetrySession(state);
     archived = decodeTelemetryStorage(raw);
-    const decoded = decodeTelemetryEnvelope<TelemetrySession>(archived);
+    const decoded =
+      decodeTelemetryEnvelopePreservingNormalizedUserData<TelemetrySession>(
+        archived,
+      );
     // Wrap raw legacy sessions before archival, but keep an already-versioned
     // source byte-for-byte equivalent when its game version is rejected.
     if (decoded.schemaVersion === 0) archived = decoded;
@@ -739,6 +831,15 @@ function _loadTelemetry(state: GameState): TelemetrySession {
             : 'accepted'),
       };
     });
+    const recoveryBaseCursor =
+      saved.recoveryBaseCursor &&
+      typeof saved.recoveryBaseCursor === 'object'
+        ? structuredClone(saved.recoveryBaseCursor)
+        : undefined;
+    const normalizedUserData = normalizeUserDataTelemetry(
+      saved as unknown as RichUserDataTelemetry | NormalizedUserDataTelemetry,
+      recoveryBaseCursor,
+    );
     return {
       runId: saved.runId ?? randomRunId(),
       startedAt: saved.startedAt ?? new Date().toISOString(),
@@ -778,6 +879,13 @@ function _loadTelemetry(state: GameState): TelemetrySession {
       modelPerceptionUpdates: Array.isArray(saved.modelPerceptionUpdates)
         ? structuredClone(saved.modelPerceptionUpdates)
         : [],
+      ...normalizedUserData,
+      recoveryBaseCursor,
+      recoveryLatestDay:
+        typeof saved.recoveryLatestDay === 'number' &&
+        Number.isFinite(saved.recoveryLatestDay)
+          ? saved.recoveryLatestDay
+          : undefined,
     };
   } catch {
     return _replaceStoredTelemetry(
@@ -828,6 +936,8 @@ function _freshGame(
   | 'reports'
   | 'history'
   | 'lastDay'
+  | 'lastUserEconomy'
+  | 'lastDataEconomy'
   | 'preview'
   | 'dailySeries'
   | 'marketSeries'
@@ -842,13 +952,7 @@ function _freshGame(
   rememberedSpeed = 1;
   const state = createInitialState(Date.now() % 100_000, options);
   telemetrySession = _createTelemetrySession(state);
-  telemetryCursor = {
-    days: 0,
-    actions: 0,
-    events: 0,
-    reports: 0,
-    rivalDecisions: 0,
-  };
+  telemetryCursor = _emptyTelemetryCursor();
   telemetryPersistedDay = 0;
   if (telemetryActionPersistTimer !== undefined) {
     clearTimeout(telemetryActionPersistTimer);
@@ -862,6 +966,8 @@ function _freshGame(
     reports: [],
     history: [],
     lastDay: undefined,
+    lastUserEconomy: undefined,
+    lastDataEconomy: undefined,
     preview: _preview(state),
     dailySeries: [],
     marketSeries: emptyDailyMarketSeries(),
@@ -893,6 +999,8 @@ function _load(): ReturnType<typeof _freshGame> {
       ...saved,
       state,
       preview: saved.lastDay ? undefined : _preview(state),
+      lastUserEconomy: saved.lastUserEconomy,
+      lastDataEconomy: saved.lastDataEconomy,
       guidanceFocus: saved.guidanceFocus ?? saved.runIntent,
       speed: 0,
       checkinOpen: false,
@@ -930,6 +1038,8 @@ type PersistedGame = Pick<
   | 'reports'
   | 'history'
   | 'lastDay'
+  | 'lastUserEconomy'
+  | 'lastDataEconomy'
   | 'dailySeries'
   | 'marketSeries'
   | 'labEvents'
@@ -956,6 +1066,8 @@ function _snapshotPresentation(store: PersistedGame): PersistedPresentation {
     reports: store.reports,
     history: store.history,
     lastDay: store.lastDay,
+    lastUserEconomy: store.lastUserEconomy,
+    lastDataEconomy: store.lastDataEconomy,
     dailySeries: store.dailySeries.slice(-DAILY_SERIES_CAP),
     marketSeries: store.marketSeries,
     labEvents: store.labEvents.slice(-LAB_EVENT_CAP),
@@ -1309,6 +1421,51 @@ function _tick(get: () => GameStore): void {
       .map(mapModelPerceptionUpdateToTelemetry),
   );
   telemetrySession.modelPerceptionUpdates.push(...modelPerceptionUpdates);
+  const userTelemetry = batch.results.flatMap((day) => {
+    const mapped = day.userEconomy
+      ? [mapUserEconomyDayToTelemetry(day.userEconomy)]
+      : [];
+    return mapped;
+  });
+  appendNormalizedUserDataTelemetry(
+    telemetrySession,
+    {
+      cohortDailyStates: userTelemetry.flatMap(
+        (streams) => streams.cohortDailyStates,
+      ),
+      userFlows: userTelemetry.flatMap((streams) => streams.userFlows),
+    },
+    telemetrySession.recoveryBaseCursor,
+  );
+  const dataTelemetry = batch.results.flatMap((day) =>
+    day.dataEconomy ? [mapDataEconomyDayToTelemetry(day.dataEconomy)] : [],
+  );
+  appendNormalizedUserDataTelemetry(
+    telemetrySession,
+    {
+      dataPolicyOutcomes: dataTelemetry.flatMap(
+        (streams) => streams.dataPolicyOutcomes,
+      ),
+      corpusSliceStates: dataTelemetry.flatMap(
+        (streams) => streams.corpusSliceStates,
+      ),
+      syntheticSettlements: dataTelemetry.flatMap(
+        (streams) => streams.syntheticSettlements,
+      ),
+    },
+    telemetrySession.recoveryBaseCursor,
+  );
+  const hasUserDataTelemetry =
+    userTelemetry.some(
+      (streams) =>
+        streams.cohortDailyStates.length > 0 || streams.userFlows.length > 0,
+    ) ||
+    dataTelemetry.some(
+      (streams) =>
+        streams.dataPolicyOutcomes.length > 0 ||
+        streams.corpusSliceStates.length > 0 ||
+        streams.syntheticSettlements.length > 0,
+    );
   telemetrySession.events.push(...feedItems);
   const dailySeries = [
     ...store.dailySeries,
@@ -1345,6 +1502,8 @@ function _tick(get: () => GameStore): void {
     reports: nextReports,
     history: nextHistory,
     lastDay: result.dayStats,
+    lastUserEconomy: result.userEconomy,
+    lastDataEconomy: result.dataEconomy,
     preview: undefined,
     dailySeries,
     marketSeries,
@@ -1369,7 +1528,8 @@ function _tick(get: () => GameStore): void {
     result.quarterReport ||
     ending ||
     modelLabEvents.length > 0 ||
-    modelPerceptionUpdates.length > 0
+    modelPerceptionUpdates.length > 0 ||
+    hasUserDataTelemetry
   ) {
     _persistTelemetry(
       nextReports,
@@ -1499,17 +1659,11 @@ export const useGame = create<GameStore>((set, get) => ({
     set({ feed: [] });
   },
 
-  exportTelemetry: () => {
+  exportTelemetry: async () => {
     const store = get();
     const full = buildTelemetryDelta(
       _telemetryInput(store.reports),
-      {
-        days: 0,
-        actions: 0,
-        events: 0,
-        reports: 0,
-        rivalDecisions: 0,
-      },
+      _emptyTelemetryCursor(),
       store.ending
         ? {
             ending: store.ending,
@@ -1522,8 +1676,13 @@ export const useGame = create<GameStore>((set, get) => ({
           }
         : {},
     );
-    const envelope = createTelemetryEnvelope(full.payload);
-    return JSON.stringify(envelope);
+    const envelope = createTelemetryEnvelope({
+      ...full.payload,
+      ...(telemetrySession.recoveryBaseCursor
+        ? { recoveryBaseCursor: telemetrySession.recoveryBaseCursor }
+        : {}),
+    });
+    return JSON.stringify(await exportCompleteTelemetryEnvelope(envelope));
   },
 
   pause: () => {
@@ -1564,14 +1723,11 @@ export const useGame = create<GameStore>((set, get) => ({
 
   newGame: (options = {}) => {
     try {
-      _telemetryStorage().setItem(
+      const storage = _telemetryStorage();
+      const recovery = storage.getItem(TELEMETRY_KEY);
+      storage.setItem(
         PREV_TELEMETRY_KEY,
-        _storedTelemetry(
-          createTelemetryEnvelope({
-            ...telemetrySession,
-            reports: get().reports,
-          }),
-        ),
+        recovery ?? _storedTelemetry(_telemetryRecoveryEnvelope(get().reports)),
       );
     } catch {
       // Telemetry archival is best-effort.
@@ -1679,6 +1835,8 @@ export const useGame = create<GameStore>((set, get) => ({
       reports: presentation.reports ?? [],
       history: presentation.history ?? [],
       lastDay: presentation.lastDay,
+      lastUserEconomy: presentation.lastUserEconomy,
+      lastDataEconomy: presentation.lastDataEconomy,
       preview: presentation.lastDay ? undefined : _preview(saved.state),
       dailySeries: presentation.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
       marketSeries: _restoreMarketSeries(presentation.marketSeries),
@@ -1692,20 +1850,40 @@ export const useGame = create<GameStore>((set, get) => ({
       lastReceipt: undefined,
     };
     rememberedSpeed = 1;
-    telemetrySession = _createTelemetrySession(
-      loaded.state,
-      loaded.guidanceFocus,
+    const previousStore = get();
+    const parentRunId = telemetrySession.runId;
+    const localRecoveryDay = _latestTelemetryDay(telemetrySession);
+    const syncedTelemetryDay = _loadTelemetryCheckpointLatestDay(parentRunId);
+    const archivedRaw = _telemetryStorage().getItem(TELEMETRY_KEY);
+    const archived = _telemetryRecoveryEnvelope(
+      previousStore.reports,
+      previousStore.ending,
+      previousStore.ending
+        ? _terminalState(
+            previousStore.state,
+            previousStore.lastDay,
+            previousStore.reports.at(-1),
+            previousStore.ending,
+          )
+        : undefined,
     );
-    telemetryCursor = {
-      days: 0,
-      actions: 0,
-      events: 0,
-      reports: 0,
-      rivalDecisions: 0,
-    };
+    telemetrySession = _replaceStoredTelemetry(loaded.state, archived, {
+      ...(archivedRaw === null ? {} : { archivedRaw }),
+      continuation: {
+        parentRunId,
+        localRecoveryDay,
+        syncedTelemetryDay,
+        restoredSaveDay: currentDay(loaded.state),
+      },
+    });
+    telemetryCursor = _emptyTelemetryCursor();
     telemetryPersistedDay = 0;
     telemetrySyncQueue = Promise.resolve();
-    _persistTelemetryCheckpoint();
+    // The continuation event is local recovery evidence. It has not been
+    // accepted by the sink yet, so the fresh run must not publish its day as a
+    // remote checkpoint. This also prevents an old in-flight response from
+    // making the replacement run look acknowledged.
+    _persistTelemetryCheckpoint(0);
     set(loaded);
     _persist(loaded);
     _persistTelemetry(loaded.reports);

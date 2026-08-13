@@ -24,6 +24,9 @@ import type { ActorDayStats, DayResult, PlayerAction } from '../engine/types';
  * - Market acts explain things. A deploy, a reprice, an open-weights release,
  *   a deprecation, or a lab leaving: each of these
  *   re-divides a contested, zero-sum pool, and every lab's book may move.
+ * - Current-ruleset user facts explain things only when the settled user book
+ *   reconciles to demand. A material activity change, or switching caused by
+ *   an offer that expired yesterday, can then name the upstream cause.
  * - Announcements do not. A model finishing training, a post-train landing, a
  *   research node completing: these are buzz. Buzz is real (it pays hype and
  *   momentum) but it is bounded, and it cannot move a lab's contested demand
@@ -92,6 +95,14 @@ export const ANOMALY_HISTORY_DAYS = LAUNCH_RAMP_DAYS + 1;
  * An explanation is therefore accepted from today or yesterday. */
 const _IMMEDIATE_LOOKBACK_DAYS = 2;
 
+/** The user cause must account for at least half of the observed movement.
+ * This leaves ordinary daily activity and cohort churn below the alarm. */
+const _MINIMUM_USER_CAUSAL_SHARE = 0.5;
+
+/** DayStats and UserEconomyDay are written from the same settled token book.
+ * Only float noise is acceptable when that identity is checked. */
+const _USER_BOOK_RELATIVE_TOLERANCE = 1e-9;
+
 /** Acts that change what is on offer, whoever performs them. The pool is
  * zero-sum, so one lab's reprice is every lab's explanation. */
 const _OFFER_CHANGES = new Set<PlayerAction['type']>([
@@ -143,6 +154,9 @@ function _detectDemandJump(window: AnomalyWindow): Anomaly[] {
     if (_marketExplanations(window, row.actorId).length > 0) {
       continue;
     }
+    if (_userDemandExplanations(window, before, row).length > 0) {
+      continue;
+    }
     anomalies.push({
       detector: 'demand-jump',
       day: window.day,
@@ -151,7 +165,7 @@ function _detectDemandJump(window: AnomalyWindow): Anomaly[] {
       summary:
         `${row.labName} demand moved ${_signed(delta)} ` +
         `(${before.demandTokens.toFixed(0)} -> ${row.demandTokens.toFixed(0)} M tok/day) ` +
-        'with no market act behind it',
+        'with no causal market or user fact behind it',
       metrics: {
         deltaFraction: delta,
         demandBefore: before.demandTokens,
@@ -161,6 +175,178 @@ function _detectDemandJump(window: AnomalyWindow): Anomaly[] {
     });
   }
   return anomalies;
+}
+
+/**
+ * Current-ruleset demand is the exact requested-token book for active user
+ * cohorts. These explanations are accepted only after that identity is
+ * checked on both days. This keeps a partial or unrelated user record from
+ * hiding an unexplained market jump.
+ */
+function _userDemandExplanations(
+  window: AnomalyWindow,
+  before: ActorDayStats,
+  after: ActorDayStats,
+): string[] {
+  const yesterday = window.history[0];
+  const beforeUsers = yesterday?.userEconomy;
+  const afterUsers = window.today.userEconomy;
+  if (
+    !yesterday ||
+    !beforeUsers ||
+    !afterUsers ||
+    beforeUsers.day !== window.day - 1 ||
+    afterUsers.day !== window.day
+  ) {
+    return [];
+  }
+
+  const beforeSummary = beforeUsers.actorSummaries.find(
+    (summary) => summary.actorId === after.actorId,
+  );
+  const afterSummary = afterUsers.actorSummaries.find(
+    (summary) => summary.actorId === after.actorId,
+  );
+  if (
+    !beforeSummary ||
+    !afterSummary ||
+    !_sameSettledBook(beforeSummary.requestedTokens, before.demandTokens) ||
+    !_sameSettledBook(afterSummary.requestedTokens, after.demandTokens)
+  ) {
+    return [];
+  }
+
+  const demandDelta = (after.demandTokens - before.demandTokens) / before.demandTokens;
+  const found: string[] = [];
+  if (
+    _materialUserChange(
+      beforeSummary.activeToday,
+      afterSummary.activeToday,
+      demandDelta,
+    )
+  ) {
+    found.push('reconciled active-user change');
+  }
+
+  const priorUsers = window.history[1]?.userEconomy;
+  const priorSummary = priorUsers?.day === window.day - 2
+    ? priorUsers.actorSummaries.find((summary) => summary.actorId === after.actorId)
+    : undefined;
+  if (
+    priorSummary &&
+    _materialUserChange(
+      priorSummary.activeToday,
+      beforeSummary.activeToday,
+      demandDelta,
+    )
+  ) {
+    // Settled D-1 activity is an input to D demand. This catches the explicit
+    // zero-activity bucket that follows a fully starved serving day.
+    found.push('reconciled prior-day activity change');
+  }
+
+  if (_expiredOfferLifecycleExplains(window, after.actorId, demandDelta)) {
+    found.push('expired-offer lifecycle reallocation');
+  }
+  return found;
+}
+
+function _materialUserChange(
+  beforeActivity: number,
+  afterActivity: number,
+  demandDelta: number,
+): boolean {
+  if (
+    !Number.isFinite(beforeActivity) ||
+    !Number.isFinite(afterActivity) ||
+    beforeActivity <= 0
+  ) {
+    return false;
+  }
+  const activityDelta = (afterActivity - beforeActivity) / beforeActivity;
+  return (
+    activityDelta * demandDelta > 0 &&
+    Math.abs(activityDelta) >= Math.abs(demandDelta) * _MINIMUM_USER_CAUSAL_SHARE
+  );
+}
+
+function _sameSettledBook(left: number, right: number): boolean {
+  if (!Number.isFinite(left) || !Number.isFinite(right)) {
+    return false;
+  }
+  return (
+    Math.abs(left - right) <=
+    _USER_BOOK_RELATIVE_TOLERANCE * Math.max(1, Math.abs(left), Math.abs(right))
+  );
+}
+
+/**
+ * Enterprise terms are immutable. The first day after expiry may move a large
+ * cohort across labs. Require the exact expired plan, segment, direction, and
+ * a comparable volume; ordinary switching under an active plan is not enough.
+ */
+function _expiredOfferLifecycleExplains(
+  window: AnomalyWindow,
+  actorId: string,
+  demandDelta: number,
+): boolean {
+  const userDay = window.today.userEconomy;
+  if (!userDay || userDay.day !== window.day) {
+    return false;
+  }
+
+  const expiredPlanSegments = new Map<string, string>();
+  for (const result of [window.today, ...window.history.slice(0, 1)]) {
+    for (const actor of result.state.dataEconomy.actors) {
+      for (const plan of actor.subscriptionPlans) {
+        if (plan.expiresDay === window.day - 1) {
+          expiredPlanSegments.set(plan.id, plan.segmentId);
+        }
+      }
+    }
+  }
+
+  const expiredMovedBySegment = new Map<string, number>();
+  for (const flow of userDay.flows) {
+    const expiredSegment = expiredPlanSegments.get(flow.subscriptionPlanId);
+    if (flow.day !== window.day || expiredSegment !== flow.segmentId) {
+      continue;
+    }
+    const moved = flow.switchedOutUsers + flow.churnedUsers;
+    if (moved <= 0) {
+      continue;
+    }
+    expiredMovedBySegment.set(
+      flow.segmentId,
+      (expiredMovedBySegment.get(flow.segmentId) ?? 0) + moved,
+    );
+  }
+
+  for (const [segmentId, expiredMoved] of expiredMovedBySegment) {
+    let switchedIn = 0;
+    let switchedOut = 0;
+    for (const flow of userDay.flows) {
+      if (
+        flow.day !== window.day ||
+        flow.labId !== actorId ||
+        flow.segmentId !== segmentId
+      ) {
+        continue;
+      }
+      switchedIn += flow.switchedInUsers;
+      switchedOut += flow.switchedOutUsers + flow.churnedUsers;
+    }
+
+    const relevantMovement = demandDelta > 0 ? switchedIn : switchedOut;
+    const oppositeMovement = demandDelta > 0 ? switchedOut : switchedIn;
+    if (
+      relevantMovement > oppositeMovement &&
+      relevantMovement >= expiredMoved * _MINIMUM_USER_CAUSAL_SHARE
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

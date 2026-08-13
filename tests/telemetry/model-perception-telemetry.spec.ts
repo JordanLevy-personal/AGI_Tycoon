@@ -212,7 +212,7 @@ describe('v0.5 earned-perception telemetry contract', () => {
     expect(source).toEqual(snapshot);
   });
 
-  it('sequences and cursors every update exactly once in schema 3', () => {
+  it('sequences and cursors every update exactly once in schema 4', () => {
     const session = makeSession();
     const source = structuredClone(session);
     const first = buildTelemetryDelta(session, emptyCursor());
@@ -315,7 +315,7 @@ describe('v0.5 earned-perception telemetry contract', () => {
     await Promise.resolve();
     useGame.getState().pause();
 
-    const exported = JSON.parse(useGame.getState().exportTelemetry()) as {
+    const exported = JSON.parse(await useGame.getState().exportTelemetry()) as {
       schemaVersion: number;
       payload: {
         modelPerceptionUpdates: Array<TelemetryModelPerceptionUpdate & {
@@ -324,7 +324,7 @@ describe('v0.5 earned-perception telemetry contract', () => {
       };
     };
     const records = exported.payload.modelPerceptionUpdates;
-    expect(exported.schemaVersion).toBe(3);
+    expect(exported.schemaVersion).toBe(4);
     expect(records).toEqual(
       bridgedUpdates
         .map(mapModelPerceptionUpdateToTelemetry)
@@ -352,8 +352,25 @@ describe('v0.5 earned-perception telemetry contract', () => {
 
     const stored = JSON.parse(
       sessionStorage.getItem(TELEMETRY_KEY) ?? 'null',
-    ) as { payload: { modelPerceptionUpdates: unknown[] } };
-    expect(stored.payload.modelPerceptionUpdates).toHaveLength(records.length);
+    ) as {
+      payload: {
+        modelPerceptionUpdates: unknown[];
+        recoveryBaseCursor: { modelPerceptionUpdates: number };
+      };
+    };
+    expect(stored.payload.modelPerceptionUpdates).toEqual([]);
+    expect(stored.payload.recoveryBaseCursor.modelPerceptionUpdates).toBe(
+      records.length,
+    );
+
+    fetchMock.mockImplementation(async (_input, request) =>
+      request?.method === 'GET'
+        ? new Response(JSON.stringify(exported), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        : new Response(undefined, { status: 204 }),
+    );
 
     // Reload the same game identity. A fresh, unsaved opening derives its seed
     // from the current clock, so return the test clock to the opening instant.
@@ -361,12 +378,18 @@ describe('v0.5 earned-perception telemetry contract', () => {
     vi.resetModules();
     const reloaded = await import('../../src/ui/store');
     expect(
-      JSON.parse(reloaded.useGame.getState().exportTelemetry()).payload
+      JSON.parse(await reloaded.useGame.getState().exportTelemetry()).payload
         .modelPerceptionUpdates,
     ).toEqual(records);
+    const restoredCheckpoint = JSON.parse(
+      sessionStorage.getItem(TELEMETRY_CURSOR_KEY) ?? 'null',
+    ) as { cursor: { modelPerceptionUpdates: number } };
+    expect(restoredCheckpoint.cursor.modelPerceptionUpdates).toBe(
+      records.length,
+    );
   });
 
-  it('does not emit or persist a settled no-op perception update', async () => {
+  it('omits a settled no-op perception while other-domain telemetry continues', async () => {
     vi.useFakeTimers();
     const fetchMock = vi.mocked(fetch);
     const source = createInitialState(50_522);
@@ -409,11 +432,52 @@ describe('v0.5 earned-perception telemetry contract', () => {
     await Promise.resolve();
     useGame.getState().pause();
 
-    const exported = JSON.parse(useGame.getState().exportTelemetry()) as {
-      payload: { modelPerceptionUpdates: unknown[] };
+    const exported = JSON.parse(await useGame.getState().exportTelemetry()) as {
+      payload: {
+        modelPerceptionUpdates: unknown[];
+        cohortDailyStates?: unknown[];
+        userFlows?: unknown[];
+        dataPolicyOutcomes?: unknown[];
+        corpusSliceStates?: unknown[];
+        syntheticSettlements?: unknown[];
+      };
     };
     expect(exported.payload.modelPerceptionUpdates).toEqual([]);
-    expect(sessionStorage.getItem(TELEMETRY_KEY)).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      [
+        exported.payload.cohortDailyStates,
+        exported.payload.userFlows,
+        exported.payload.dataPolicyOutcomes,
+        exported.payload.corpusSliceStates,
+        exported.payload.syntheticSettlements,
+      ].some((records) => (records?.length ?? 0) > 0),
+    ).toBe(true);
+    expect(sessionStorage.getItem(TELEMETRY_KEY)).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalled();
+    const sent = fetchMock.mock.calls.map(([, request]) =>
+      JSON.parse(String(request?.body)),
+    ) as Array<{
+      payload: {
+        modelPerceptionUpdates?: unknown[];
+        cohortDailyStates?: unknown[];
+        userFlows?: unknown[];
+        dataPolicyOutcomes?: unknown[];
+        corpusSliceStates?: unknown[];
+        syntheticSettlements?: unknown[];
+      };
+    }>;
+    expect(sent.flatMap((entry) => entry.payload.modelPerceptionUpdates ?? []))
+      .toEqual([]);
+    expect(
+      sent.some((entry) =>
+        [
+          entry.payload.cohortDailyStates,
+          entry.payload.userFlows,
+          entry.payload.dataPolicyOutcomes,
+          entry.payload.corpusSliceStates,
+          entry.payload.syntheticSettlements,
+        ].some((records) => (records?.length ?? 0) > 0),
+      ),
+    ).toBe(true);
   });
 });

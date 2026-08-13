@@ -1,4 +1,8 @@
-import type { ModelLabRules } from '../core/rules';
+import {
+  CURRENT_RULESET_ID,
+  type AcquiredSourceModelLabCorpusIdRules,
+  type ModelLabRules,
+} from '../core/rules';
 import { createModelDemandExplainer } from '../models/ModelDemandExplanation';
 import { createModelIdentityGenerator } from '../models/ModelIdentityGenerator';
 import type {
@@ -28,11 +32,11 @@ import type {
   ProjectionReason,
   TrainingPlan,
 } from '../training/contracts';
+import type { ActorDataEconomyState } from '../types';
 import {
   createModelLabArchitectureCatalog,
   MODEL_LAB_ARCHITECTURE_DEFINITIONS,
-  MODEL_LAB_CORPUS_CATALOG,
-  resolveOwnedModelLabCorpusIds,
+  resolveModelLabCorpusAccess,
 } from './catalogs';
 
 const BENCHMARKS = [
@@ -49,6 +53,10 @@ export interface PrepareModelLabRunInput {
   readonly runSequence: number;
   readonly plan: TrainingPlan;
   readonly acquiredCorpusIds: readonly string[];
+  /** Current-ruleset actor-owned data. Older rulesets ignore this snapshot. */
+  readonly actorData?: ActorDataEconomyState;
+  /** Versioned identity of each acquired source used by current actor data. */
+  readonly acquiredSourceModelLabCorpusIds?: AcquiredSourceModelLabCorpusIdRules;
   readonly algorithmicEfficiency: number;
   readonly rulesetId: string;
   readonly seed: number;
@@ -230,15 +238,22 @@ export function prepareModelLabRun(
   const invalidInput = inputMessages(input);
   if (invalidInput.length > 0) return rejected(invalidInput);
 
-  const ownedCorpusIds = resolveOwnedModelLabCorpusIds(
+  const corpusAccess = resolveModelLabCorpusAccess(
     input.acquiredCorpusIds,
+    input.rulesetId === CURRENT_RULESET_ID &&
+      input.actorData?.actorId === input.actorId
+      ? input.actorData
+      : undefined,
+    input.rulesetId === CURRENT_RULESET_ID
+      ? input.acquiredSourceModelLabCorpusIds
+      : undefined,
   );
   const validation = createTrainingPlanValidator().validate(input.plan, {
     actorId: input.actorId,
     availableArchitectureIds: MODEL_LAB_ARCHITECTURE_DEFINITIONS.map(
       (definition) => definition.id,
     ),
-    ownedCorpusIds,
+    ownedCorpusIds: corpusAccess.ownedCorpusIds,
     availableAllocationPolicyIds: input.rules.allocationPolicyIds,
   });
   if (!validation.valid) {
@@ -248,8 +263,8 @@ export function prepareModelLabRun(
   const resolution = createDatasetSelectionResolver().resolve(
     input.plan.dataset,
     {
-      ownedCorpusIds,
-      corpusCatalog: MODEL_LAB_CORPUS_CATALOG,
+      ownedCorpusIds: corpusAccess.ownedCorpusIds,
+      corpusCatalog: corpusAccess.corpusCatalog,
       maximumTokenBudgetB: input.plan.tokenBudgetB,
     },
   );

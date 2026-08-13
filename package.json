@@ -1,11 +1,12 @@
 {
   "name": "agi-tycoon",
   "private": true,
-  "version": "0.5.0-alpha.1",
+  "version": "0.6.0-alpha.1",
   "type": "module",
   "scripts": {
     "autoplay": "tsx scripts/autoplay.ts",
     "dev": "vite",
+    "performance:v06": "tsx scripts/v06-performance.ts",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",

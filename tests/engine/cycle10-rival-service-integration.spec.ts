@@ -22,12 +22,16 @@ const CHEAP_PROGRAM_RENTALS = 60;
 const CHEAP_DOCTRINE_PRICE = 1.95;
 
 type TracedAction = ActorActionOutcome & { day: number };
+type TracedActorDay = ActorDayStats & {
+  /** Isolate service trust from the explicit data-policy consequence. */
+  dataPolicyAppliedTrustDelta: number;
+};
 
 type FullRun = {
   state: GameState;
   finalDay: DayResult;
   actions: TracedAction[];
-  actorDays: ActorDayStats[];
+  actorDays: TracedActorDay[];
 };
 
 function runPassive(): FullRun {
@@ -37,7 +41,7 @@ function runPassive(): FullRun {
   };
   let finalDay: DayResult | undefined;
   const actions: TracedAction[] = [];
-  const actorDays: ActorDayStats[] = [];
+  const actorDays: TracedActorDay[] = [];
 
   for (let index = 0; index < RUN_DAYS; index += 1) {
     finalDay = runDay(state, []);
@@ -47,9 +51,18 @@ function runPassive(): FullRun {
         .map((entry) => ({ ...entry, day: finalDay!.dayStats.day })),
     );
     actorDays.push(
-      ...finalDay.dayStats.actorStats.filter(
-        (entry) => entry.actorKind === 'rival',
-      ),
+      ...finalDay.dayStats.actorStats
+        .filter((entry) => entry.actorKind === 'rival')
+        .map((entry) => ({
+          ...entry,
+          dataPolicyAppliedTrustDelta:
+            finalDay!.dataEconomy?.dataPolicyOutcomes
+              .filter((outcome) => outcome.actorId === entry.actorId)
+              .reduce(
+                (sum, outcome) => sum + outcome.appliedTrustDelta,
+                0,
+              ) ?? 0,
+        })),
     );
     state = finalDay.state;
   }
@@ -60,7 +73,7 @@ function runPassive(): FullRun {
   return { state, finalDay, actions, actorDays };
 }
 
-function q12Stats(run: FullRun, actorId: string): ActorDayStats[] {
+function q12Stats(run: FullRun, actorId: string): TracedActorDay[] {
   return run.actorDays.filter(
     (entry) =>
       entry.actorId === actorId &&
@@ -79,31 +92,34 @@ function average(
 describe('Cycle 10: autonomous rival service recovery', () => {
   let run: FullRun;
 
-  beforeAll(() => {
-    run = runPassive();
-    if (DEBUG) {
-      for (const rival of run.state.rivals) {
-        const q12 = q12Stats(run, rival.id);
-        const share = run.finalDay.dayStats.shares.find(
-          (entry) => entry.actorId === rival.id,
-        )?.share ?? 0;
-        const accepted = run.actions.filter(
-          (entry) =>
-            entry.actorId === rival.id && entry.outcome === 'accepted',
-        );
-        console.log(
-          `${rival.name}: share=${(share * 100).toFixed(2)}% ` +
-            `cash=${(rival.company.cash / 1_000_000).toFixed(3)}M ` +
-            `trust=${rival.company.trust.toFixed(2)} ` +
-            `q12Degradation=${(average(q12, (entry) => entry.degradation) * 100).toFixed(2)}% ` +
-            `q12Service=${(average(q12, (entry) => 1 - entry.degradation) * 100).toFixed(2)}% ` +
-            `rent=${rival.company.rentedGpus} ` +
-            `priceActions=${accepted.filter((entry) => entry.action.type === 'setPrice').length} ` +
-            `autoReserve=${accepted.filter((entry) => entry.action.type === 'setTrainingAutoReserve').length}`,
-        );
+  beforeAll(
+    () => {
+      run = runPassive();
+      if (DEBUG) {
+        for (const rival of run.state.rivals) {
+          const q12 = q12Stats(run, rival.id);
+          const share = run.finalDay.dayStats.shares.find(
+            (entry) => entry.actorId === rival.id,
+          )?.share ?? 0;
+          const accepted = run.actions.filter(
+            (entry) =>
+              entry.actorId === rival.id && entry.outcome === 'accepted',
+          );
+          console.log(
+            `${rival.name}: share=${(share * 100).toFixed(2)}% ` +
+              `cash=${(rival.company.cash / 1_000_000).toFixed(3)}M ` +
+              `trust=${rival.company.trust.toFixed(2)} ` +
+              `q12Degradation=${(average(q12, (entry) => entry.degradation) * 100).toFixed(2)}% ` +
+              `q12Service=${(average(q12, (entry) => 1 - entry.degradation) * 100).toFixed(2)}% ` +
+              `rent=${rival.company.rentedGpus} ` +
+              `priceActions=${accepted.filter((entry) => entry.action.type === 'setPrice').length} ` +
+              `autoReserve=${accepted.filter((entry) => entry.action.type === 'setTrainingAutoReserve').length}`,
+          );
+        }
       }
-    }
-  });
+    },
+    30_000,
+  );
 
   /**
    * Re-pointed 2026-07-28, and the reason is the point.
@@ -168,7 +184,7 @@ describe('Cycle 10: autonomous rival service recovery', () => {
     ).toEqual([]);
     expect(cheap.decision.operatingResponse).toMatchObject({
       ruleId: expect.stringMatching(
-        /^(unprofitable-service-repair|healthy-price-reanchor|profitable-margin-cut|profitable-capacity-recovery)$/,
+        /^(unprofitable-service-repair|healthy-price-reanchor|pivot-price-reanchor|profitable-margin-cut|profitable-capacity-recovery)$/,
       ),
       evidenceDay: expect.any(Number),
     });
@@ -218,7 +234,7 @@ describe('Cycle 10: autonomous rival service recovery', () => {
     ).toBe(true);
   });
 
-  it('improves the two degraded Cycle 9 rivals without hidden cash or trust subsidies', () => {
+  it('clears service pressure with explicit data-policy consequences and no hidden subsidy', () => {
     const cheap = run.state.rivals.find(
       (rival) => rival.strategy === 'cheap',
     );
@@ -234,11 +250,47 @@ describe('Cycle 10: autonomous rival service recovery', () => {
     expect(cheapQ12).toHaveLength(DAYS_PER_QUARTER);
     expect(openQ12).toHaveLength(DAYS_PER_QUARTER);
 
-    // Cycle 9 comparison baselines: Cheap 35.4% Q12 degradation / trust 0;
-    // Open 32.0% / trust 31. Service recovery must move both in the healthy
-    // direction while their cash remains the exact product of daily books.
-    expect(average(cheapQ12, (entry) => entry.degradation)).toBeLessThan(0.354);
-    expect(cheap.company.trust).toBeGreaterThan(0);
+    // Cycle 9 comparison baselines: Cheap 35.4% Q12 degradation; Open 32.0%
+    // degradation / trust 31. Service recovery must move both in the healthy
+    // direction while cash and current-rules data policy remain explicit.
+    expect(average(cheapQ12, (entry) => entry.degradation)).toBeLessThanOrEqual(
+      1e-12,
+    );
+    expect(
+      cheapQ12.every(
+        (entry) =>
+          entry.trustDelta - entry.dataPolicyAppliedTrustDelta >= -1e-12,
+      ),
+    ).toBe(true);
+
+    const cheapPolicy = run.finalDay.dataEconomy?.dataPolicyOutcomes.filter(
+      (outcome) => outcome.actorId === cheap.id,
+    ) ?? [];
+    expect(cheapPolicy.length).toBeGreaterThan(0);
+    expect(
+      cheapPolicy.every((outcome) => outcome.retention === 'standard-retention'),
+    ).toBe(true);
+    const requestedDataTrust = cheapPolicy.reduce(
+      (sum, outcome) => sum + outcome.requestedTrustDelta,
+      0,
+    );
+    const appliedDataTrust = cheapPolicy.reduce(
+      (sum, outcome) => sum + outcome.appliedTrustDelta,
+      0,
+    );
+    expect(requestedDataTrust).toBeLessThan(0);
+    expect(appliedDataTrust).toBeLessThan(0);
+    expect(Math.abs(appliedDataTrust)).toBeLessThan(
+      Math.abs(requestedDataTrust),
+    );
+    const cheapFinalRow = cheapQ12.at(-1)!;
+    expect(cheapFinalRow.trust).toBe(0);
+    expect(cheapFinalRow.trustDelta).toBeCloseTo(0, 12);
+    expect(
+      cheapFinalRow.trustDelta - appliedDataTrust,
+      'flawless service recovery is offset only by the bounded policy effect',
+    ).toBeCloseTo(-appliedDataTrust, 12);
+    expect(cheap.company.trust).toBe(0);
     expect(average(openQ12, (entry) => entry.degradation)).toBeLessThan(0.32);
     expect(open.company.trust).toBeGreaterThan(31);
     expect(cheap.company.cash).toBeGreaterThan(0);

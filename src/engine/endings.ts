@@ -1,5 +1,6 @@
 import { quarterlyOpex } from './_economy';
 import { playerBenchmarkRank, playerPricePerfRank } from './_market';
+import { resolveRuleset } from './core/rules';
 import {
   ECOSYSTEM_WIN_THRESHOLD,
   GAME_LENGTH_QUARTERS,
@@ -131,8 +132,17 @@ function _booksAreSound(state: GameState): boolean {
   return closed === undefined || closed.realizedNet >= 0;
 }
 
-/** Revenue if every serving model's demand base were fully served at list price. */
+/**
+ * Commercial run-rate evidence for the active ruleset.
+ *
+ * Cohort-era runs bill immutable subscription terms, so the settled quarter
+ * book is their only price authority. Legacy rules keep the exact model-demand
+ * projection that their endings were calibrated against.
+ */
 function _runRateRevenue(state: GameState): number {
+  if (resolveRuleset(state).users.enabled) {
+    return state.lastClosedFinance?.revenue ?? 0;
+  }
   return state.models
     .filter((model) => model.status === 'serving' || model.status === 'openWeights')
     .reduce((sum, model) => sum + model.demandBase * model.price, 0);

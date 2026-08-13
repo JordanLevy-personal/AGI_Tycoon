@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   DAYS_PER_QUARTER,
   GAME_LENGTH_QUARTERS,
@@ -71,6 +71,22 @@ describe('the determinism contract survives', () => {
 
 describe('different seeds are different games', () => {
   const FULL_RUN = GAME_LENGTH_QUARTERS * DAYS_PER_QUARTER;
+  const POLICIES = ['frontier', 'cheap', 'open', 'enterprise'] as const;
+  let sweep: Map<
+    (typeof POLICIES)[number],
+    ReturnType<typeof runAutoplay>[]
+  >;
+
+  beforeAll(() => {
+    sweep = new Map(
+      POLICIES.map((policyId) => [
+        policyId,
+        [1, 2, 3].map((seed) =>
+          runAutoplay({ seed, policyId, days: FULL_RUN }),
+        ),
+      ]),
+    );
+  }, 300_000);
 
   it('finishes every policy on a different number, and some of them far apart', () => {
     // Measured across the sweep rather than on one hand-picked pair: two seeds
@@ -79,27 +95,19 @@ describe('different seeds are different games', () => {
     // contract that happens to name that pair is testing luck, not variance.
     // What has to be true is that no two seeds replay the same run, and that
     // the sweep as a whole moves money.
-    const spreads = ['frontier', 'cheap', 'open', 'enterprise'].map((policyId) => {
-      const cash = [1, 2, 3].map(
-        (seed) => runAutoplay({ seed, policyId, days: FULL_RUN }).final.cash,
-      );
+    const spreads = POLICIES.map((policyId) => {
+      const cash = sweep.get(policyId)!.map((run) => run.final.cash);
       expect(new Set(cash).size, `${policyId} replayed a seed`).toBe(3);
       return (Math.max(...cash) - Math.min(...cash)) / Math.max(1, ...cash.map(Math.abs));
     });
 
     expect(Math.max(...spreads)).toBeGreaterThan(0.05);
-    // Twelve rich 1,080-day simulations take about 38 seconds on the release
-    // machine. The timeout is runtime headroom; the variance assertions above
-    // stay exact.
-  }, 120_000);
+  });
 
   it('moves at least one quarterly bench-rank sample across the seed sweep', () => {
-    const policies = ['frontier', 'cheap', 'open', 'enterprise'];
     let differing = 0;
-    for (const policyId of policies) {
-      const runs = [1, 2, 3].map((seed) =>
-        runAutoplay({ seed, policyId, days: FULL_RUN }),
-      );
+    for (const policyId of POLICIES) {
+      const runs = sweep.get(policyId)!;
       for (let quarter = 0; quarter < GAME_LENGTH_QUARTERS; quarter += 1) {
         const ranks = runs.map((run) => run.quarters[quarter]?.benchmarkRank);
         if (new Set(ranks).size > 1) {
@@ -108,8 +116,7 @@ describe('different seeds are different games', () => {
       }
     }
     expect(differing).toBeGreaterThan(0);
-    // Same 12-simulation sweep as above; use the same release headroom.
-  }, 120_000);
+  });
 
   it('gives every actor a different world, not just the player', () => {
     const one = playDays(1, DAYS_PER_QUARTER * 4);

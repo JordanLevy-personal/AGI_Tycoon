@@ -84,6 +84,19 @@ export function actionControlSlot(
       return 'compute:auto-rent';
     case 'setPrice':
       return `price:${action.modelId}`;
+    case 'publishSubscriptionOffer':
+      return `offer:${action.modelId}:${action.segmentId}`;
+    case 'repriceSubscriptionOffer':
+      return `offer:${action.subscriptionPlanId}`;
+    case 'setDataPolicy':
+      return 'data:policy';
+    case 'startSyntheticDataProgram':
+      return 'data:synthetic:new';
+    case 'adjustSyntheticDataProgram':
+    case 'stopSyntheticDataProgram':
+      return `data:synthetic:${action.programId}`;
+    case 'setCorpusSelection':
+      return 'data:corpus-selection';
     case 'setResearchBudget':
       return 'research:budget';
     case 'setResearchFocus':

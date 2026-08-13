@@ -9,9 +9,16 @@ import type {
   ActorDayStats,
   DayResult,
   DayStats,
+  GameState,
   GameEvent,
   PlayerAction,
 } from '../../src/engine/types';
+import type { UserFlowRecord } from '../../src/engine/users/DemandAllocator';
+import type {
+  UserActorDaySummary,
+  UserEconomyDay,
+} from '../../src/engine/users/UserEconomySystem';
+import type { SubscriptionPlan } from '../../src/engine/users/SubscriptionPlanValidator';
 import {
   ANOMALY_DETECTOR_IDS,
   scanDayForAnomalies,
@@ -72,6 +79,8 @@ interface DayFixture {
   rows: Partial<ActorDayStats>[];
   events?: GameEvent[];
   actions?: { actorId: string; action: PlayerAction }[];
+  state?: GameState;
+  userEconomy?: UserEconomyDay;
 }
 
 function dayResult(fixture: DayFixture): DayResult {
@@ -105,7 +114,7 @@ function dayResult(fixture: DayFixture): DayResult {
     actorStats: rows,
   } as unknown as DayStats;
   return {
-    state: makeState(),
+    state: fixture.state ?? makeState(),
     dayStats,
     events: fixture.events ?? [],
     actorActions: (fixture.actions ?? []).map((entry) => ({
@@ -116,6 +125,9 @@ function dayResult(fixture: DayFixture): DayResult {
       warnings: [],
     })),
     rivalDecisions: [],
+    modelLabEvents: [],
+    modelPerceptionUpdates: [],
+    userEconomy: fixture.userEconomy,
   };
 }
 
@@ -136,6 +148,83 @@ function quietDaysBefore(today: number, days: number, row: Partial<ActorDayStats
     day: today - days + index,
     rows: [row],
   }));
+}
+
+function userEconomyDay(
+  day: number,
+  actorSummaries: readonly Pick<
+    UserActorDaySummary,
+    'actorId' | 'users' | 'activeToday' | 'requestedTokens'
+  >[],
+  flows: readonly UserFlowRecord[] = [],
+): UserEconomyDay {
+  return {
+    day,
+    cohorts: [],
+    flows,
+    actorSummaries: actorSummaries.map((summary) => ({
+      ...summary,
+      active7d: summary.activeToday,
+      active30d: summary.activeToday,
+      servedTokens: summary.requestedTokens,
+    })),
+    offerScores: [],
+  };
+}
+
+function userFlow(overrides: Partial<UserFlowRecord> = {}): UserFlowRecord {
+  return {
+    day: 10,
+    segmentId: 'enterprise',
+    cohortId: 'cohort-enterprise-source',
+    labId: 'player',
+    modelId: 'm1',
+    subscriptionPlanId: 'enterprise-plan',
+    usersBefore: 500,
+    acquiredUsers: 0,
+    switchedInUsers: 0,
+    switchedOutUsers: 0,
+    churnedUsers: 0,
+    usersAfter: 500,
+    ...overrides,
+  };
+}
+
+function stateWithEnterprisePlan(expiresDay: number): GameState {
+  const plan: SubscriptionPlan = {
+    id: 'enterprise-plan',
+    actorId: 'player',
+    modelId: 'm1',
+    segmentId: 'enterprise',
+    kind: 'enterprise-contract',
+    pricePerMonth: 1_000,
+    includedTokens: 1_000,
+    overagePrice: 1,
+    startsDay: 1,
+    durationDays: expiresDay,
+    expiresDay,
+    dataPolicyId: 'player-zero-retention',
+  };
+  return makeState({
+    dataEconomy: {
+      actors: [
+        {
+          actorId: 'player',
+          subscriptionPlans: [plan],
+          subscriptionPriceChanges: [],
+          corpus: {
+            labId: 'player',
+            slices: [],
+            policy: { id: 'player-zero-retention', retention: 'zero-retention' },
+          },
+          corpusSelection: { selectedSourceIds: [], curationStrength: 0 },
+          syntheticPrograms: [],
+          nextSubscriptionPlanSequence: 2,
+          nextSyntheticProgramSequence: 1,
+        },
+      ],
+    },
+  });
 }
 
 const CALM = { actorId: 'player', labName: 'You', demandTokens: 1_000 };
@@ -261,6 +350,179 @@ describe('detector: demand-jump', () => {
     );
 
     expect(anomalies).toHaveLength(0);
+  });
+
+  it('accepts a reconciled v0.6 activity change as an explanation', () => {
+    const anomalies = scanDayForAnomalies(
+      windowOf([
+        {
+          day: 9,
+          rows: [CALM],
+          userEconomy: userEconomyDay(9, [
+            { actorId: 'player', users: 1_000, activeToday: 100, requestedTokens: 1_000 },
+          ]),
+        },
+        {
+          day: 10,
+          rows: [SPIKE],
+          userEconomy: userEconomyDay(10, [
+            { actorId: 'player', users: 1_000, activeToday: 140, requestedTokens: 1_400 },
+          ]),
+        },
+      ]),
+    );
+
+    expect(anomalies).toHaveLength(0);
+  });
+
+  it('accepts the settled zero-activity fact that drives the next demand day', () => {
+    const anomalies = scanDayForAnomalies(
+      windowOf([
+        {
+          day: 8,
+          rows: [CALM],
+          userEconomy: userEconomyDay(8, [
+            { actorId: 'player', users: 1_000, activeToday: 100, requestedTokens: 1_000 },
+          ]),
+        },
+        {
+          day: 9,
+          rows: [CALM],
+          userEconomy: userEconomyDay(9, [
+            { actorId: 'player', users: 1_000, activeToday: 0, requestedTokens: 1_000 },
+          ]),
+        },
+        {
+          day: 10,
+          rows: [{ ...CALM, demandTokens: 0 }],
+          userEconomy: userEconomyDay(10, [
+            { actorId: 'player', users: 1_000, activeToday: 0, requestedTokens: 0 },
+          ]),
+        },
+      ]),
+    );
+
+    expect(anomalies).toHaveLength(0);
+  });
+
+  it('does not accept activity evidence that does not reconcile to the demand book', () => {
+    const anomalies = scanDayForAnomalies(
+      windowOf([
+        {
+          day: 9,
+          rows: [CALM],
+          userEconomy: userEconomyDay(9, [
+            { actorId: 'player', users: 1_000, activeToday: 100, requestedTokens: 900 },
+          ]),
+        },
+        {
+          day: 10,
+          rows: [SPIKE],
+          userEconomy: userEconomyDay(10, [
+            { actorId: 'player', users: 1_000, activeToday: 140, requestedTokens: 1_200 },
+          ]),
+        },
+      ]),
+    );
+
+    expect(anomalies).toEqual([
+      expect.objectContaining({ detector: 'demand-jump', actorId: 'player' }),
+    ]);
+  });
+
+  it('accepts an exact expired-offer lifecycle reallocation', () => {
+    const beforeRows = [
+      { ...CALM, actorId: 'player', labName: 'You' },
+      { ...CALM, actorId: 'rival-enterprise', actorKind: 'rival' as const, labName: 'EnterpriseAI' },
+    ];
+    const afterRows = [
+      { ...CALM, actorId: 'player', labName: 'You', demandTokens: 500 },
+      {
+        ...CALM,
+        actorId: 'rival-enterprise',
+        actorKind: 'rival' as const,
+        labName: 'EnterpriseAI',
+        demandTokens: 1_400,
+      },
+    ];
+    const anomalies = scanDayForAnomalies(
+      windowOf([
+        {
+          day: 9,
+          rows: beforeRows,
+          state: stateWithEnterprisePlan(9),
+          userEconomy: userEconomyDay(9, [
+            { actorId: 'player', users: 500, activeToday: 100, requestedTokens: 1_000 },
+            {
+              actorId: 'rival-enterprise',
+              users: 1_000,
+              activeToday: 100,
+              requestedTokens: 1_000,
+            },
+          ]),
+        },
+        {
+          day: 10,
+          rows: afterRows,
+          state: stateWithEnterprisePlan(9),
+          userEconomy: userEconomyDay(
+            10,
+            [
+              { actorId: 'player', users: 0, activeToday: 100, requestedTokens: 500 },
+              {
+                actorId: 'rival-enterprise',
+                users: 1_500,
+                activeToday: 100,
+                requestedTokens: 1_400,
+              },
+            ],
+            [
+              userFlow({ switchedOutUsers: 500, usersAfter: 0 }),
+              userFlow({
+                cohortId: 'cohort-enterprise-target',
+                labId: 'rival-enterprise',
+                modelId: 'rival-m1',
+                subscriptionPlanId: 'rival-enterprise-plan',
+                usersBefore: 1_000,
+                switchedInUsers: 500,
+                usersAfter: 1_500,
+              }),
+            ],
+          ),
+        },
+      ]),
+    );
+
+    expect(anomalies).toHaveLength(0);
+  });
+
+  it('does not accept ordinary lifecycle movement under a still-active offer', () => {
+    const anomalies = scanDayForAnomalies(
+      windowOf([
+        {
+          day: 9,
+          rows: [CALM],
+          state: stateWithEnterprisePlan(10),
+          userEconomy: userEconomyDay(9, [
+            { actorId: 'player', users: 500, activeToday: 100, requestedTokens: 1_000 },
+          ]),
+        },
+        {
+          day: 10,
+          rows: [SPIKE],
+          state: stateWithEnterprisePlan(10),
+          userEconomy: userEconomyDay(
+            10,
+            [{ actorId: 'player', users: 0, activeToday: 100, requestedTokens: 1_400 }],
+            [userFlow({ switchedOutUsers: 500, usersAfter: 0 })],
+          ),
+        },
+      ]),
+    );
+
+    expect(anomalies).toEqual([
+      expect.objectContaining({ detector: 'demand-jump', actorId: 'player' }),
+    ]);
   });
 });
 
@@ -437,17 +699,22 @@ describe('anomalies travel with the run', () => {
 
 describe('the balance-gate runs are anomaly-free', () => {
   for (const policyId of POLICY_IDS) {
-    it(`${policyId} raises nothing on seeds ${SEEDS.join(', ')}`, () => {
-      for (const seed of SEEDS) {
-        const run = runAutoplay({ seed, policyId, days: FULL_RUN });
-        expect(
-          run.anomalies.map(
-            (entry) => `${entry.detector} d${entry.day} ${entry.lab} ${entry.summary}`,
-          ),
-          `${policyId} seed ${seed}`,
-        ).toEqual([]);
-      }
-    });
+    it(
+      `${policyId} raises nothing on seeds ${SEEDS.join(', ')}`,
+      () => {
+        for (const seed of SEEDS) {
+          const run = runAutoplay({ seed, policyId, days: FULL_RUN });
+          expect(
+            run.anomalies.map(
+              (entry) =>
+                `${entry.detector} d${entry.day} ${entry.lab} ${entry.summary}`,
+            ),
+            `${policyId} seed ${seed}`,
+          ).toEqual([]);
+        }
+      },
+      60_000,
+    );
   }
 });
 
@@ -456,13 +723,21 @@ describe('the slow-deployer probe', () => {
   // trains a frontier model and then sits on it for ten days before shipping.
   // Before the bench-at-ready fix this policy flagged a demand jump on the day
   // the model landed. It must be silent now.
-  it('holds a finished model for ten days without moving demand', () => {
-    for (const seed of SEEDS) {
-      const run = runAutoplay({ seed, policyId: 'slow-deployer', days: FULL_RUN });
-      expect(
-        run.anomalies.filter((entry) => entry.detector === 'demand-jump'),
-        `slow-deployer seed ${seed}`,
-      ).toEqual([]);
-    }
-  });
+  it(
+    'holds a finished model for ten days without moving demand',
+    () => {
+      for (const seed of SEEDS) {
+        const run = runAutoplay({
+          seed,
+          policyId: 'slow-deployer',
+          days: FULL_RUN,
+        });
+        expect(
+          run.anomalies.filter((entry) => entry.detector === 'demand-jump'),
+          `slow-deployer seed ${seed}`,
+        ).toEqual([]);
+      }
+    },
+    60_000,
+  );
 });

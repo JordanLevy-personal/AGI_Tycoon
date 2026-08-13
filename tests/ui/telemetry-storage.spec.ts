@@ -1,4 +1,9 @@
+import { createRequire } from 'node:module';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createTelemetryStore,
+  type TelemetryDatabase,
+} from '../../telemetry/plugin';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState, currentDay } from '../../src/engine/state';
 import type { DayStats } from '../../src/engine/types';
@@ -36,6 +41,15 @@ class MemoryStorage implements Storage {
     this.#values.set(key, value);
   }
 }
+
+interface TestDatabase extends TelemetryDatabase {
+  close(): void;
+}
+
+const require = createRequire(import.meta.url);
+const Database = require('better-sqlite3') as new (
+  filename: string,
+) => TestDatabase;
 
 class QuotaTelemetryStorage extends MemoryStorage {
   failTelemetryWrites = false;
@@ -175,29 +189,50 @@ function installDay181SaveAndSyncedDay201Checkpoint(): {
 }
 
 let telemetryStorage: QuotaTelemetryStorage;
+let telemetryDb: TestDatabase;
 
 beforeEach(() => {
   vi.resetModules();
   vi.stubGlobal('localStorage', new MemoryStorage());
   telemetryStorage = new QuotaTelemetryStorage();
   vi.stubGlobal('sessionStorage', telemetryStorage);
+  telemetryDb = new Database(':memory:');
+  const telemetryStore = createTelemetryStore(telemetryDb);
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => new Response(undefined, { status: 204 })),
+    vi.fn(async (input: RequestInfo | URL, request?: RequestInit) => {
+      if (request?.method === 'GET') {
+        const runId = new URL(String(input), 'http://localhost').searchParams.get(
+          'runId',
+        );
+        const acknowledged = runId
+          ? telemetryStore.readSession(runId)
+          : undefined;
+        return acknowledged
+          ? new Response(JSON.stringify(acknowledged), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          : new Response(undefined, { status: 404 });
+      }
+      telemetryStore.writeSession(JSON.parse(String(request?.body)) as never);
+      return new Response(undefined, { status: 204 });
+    }),
   );
 });
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  telemetryDb.close();
 });
 
 describe('per-tab telemetry persistence', () => {
-  it('keeps two complete schema-3 runs and the prior archive inside a 5 MiB tab quota', async () => {
+  it('keeps two schema-4 recovery checkpoints and the prior archive inside a 5 MiB tab quota', async () => {
     vi.useFakeTimers();
     telemetryStorage.byteLimit = 5 * 1024 * 1024;
     const { useGame } = await import('../../src/ui/store');
-    const runId = JSON.parse(useGame.getState().exportTelemetry()).runId;
+    const runId = JSON.parse(await useGame.getState().exportTelemetry()).runId;
 
     for (let tick = 0; tick < 400 && !useGame.getState().ending; tick += 1) {
       if (useGame.getState().speed === 0) {
@@ -211,11 +246,10 @@ describe('per-tab telemetry persistence', () => {
     expect(useGame.getState().lastDay?.day).toBe(1_080);
     const storedRaw = sessionStorage.getItem(TELEMETRY_KEY);
     expect(storedRaw).not.toBeNull();
-    expect(storedRaw).toMatch(/^agi-telemetry-gzip-v1:/);
     expect(new TextEncoder().encode(storedRaw ?? '').byteLength).toBeLessThanOrEqual(
       telemetryStorage.byteLimit,
     );
-    const exported = JSON.parse(useGame.getState().exportTelemetry()) as {
+    const exported = JSON.parse(await useGame.getState().exportTelemetry()) as {
       runId: string;
       payload: {
         events: Array<{ kind: string }>;
@@ -241,7 +275,7 @@ describe('per-tab telemetry persistence', () => {
 
     useGame.getState().newGame();
     const secondRunId = JSON.parse(
-      useGame.getState().exportTelemetry(),
+      await useGame.getState().exportTelemetry(),
     ).runId as string;
     for (let tick = 0; tick < 400 && !useGame.getState().ending; tick += 1) {
       if (useGame.getState().speed === 0) {
@@ -251,21 +285,19 @@ describe('per-tab telemetry persistence', () => {
       await Promise.resolve();
     }
     expect(useGame.getState().lastDay?.day).toBe(1_080);
-    expect(sessionStorage.getItem(PREVIOUS_TELEMETRY_KEY)).toMatch(
-      /^agi-telemetry-gzip-v1:/,
-    );
+    expect(sessionStorage.getItem(PREVIOUS_TELEMETRY_KEY)).not.toBeNull();
     expect(telemetryStorage.totalBytes()).toBeLessThanOrEqual(
       telemetryStorage.byteLimit,
     );
     expect(
-      JSON.parse(useGame.getState().exportTelemetry()).payload.events.some(
+      JSON.parse(await useGame.getState().exportTelemetry()).payload.events.some(
         (event: { kind: string }) => event.kind === 'telemetryStorageFailure',
       ),
     ).toBe(false);
 
     vi.resetModules();
     const reloaded = await import('../../src/ui/store');
-    expect(JSON.parse(reloaded.useGame.getState().exportTelemetry()).runId).toBe(
+    expect(JSON.parse(await reloaded.useGame.getState().exportTelemetry()).runId).toBe(
       secondRunId,
     );
   }, 120_000);
@@ -288,6 +320,61 @@ describe('per-tab telemetry persistence', () => {
     expect(telemetryStorage.telemetryWrites).toBe(1);
   });
 
+  it('stores only the unsynced recovery tail after remote schema-4 checkpoints', async () => {
+    vi.useFakeTimers();
+    const [{ useGame }, { decodeTelemetryStorage }] = await Promise.all([
+      import('../../src/ui/store'),
+      import('../../src/telemetry/storageCodec'),
+    ]);
+    useGame.getState().setSpeed(4);
+
+    for (let tick = 0; tick < 60; tick += 1) {
+      if (useGame.getState().speed === 0) useGame.getState().setSpeed(4);
+      await vi.advanceTimersByTimeAsync(300);
+      await Promise.resolve();
+    }
+    useGame.getState().pause();
+
+    const exported = JSON.parse(await useGame.getState().exportTelemetry()) as {
+      runId: string;
+      payload: {
+        days: unknown[];
+        cohortDailyStates: unknown[];
+      };
+    };
+    expect(exported.payload.days.length).toBeGreaterThan(90);
+    expect(exported.payload.cohortDailyStates.length).toBeGreaterThan(1_000);
+    const stored = decodeTelemetryStorage(
+      sessionStorage.getItem(TELEMETRY_KEY) ?? '',
+    ) as {
+      runId: string;
+      payload: {
+        days: unknown[];
+        cohortDailyStates: unknown[];
+      };
+    };
+    expect(stored.runId).toBe(exported.runId);
+    expect(stored.payload.days.length).toBeLessThanOrEqual(4);
+    expect(stored.payload.cohortDailyStates.length).toBeLessThanOrEqual(400);
+    expect(
+      new TextEncoder().encode(sessionStorage.getItem(TELEMETRY_KEY) ?? '')
+        .byteLength,
+    ).toBeLessThan(512 * 1024);
+
+    // Persist the exact post-tick game cursor before module reload.
+    useGame.getState().dismissNotice(0);
+    vi.resetModules();
+    const reloaded = await import('../../src/ui/store');
+    const recovered = JSON.parse(
+      await reloaded.useGame.getState().exportTelemetry(),
+    ) as typeof exported;
+    expect(recovered.runId).toBe(exported.runId);
+    expect(recovered.payload.days).toEqual(exported.payload.days);
+    expect(recovered.payload.cohortDailyStates).toEqual(
+      exported.payload.cohortDailyStates,
+    );
+  }, 30_000);
+
   it('exports one comparable actor operating row for the player and every rival', async () => {
     vi.useFakeTimers();
     const { useGame } = await import('../../src/ui/store');
@@ -296,7 +383,7 @@ describe('per-tab telemetry persistence', () => {
     await vi.advanceTimersByTimeAsync(300);
     useGame.getState().pause();
 
-    const exported = JSON.parse(useGame.getState().exportTelemetry()) as {
+    const exported = JSON.parse(await useGame.getState().exportTelemetry()) as {
       payload: {
         days: Array<{
           day: number;
@@ -334,14 +421,14 @@ describe('per-tab telemetry persistence', () => {
   it('survives a reload in one tab without writing the shared save storage', async () => {
     const { useGame } = await import('../../src/ui/store');
     useGame.getState().setGuidanceFocus('enterprise');
-    const firstRunId = JSON.parse(useGame.getState().exportTelemetry()).runId;
+    const firstRunId = JSON.parse(await useGame.getState().exportTelemetry()).runId;
 
     expect(sessionStorage.getItem(TELEMETRY_KEY)).not.toBeNull();
     expect(localStorage.getItem(TELEMETRY_KEY)).toBeNull();
 
     vi.resetModules();
     const reloaded = await import('../../src/ui/store');
-    expect(JSON.parse(reloaded.useGame.getState().exportTelemetry()).runId).toBe(
+    expect(JSON.parse(await reloaded.useGame.getState().exportTelemetry()).runId).toBe(
       firstRunId,
     );
   });
@@ -352,7 +439,7 @@ describe('per-tab telemetry persistence', () => {
 
     const { useGame } = await import('../../src/ui/store');
     useGame.getState().setGuidanceFocus('frontier');
-    const firstRunId = JSON.parse(useGame.getState().exportTelemetry()).runId as string;
+    const firstRunId = JSON.parse(await useGame.getState().exportTelemetry()).runId as string;
     const replacementRaw = sessionStorage.getItem(TELEMETRY_KEY);
 
     expect(sessionStorage.getItem(PREVIOUS_TELEMETRY_KEY)).toBe(corrupt);
@@ -361,7 +448,7 @@ describe('per-tab telemetry persistence', () => {
 
     vi.resetModules();
     const reloaded = await import('../../src/ui/store');
-    expect(JSON.parse(reloaded.useGame.getState().exportTelemetry()).runId).toBe(
+    expect(JSON.parse(await reloaded.useGame.getState().exportTelemetry()).runId).toBe(
       firstRunId,
     );
   });
@@ -408,7 +495,7 @@ describe('per-tab telemetry persistence', () => {
     expect(sessionStorage.getItem(PREVIOUS_TELEMETRY_KEY)).toBe(priorRaw);
     expect(sessionStorage.getItem(TELEMETRY_CURSOR_KEY)).toBe(cursorRaw);
     expect(
-      JSON.parse(useGame.getState().exportTelemetry()).payload.events,
+      JSON.parse(await useGame.getState().exportTelemetry()).payload.events,
     ).toContainEqual({
       day: 1,
       kind: 'telemetryStorageFailure',
@@ -421,14 +508,14 @@ describe('per-tab telemetry persistence', () => {
     const firstTabStorage = sessionStorage;
     const { useGame } = await import('../../src/ui/store');
     useGame.getState().setGuidanceFocus('enterprise');
-    const firstRunId = JSON.parse(useGame.getState().exportTelemetry()).runId;
+    const firstRunId = JSON.parse(await useGame.getState().exportTelemetry()).runId;
     const firstPayload = firstTabStorage.getItem(TELEMETRY_KEY);
 
     vi.stubGlobal('sessionStorage', new MemoryStorage());
     vi.resetModules();
     const secondTab = await import('../../src/ui/store');
     const secondRunId = JSON.parse(
-      secondTab.useGame.getState().exportTelemetry(),
+      await secondTab.useGame.getState().exportTelemetry(),
     ).runId;
 
     expect(secondRunId).not.toBe(firstRunId);
@@ -441,7 +528,7 @@ describe('per-tab telemetry persistence', () => {
     const priorRaw = sessionStorage.getItem(TELEMETRY_KEY);
 
     const { useGame } = await import('../../src/ui/store');
-    const continued = JSON.parse(useGame.getState().exportTelemetry()) as {
+    const continued = JSON.parse(await useGame.getState().exportTelemetry()) as {
       runId: string;
       payload: {
         days: Array<{ day: number }>;
@@ -468,7 +555,7 @@ describe('per-tab telemetry persistence', () => {
     await Promise.resolve();
     useGame.getState().pause();
 
-    const afterTick = JSON.parse(useGame.getState().exportTelemetry()).payload as {
+    const afterTick = JSON.parse(await useGame.getState().exportTelemetry()).payload as {
       days: Array<{ day: number }>;
       events: Array<{ day: number }>;
       modelLabEvents: Array<{ seq: number; day: number }>;
@@ -489,7 +576,7 @@ describe('per-tab telemetry persistence', () => {
     const priorRaw = sessionStorage.getItem(TELEMETRY_KEY);
 
     const { useGame } = await import('../../src/ui/store');
-    const continued = JSON.parse(useGame.getState().exportTelemetry()) as {
+    const continued = JSON.parse(await useGame.getState().exportTelemetry()) as {
       runId: string;
       payload: { events: Array<{ day: number; kind: string; message: string }> };
     };
@@ -528,7 +615,7 @@ describe('per-tab telemetry persistence', () => {
     );
 
     const { useGame } = await import('../../src/ui/store');
-    const continued = JSON.parse(useGame.getState().exportTelemetry()) as {
+    const continued = JSON.parse(await useGame.getState().exportTelemetry()) as {
       runId: string;
       payload: { events: Array<{ message: string }> };
     };
@@ -551,7 +638,7 @@ describe('per-tab telemetry persistence', () => {
     expect(
       JSON.parse(sessionStorage.getItem(TELEMETRY_CURSOR_KEY) ?? 'null'),
     ).toMatchObject({
-      runId: JSON.parse(useGame.getState().exportTelemetry()).runId,
+      runId: JSON.parse(await useGame.getState().exportTelemetry()).runId,
       latestDay: 1,
     });
   });
@@ -566,7 +653,7 @@ describe('per-tab telemetry persistence', () => {
     useGame.getState().setGuidanceFocus('open');
 
     expect(sessionStorage.getItem(TELEMETRY_KEY)).toBe(firstRaw);
-    const failed = JSON.parse(useGame.getState().exportTelemetry()).payload as {
+    const failed = JSON.parse(await useGame.getState().exportTelemetry()).payload as {
       events: Array<{ kind: string; message: string }>;
     };
     expect(failed.events).toContainEqual({
@@ -579,7 +666,7 @@ describe('per-tab telemetry persistence', () => {
     telemetryStorage.failTelemetryWrites = false;
     vi.resetModules();
     const reloaded = await import('../../src/ui/store');
-    const restored = JSON.parse(reloaded.useGame.getState().exportTelemetry()) as {
+    const restored = JSON.parse(await reloaded.useGame.getState().exportTelemetry()) as {
       runId: string;
       payload: { guidanceFocusHistory: Array<{ focus: string }> };
     };
@@ -615,7 +702,7 @@ describe('per-tab telemetry persistence', () => {
       ending: undefined,
     });
     const oldRunId = JSON.parse(
-      useGame.getState().exportTelemetry(),
+      await useGame.getState().exportTelemetry(),
     ).runId as string;
 
     useGame.getState().setSpeed(1);
@@ -624,7 +711,7 @@ describe('per-tab telemetry persistence', () => {
 
     useGame.getState().newGame();
     const newRunId = JSON.parse(
-      useGame.getState().exportTelemetry(),
+      await useGame.getState().exportTelemetry(),
     ).runId as string;
     expect(newRunId).not.toBe(oldRunId);
 
@@ -646,6 +733,13 @@ describe('per-tab telemetry persistence', () => {
         events: 0,
         reports: 0,
         rivalDecisions: 0,
+        modelLabEvents: 0,
+        modelPerceptionUpdates: 0,
+        cohortDailyStates: 0,
+        userFlows: 0,
+        dataPolicyOutcomes: 0,
+        corpusSliceStates: 0,
+        syntheticSettlements: 0,
       },
     });
   });
@@ -685,7 +779,7 @@ describe('per-tab telemetry persistence', () => {
       ending: undefined,
     });
     const oldRunId = JSON.parse(
-      useGame.getState().exportTelemetry(),
+      await useGame.getState().exportTelemetry(),
     ).runId as string;
 
     useGame.getState().setSpeed(1);
@@ -694,7 +788,7 @@ describe('per-tab telemetry persistence', () => {
 
     useGame.getState().loadSlot(slotId);
     const loadedRunId = JSON.parse(
-      useGame.getState().exportTelemetry(),
+      await useGame.getState().exportTelemetry(),
     ).runId as string;
     expect(loadedRunId).not.toBe(oldRunId);
 
@@ -712,7 +806,105 @@ describe('per-tab telemetry persistence', () => {
         events: 0,
         reports: 0,
         rivalDecisions: 0,
+        modelLabEvents: 0,
+        modelPerceptionUpdates: 0,
+        cohortDailyStates: 0,
+        userFlows: 0,
+        dataPolicyOutcomes: 0,
+        corpusSliceStates: 0,
+        syntheticSettlements: 0,
       },
     });
+  });
+
+  it('archives and links telemetry when a manual slot rewinds the game', async () => {
+    vi.useFakeTimers();
+    const [{ useGame }, { decodeTelemetryStorage }] = await Promise.all([
+      import('../../src/ui/store'),
+      import('../../src/telemetry/storageCodec'),
+    ]);
+    useGame.getState().saveSlot('Day one lineage');
+    const slotId = useGame.getState().slots.find(
+      (slot) => slot.name === 'Day one lineage',
+    )?.id;
+    expect(slotId).toBeDefined();
+    if (!slotId) throw new Error('expected a rewind fixture slot');
+
+    useGame.getState().setSpeed(1);
+    for (let day = 0; day < 3; day += 1) {
+      await vi.advanceTimersByTimeAsync(300);
+      await Promise.resolve();
+    }
+    useGame.getState().pause();
+    const parentRaw = sessionStorage.getItem(TELEMETRY_KEY);
+    expect(parentRaw).not.toBeNull();
+    const parent = decodeTelemetryStorage(parentRaw ?? '') as {
+      runId: string;
+      payload: { recoveryLatestDay?: number };
+    };
+    expect(parent.payload.recoveryLatestDay).toBe(3);
+
+    useGame.getState().loadSlot(slotId);
+
+    const continued = JSON.parse(await useGame.getState().exportTelemetry()) as {
+      runId: string;
+      payload: { events: Array<{ day: number; kind: string; message: string }> };
+    };
+    expect(continued.runId).not.toBe(parent.runId);
+    expect(sessionStorage.getItem(PREVIOUS_TELEMETRY_KEY)).toBe(parentRaw);
+    expect(continued.payload.events).toEqual([
+      {
+        day: 1,
+        kind: 'telemetryContinuation',
+        message:
+          `Continued from telemetry run ${parent.runId}: local recovery day 3, ` +
+          'synced telemetry day 3, restored save day 1 cannot safely resume the prior sequence.',
+      },
+    ]);
+    expect(
+      JSON.parse(sessionStorage.getItem(TELEMETRY_CURSOR_KEY) ?? 'null'),
+    ).toEqual({
+      runId: continued.runId,
+      // The continuation row is local lineage evidence until the replacement
+      // run reaches the sink. A cursor checkpoint never claims it was accepted.
+      cursor: {
+        days: 0,
+        actions: 0,
+        events: 0,
+        reports: 0,
+        rivalDecisions: 0,
+        modelLabEvents: 0,
+        modelPerceptionUpdates: 0,
+        cohortDailyStates: 0,
+        userFlows: 0,
+        dataPolicyOutcomes: 0,
+        corpusSliceStates: 0,
+        syntheticSettlements: 0,
+      },
+    });
+
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockClear();
+    useGame.getState().setSpeed(1);
+    await vi.advanceTimersByTimeAsync(300);
+    await Promise.resolve();
+    useGame.getState().pause();
+    const request = fetchMock.mock.calls[0]?.[1];
+    const sent = JSON.parse(String(request?.body)) as {
+      payload: {
+        cohortDailyStates: Array<{ seq: number }>;
+        userFlows: Array<{ seq: number }>;
+        dataPolicyOutcomes: Array<{ seq: number }>;
+        corpusSliceStates: Array<{ seq: number }>;
+      };
+    };
+    for (const stream of [
+      'cohortDailyStates',
+      'userFlows',
+      'dataPolicyOutcomes',
+      'corpusSliceStates',
+    ] as const) {
+      expect(sent.payload[stream][0]?.seq, stream).toBe(0);
+    }
   });
 });

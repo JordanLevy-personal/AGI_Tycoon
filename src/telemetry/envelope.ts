@@ -8,6 +8,10 @@ import {
   LEGACY_V031_RULESET_ID,
   type DifficultyId,
 } from '../engine/core/rules.js';
+import {
+  decodeNormalizedUserDataTelemetry,
+  isNormalizedUserDataTelemetry,
+} from './userDataNormalization.js';
 
 export const LEGACY_TELEMETRY_GAME_VERSION = 'legacy-unversioned';
 
@@ -114,10 +118,10 @@ function decodeIdentifiedEnvelope<T extends TelemetryPayloadIdentity>(
 
 /**
  * Decode current envelopes and every public legacy boundary. The decoder does
- * not mutate its input. Schema 2 remains sparse: it does not gain fabricated
- * model-laboratory records when the current schema advances.
+ * not mutate its input. Older schemas remain sparse: decoding never invents
+ * streams that did not exist in the source contract.
  */
-export function decodeTelemetryEnvelope<T extends TelemetryPayloadIdentity>(
+function decodeTelemetryEnvelopeRaw<T extends TelemetryPayloadIdentity>(
   input: unknown,
 ): TelemetryEnvelope<T> {
   if (!isRecord(input)) {
@@ -160,12 +164,47 @@ export function decodeTelemetryEnvelope<T extends TelemetryPayloadIdentity>(
     };
   }
 
-  if (input.schemaVersion === 2) {
-    return decodeIdentifiedEnvelope<T>(input, 2);
+  if (input.schemaVersion === 2 || input.schemaVersion === 3) {
+    return decodeIdentifiedEnvelope<T>(input, input.schemaVersion);
   }
 
   if (input.schemaVersion !== TELEMETRY_SCHEMA_VERSION) {
     throw new Error(`Unsupported telemetry schema: ${String(input.schemaVersion)}.`);
   }
   return decodeIdentifiedEnvelope<T>(input, TELEMETRY_SCHEMA_VERSION);
+}
+
+/**
+ * Decode the envelope boundary but retain normalized schema-4 rows. The UI
+ * recovery journal uses this form so a reload does not expand repeated labels
+ * and reason objects back into a large in-memory graph.
+ */
+export function decodeTelemetryEnvelopePreservingNormalizedUserData<
+  T extends TelemetryPayloadIdentity,
+>(input: unknown): TelemetryEnvelope<T> {
+  return decodeTelemetryEnvelopeRaw<T>(input);
+}
+
+/**
+ * Decode current envelopes and reconstruct the exact public schema-4 DTOs.
+ * SQLite ingest and analysis callers therefore keep the established record
+ * contract even when the JSON wire uses lossless normalized rows.
+ */
+export function decodeTelemetryEnvelope<T extends TelemetryPayloadIdentity>(
+  input: unknown,
+): TelemetryEnvelope<T> {
+  const decoded = decodeTelemetryEnvelopeRaw<T>(input);
+  if (!isNormalizedUserDataTelemetry(decoded.payload)) return decoded;
+
+  const rich = decodeNormalizedUserDataTelemetry(decoded.payload);
+  const payload: Record<string, unknown> = {
+    ...(decoded.payload as unknown as Record<string, unknown>),
+    ...rich,
+  };
+  delete payload.userDataEncoding;
+  delete payload.userDataDictionary;
+  return {
+    ...decoded,
+    payload: payload as unknown as T,
+  };
 }

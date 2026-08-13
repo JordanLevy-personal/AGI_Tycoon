@@ -58,6 +58,8 @@ export interface QuarterFinanceInput {
   lastRoundValuation?: number;
   /** Omitted means "no memory" — the pre-Cycle-2 always-on behaviour. */
   patience?: InvestorPatience;
+  /** Omitted on legacy rulesets, which preserves the exact revenue/hype law. */
+  userQuality?: UserQualityValuationInput;
 }
 
 export interface QuarterFinanceSettlement {
@@ -107,11 +109,60 @@ export function accrueQuarterFinance(
   };
 }
 
-export function computeValuation(quarterRevenue: number, hype: number): number {
-  return Math.max(
+export interface UserQualityValuationInput {
+  readonly monthlyActiveUsers: number;
+  readonly retainedUsers: number;
+  readonly addressableUsers: number;
+  readonly averageLoyalty: number;
+  readonly averageSatisfaction: number;
+  readonly valuePerMonthlyActiveUser: number;
+  readonly relationshipQualityPremium: number;
+  readonly maximumUserAssetValue: number;
+}
+
+function finiteNonnegative(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+function boundedFraction(value: number): number {
+  return Math.min(1, finiteNonnegative(value));
+}
+
+function userQualityAssetValue(
+  input: UserQualityValuationInput | undefined,
+): number {
+  if (!input) return 0;
+  const monthlyActiveUsers = finiteNonnegative(input.monthlyActiveUsers);
+  const retainedUsers = finiteNonnegative(input.retainedUsers);
+  const addressableUsers = finiteNonnegative(input.addressableUsers);
+  const retention =
+    addressableUsers > 0
+      ? boundedFraction(retainedUsers / addressableUsers)
+      : 0;
+  const relationship = boundedFraction(
+    (boundedFraction(input.averageLoyalty) +
+      boundedFraction(input.averageSatisfaction)) /
+      2,
+  );
+  const quality = (retention + relationship) / 2;
+  const raw =
+    monthlyActiveUsers *
+    finiteNonnegative(input.valuePerMonthlyActiveUser) *
+    (1 +
+      quality * finiteNonnegative(input.relationshipQualityPremium));
+  return Math.min(finiteNonnegative(input.maximumUserAssetValue), raw);
+}
+
+export function computeValuation(
+  quarterRevenue: number,
+  hype: number,
+  userQuality?: UserQualityValuationInput,
+): number {
+  const revenueValue = Math.max(
     MIN_VALUATION,
     4 * quarterRevenue * REVENUE_MULTIPLE * (1 + (hype / 100) * HYPE_VALUATION_WEIGHT),
   );
+  return revenueValue + userQualityAssetValue(userQuality);
 }
 
 /** What a day's mark needs to know: the quarter book so far, how much of the
@@ -122,6 +173,8 @@ export interface DailyValuationInput {
   /** Days of the quarter elapsed, 1-based (`dayOfQuarter`). */
   daysElapsed: number;
   hype: number;
+  /** Omitted on legacy rulesets, which preserves the exact revenue/hype law. */
+  userQuality?: UserQualityValuationInput;
 }
 
 /**
@@ -142,6 +195,7 @@ export function markValuationDaily(input: DailyValuationInput): number {
   return computeValuation(
     (input.revenueToDate / days) * DAYS_PER_QUARTER,
     input.hype,
+    input.userQuality,
   );
 }
 
@@ -223,7 +277,11 @@ export function settleQuarterFinance(
   const netBurn = Math.max(0, -realizedNet);
   const runwayQuarters =
     netBurn > 0 ? Math.max(0, cash) / netBurn : null;
-  const valuation = computeValuation(quarterRevenue, hype);
+  const valuation = computeValuation(
+    quarterRevenue,
+    hype,
+    input.userQuality,
+  );
 
   return {
     valuation,

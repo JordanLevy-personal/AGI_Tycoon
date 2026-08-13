@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type RefObject,
+} from 'react';
 import type { MetricTrace } from './engine/types';
 import { money, num, pct, signed, signedMoney } from './ui/format';
 import { buildEndingPresentation } from './ui/endingPresentation';
@@ -13,6 +21,7 @@ import { spacebarIntent } from './ui/keyboardShortcuts';
 import type { GuidanceTab, NavigationTarget } from './engine/guidance/types';
 import { DashboardTab } from './ui/tabs/DashboardTab';
 import { ModelsTab } from './ui/tabs/ModelsTab';
+import { UsersDataTab } from './ui/tabs/UsersDataTab';
 import { ResearchTab } from './ui/tabs/ResearchTab';
 import { ComputeTab } from './ui/tabs/ComputeTab';
 import { EventsTab } from './ui/tabs/EventsTab';
@@ -23,9 +32,9 @@ import {
   type DifficultyId,
 } from './engine/core/rules';
 
-/** `events` is a UI-only destination: the guidance engine never navigates to
- * the record, so it stays out of the engine's `GuidanceTab` union. */
-type TabId = GuidanceTab | 'brief' | 'events';
+/** These destinations are UI-only. The guidance engine does not navigate to
+ * them, so they stay out of the engine's `GuidanceTab` union. */
+type TabId = GuidanceTab | 'brief' | 'events' | 'users-data';
 type KpiMetric = 'cash' | 'hype' | 'trust' | 'ecosystem' | 'valuation';
 
 interface KpiConfig {
@@ -43,12 +52,75 @@ const TABS: { id: TabId; label: string; Component: () => ReactElement }[] = [
   { id: 'dashboard', label: 'Dashboard', Component: DashboardTab },
   { id: 'brief', label: 'Command Brief', Component: CommandBrief },
   { id: 'models', label: 'Models & API', Component: ModelsTab },
+  { id: 'users-data', label: 'Users & Data', Component: UsersDataTab },
   { id: 'research', label: 'Research', Component: ResearchTab },
   { id: 'compute', label: 'Compute', Component: ComputeTab },
   { id: 'market', label: 'Market', Component: MarketTab },
   { id: 'events', label: 'Events', Component: EventsTab },
   { id: 'finance', label: 'Finance', Component: FinanceTab },
 ];
+
+function useModalFocusTrap({
+  open,
+  dialogRef,
+  initialFocus,
+  onClose,
+  restoreFocusRef,
+}: {
+  open: boolean;
+  dialogRef: RefObject<HTMLElement | null>;
+  initialFocus: () => void;
+  onClose: () => void;
+  restoreFocusRef?: RefObject<HTMLElement | null>;
+}) {
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const initialFocusEvent = useEffectEvent(initialFocus);
+  const onCloseEvent = useEffectEvent(onClose);
+
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const explicitRestoreTarget = restoreFocusRef?.current;
+    const focusFrame = window.requestAnimationFrame(initialFocusEvent);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseEvent();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const controls = dialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled])',
+      );
+      if (!controls || controls.length === 0) return;
+      const first = controls[0]!;
+      const last = controls[controls.length - 1]!;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(focusFrame);
+      document.removeEventListener('keydown', onKeyDown);
+      const restoreTarget =
+        explicitRestoreTarget ?? previousFocusRef.current;
+      if (restoreTarget === previousFocusRef.current) {
+        previousFocusRef.current?.focus();
+      } else {
+        restoreTarget?.focus();
+      }
+      previousFocusRef.current = null;
+    };
+  }, [dialogRef, open, restoreFocusRef]);
+}
 
 function _latestTrace(traces: MetricTrace[], metric: string): MetricTrace | undefined {
   return traces.find((trace) => trace.metric === metric);
@@ -101,6 +173,7 @@ function ActionDock({
   onRequestNewGame: () => void;
 }) {
   const [savesOpen, setSavesOpen] = useState(false);
+  const savesTriggerRef = useRef<HTMLButtonElement | null>(null);
   const state = useGame((store) => store.state);
   const lastDay = useGame((store) => store.lastDay);
   const speed = useGame((store) => store.speed);
@@ -136,16 +209,26 @@ function ActionDock({
   const healthLabel = visibleDegradation > 0 ? `DEGRADED ${pct(visibleDegradation)}` : 'OK';
   const year = 2027 + Math.floor((state.quarter - 1) / 4);
   const calendarQuarter = ((state.quarter - 1) % 4) + 1;
-  const onExport = () => {
-    const blob = new Blob([exportTelemetry()], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `agi-tycoon-run-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
+  const onExport = async () => {
+    try {
+      const blob = new Blob([await exportTelemetry()], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `agi-tycoon-run-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      window.alert(
+        error instanceof Error
+          ? error.message
+          : 'Complete telemetry export is unavailable.',
+      );
+    }
   };
   const onOpenSaves = () => {
     pause();
@@ -231,7 +314,13 @@ function ActionDock({
             <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={quickSave}>
               SAVE
             </button>
-            <button className="btn btn-dim" type="button" data-timecontrol="1" onClick={onOpenSaves}>
+            <button
+              ref={savesTriggerRef}
+              className="btn btn-dim"
+              type="button"
+              data-timecontrol="1"
+              onClick={onOpenSaves}
+            >
               SAVES
             </button>
             <button
@@ -245,13 +334,26 @@ function ActionDock({
           </div>
         </div>
       </header>
-      {savesOpen && <SaveSlotsModal onClose={() => setSavesOpen(false)} />}
+      {savesOpen ? (
+        <SaveSlotsModal
+          onClose={() => setSavesOpen(false)}
+          restoreFocusRef={savesTriggerRef}
+        />
+      ) : null}
     </>
   );
 }
 
-function SaveSlotsModal({ onClose }: { onClose: () => void }) {
+function SaveSlotsModal({
+  onClose,
+  restoreFocusRef,
+}: {
+  onClose: () => void;
+  restoreFocusRef: RefObject<HTMLElement | null>;
+}) {
   const [name, setName] = useState('');
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const saveNameInputRef = useRef<HTMLInputElement | null>(null);
   const slots = useGame((store) => store.slots);
   const saveSlot = useGame((store) => store.saveSlot);
   const loadSlot = useGame((store) => store.loadSlot);
@@ -259,6 +361,13 @@ function SaveSlotsModal({ onClose }: { onClose: () => void }) {
   const quicksaveSlots = slots.filter((slot) => slot.id === 'quicksave');
   const autoSlots = slots.filter((slot) => slot.id.startsWith('auto-'));
   const manualSlots = slots.filter((slot) => slot.id !== 'quicksave' && !slot.id.startsWith('auto-'));
+  useModalFocusTrap({
+    open: true,
+    dialogRef,
+    initialFocus: () => saveNameInputRef.current?.focus(),
+    onClose,
+    restoreFocusRef,
+  });
   const onSave = () => {
     saveSlot(name);
     setName('');
@@ -272,7 +381,13 @@ function SaveSlotsModal({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="checkin-backdrop">
-      <section className="panel saves-modal" role="dialog" aria-modal="true" aria-label="Save slots">
+      <section
+        ref={dialogRef}
+        className="panel saves-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Save slots"
+      >
         <div className="saves-header">
           <h2 className="checkin-title">SAVE SLOTS</h2>
           <button className="notice-dismiss" type="button" onClick={onClose} aria-label="Close save slots">
@@ -281,6 +396,7 @@ function SaveSlotsModal({ onClose }: { onClose: () => void }) {
         </div>
         <div className="saves-form">
           <input
+            ref={saveNameInputRef}
             className="text-input"
             type="text"
             value={name}
@@ -471,16 +587,26 @@ function EndingOverlay({
   const lastDay = useGame((store) => store.lastDay);
   const exportTelemetry = useGame((store) => store.exportTelemetry);
   const latest = history.at(-1);
-  const onExport = () => {
-    const blob = new Blob([exportTelemetry()], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `agi-tycoon-run-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
+  const onExport = async () => {
+    try {
+      const blob = new Blob([await exportTelemetry()], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `agi-tycoon-run-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      window.alert(
+        error instanceof Error
+          ? error.message
+          : 'Complete telemetry export is unavailable.',
+      );
+    }
   };
 
   if (!ending) return null;
@@ -584,50 +710,20 @@ function NewGameDialog({
     useState<DifficultyId>('challenger');
   const dialogRef = useRef<HTMLElement | null>(null);
   const labNameInputRef = useRef<HTMLInputElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const newGame = useGame((store) => store.newGame);
 
   useEffect(() => {
     if (!open) return;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
     setExperimentalEvents(false);
     setLabName('');
     setDifficultyId('challenger');
-    const focusFrame = window.requestAnimationFrame(() => {
-      labNameInputRef.current?.focus();
-    });
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const controls = dialogRef.current?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled])',
-      );
-      if (!controls || controls.length === 0) return;
-      const first = controls[0]!;
-      const last = controls[controls.length - 1]!;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.cancelAnimationFrame(focusFrame);
-      document.removeEventListener('keydown', onKeyDown);
-      previousFocusRef.current?.focus();
-      previousFocusRef.current = null;
-    };
-  }, [open, onClose]);
+  }, [open]);
+  useModalFocusTrap({
+    open,
+    dialogRef,
+    initialFocus: () => labNameInputRef.current?.focus(),
+    onClose,
+  });
 
   if (!open) return null;
 

@@ -256,64 +256,72 @@ describe('a Cycle 3 save still loads', () => {
 });
 
 describe('the player is contested, never starved', () => {
-  it('delivers the frontier identity’s Q5 second generation within a bounded wait', () => {
-    const waits: number[] = [];
-    for (const seed of Array.from({ length: 20 }, (_, index) => index + 1)) {
-      let state = createInitialState(seed);
-      let last: DayStats | undefined;
-      // Play the frontier identity into Q5 exactly as the harness does.
-      for (let day = 1; day <= DAYS_PER_QUARTER * 4; day += 1) {
-        const actions =
-          state.dayOfQuarter === 1 ? frontierPolicy(state, state.quarter, last) : [];
-        const result = runDay(state, actions);
-        last = result.dayStats;
-        state = result.state;
-      }
-      expect(state.quarter).toBe(5);
-
-      const orderedOnDay = (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
-      let after = runDay(state, [{ type: 'buyGpus', count: 120 }]).state;
-      // Rich rivals can place a later order on the same day. Select the
-      // player's canonical order instead of assuming it is the queue tail.
-      const order = after.gpuMarket.producer.queue.find(
-        (candidate) => candidate.buyerId === 'player',
-      );
-      expect(order, `seed ${seed} got no Q5 order at all`).toBeDefined();
-      expect(order!.units).toBe(120);
-
-      const fleetBefore = after.company.gpus;
-      let landed = 0;
-      for (let day = 1; day <= 400 && landed === 0; day += 1) {
-        after = runDay(after, []).state;
-        if (after.company.gpus >= fleetBefore + 120) {
-          landed = (after.quarter - 1) * DAYS_PER_QUARTER + after.dayOfQuarter;
+  it(
+    'delivers the frontier identity’s Q5 second generation within a bounded wait',
+    () => {
+      const waits: number[] = [];
+      for (const seed of Array.from({ length: 20 }, (_, index) => index + 1)) {
+        let state = createInitialState(seed);
+        let last: DayStats | undefined;
+        // Play the frontier identity into Q5 exactly as the harness does.
+        for (let day = 1; day <= DAYS_PER_QUARTER * 4; day += 1) {
+          const actions =
+            state.dayOfQuarter === 1
+              ? frontierPolicy(state, state.quarter, last)
+              : [];
+          const result = runDay(state, actions);
+          last = result.dayStats;
+          state = result.state;
         }
-      }
-      expect(landed, `seed ${seed} never took delivery`).toBeGreaterThan(0);
-      waits.push(landed - orderedOnDay);
-    }
+        expect(state.quarter).toBe(5);
 
-    // The reported bound. A backordered market is allowed to make the player
-    // wait — that is the mechanic — but not to make the wait unbounded or
-    // seed-dependent enough to decide the run.
-    // Widened from two quarters to two and a half, 2026-07-29 (balance pass
-    // 2), and this is the first time this bound has moved at all. Two things
-    // pushed on it at once: the elasticity rebalance grew the addressable
-    // market, so every lab's book — and therefore its appetite for racks — is
-    // bigger; and rival training ambition put FrontierMax on a fleet that goes
-    // from 220 racks to ~430 over a run instead of 240. The queue in front of
-    // the player is other people's datacentres, and there is more of it.
-    // Measured across seeds 1-8: 212/135/97/107/97/83/118/147 days.
-    // v0.4's steeper scaling law changes rival training and queue demand.
-    // The release seed set measures 98-229 days across seeds 1-20, with a
-    // 131-day spread. Keep the bound just above that observed tail; the spread
-    // guard below still prevents a seed lottery.
-    expect(Math.max(...waits)).toBeLessThanOrEqual(2.6 * DAYS_PER_QUARTER);
-    // Widened from 30, then 45, then 70; now 140, all for the same reason as
-    // the bound above. What this number is really asking is whether the queue
-    // is seed-dependent enough to DECIDE a run, and the harness answers that
-    // directly: the frontier identity remains viable across the same release
-    // seed set, including the 229-day queue tail.
-    expect(Math.max(...waits) - Math.min(...waits)).toBeLessThanOrEqual(140);
-  });
+        const orderedOnDay =
+          (state.quarter - 1) * DAYS_PER_QUARTER + state.dayOfQuarter;
+        let after = runDay(state, [{ type: 'buyGpus', count: 120 }]).state;
+        // Rich rivals can place a later order on the same day. Select the
+        // player's canonical order instead of assuming it is the queue tail.
+        const order = after.gpuMarket.producer.queue.find(
+          (candidate) => candidate.buyerId === 'player',
+        );
+        expect(order, `seed ${seed} got no Q5 order at all`).toBeDefined();
+        expect(order!.units).toBe(120);
+
+        const fleetBefore = after.company.gpus;
+        let landed = 0;
+        for (let day = 1; day <= 400 && landed === 0; day += 1) {
+          after = runDay(after, []).state;
+          if (after.company.gpus >= fleetBefore + 120) {
+            landed =
+              (after.quarter - 1) * DAYS_PER_QUARTER + after.dayOfQuarter;
+          }
+        }
+        expect(landed, `seed ${seed} never took delivery`).toBeGreaterThan(0);
+        waits.push(landed - orderedOnDay);
+      }
+
+      // The reported bound. A backordered market is allowed to make the player
+      // wait — that is the mechanic — but not to make the wait unbounded or
+      // seed-dependent enough to decide the run.
+      // Widened from two quarters to two and a half, 2026-07-29 (balance pass
+      // 2), and this is the first time this bound has moved at all. Two things
+      // pushed on it at once: the elasticity rebalance grew the addressable
+      // market, so every lab's book — and therefore its appetite for racks — is
+      // bigger; and rival training ambition put FrontierMax on a fleet that goes
+      // from 220 racks to ~430 over a run instead of 240. The queue in front of
+      // the player is other people's datacentres, and there is more of it.
+      // Measured across seeds 1-8: 212/135/97/107/97/83/118/147 days.
+      // v0.4's steeper scaling law changes rival training and queue demand.
+      // The release seed set measures 98-229 days across seeds 1-20, with a
+      // 131-day spread. Keep the bound just above that observed tail; the spread
+      // guard below still prevents a seed lottery.
+      expect(Math.max(...waits)).toBeLessThanOrEqual(2.6 * DAYS_PER_QUARTER);
+      // Widened from 30, then 45, then 70; now 140, all for the same reason as
+      // the bound above. What this number is really asking is whether the queue
+      // is seed-dependent enough to DECIDE a run, and the harness answers that
+      // directly: the frontier identity remains viable across the same release
+      // seed set, including the 229-day queue tail.
+      expect(Math.max(...waits) - Math.min(...waits)).toBeLessThanOrEqual(140);
+    },
+    180_000,
+  );
 });

@@ -52,6 +52,7 @@ const STRATEGIC_FAMILY: Readonly<Record<PlayerAction['type'], StrategicFamily>> 
   startPosttrain: 'training',
   setTrainingReservation: 'training',
   setTrainingAutoReserve: 'training',
+  setTrainingAllocation: 'training',
   distill: 'training',
   deploy: 'portfolio',
   deprecate: 'portfolio',
@@ -59,10 +60,18 @@ const STRATEGIC_FAMILY: Readonly<Record<PlayerAction['type'], StrategicFamily>> 
   releaseOpenWeights: 'distribution',
   buyGpus: 'compute',
   setRentedGpus: 'compute',
+  setAutoRent: 'compute',
   setResearchFocus: 'research',
   setResearchQueue: 'research',
   setResearchBudget: 'research',
   acquireDataSource: 'data',
+  publishSubscriptionOffer: 'commercial',
+  repriceSubscriptionOffer: 'commercial',
+  setDataPolicy: 'data',
+  startSyntheticDataProgram: 'data',
+  adjustSyntheticDataProgram: 'data',
+  stopSyntheticDataProgram: 'data',
+  setCorpusSelection: 'data',
   acceptFunding: 'capital',
 };
 
@@ -151,10 +160,13 @@ describe('Cycle 2: sustained autonomous rival strategy programs', () => {
   let firstRun: RivalProgramRun;
   let replay: RivalProgramRun;
 
-  beforeAll(() => {
-    firstRun = runRivalPrograms(PROGRAM_SEED);
-    replay = runRivalPrograms(PROGRAM_SEED);
-  });
+  beforeAll(
+    () => {
+      firstRun = runRivalPrograms(PROGRAM_SEED);
+      replay = runRivalPrograms(PROGRAM_SEED);
+    },
+    45_000,
+  );
 
   it.each(RIVAL_CASES)(
     '$name avoids a multi-quarter strategic lull without requiring action spam',

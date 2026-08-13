@@ -12,6 +12,8 @@ import {
   CURRENT_RULESET_ID,
   DEFAULT_DIFFICULTY_ID,
 } from '../../src/engine/core/rules';
+import legacyV05TelemetryFixture from '../fixtures/telemetry/v0.5.0-alpha.1.json';
+import { V06_STREAM_NAMES } from './user-data-fixtures';
 
 class MemoryStorage implements Storage {
   readonly #values = new Map<string, string>();
@@ -116,9 +118,29 @@ describe('telemetry schema boundary', () => {
     expect(source).toEqual(legacyPayload);
   });
 
+  it('decodes the frozen v0.5 schema-three envelope without mutation or schema-four streams', () => {
+    const source = structuredClone(legacyV05TelemetryFixture);
+    const snapshot = structuredClone(source);
+
+    const decoded = decodeTelemetryEnvelope(source);
+
+    expect(decoded).toMatchObject({
+      schemaVersion: 3,
+      gameVersion: '0.5.0-alpha.1',
+      runId: 'v0.5-schema-three',
+      rulesetId: 'v0.5.0',
+      difficultyId: 'challenger',
+    });
+    expect(decoded.payload.modelLabEvents).toHaveLength(1);
+    for (const stream of V06_STREAM_NAMES) {
+      expect(Object.hasOwn(decoded.payload, stream), stream).toBe(false);
+    }
+    expect(source).toEqual(snapshot);
+  });
+
   it('exports a versioned envelope from the game UI boundary', async () => {
     const { useGame } = await import('../../src/ui/store');
-    const exported = JSON.parse(useGame.getState().exportTelemetry()) as {
+    const exported = JSON.parse(await useGame.getState().exportTelemetry()) as {
       schemaVersion: number;
       gameVersion: string;
       runId: string;
@@ -167,7 +189,7 @@ describe('telemetry schema boundary', () => {
     installGameAndTelemetry(legacyPayload);
 
     const { useGame } = await import('../../src/ui/store');
-    const exported = JSON.parse(useGame.getState().exportTelemetry()) as {
+    const exported = JSON.parse(await useGame.getState().exportTelemetry()) as {
       schemaVersion: number;
       gameVersion: string;
       runId: string;
@@ -214,7 +236,7 @@ describe('telemetry schema boundary', () => {
     installGameAndTelemetry(mismatched);
 
     const { useGame } = await import('../../src/ui/store');
-    const exported = JSON.parse(useGame.getState().exportTelemetry()) as {
+    const exported = JSON.parse(await useGame.getState().exportTelemetry()) as {
       schemaVersion: number;
       gameVersion: string;
       runId: string;

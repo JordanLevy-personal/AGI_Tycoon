@@ -50,13 +50,13 @@ function advance(state: ReturnType<typeof createInitialState>, days: number) {
   return next;
 }
 
-describe('save schema 3 model-laboratory state', () => {
-  it('publishes v0.5 with schema 3 and initializes durable actor sequences', () => {
+describe('current save schema model-laboratory state', () => {
+  it('publishes v0.6 with schema 4 and initializes durable actor sequences', () => {
     const state = createInitialState(53_001);
 
-    expect(GAME_VERSION).toBe('0.5.0-alpha.1');
-    expect(SAVE_SCHEMA_VERSION).toBe(3);
-    expect(state.rulesetId).toBe('v0.5.0');
+    expect(GAME_VERSION).toBe('0.6.0-alpha.1');
+    expect(SAVE_SCHEMA_VERSION).toBe(4);
+    expect(state.rulesetId).toBe('v0.6.0');
     expect(state.nextTrainingRunSequence).toBe(1);
     expect(state.rivals.every((rival) => rival.nextTrainingRunSequence === 1)).toBe(
       true,
@@ -71,7 +71,7 @@ describe('save schema 3 model-laboratory state', () => {
 
     expect(source).toEqual(before);
     expect(migrated).toMatchObject({
-      schemaVersion: 3,
+      schemaVersion: 4,
       gameVersion: '0.4.0-alpha.1',
       state: {
         rulesetId: 'v0.4.0',
@@ -89,7 +89,6 @@ describe('save schema 3 model-laboratory state', () => {
 
   it('round-trips and deterministically replays an active rich run', () => {
     const source = createInitialState(53_003);
-    source.rivals = [];
     source.models[0].demandBase = 0;
     const started = applyActions(source, [action()]).state;
     const checkpoint = advance(started, 2);

@@ -19,8 +19,7 @@ import {
 } from '../../engine/modelLab/ModelLaboratory';
 import {
   MODEL_LAB_ARCHITECTURE_DEFINITIONS,
-  MODEL_LAB_CORPUS_CATALOG,
-  resolveOwnedModelLabCorpusIds,
+  resolveModelLabCorpusAccess,
 } from '../../engine/modelLab/catalogs';
 import { computeOptimalGuidance } from '../../engine/training/CapabilityEstimator';
 import { createTrainingPlanValidator } from '../../engine/training/TrainingPlanValidator';
@@ -438,14 +437,22 @@ function ModelLaboratorySection({ defaultName }: { defaultName: string }) {
     initialAllocationSharePercent: 100,
   }));
   const rules = resolveRuleset(state);
-  const ownedCorpusIds = resolveOwnedModelLabCorpusIds(state.dataSources);
+  const actorData =
+    rules.users.enabled && rules.dataEconomy.enabled
+      ? state.dataEconomy.actors.find((actor) => actor.actorId === 'player')
+      : undefined;
+  const corpusAccess = resolveModelLabCorpusAccess(
+    state.dataSources,
+    actorData,
+    rules.dataEconomy.acquiredSourceModelLabCorpusIds,
+  );
   const validator = createTrainingPlanValidator();
   const baseValidation = validator.validate(draft.plan, {
     actorId: 'player',
     availableArchitectureIds: MODEL_LAB_ARCHITECTURE_DEFINITIONS.map(
       (architecture) => architecture.id,
     ),
-    ownedCorpusIds,
+    ownedCorpusIds: corpusAccess.ownedCorpusIds,
     availableAllocationPolicyIds: rules.modelLab.allocationPolicyIds,
   });
   const compatibilityScalingLaw = {
@@ -469,6 +476,9 @@ function ModelLaboratorySection({ defaultName }: { defaultName: string }) {
     runSequence: state.nextTrainingRunSequence ?? 1,
     plan: draft.plan,
     acquiredCorpusIds: state.dataSources,
+    actorData,
+    acquiredSourceModelLabCorpusIds:
+      rules.dataEconomy.acquiredSourceModelLabCorpusIds,
     algorithmicEfficiency: state.research.multipliers.algoEfficiency,
     rulesetId: state.rulesetId,
     seed: state.seed,
@@ -482,6 +492,9 @@ function ModelLaboratorySection({ defaultName }: { defaultName: string }) {
         runSequence: state.nextTrainingRunSequence ?? 1,
         plan: _defaultModelLabPlan(),
         acquiredCorpusIds: state.dataSources,
+        actorData,
+        acquiredSourceModelLabCorpusIds:
+          rules.dataEconomy.acquiredSourceModelLabCorpusIds,
         algorithmicEfficiency: state.research.multipliers.algoEfficiency,
         rulesetId: state.rulesetId,
         seed: state.seed,
@@ -522,11 +535,11 @@ function ModelLaboratorySection({ defaultName }: { defaultName: string }) {
       description: architecture.description,
       available: true,
     })),
-    corpora: MODEL_LAB_CORPUS_CATALOG.map((corpus) => ({
+    corpora: corpusAccess.corpusCatalog.map((corpus) => ({
       id: corpus.id,
       label: _modelLabCorpusLabel(corpus.id),
       availableTokensB: corpus.availableTokensB,
-      owned: ownedCorpusIds.includes(corpus.id),
+      owned: corpusAccess.ownedCorpusIds.includes(corpus.id),
     })),
     validation,
     projection: preparation.ok

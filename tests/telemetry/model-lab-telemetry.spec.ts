@@ -228,16 +228,16 @@ function emptyCursor(): TelemetryCursor {
   };
 }
 
-describe('v0.5 model-laboratory telemetry contract', () => {
-  it('publishes a new v0.5 build, ruleset, and telemetry schema identity', () => {
+describe('model-laboratory telemetry contract', () => {
+  it('publishes the current build, ruleset, and telemetry schema identity', () => {
     expect({
       gameVersion: GAME_VERSION,
       rulesetId: CURRENT_RULESET_ID,
       telemetrySchemaVersion: TELEMETRY_SCHEMA_VERSION,
     }).toEqual({
-      gameVersion: '0.5.0-alpha.1',
-      rulesetId: 'v0.5.0',
-      telemetrySchemaVersion: 3,
+      gameVersion: '0.6.0-alpha.1',
+      rulesetId: 'v0.6.0',
+      telemetrySchemaVersion: 4,
     });
   });
 

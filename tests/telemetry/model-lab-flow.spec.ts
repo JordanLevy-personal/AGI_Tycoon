@@ -83,12 +83,34 @@ function parityState(seed = 58_001): GameState {
   const state = createInitialState(seed);
   const rival = state.rivals[0];
   state.rivals = [rival];
-  state.company.gpus = 100;
+  const retainedActorIds = new Set(['player', rival.id]);
+  const retainedCohorts = state.userMarket.cohorts.filter((cohort) =>
+    retainedActorIds.has(cohort.labId),
+  );
+  state.userMarket = {
+    ...state.userMarket,
+    segmentPopulations: state.userMarket.segmentPopulations.map((population) => {
+      const retainedUsers = retainedCohorts
+        .filter((cohort) => cohort.segmentId === population.segmentId)
+        .reduce((sum, cohort) => sum + cohort.users, 0);
+      return {
+        ...population,
+        unallocatedUsers: population.totalUsers - retainedUsers,
+      };
+    }),
+    cohorts: retainedCohorts,
+  };
+  state.dataEconomy = {
+    actors: state.dataEconomy.actors.filter((actor) =>
+      retainedActorIds.has(actor.actorId),
+    ),
+  };
+  state.company.gpus = 1_000;
   state.company.rentedGpus = 0;
   state.models[0].demandBase = 0;
   state.models[0].demandRamp = undefined;
   state.market.tamGrowthPerQuarter = 0;
-  rival.company.gpus = 100;
+  rival.company.gpus = 1_000;
   rival.company.rentedGpus = 0;
   rival.trainingRuns = [];
   rival.nextTrainingRunSequence = 1;
@@ -273,7 +295,7 @@ describe('model-laboratory UI telemetry flow', () => {
     await Promise.resolve();
     useGame.getState().pause();
 
-    const exported = JSON.parse(useGame.getState().exportTelemetry()) as {
+    const exported = JSON.parse(await useGame.getState().exportTelemetry()) as {
       payload: {
         modelLabEvents: Array<{
           seq: number;
@@ -348,14 +370,34 @@ describe('model-laboratory UI telemetry flow', () => {
 
     const stored = JSON.parse(
       sessionStorage.getItem(TELEMETRY_KEY) ?? 'null',
-    ) as { payload: { modelLabEvents: unknown[] } };
-    expect(stored.payload.modelLabEvents).toHaveLength(records.length);
+    ) as {
+      payload: {
+        modelLabEvents: unknown[];
+        recoveryBaseCursor: { modelLabEvents: number };
+      };
+    };
+    expect(stored.payload.modelLabEvents).toEqual([]);
+    expect(stored.payload.recoveryBaseCursor.modelLabEvents).toBe(
+      records.length,
+    );
+    fetchMock.mockImplementation(async (_input, request) =>
+      request?.method === 'GET'
+        ? new Response(JSON.stringify(exported), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        : new Response(undefined, { status: 204 }),
+    );
     vi.resetModules();
     const reloaded = await import('../../src/ui/store');
     expect(
-      JSON.parse(reloaded.useGame.getState().exportTelemetry()).payload
+      JSON.parse(await reloaded.useGame.getState().exportTelemetry()).payload
         .modelLabEvents,
     ).toEqual(records);
+    const restoredCheckpoint = JSON.parse(
+      sessionStorage.getItem(TELEMETRY_CURSOR_KEY) ?? 'null',
+    ) as { cursor: { modelLabEvents: number } };
+    expect(restoredCheckpoint.cursor.modelLabEvents).toBe(records.length);
   });
 
   it('treats a model-lab-only delta as syncable work', async () => {

@@ -4,8 +4,15 @@ import {
   RIVAL_SERVE_FLOOR_SHARE,
   RIVAL_TRAINING_HOLD_FLOOR_FRACTION,
 } from '../../src/engine/constants';
+import {
+  CURRENT_RULESET_ID,
+  LEGACY_V05_RULESET_ID,
+  resolveRuleset,
+  type RulesetId,
+} from '../../src/engine/core/rules';
+import { perGpuDailyThroughput } from '../../src/engine/_demand';
 import { runDay } from '../../src/engine/simulation';
-import { createInitialState } from '../../src/engine/state';
+import { createInitialState, currentDay } from '../../src/engine/state';
 import { runwayQuartersFromDailyNet } from '../../src/engine/_funding';
 import { DISTRESSED_RUNWAY_QUARTERS } from '../../src/engine/ai/RivalFundingResponse';
 import type {
@@ -25,14 +32,12 @@ import type {
  *
  * The pre-batch-3 cycle answered the *manual*-hold half of this
  * (`_rebalanceRivalTrainingHolds`) and the report kept coming. The half it
- * could not see is the one these tests pin: a rival's serving forecast is
- * structurally zero, because rival models carry no `demandBase` — a rival's
- * book is estimated by `estimateRivalDemand` and settled by the contest, never
- * written back onto the model. So `_planReservations` reads "the whole fleet is
- * idle" for every rival, every day, and an AUTO-reserved run therefore eats the
- * entire cluster. The service response turns runs auto-reserved precisely when
- * serving is unprofitable — which is the cheap doctrine's normal weather — so
- * the *protective* action was the destructive one.
+ * could not see is the one these tests pin: the serving forecast once ignored
+ * the rival's real book. Current rules now derive it from bounded cohort
+ * activity; the `demandBase` written for compatibility reports is not demand
+ * authority. Legacy rules retain their model-level forecast. An AUTO-reserved
+ * run must yield to either authoritative book instead of treating the whole
+ * cluster as idle.
  */
 
 const SEGMENTS: Segment[] = ['developers', 'enterprise', 'massMarket'];
@@ -79,6 +84,50 @@ function settledBook(
   };
 }
 
+function setExactCohortRequest(
+  state: GameState,
+  rival: Rival,
+  gpusRequested: number,
+): void {
+  const model = rival.models[0]!;
+  const cohort = state.userMarket.cohorts.find(
+    (candidate) =>
+      candidate.labId === rival.id && candidate.modelId === model.id,
+  )!;
+  expect(cohort).toBeDefined();
+  const completedDay = currentDay(state) - 1;
+  const humanTokensPerActiveUser =
+    Math.max(0, gpusRequested) *
+    perGpuDailyThroughput(
+      model,
+      rival.research.multipliers.inferenceThroughput,
+    ) *
+    resolveRuleset(state).users.demand.tokensPerEngineUnit;
+  state.userMarket = {
+    ...state.userMarket,
+    cohorts: state.userMarket.cohorts.map((candidate) => {
+      if (candidate.labId !== rival.id) return candidate;
+      const selected = candidate.id === cohort.id;
+      return {
+        ...candidate,
+        users: Math.max(1, candidate.users),
+        active7d: selected ? 1 : 0,
+        active30d: selected ? 1 : 0,
+        usage: {
+          medianTokensPerActiveUser: selected
+            ? humanTokensPerActiveUser
+            : 0,
+          tailShape: 0,
+          maximumTokensPerUser: selected
+            ? humanTokensPerActiveUser
+            : 0,
+        },
+        activityBuckets: [{ day: completedDay, users: selected ? 1 : 0 }],
+      };
+    }),
+  };
+}
+
 /**
  * A rival that served NOTHING yesterday and has its whole cluster on an
  * auto-reserved run. The state the old valve is blind to twice over: it skips
@@ -92,6 +141,7 @@ function labBlackedOut(options: {
   gpusServing: number;
   degradation: number;
   gpusRequested: number;
+  constructCohortBook?: boolean;
   cash?: number;
   netToday?: number;
 }): { state: GameState; rivalId: string } {
@@ -123,6 +173,9 @@ function labBlackedOut(options: {
     gpusRequested: options.gpusRequested,
     ...(options.netToday !== undefined ? { netToday: options.netToday } : {}),
   });
+  if (options.constructCohortBook) {
+    setExactCohortRequest(state, rival, options.gpusRequested);
+  }
   // This is about the daily allocation pass, not about a board meeting.
   rival.decision.nextDecisionDay = 10_000;
   return { state, rivalId: rival.id };
@@ -130,6 +183,77 @@ function labBlackedOut(options: {
 
 function rivalAfterOneDay(state: GameState, rivalId: string): Rival {
   return runDay(state, []).state.rivals.find((entry) => entry.id === rivalId)!;
+}
+
+function forecastAuthorityLab(rulesetId: RulesetId): {
+  state: GameState;
+  rivalId: string;
+} {
+  const state = createInitialState(606_011, { rulesetId });
+  state.dayOfQuarter = 10;
+  const rival = state.rivals[0]!;
+  rival.company.gpus = 200;
+  rival.company.rentedGpus = 0;
+  rival.company.rentals = {};
+  rival.company.autoRentedGpus = 0;
+  rival.company.autoRent = {
+    enabled: true,
+    maxRatePerQuarter: 1_000_000,
+    maxGpus: 500,
+  };
+  // Current rules project the prior cohort request into this legacy field for
+  // reports. It must not become demand authority again in a rival shell.
+  rival.models[0]!.demandBase = 1_000_000_000;
+  rival.lastDayStats = settledBook(rival, 9, {
+    gpusServing: 20,
+    degradation: 0,
+    gpusRequested: 20,
+  });
+  rival.decision.nextDecisionDay = 10_000;
+  return { state, rivalId: rival.id };
+}
+
+function alternatingActivitySpikeLab(): {
+  state: GameState;
+  rivalId: string;
+} {
+  const result = forecastAuthorityLab(CURRENT_RULESET_ID);
+  const rival = result.state.rivals.find(
+    (candidate) => candidate.id === result.rivalId,
+  )!;
+  for (const model of rival.models) {
+    model.demandBase = 0;
+  }
+  const cohort = result.state.userMarket.cohorts.find(
+    (candidate) =>
+      candidate.labId === rival.id &&
+      candidate.modelId === rival.models[0]!.id,
+  )!;
+  expect(cohort.users).toBeGreaterThan(0);
+  result.state.userMarket = {
+    ...result.state.userMarket,
+    cohorts: result.state.userMarket.cohorts.map((candidate) =>
+      candidate.id === cohort.id
+        ? {
+            ...candidate,
+            active7d: candidate.users,
+            active30d: candidate.users,
+            usage: {
+              medianTokensPerActiveUser: 1_000_000_000_000_000,
+              tailShape: 0,
+              maximumTokensPerUser: 1_000_000_000_000_000,
+            },
+            // Day 10 is planned from completed Day 9 activity. This high
+            // bucket after a quiet Day 8 is known at tick start.
+            activityBuckets: [
+              { day: 8, users: 1 },
+              { day: 9, users: candidate.users },
+            ],
+          }
+        : candidate,
+    ),
+  };
+  return result;
 }
 
 describe("a rival's serving forecast is the book it was actually asked for", () => {
@@ -156,11 +280,39 @@ describe("a rival's serving forecast is the book it was actually asked for", () 
       gpusServing: 0,
       degradation: 1,
       gpusRequested: 120,
+      constructCohortBook: true,
     });
 
     const after = rivalAfterOneDay(state, rivalId);
 
     expect(after.lastDayStats!.gpusServing).toBeGreaterThan(0);
+  });
+
+  it('ignores the compatibility demand curve under current rules', () => {
+    const { state, rivalId } = forecastAuthorityLab(CURRENT_RULESET_ID);
+
+    const after = rivalAfterOneDay(state, rivalId);
+
+    // The current cohort book fits inside the 200-GPU fleet. The large
+    // compatibility projection and injected settled history must not be
+    // re-run through the legacy curve.
+    expect(after.company.autoRentedGpus).toBe(0);
+  });
+
+  it('retains the model demand curve as authority under tagged v0.5 rules', () => {
+    const { state, rivalId } = forecastAuthorityLab(LEGACY_V05_RULESET_ID);
+
+    const after = rivalAfterOneDay(state, rivalId);
+
+    expect(after.company.autoRentedGpus).toBeGreaterThan(0);
+  });
+
+  it('forecasts a deterministic current-day spike from assigned cohort activity', () => {
+    const { state, rivalId } = alternatingActivitySpikeLab();
+
+    const after = rivalAfterOneDay(state, rivalId);
+
+    expect(after.company.autoRentedGpus).toBeGreaterThan(0);
   });
 });
 
@@ -173,6 +325,7 @@ describe('serve-first: training yields to a paying book', () => {
       gpusServing: 0,
       degradation: 1,
       gpusRequested: 120,
+      constructCohortBook: true,
     });
 
     const after = rivalAfterOneDay(state, rivalId);
@@ -208,6 +361,7 @@ describe('serve-first: training yields to a paying book', () => {
       degradation: 1,
       // A book that would swallow the fleet twice over.
       gpusRequested: 400,
+      constructCohortBook: true,
     });
 
     const after = rivalAfterOneDay(state, rivalId);

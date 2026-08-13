@@ -18,6 +18,7 @@ import {
   decodeTelemetryEnvelope,
 } from '../../src/telemetry/envelope';
 import { TELEMETRY_SCHEMA_VERSION } from '../../src/version';
+import legacyV05TelemetryFixture from '../fixtures/telemetry/v0.5.0-alpha.1.json';
 
 type Row = Record<string, unknown>;
 
@@ -105,7 +106,7 @@ afterEach(() => {
 
 describe('telemetry ruleset identity across schemas', () => {
   it('keeps ruleset and difficulty identity in every delta', () => {
-    expect(TELEMETRY_SCHEMA_VERSION).toBe(3);
+    expect(TELEMETRY_SCHEMA_VERSION).toBe(4);
     const session = makeSession('delta-identity', 'ruleset-v0.4-frontier', 'frontier');
     const snapshot = structuredClone(session);
 
@@ -129,12 +130,12 @@ describe('telemetry ruleset identity across schemas', () => {
     const { useGame } = await import('../../src/ui/store');
     useGame.getState().newGame({ difficultyId: 'frontier' });
 
-    const exported = JSON.parse(useGame.getState().exportTelemetry());
+    const exported = JSON.parse(await useGame.getState().exportTelemetry());
     const stored = JSON.parse(
       sessionStorage.getItem('agi-tycoon-telemetry-v1') ?? 'null',
     );
 
-    expect(exported.schemaVersion).toBe(3);
+    expect(exported.schemaVersion).toBe(4);
     expect(exported.payload.rulesetId).toEqual(expect.any(String));
     expect(exported.payload.difficultyId).toBe('frontier');
     expect(exported.rulesetId).toBe(exported.payload.rulesetId);
@@ -156,7 +157,7 @@ describe('telemetry ruleset identity across schemas', () => {
     expect(
       db.prepare('SELECT * FROM runs WHERE id = ?').get('sqlite-identity'),
     ).toMatchObject({
-      telemetry_schema_version: 3,
+      telemetry_schema_version: 4,
       ruleset_id: 'ruleset-v0.4-frontier',
       difficulty_id: 'frontier',
     });
@@ -226,6 +227,24 @@ describe('telemetry ruleset identity across schemas', () => {
       ruleset_id: LEGACY_V031_RULESET_ID,
       difficulty_id: 'challenger',
     });
+  });
+
+  it('keeps the frozen schema-three v0.5 ruleset identity on the SQLite run', () => {
+    const { db, store } = openStore();
+    const source = structuredClone(legacyV05TelemetryFixture);
+    const snapshot = structuredClone(source);
+
+    store.writeSession(source as never);
+
+    expect(
+      db.prepare('SELECT * FROM runs WHERE id = ?').get(source.runId),
+    ).toMatchObject({
+      telemetry_schema_version: 3,
+      game_version: '0.5.0-alpha.1',
+      ruleset_id: 'v0.5.0',
+      difficulty_id: 'challenger',
+    });
+    expect(source).toEqual(snapshot);
   });
 
   it.each([

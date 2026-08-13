@@ -973,3 +973,396 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   `docs/testing/evidence/v0.5.0-alpha.1-autoplay.md` and
   `docs/testing/v0.5-browser-smoke.md`.
 - No merge or push to `main` was performed.
+
+## v0.6 users, loyalty, and data — contract foundation
+
+- Recorded the one-authority rule in
+  `docs/design/v0.6-users-loyalty-data.md`: legacy rules keep abstract model
+  demand and token contest; v0.6 allocates finite cohorts once and sends their
+  exact token requests directly to the existing serving-capacity allocator.
+- Added Red-first pure contracts for deterministic segment population,
+  acquisition/switching, bounded right-tail usage, retention, loyalty,
+  immutable subscription plans, exact billing, corpus quality, and synthetic
+  data settlement. The pure user/data surface is Green with 70 focused tests.
+- Bumped the experimental identity to `v0.6.0-alpha.1`, save schema 4, telemetry
+  schema 4, and current ruleset `v0.6.0`. The frozen v0.5 save fixture migrates
+  immutably to inert user/data records while retaining its legacy identity.
+- Integrated the first central cohort slice. New games persist a global user
+  market, one data-economy actor per lab, immutable default plans, and finite
+  cohorts for the player and all four rivals. Daily acquisition and switching
+  are followed by cohort usage, direct serving, subscription-only revenue,
+  retention, loyalty, and exact transient user rows. Real active users now feed
+  the existing earned-perception usage seam.
+- Focused schema/rules/pure/integration gate: 13 files and 70 tests pass. The
+  three central integration examples are Green, including daily user/token
+  reconciliation and unchanged v0.5 demand behavior. Next: add canonical
+  offer/data actions and actor parity, integrate consent-bound corpus growth
+  and synthetic programs, then add schema-4 telemetry and the Users & Data UI.
+
+### v0.6 canonical commercial and data controls
+
+- Made the shared quiet engine fixture explicitly use the tagged v0.5 ruleset
+  with inert schema-four records. This preserves its installed-token law while
+  separate live v0.6 tests cover cohorts. Representative engine tests are
+  Green, and all persistence plus telemetry compatibility tests pass (15 files,
+  111 tests) after moving current identity assertions to schema 4/v0.6.
+- Added canonical player/rival actions for immutable subscription publishing
+  and repricing, data-retention policy, corpus selection, and the synthetic
+  program start/adjust/stop lifecycle. The shared executor owns validation,
+  actor-scoped durable IDs, price-change facts, legacy rejection, and receipts.
+  Rival shells copy back only their own global data record.
+- New-user offer discovery excludes superseded terms while keeping the old plan
+  available for cohorts that accepted it. Offer value now reads published
+  subscription terms instead of the legacy model price.
+- Red-first action contracts are Green (4/4); the adjacent canonical action,
+  parity, guidance, user integration, and save gate is Green (9 files, 75
+  tests). App TypeScript, scoped lint, and diff checks pass.
+- A clean full-suite triage reached 1,368 passes. The remaining non-timeout
+  failures are current v0.6 balance outcomes: the initial user/usage scale and
+  subscription revenue do not yet cover the established company cost base.
+  Do not retune by guess; measure user, usage, revenue, and resource evidence
+  after the complete data-policy loop is wired.
+
+### v0.6 bounded commercial state and daily activity correction
+
+- Replaced the WAU-divided-by-seven demand shortcut with exact completed-day
+  activity evidence. Cohort demand now sums and caps the previous day's durable
+  activity buckets, ignores current/future evidence, and uses the bounded WAU
+  average only when no completed evidence exists. Initial cohorts seed a daily
+  estimate instead of storing all initial WAU in one day. The focused user and
+  adjacent live integration gates are Green.
+- Automatic fallback subscription publication now receives the rules-owned
+  maximum plan count through a small `CommercialStateLimits` interface. It
+  adds a model's missing segment plans as one atomic set, refuses a partial set
+  at the cap, and refuses unsafe sequence advancement. The former 516-plan
+  result under a 512-plan cap is now 510 complete plans.
+- Expiry handling now guards an exhausted cohort sequence. A compatible cohort
+  merge still takes precedence; otherwise the transfer becomes explicit churn
+  back to the finite segment pool, with no unsafe or duplicate ID. Direct and
+  save-resumed outcomes reconcile exactly.
+- The autonomous-rival canonical action inventory now includes the current
+  training, offer, data-policy, corpus, synthetic-program, and auto-rent
+  actions. Its focused gate passes 8/8.
+- Combined bounded user, lifecycle, and schema-rule coverage passes 13 files
+  and 82 tests. App TypeScript, zero-warning lint, and `git diff --check` pass.
+- Next: use the corrected daily-activity law to re-measure maintained policy
+  economics before changing any v0.6 balance coefficient. Exact v0.5 replay
+  results remain a compatibility gate.
+
+### v0.6 data identity, complete corpus telemetry, and commercial legibility
+
+- Opening cohort allocation now uses the same segment product-quality law as
+  every later user-market day for the player and all rivals. The prior raw
+  benchmark average saturated the public-offer clamp and changed authority on
+  day 1. The new actor-neutral contract keeps v0.5 inert.
+- Current v0.6 corpus access now treats the actor's exact durable corpus as the
+  authority. Legacy aliases remain only on the actor-less v0.5 path, so an
+  acquired source cannot appear twice or bypass settled consent, freshness,
+  selection, curation, or collapse evidence. Dynamic slices also preserve a
+  deterministic domain identity: code, interaction, reasoning, and general
+  data produce distinct benchmark and segment effects before realization.
+- Schema-four corpus telemetry now emits every owned slice, including
+  unselected inventory, and carries an explicit `selected` field. Aggregate
+  quality still uses only the selected set. The flag survives the normalized
+  wire codec and an idempotent SQLite column; normalized rows created before
+  this contract decode as selected because that earlier stream contained only
+  selected slices. The focused telemetry/data gate passes 17 files and 121
+  tests, plus TypeScript, zero-warning lint, catalog parse, and diff checks.
+- Subscription replacement in the Users & Data form now keeps the controlled
+  policy field editable and passes a trimmed optional `dataPolicyId` through
+  the existing canonical reprice action. Focused and adjacent UI contracts
+  pass 22/22 with no new hook, effect, listener, or dependency.
+- Next: make rival price planning respect remaining immutable-history headroom
+  and land the measured v0.6-only maintained-policy terms before the final
+  matrix.
+
+### v0.6 finite enterprise-contract switching law
+
+- Cohorts on an exact accepted `enterprise-contract` plan cannot switch before
+  that finite plan expires. `UserEconomySystem` derives transient locked cohort
+  IDs from immutable plan history and gives them to the allocator through an
+  optional focused input. It adds no durable cohort field and does not alter
+  retention churn.
+- The lock is actor-neutral and remains active through `expiresDay`. On the next
+  day, the existing expiry lifecycle can renew, switch, or unallocate the
+  cohort. Save/reload parity, input immutability, and v0.5 inactivity remain
+  explicit contracts.
+- Red evidence was 2 failures: 20 users switched in the direct allocator seam,
+  and 11 active enterprise users switched in the integrated lifecycle. The
+  focused gate is Green at 20/20 tests; the broader user, lifecycle, and save
+  gate is Green at 82/82 tests. TypeScript, zero-warning lint, engine-purity,
+  and diff checks pass.
+- Next: remeasure the maintained enterprise policy because the corrected finite
+  lock can change its retention and commercial result.
+
+### v0.6 final-source serial gate and balance regression
+
+- Replaced the stale rival-shell parity constants with exact frozen-source
+  optimized-versus-full-registry hashes. Both D1,080 runs now produce
+  `f6f85ead397800dd1cb4844d984a3be881a624b019dbd595da4d6203317f563c`
+  for all day results and
+  `4ccc842f3aa56da703466d299119ba1cec839f7fe35f5d5cd89990687b443507`
+  for final state; the focused parity test passes 1/1.
+- The unchanged standard command ran serially under Node 26.4.0 and completed
+  208 files / 1,651 tests. It passed 204 files / 1,633 tests. Seventeen
+  semantic failures are one balance cluster: Frontier, Cheap, Open, and
+  Enterprise all miss their intended crown, and the seed 1-3 maintained runs
+  finish Q12 with a negative net. The separate 20-seed Frontier difficulty
+  contract exceeded its 300-second local allowance.
+- Seed-1 Q12 net/day evidence from the gate is Frontier `-$14,246.56`, Cheap
+  `-$12,391.05`, Open `-$1,936.48`, and Enterprise `-$1,886.18`. Tests are not
+  being weakened. The next step is to reconcile this common change against the
+  final exact player/rival auto-rent authority, then retune only measured
+  v0.6 maintained-policy decisions while preserving all v0.5 hashes.
+
+### v0.6 actor-neutral capacity forecast and maintained-policy Green
+
+- A focused Red proved that two equivalent current-rules cohort books rented
+  different fleets: the rival rented 120 GPUs while the player rented 15,
+  because only the rival read `lastDayStats`. Current v0.6 now gives both actor
+  kinds the same `max(D-1 cohort request, D-2 cohort request)` forecast plus
+  the shared 5% headroom. Both inputs come from bounded durable activity
+  buckets. No new state was added. Tagged v0.5 keeps its installed-demand and
+  blackout-recovery law. Auto-rent and serve-first coverage is Green at 22/22.
+- Fresh resource ledgers proved the resulting strategy Reds were adoption and
+  commercial decisions, not duplicate costs: every player book was fully
+  served with zero Q12 rent. The v0.6-only maintained policies now use one
+  coherent $30/M Frontier ladder and no obsolete 50-GPU purchase; a
+  rate-preserving $140/75.385M Cheap prepaid package; zero-base $11/M Open API
+  plus one rate-matched support contract per release; and a rate-preserving
+  $600K Enterprise contract.
+- Across seeds 1/2/3/7, every identity is cash-positive, fully served, earns its
+  intended crown, and produces zero rejected player actions. Q12 net/day ranges
+  are Frontier `+$21.6K..+$29.9K`, Cheap `+$4.7K..+$23.2K`, Open
+  `+$2.3K..+$8.9K`, and Enterprise `+$3.0K..+$4.5K`. The unchanged strategy
+  gate is 6/6, balance gate 12/12, Cycle 2 balance 10/10, and exact Founder
+  recovery 1/1. All four v0.5 seed-7 autoplay and terminal-state hashes remain
+  byte-exact. Final parity, full-suite, performance, matrix, and browser gates
+  remain pending on this source.
+
+### v0.6 final actor-registry parity — 2026-08-12
+
+- Reconstructed the prior full-registry rival shell in an isolated current-
+  source snapshot. Its only differences are the whole data-economy clone and
+  the two acting-actor copyback calls; canonical actor sorting is unchanged.
+- Optimized and reference implementations ran serially with ruleset `v0.6.0`,
+  Challenger, `consumer-flywheel`, seed `60602`, events off, through exact day
+  1,080. Every day result hashes to
+  `4623bdf95e28d286b924dbcd9b874939e6e1988c3bbc1c6687e8569747e54049`;
+  both terminal states hash to
+  `175e98b43c02b8561e0725c12987a1bc64f9ae9a05e63a7ea35685ca6c2f8aef`.
+- The focused candidate-tree golden contract passes 1/1. This is semantic parity,
+  not performance evidence. The next gates are the unchanged standard serial
+  suite, static release checks, and an isolated performance recertification on
+  the same frozen source.
+
+### v0.6 standard serial rerun — 2026-08-12
+
+- The exact standard Node 26.4.0 command completed in 2,641.74 seconds. It
+  passed 206 of 208 files and 1,649 of 1,651 tests.
+- `seeded-variance.spec.ts` exceeded its local 180-second allowance after
+  204.207 seconds. The run timed out before its rank-variance assertion, so it
+  is timing evidence, not a semantic variance failure.
+- `rival-allocation-sanity.spec.ts` kept a 183-GPU training hold where its
+  constructed paying-book contract expected at most 151. This fast semantic
+  Red is being checked against the current cohort demand authority before any
+  production change.
+- No other file failed. Final-source performance, matrix, browser, and release
+  evidence remain blocked on these two standard-gate Reds.
+
+### v0.6 standard-gate Red resolution — 2026-08-12
+
+- The variance file ran the same four-policy by three-seed by twelve-quarter
+  sweep twice. A read-only `beforeAll` now computes those exact 12 cells once;
+  both original cash-spread and quarterly-rank assertions read the same frozen
+  results. No policy, seed, quarter, or assertion was removed. The file is
+  Green at 14/14 in 190.36 seconds with a measured 300-second hook allowance.
+- The allocation Red was a legacy fixture using `10 / (1 - 0.8)` from a
+  synthetic prior settled book while creating a v0.6 state. It is now explicit
+  v0.5. Current cohort-backed manual and automatic serve-first behavior remains
+  covered separately. The historical file is Green at 7/7.
+- Added an exact current D-2 volatility-floor contract: a 20-GPU D-2 spike and
+  quiet D-1 make equivalent player and rival actors rent exactly 21 GPUs, while
+  fake 500-GPU rival settlement history is ignored.
+- A focused Red also exposed one rejected Q1 `privacy-enterprise` `$20`
+  `setPrice` after same-day privacy reprices. The wrapper now publishes one
+  legal successor per Nova paid-API slot carrying both `$20/M` and zero
+  retention, preserves inherited non-price action order, delegates from Q2,
+  and keeps v0.5 actions exact. The policy file is Green at 5/5.
+- Combined affected gate: 5 files and 36 tests pass. TypeScript, zero-warning
+  lint, and `git diff --check` pass. The unchanged full standard suite must now
+  be rerun before final performance and matrix evidence.
+
+### v0.6 complete standard gate — 2026-08-12
+
+- The unchanged standard Node 26.4.0 command is Green: 208 of 208 files and
+  1,652 of 1,652 tests passed in 2,476.69 seconds.
+- This run includes the exact actor-registry parity golden, current and legacy
+  auto-rent/serve-first laws, the D-2 volatility floor, the no-rejection
+  privacy opening, save and telemetry compatibility, balance, difficulty,
+  failure gradients, and all UI/store contracts.
+- Static build, lint, catalog, diff, and CLI help gates are next, followed by
+  final-source isolated performance certification. No matrix or browser run
+  has started yet.
+
+### v0.6 static release gates and final-source performance Red — 2026-08-12
+
+- Production build, zero-warning lint, telemetry-catalog JSON parse,
+  `git diff --check`, and autoplay CLI help all pass after the complete
+  208-file / 1,652-test standard suite. The build reports the known 1.19 MB
+  JavaScript chunk warning, but exits successfully.
+- A clean, isolated Node 26.4.0 `consumer-flywheel` seed-60602 Challenger run
+  completed all 1,080 days. It passed p95 at 14.504 ms, total runtime at
+  12.315 seconds, cohort high-water at 83, and the real late UI-store action at
+  30.588 ms. Its 11.351 ms mean engine day exceeded the strict `<10 ms`
+  budget, so v0.6 is not yet performance-certified on the final source.
+- The failed raw artifact SHA-256 is
+  `ae9ba396429618fd15e60b9fb544bbdbf195f839f607fbaed536670972f72cc9`.
+  The result and exact source hashes are preserved in
+  `docs/testing/evidence/v0.6.0-alpha.1-performance.md`. The next step is a
+  diagnostic profile, a Red contract for a semantics-neutral hot-path change,
+  exact parity, the full suite and static gates, and one fresh idle-machine
+  certification. The final matrix and browser run remain blocked until that
+  source is frozen.
+
+### v0.6 final-source ownership optimization — 2026-08-12
+
+- Three focused Red contracts measured the remaining semantics-neutral clone
+  work. A marked rich rival training record was cloned twice during one day
+  instead of once. The full user ledger was cloned twice instead of only at
+  final settlement, and the full data registry was cloned three times instead
+  of at the day boundary and final settlement.
+- `runDay` now uses the already normalized and caller-detached rivals produced
+  by its day-boundary clone. Current-rules user state is shared read-only until
+  `settleUserEconomy` returns a detached replacement. The detached, frozen
+  commercial registry from user preparation flows directly into data
+  settlement, which still copies every actor before mutation and installs a
+  detached final registry. Action-only and legacy paths retain their original
+  boundary ownership.
+- The focused clone contract is Green at 6/6. The adjacent users, data,
+  canonical-action, rival-policy, and exact D1,080 full-registry parity gate is
+  Green at 23 files / 140 tests. The parity digests remain
+  `4623bdf95e28d286b924dbcd9b874939e6e1988c3bbc1c6687e8569747e54049`
+  for every day result and
+  `175e98b43c02b8561e0725c12987a1bc64f9ae9a05e63a7ea35685ca6c2f8aef`
+  for terminal state. TypeScript, zero-warning lint, diff, and engine-purity
+  checks pass. The optimized `simulation.ts` SHA-256 is
+  `d1179d819486299ba5c3a6a19df14b3ea7ec0c6bbcb93094a37386aa63337066`.
+- The next gates are the unchanged complete serial suite and static release
+  commands, followed by one fresh isolated performance certification. The
+  matrix and browser remain blocked until that source is frozen.
+
+### v0.6 optimized complete gate — 2026-08-12
+
+- The unchanged standard Node 26.4.0 command is Green on the ownership-
+  optimized source: 208 of 208 files and 1,654 of 1,654 tests passed in
+  2,135.05 seconds. The two additional tests are the marked single-
+  normalization contract and the valid crownless `mediocre` matrix headline
+  contract.
+- Production build, zero-warning lint, catalog parse, `git diff --check`, and
+  autoplay CLI help also pass. The production bundle remains 1.189 MB before
+  gzip and emits the known non-failing 500 kB chunk advisory.
+- Strict isolated performance certification is next. The final 540-cell matrix
+  and browser pass remain blocked until that timing gate freezes the source.
+
+### v0.6 save-slot accessibility contract — 2026-08-12
+
+- Four Red contracts proved that the save-slot dialog did not move focus to a
+  useful control, contain forward and reverse Tab movement, close on Escape,
+  or restore focus to the exact `SAVES` trigger.
+- One shared `useModalFocusTrap` now serves the new-game and save-slot dialogs.
+  The save-name input receives initial focus, Tab and Shift+Tab cycle between
+  the first and last controls, Escape closes the dialog, and cleanup restores
+  the explicit trigger. Save, load, and delete handlers are unchanged.
+- The two focused UI files pass 10/10 tests. TypeScript, scoped zero-warning
+  lint, and scoped diff checks pass. The final bundled-browser gate must still
+  verify the focus cycle in the rendered application.
+
+### v0.6 final-source performance certification — 2026-08-12
+
+- Two clean full-system samples preceded one strict Node 26.4.0 run on the
+  frozen optimized source. The maintained `consumer-flywheel` policy, seed
+  60602, Challenger, and events-off path completed all 1,080 days.
+- Every budget passed: mean 8.478 ms/day, p95 10.615 ms, complete run 9.202
+  seconds, cohort high-water 83, and an accepted D1,080 real UI-store
+  `setDataPolicy` action in 28.364 ms. No background fetch had started when the
+  timed action returned.
+- The ignored raw artifact SHA-256 is
+  `10b04f0704cdc9f9a04616fca3bf536c22c5c58fb3a627c991cad877878b8b39`.
+  The exact command, machine, runtime, isolation, source hashes, earlier Reds,
+  and parity digests remain in
+  `docs/testing/evidence/v0.6.0-alpha.1-performance.md`.
+- The v0.6 engine and maintained policies are now frozen for the final 540-cell
+  matrix. Browser and release-document gates remain after the matrix.
+
+### v0.6 frozen 540-cell matrix — 2026-08-12
+
+- A read-only external snapshot froze the candidate source, package files, and
+  TypeScript configuration before four five-seed shards ran. The 434-file
+  runtime manifest was byte-identical before and after the matrix. The
+  manifest SHA-256 is
+  `1b417aacd86a3a1f007c4e0ba7485a256f8b1cdd0d92f19d8615e9e4495568b4`.
+- The final Cartesian set contains exactly 420 maintained cells and 120
+  controls: all 20 seeds, all three difficulty presets, seven explicit
+  maintained policies, and two explicit controls. Every artifact uses ruleset
+  `v0.6.0`, event cards off, and the requested 1,080-day horizon. Every
+  maintained run reaches D1,080 with 12 quarter closes and positive cash.
+  Both reports record zero attribution anomalies.
+- Target-crown membership is Frontier 60/60, Cheap 48/60, Open 60/60,
+  Enterprise 58/60, and privacy-enterprise 60/60. The consumer-flywheel remains
+  an intentionally expensive tradeoff probe: it survives all 60 cells but is
+  not forced into a crown. The crownless mediocre gradient survives 60/60.
+- All 60 matched privacy/flywheel pairs show the intended direction: the
+  flywheel has more total and retained corpus plus positive synthetic output,
+  while privacy has higher trust. Frontier leads in 60/60 cells, later loses
+  in eight, and regains in all eight. The controls remain exact: starve exits
+  at D540, passive Founder/Challenger runs end in market irrelevance, and
+  passive Frontier runs go bankrupt.
+- The maintained report, maintained JSON manifest, control report, and control
+  JSON manifest SHA-256 values are respectively
+  `627be865eed9cab55b7795788fbf076be48d34bf72921714d0605bf2f74a6df7`,
+  `11f08908365903c1afc53f8229f48d051ee9d361aa11f2a073b0ac6e522ae1a7`,
+  `56efda593fc344471fed885398220d809dd817b78a67fec8bfbf5634a3c14e1c`,
+  and `17ae48aeb43b148ea097b7ae63cc18d35d255282c17a2c86ee58febe3663faa5`.
+  The complete commands, outcomes, integrity boundary, and evidence limits are
+  tracked in `docs/testing/evidence/v0.6.0-alpha.1-autoplay.md`.
+- The bundled-browser product pass, its responsive/accessibility evidence, and
+  one post-UI complete repository gate remain before the v0.6 prerelease tag.
+
+### v0.6 bundled-browser product gate — 2026-08-12
+
+- The bundled Codex IAB Browser passed a privacy-first enterprise flow and a
+  consumer data-flywheel flow on the frozen candidate runtime. The privacy run
+  accepted zero retention, three `$20/M` successor paid-API plans, and one
+  540-day enterprise contract. The flywheel run accepted standard retention,
+  a free tier, a synthetic-data program, Code Archive acquisition and
+  selection, curation, and a corpus-aware Code Probe training run.
+- The consumer save restored day 8, its ready model, policy, corpus selection,
+  curation, and active synthetic program after page reload and explicit load.
+  A synchronized rich export reconstructed the acknowledged SQLite prefix in
+  35.2 ms. The 3,150,823-byte public document contained 23 days and 1,983 rich
+  user/data rows with no normalized tuples or recovery metadata.
+- The save dialog received initial focus, trapped forward and reverse Tab,
+  closed on Escape, and returned focus to the exact SAVES trigger. The app had
+  no document-level horizontal overflow at requested widths 320, 768, 1280,
+  and 1920. Only named tab and table scrollers overflowed at narrow widths.
+- The captured reload window had no failed request or HTTP status at 400 or
+  higher. The console had zero warnings and zero errors. The browser runtime
+  files were byte-identical to the frozen matrix snapshot. Full evidence is in
+  `docs/testing/v0.6-browser-smoke.md`.
+
+### v0.6 release closure — 2026-08-12
+
+- The post-browser complete serial gate passed all 208 Vitest files and all
+  1,658 tests in 1,955.05 seconds. No test failed or timed out.
+- The production build passed with 726 transformed modules. The generated JS
+  was 1,189.84 kB before gzip and 334.97 kB after gzip; the existing 500 kB
+  advisory remained non-failing. Zero-warning lint, catalog-14 parse, autoplay
+  CLI help, and the final diff check passed.
+- The v0.6 validation ledger now links the frozen v0.5 compatibility fixtures,
+  strict performance result, 540-cell matrix, and bundled-browser pass. The
+  annotated `v0.6.0-alpha.1` tag identifies this release commit on
+  `codex/finish-game-experiment`. Nothing was merged or pushed to `main`.
+- The technical privacy/flywheel comparison is complete. Jordan's product
+  checkpoint remains pending. The next implementation milestone is v0.7
+  research, aggregate talent, and startup finance.

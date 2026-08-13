@@ -20,6 +20,23 @@ import type {
   SequencedTelemetryModelPerceptionUpdate,
   TelemetryModelPerceptionUpdate,
 } from './modelPerception.js';
+import type {
+  SequencedTelemetryCohortDailyState,
+  SequencedTelemetryCorpusSliceState,
+  SequencedTelemetryDataPolicyOutcome,
+  SequencedTelemetrySyntheticSettlement,
+  SequencedTelemetryUserFlow,
+  TelemetryCohortDailyState,
+  TelemetryCorpusSliceState,
+  TelemetryDataPolicyOutcome,
+  TelemetrySyntheticSettlement,
+  TelemetryUserFlow,
+} from './userData.js';
+import {
+  isNormalizedUserDataTelemetry,
+  type NormalizedTelemetryRow,
+  type NormalizedUserDataDictionary,
+} from './userDataNormalization.js';
 
 export type {
   SequencedTelemetryModelLabEvent,
@@ -29,6 +46,18 @@ export type {
   SequencedTelemetryModelPerceptionUpdate,
   TelemetryModelPerceptionUpdate,
 } from './modelPerception.js';
+export type {
+  SequencedTelemetryCohortDailyState,
+  SequencedTelemetryCorpusSliceState,
+  SequencedTelemetryDataPolicyOutcome,
+  SequencedTelemetrySyntheticSettlement,
+  SequencedTelemetryUserFlow,
+  TelemetryCohortDailyState,
+  TelemetryCorpusSliceState,
+  TelemetryDataPolicyOutcome,
+  TelemetrySyntheticSettlement,
+  TelemetryUserFlow,
+} from './userData.js';
 
 export type EventMode = 'off' | 'experimental';
 
@@ -47,6 +76,16 @@ export interface TelemetryCursor {
   modelLabEvents?: number;
   /** Optional so schema-2 checkpoints remain resumable without migration. */
   modelPerceptionUpdates?: number;
+  /** Optional so schema-3 checkpoints remain resumable without migration. */
+  cohortDailyStates?: number;
+  /** Optional so schema-3 checkpoints remain resumable without migration. */
+  userFlows?: number;
+  /** Optional so schema-3 checkpoints remain resumable without migration. */
+  dataPolicyOutcomes?: number;
+  /** Optional so schema-3 checkpoints remain resumable without migration. */
+  corpusSliceStates?: number;
+  /** Optional so schema-3 checkpoints remain resumable without migration. */
+  syntheticSettlements?: number;
 }
 
 export interface TelemetryCheckpoint {
@@ -136,6 +175,31 @@ export interface TelemetrySessionInput {
   modelLabEvents?: TelemetryModelLabEvent[];
   /** Absent on schema-2 sessions. Current sessions initialize this to `[]`. */
   modelPerceptionUpdates?: TelemetryModelPerceptionUpdate[];
+  /** Absent on schema-3 sessions. Current sessions initialize this to `[]`. */
+  cohortDailyStates?: Array<
+    TelemetryCohortDailyState | NormalizedTelemetryRow
+  >;
+  /** Absent on schema-3 sessions. Current sessions initialize this to `[]`. */
+  userFlows?: Array<TelemetryUserFlow | NormalizedTelemetryRow>;
+  /** Absent on schema-3 sessions. Current sessions initialize this to `[]`. */
+  dataPolicyOutcomes?: Array<
+    TelemetryDataPolicyOutcome | NormalizedTelemetryRow
+  >;
+  /** Absent on schema-3 sessions. Current sessions initialize this to `[]`. */
+  corpusSliceStates?: Array<
+    TelemetryCorpusSliceState | NormalizedTelemetryRow
+  >;
+  /** Absent on schema-3 sessions. Current sessions initialize this to `[]`. */
+  syntheticSettlements?: Array<
+    TelemetrySyntheticSettlement | NormalizedTelemetryRow
+  >;
+  /** Present only when the five schema-4 streams use normalized wire rows. */
+  userDataEncoding?: 'normalized-v1';
+  /** Lossless dimension and reason labels shared by normalized wire rows. */
+  userDataDictionary?: NormalizedUserDataDictionary;
+  /** Absolute sequence base for a compact tab-local recovery tail. Public
+   * sessions omit it and therefore start every stream at zero. */
+  recoveryBaseCursor?: TelemetryCursor;
 }
 
 export interface TelemetryTerminalState {
@@ -201,6 +265,28 @@ export interface TelemetryDeltaPayload {
   modelLabEvents?: SequencedTelemetryModelLabEvent[];
   /** Absent when decoding or forwarding schema-2 telemetry. */
   modelPerceptionUpdates?: SequencedTelemetryModelPerceptionUpdate[];
+  /** Absent when decoding or forwarding schema-3 telemetry. */
+  cohortDailyStates?: Array<
+    SequencedTelemetryCohortDailyState | NormalizedTelemetryRow
+  >;
+  /** Absent when decoding or forwarding schema-3 telemetry. */
+  userFlows?: Array<SequencedTelemetryUserFlow | NormalizedTelemetryRow>;
+  /** Absent when decoding or forwarding schema-3 telemetry. */
+  dataPolicyOutcomes?: Array<
+    SequencedTelemetryDataPolicyOutcome | NormalizedTelemetryRow
+  >;
+  /** Absent when decoding or forwarding schema-3 telemetry. */
+  corpusSliceStates?: Array<
+    SequencedTelemetryCorpusSliceState | NormalizedTelemetryRow
+  >;
+  /** Absent when decoding or forwarding schema-3 telemetry. */
+  syntheticSettlements?: Array<
+    SequencedTelemetrySyntheticSettlement | NormalizedTelemetryRow
+  >;
+  /** Present only when the five schema-4 streams use normalized wire rows. */
+  userDataEncoding?: 'normalized-v1';
+  /** Lossless dimension and reason labels shared by normalized wire rows. */
+  userDataDictionary?: NormalizedUserDataDictionary;
   ending?: TelemetryTerminalMetadata['ending'];
   terminalState?: TelemetryTerminalMetadata['terminalState'];
 }
@@ -235,6 +321,13 @@ function isCursor(value: unknown): value is TelemetryCursor {
   });
   const modelLabCount = candidate.modelLabEvents;
   const modelPerceptionCount = candidate.modelPerceptionUpdates;
+  const userDataCounts = [
+    candidate.cohortDailyStates,
+    candidate.userFlows,
+    candidate.dataPolicyOutcomes,
+    candidate.corpusSliceStates,
+    candidate.syntheticSettlements,
+  ];
   return (
     baseFieldsValid &&
     (modelLabCount === undefined ||
@@ -244,7 +337,12 @@ function isCursor(value: unknown): value is TelemetryCursor {
     (modelPerceptionCount === undefined ||
       (typeof modelPerceptionCount === 'number' &&
         Number.isInteger(modelPerceptionCount) &&
-        modelPerceptionCount >= 0))
+        modelPerceptionCount >= 0)) &&
+    userDataCounts.every(
+      (count) =>
+        count === undefined ||
+        (typeof count === 'number' && Number.isInteger(count) && count >= 0),
+    )
   );
 }
 
@@ -290,15 +388,38 @@ export function telemetryCheckpointExceedsSession(
     return false;
   }
   return (
-    candidate.cursor.days > session.days.length ||
-    candidate.cursor.actions > session.actions.length ||
-    candidate.cursor.events > session.events.length ||
-    candidate.cursor.reports > session.reports.length ||
-    candidate.cursor.rivalDecisions > session.rivalDecisions.length ||
+    candidate.cursor.days >
+      (session.recoveryBaseCursor?.days ?? 0) + session.days.length ||
+    candidate.cursor.actions >
+      (session.recoveryBaseCursor?.actions ?? 0) + session.actions.length ||
+    candidate.cursor.events >
+      (session.recoveryBaseCursor?.events ?? 0) + session.events.length ||
+    candidate.cursor.reports >
+      (session.recoveryBaseCursor?.reports ?? 0) + session.reports.length ||
+    candidate.cursor.rivalDecisions >
+      (session.recoveryBaseCursor?.rivalDecisions ?? 0) +
+        session.rivalDecisions.length ||
     (candidate.cursor.modelLabEvents ?? 0) >
-      (session.modelLabEvents?.length ?? 0) ||
+      (session.recoveryBaseCursor?.modelLabEvents ?? 0) +
+        (session.modelLabEvents?.length ?? 0) ||
     (candidate.cursor.modelPerceptionUpdates ?? 0) >
-      (session.modelPerceptionUpdates?.length ?? 0)
+      (session.recoveryBaseCursor?.modelPerceptionUpdates ?? 0) +
+        (session.modelPerceptionUpdates?.length ?? 0) ||
+    (candidate.cursor.cohortDailyStates ?? 0) >
+      (session.recoveryBaseCursor?.cohortDailyStates ?? 0) +
+        (session.cohortDailyStates?.length ?? 0) ||
+    (candidate.cursor.userFlows ?? 0) >
+      (session.recoveryBaseCursor?.userFlows ?? 0) +
+        (session.userFlows?.length ?? 0) ||
+    (candidate.cursor.dataPolicyOutcomes ?? 0) >
+      (session.recoveryBaseCursor?.dataPolicyOutcomes ?? 0) +
+        (session.dataPolicyOutcomes?.length ?? 0) ||
+    (candidate.cursor.corpusSliceStates ?? 0) >
+      (session.recoveryBaseCursor?.corpusSliceStates ?? 0) +
+        (session.corpusSliceStates?.length ?? 0) ||
+    (candidate.cursor.syntheticSettlements ?? 0) >
+      (session.recoveryBaseCursor?.syntheticSettlements ?? 0) +
+        (session.syntheticSettlements?.length ?? 0)
   );
 }
 
@@ -311,26 +432,64 @@ export function restoreTelemetryCursor(
   if (candidate.runId !== session.runId || !isCursor(candidate.cursor)) {
     return emptyCursor();
   }
+  const base = session.recoveryBaseCursor ?? emptyCursor();
   const restored: TelemetryCursor = {
-    days: Math.min(candidate.cursor.days, session.days.length),
-    actions: Math.min(candidate.cursor.actions, session.actions.length),
-    events: Math.min(candidate.cursor.events, session.events.length),
-    reports: Math.min(candidate.cursor.reports, session.reports.length),
+    days: Math.min(candidate.cursor.days, base.days + session.days.length),
+    actions: Math.min(
+      candidate.cursor.actions,
+      base.actions + session.actions.length,
+    ),
+    events: Math.min(candidate.cursor.events, base.events + session.events.length),
+    reports: Math.min(
+      candidate.cursor.reports,
+      base.reports + session.reports.length,
+    ),
     rivalDecisions: Math.min(
       candidate.cursor.rivalDecisions,
-      session.rivalDecisions.length,
+      base.rivalDecisions + session.rivalDecisions.length,
     ),
   };
   if (session.modelLabEvents !== undefined) {
     restored.modelLabEvents = Math.min(
       candidate.cursor.modelLabEvents ?? 0,
-      session.modelLabEvents.length,
+      (base.modelLabEvents ?? 0) + session.modelLabEvents.length,
     );
   }
   if (session.modelPerceptionUpdates !== undefined) {
     restored.modelPerceptionUpdates = Math.min(
       candidate.cursor.modelPerceptionUpdates ?? 0,
-      session.modelPerceptionUpdates.length,
+      (base.modelPerceptionUpdates ?? 0) +
+        session.modelPerceptionUpdates.length,
+    );
+  }
+  if (session.cohortDailyStates !== undefined) {
+    restored.cohortDailyStates = Math.min(
+      candidate.cursor.cohortDailyStates ?? 0,
+      (base.cohortDailyStates ?? 0) + session.cohortDailyStates.length,
+    );
+  }
+  if (session.userFlows !== undefined) {
+    restored.userFlows = Math.min(
+      candidate.cursor.userFlows ?? 0,
+      (base.userFlows ?? 0) + session.userFlows.length,
+    );
+  }
+  if (session.dataPolicyOutcomes !== undefined) {
+    restored.dataPolicyOutcomes = Math.min(
+      candidate.cursor.dataPolicyOutcomes ?? 0,
+      (base.dataPolicyOutcomes ?? 0) + session.dataPolicyOutcomes.length,
+    );
+  }
+  if (session.corpusSliceStates !== undefined) {
+    restored.corpusSliceStates = Math.min(
+      candidate.cursor.corpusSliceStates ?? 0,
+      (base.corpusSliceStates ?? 0) + session.corpusSliceStates.length,
+    );
+  }
+  if (session.syntheticSettlements !== undefined) {
+    restored.syntheticSettlements = Math.min(
+      candidate.cursor.syntheticSettlements ?? 0,
+      (base.syntheticSettlements ?? 0) + session.syntheticSettlements.length,
     );
   }
   return restored;
@@ -341,6 +500,75 @@ export function buildTelemetryDelta(
   cursor: TelemetryCursor,
   terminal: TelemetryTerminalMetadata = {},
 ): TelemetryDelta {
+  const base = session.recoveryBaseCursor ?? emptyCursor();
+  const localCursor: TelemetryCursor = {
+    days: Math.max(0, cursor.days - base.days),
+    actions: Math.max(0, cursor.actions - base.actions),
+    events: Math.max(0, cursor.events - base.events),
+    reports: Math.max(0, cursor.reports - base.reports),
+    rivalDecisions: Math.max(
+      0,
+      cursor.rivalDecisions - base.rivalDecisions,
+    ),
+    modelLabEvents: Math.max(
+      0,
+      (cursor.modelLabEvents ?? 0) - (base.modelLabEvents ?? 0),
+    ),
+    modelPerceptionUpdates: Math.max(
+      0,
+      (cursor.modelPerceptionUpdates ?? 0) -
+        (base.modelPerceptionUpdates ?? 0),
+    ),
+    cohortDailyStates: Math.max(
+      0,
+      (cursor.cohortDailyStates ?? 0) - (base.cohortDailyStates ?? 0),
+    ),
+    userFlows: Math.max(
+      0,
+      (cursor.userFlows ?? 0) - (base.userFlows ?? 0),
+    ),
+    dataPolicyOutcomes: Math.max(
+      0,
+      (cursor.dataPolicyOutcomes ?? 0) -
+        (base.dataPolicyOutcomes ?? 0),
+    ),
+    corpusSliceStates: Math.max(
+      0,
+      (cursor.corpusSliceStates ?? 0) - (base.corpusSliceStates ?? 0),
+    ),
+    syntheticSettlements: Math.max(
+      0,
+      (cursor.syntheticSettlements ?? 0) -
+        (base.syntheticSettlements ?? 0),
+    ),
+  };
+  // A recovery copy contains only the unsynced tail. Sequence numbers stay
+  // absolute even when a caller starts at an empty public cursor after reload.
+  const absoluteCursor: TelemetryCursor = {
+    days: base.days + localCursor.days,
+    actions: base.actions + localCursor.actions,
+    events: base.events + localCursor.events,
+    reports: base.reports + localCursor.reports,
+    rivalDecisions: base.rivalDecisions + localCursor.rivalDecisions,
+    modelLabEvents:
+      (base.modelLabEvents ?? 0) + (localCursor.modelLabEvents ?? 0),
+    modelPerceptionUpdates:
+      (base.modelPerceptionUpdates ?? 0) +
+      (localCursor.modelPerceptionUpdates ?? 0),
+    cohortDailyStates:
+      (base.cohortDailyStates ?? 0) +
+      (localCursor.cohortDailyStates ?? 0),
+    userFlows: (base.userFlows ?? 0) + (localCursor.userFlows ?? 0),
+    dataPolicyOutcomes:
+      (base.dataPolicyOutcomes ?? 0) +
+      (localCursor.dataPolicyOutcomes ?? 0),
+    corpusSliceStates:
+      (base.corpusSliceStates ?? 0) +
+      (localCursor.corpusSliceStates ?? 0),
+    syntheticSettlements:
+      (base.syntheticSettlements ?? 0) +
+      (localCursor.syntheticSettlements ?? 0),
+  };
   const payload: TelemetryDeltaPayload = {
     runId: session.runId,
     startedAt: session.startedAt,
@@ -349,35 +577,108 @@ export function buildTelemetryDelta(
     difficultyId: session.difficultyId ?? DEFAULT_DIFFICULTY_ID,
     eventMode: session.eventMode,
     guidanceFocusHistory: session.guidanceFocusHistory.map(clone),
-    days: session.days.slice(cursor.days).map(clone),
-    actions: session.actions.slice(cursor.actions).map((outcome, index) => ({
+    days: session.days.slice(localCursor.days).map(clone),
+    actions: session.actions.slice(localCursor.actions).map((outcome, index) => ({
       ...clone(outcome),
-      seq: cursor.actions + index,
+      seq: absoluteCursor.actions + index,
     })),
-    events: session.events.slice(cursor.events).map(clone),
-    reports: session.reports.slice(cursor.reports).map(clone),
+    events: session.events.slice(localCursor.events).map(clone),
+    reports: session.reports.slice(localCursor.reports).map(clone),
     rivalDecisions: session.rivalDecisions
-      .slice(cursor.rivalDecisions)
+      .slice(localCursor.rivalDecisions)
       .map(clone),
   };
 
   if (session.modelLabEvents !== undefined) {
-    const modelLabCursor = cursor.modelLabEvents ?? 0;
+    const modelLabCursor = localCursor.modelLabEvents ?? 0;
     payload.modelLabEvents = session.modelLabEvents
       .slice(modelLabCursor)
       .map((event, index) => ({
         ...clone(event),
-        seq: modelLabCursor + index,
+        seq: (absoluteCursor.modelLabEvents ?? 0) + index,
       }));
   }
 
   if (session.modelPerceptionUpdates !== undefined) {
-    const perceptionCursor = cursor.modelPerceptionUpdates ?? 0;
+    const perceptionCursor = localCursor.modelPerceptionUpdates ?? 0;
     payload.modelPerceptionUpdates = session.modelPerceptionUpdates
       .slice(perceptionCursor)
       .map((update, index) => ({
         ...clone(update),
-        seq: perceptionCursor + index,
+        seq: (absoluteCursor.modelPerceptionUpdates ?? 0) + index,
+      }));
+  }
+
+  if (isNormalizedUserDataTelemetry(session)) {
+    payload.userDataEncoding = session.userDataEncoding;
+    payload.userDataDictionary = clone(session.userDataDictionary);
+    payload.cohortDailyStates = (session.cohortDailyStates as NormalizedTelemetryRow[])
+      .slice(localCursor.cohortDailyStates ?? 0)
+      .map(clone);
+    payload.userFlows = (session.userFlows as NormalizedTelemetryRow[])
+      .slice(localCursor.userFlows ?? 0)
+      .map(clone);
+    payload.dataPolicyOutcomes = (session.dataPolicyOutcomes as NormalizedTelemetryRow[])
+      .slice(localCursor.dataPolicyOutcomes ?? 0)
+      .map(clone);
+    payload.corpusSliceStates = (session.corpusSliceStates as NormalizedTelemetryRow[])
+      .slice(localCursor.corpusSliceStates ?? 0)
+      .map(clone);
+    payload.syntheticSettlements = (session.syntheticSettlements as NormalizedTelemetryRow[])
+      .slice(localCursor.syntheticSettlements ?? 0)
+      .map(clone);
+  } else if (session.cohortDailyStates !== undefined) {
+    const streamCursor = localCursor.cohortDailyStates ?? 0;
+    payload.cohortDailyStates = session.cohortDailyStates
+      .slice(streamCursor)
+      .map((record, index) => ({
+        ...clone(record),
+        seq: (absoluteCursor.cohortDailyStates ?? 0) + index,
+      }));
+  }
+  if (!isNormalizedUserDataTelemetry(session) && session.userFlows !== undefined) {
+    const streamCursor = localCursor.userFlows ?? 0;
+    payload.userFlows = session.userFlows
+      .slice(streamCursor)
+      .map((record, index) => ({
+        ...clone(record),
+        seq: (absoluteCursor.userFlows ?? 0) + index,
+      }));
+  }
+  if (
+    !isNormalizedUserDataTelemetry(session) &&
+    session.dataPolicyOutcomes !== undefined
+  ) {
+    const streamCursor = localCursor.dataPolicyOutcomes ?? 0;
+    payload.dataPolicyOutcomes = session.dataPolicyOutcomes
+      .slice(streamCursor)
+      .map((record, index) => ({
+        ...clone(record),
+        seq: (absoluteCursor.dataPolicyOutcomes ?? 0) + index,
+      }));
+  }
+  if (
+    !isNormalizedUserDataTelemetry(session) &&
+    session.corpusSliceStates !== undefined
+  ) {
+    const streamCursor = localCursor.corpusSliceStates ?? 0;
+    payload.corpusSliceStates = session.corpusSliceStates
+      .slice(streamCursor)
+      .map((record, index) => ({
+        ...clone(record),
+        seq: (absoluteCursor.corpusSliceStates ?? 0) + index,
+      }));
+  }
+  if (
+    !isNormalizedUserDataTelemetry(session) &&
+    session.syntheticSettlements !== undefined
+  ) {
+    const streamCursor = localCursor.syntheticSettlements ?? 0;
+    payload.syntheticSettlements = session.syntheticSettlements
+      .slice(streamCursor)
+      .map((record, index) => ({
+        ...clone(record),
+        seq: (absoluteCursor.syntheticSettlements ?? 0) + index,
       }));
   }
 
@@ -389,17 +690,40 @@ export function buildTelemetryDelta(
   }
 
   const nextCursor: TelemetryCursor = {
-    days: session.days.length,
-    actions: session.actions.length,
-    events: session.events.length,
-    reports: session.reports.length,
-    rivalDecisions: session.rivalDecisions.length,
+    days: base.days + session.days.length,
+    actions: base.actions + session.actions.length,
+    events: base.events + session.events.length,
+    reports: base.reports + session.reports.length,
+    rivalDecisions: base.rivalDecisions + session.rivalDecisions.length,
   };
   if (session.modelLabEvents !== undefined) {
-    nextCursor.modelLabEvents = session.modelLabEvents.length;
+    nextCursor.modelLabEvents =
+      (base.modelLabEvents ?? 0) + session.modelLabEvents.length;
   }
   if (session.modelPerceptionUpdates !== undefined) {
-    nextCursor.modelPerceptionUpdates = session.modelPerceptionUpdates.length;
+    nextCursor.modelPerceptionUpdates =
+      (base.modelPerceptionUpdates ?? 0) +
+      session.modelPerceptionUpdates.length;
+  }
+  if (session.cohortDailyStates !== undefined) {
+    nextCursor.cohortDailyStates =
+      (base.cohortDailyStates ?? 0) + session.cohortDailyStates.length;
+  }
+  if (session.userFlows !== undefined) {
+    nextCursor.userFlows = (base.userFlows ?? 0) + session.userFlows.length;
+  }
+  if (session.dataPolicyOutcomes !== undefined) {
+    nextCursor.dataPolicyOutcomes =
+      (base.dataPolicyOutcomes ?? 0) + session.dataPolicyOutcomes.length;
+  }
+  if (session.corpusSliceStates !== undefined) {
+    nextCursor.corpusSliceStates =
+      (base.corpusSliceStates ?? 0) + session.corpusSliceStates.length;
+  }
+  if (session.syntheticSettlements !== undefined) {
+    nextCursor.syntheticSettlements =
+      (base.syntheticSettlements ?? 0) +
+      session.syntheticSettlements.length;
   }
 
   return {

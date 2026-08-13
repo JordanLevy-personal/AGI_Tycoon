@@ -117,6 +117,50 @@ export function buildActionReceipt(
           : `${action.sourceId} is available to future training runs.`,
       };
     }
+    case 'setDataPolicy':
+      return {
+        ...base,
+        title: 'Data policy updated',
+        detail: `${action.retention} now governs new retained interaction data.`,
+      };
+    case 'publishSubscriptionOffer':
+      return {
+        ...base,
+        title: 'Offer published',
+        detail: `${action.segmentId} users can now choose the ${action.kind} offer.`,
+      };
+    case 'repriceSubscriptionOffer':
+      return {
+        ...base,
+        title: 'Offer repriced',
+        detail: `Replacement terms were published for ${action.subscriptionPlanId}.`,
+      };
+    case 'startSyntheticDataProgram':
+      return {
+        ...base,
+        title: 'Synthetic data started',
+        detail: `${action.computePerDay.toLocaleString()} GPUs/day requested from ${modelName(after, action.generatorModelId)}.`,
+      };
+    case 'adjustSyntheticDataProgram':
+      return {
+        ...base,
+        title: 'Synthetic data updated',
+        detail: `${action.programId} now requests ${action.computePerDay.toLocaleString()} GPUs/day.`,
+      };
+    case 'stopSyntheticDataProgram':
+      return {
+        ...base,
+        title: 'Synthetic data stopped',
+        detail: `${action.programId} no longer consumes compute or cash.`,
+      };
+    case 'setCorpusSelection':
+      return {
+        ...base,
+        title: 'Corpus selection updated',
+        detail: `${action.selectedSourceIds.length} corpus ${
+          action.selectedSourceIds.length === 1 ? 'source' : 'sources'
+        } selected.`,
+      };
     case 'startPretrain':
       return {
         ...base,

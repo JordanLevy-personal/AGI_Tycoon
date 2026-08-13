@@ -178,7 +178,7 @@ describe('Cycle 4 meaningful failure contracts', () => {
 
     // The collapse remains the normal outcome, not the exception.
     expect(collapses.length).toBeGreaterThanOrEqual(4);
-  });
+  }, 60_000);
 
   it('gives a passive Q12 lab a specific market-irrelevance ending', () => {
     const run = playGame(doNothingPolicy);

@@ -2158,8 +2158,46 @@ button:disabled {
   overflow-x: auto;
 }
 
+/* --- Users, subscriptions, and data ------------------------------------- */
+
+.users-data-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.users-data-grid > * {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.users-data-scroll {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.users-data-controls {
+  display: grid;
+  gap: 12px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.users-data-controls :is(input, select) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
 @media (max-width: 900px) {
   .model-laboratory-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .users-data-grid {
     grid-template-columns: 1fr;
   }
 

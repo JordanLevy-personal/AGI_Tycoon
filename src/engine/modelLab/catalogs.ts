@@ -5,6 +5,9 @@ import type {
 } from '../models/contracts';
 import type { BenchmarkId, BenchmarkVector } from '../training/contracts';
 import type { CorpusDescriptor } from '../training/DatasetSelectionResolver';
+import type { ActorDataEconomyState } from '../types';
+import type { DataDomain } from '../data/contracts.js';
+import type { AcquiredSourceModelLabCorpusIdRules } from '../core/rules.js';
 
 const BENCHMARKS = [
   'knowledge',
@@ -174,6 +177,69 @@ function freezeCorpus(descriptor: CorpusDescriptor): CorpusDescriptor {
   });
 }
 
+function canonicalSourceIds(sourceIds: readonly string[]): readonly string[] {
+  return Object.freeze(
+    [...new Set(sourceIds.filter((sourceId) => sourceId.trim() !== ''))].sort(),
+  );
+}
+
+function sameSourceIds(
+  left: readonly string[],
+  right: readonly string[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((sourceId, index) => sourceId === right[index])
+  );
+}
+
+function positiveFinite(value: number): boolean {
+  return Number.isFinite(value) && value > 0;
+}
+
+function round(value: number): number {
+  return Math.round(value * 1_000_000_000_000) / 1_000_000_000_000;
+}
+
+interface CorpusDomainIdentity {
+  readonly benchmarkBias?: Partial<Readonly<Record<BenchmarkId, number>>>;
+  readonly segmentBias?: Partial<Readonly<Record<ModelSegment, number>>>;
+}
+
+/** Domain identity is independent of quality. Quality is settled by the data
+ * economy; these factors explain what a source teaches and who values it. */
+const CORPUS_DOMAIN_IDENTITY: Readonly<
+  Record<DataDomain, CorpusDomainIdentity>
+> = Object.freeze({
+  general: Object.freeze({}),
+  code: Object.freeze({
+    benchmarkBias: Object.freeze({
+      reasoning: 1.06,
+      coding: 1.15,
+      alignment: 0.98,
+    }),
+    segmentBias: Object.freeze({ developers: 1.25 }),
+  }),
+  interaction: Object.freeze({
+    benchmarkBias: Object.freeze({
+      knowledge: 0.98,
+      reasoning: 0.98,
+      coding: 0.95,
+      alignment: 1.08,
+    }),
+    segmentBias: Object.freeze({ massMarket: 1.2 }),
+  }),
+  reasoning: Object.freeze({
+    benchmarkBias: Object.freeze({
+      knowledge: 1.08,
+      reasoning: 1.1,
+      coding: 1.02,
+      alignment: 1.02,
+    }),
+    segmentBias: Object.freeze({ developers: 1.1 }),
+  }),
+});
+
 export const MODEL_LAB_CORPUS_CATALOG = Object.freeze(
   [
     {
@@ -233,6 +299,140 @@ export const MODEL_LAB_CORPUS_CATALOG = Object.freeze(
   ].map((descriptor) => freezeCorpus(descriptor satisfies CorpusDescriptor)),
 );
 
+function resolveCorpusIdentity(
+  sourceId: string,
+  domain: DataDomain,
+  acquiredSourceModelLabCorpusIds: AcquiredSourceModelLabCorpusIdRules,
+): CorpusDomainIdentity {
+  if (Object.hasOwn(acquiredSourceModelLabCorpusIds, sourceId)) {
+    const canonicalCorpusId =
+      acquiredSourceModelLabCorpusIds[
+        sourceId as keyof AcquiredSourceModelLabCorpusIdRules
+      ];
+    const descriptor = MODEL_LAB_CORPUS_CATALOG.find(
+      (candidate) => candidate.id === canonicalCorpusId,
+    );
+    if (descriptor) return descriptor;
+  }
+  return CORPUS_DOMAIN_IDENTITY[domain];
+}
+
+export interface ModelLabCorpusAccess {
+  readonly ownedCorpusIds: readonly string[];
+  readonly corpusCatalog: readonly CorpusDescriptor[];
+}
+
+/**
+ * Adapt one actor's latest settled corpus into per-run catalog descriptors.
+ *
+ * The data-economy quality model has already applied freshness, consent,
+ * curation, and collapse. This adapter preserves each source's relative raw
+ * quality while applying that settled aggregate adjustment exactly once.
+ */
+export function resolveActorModelLabCorpusDescriptors(
+  actor: ActorDataEconomyState,
+  acquiredSourceModelLabCorpusIds?: AcquiredSourceModelLabCorpusIdRules,
+): readonly CorpusDescriptor[] {
+  const quality = actor.latestCorpusQuality;
+  const selectedSourceIds = canonicalSourceIds(
+    actor.corpusSelection.selectedSourceIds,
+  );
+  if (
+    !quality ||
+    actor.actorId.trim() === '' ||
+    actor.corpus.labId !== actor.actorId ||
+    quality.labId !== actor.actorId ||
+    selectedSourceIds.length === 0 ||
+    !sameSourceIds(
+      selectedSourceIds,
+      canonicalSourceIds(quality.selectedSourceIds),
+    ) ||
+    !positiveFinite(quality.totalTokensB) ||
+    !positiveFinite(quality.usableTokensB) ||
+    !positiveFinite(quality.baseQuality) ||
+    !positiveFinite(quality.usableQuality)
+  ) {
+    return Object.freeze([]);
+  }
+
+  const usableTokenRatio = Math.min(
+    1,
+    quality.usableTokensB / quality.totalTokensB,
+  );
+  const usableQualityRatio = Math.min(
+    1,
+    quality.usableQuality / quality.baseQuality,
+  );
+  if (!positiveFinite(usableTokenRatio) || !positiveFinite(usableQualityRatio)) {
+    return Object.freeze([]);
+  }
+
+  const selected = new Set(selectedSourceIds);
+  const slicesBySource = new Map<
+    string,
+    {
+      tokensB: number;
+      qualityTokenProduct: number;
+      domainTokens: Map<DataDomain, number>;
+    }
+  >();
+  for (const slice of actor.corpus.slices) {
+    if (
+      !selected.has(slice.sourceId) ||
+      !positiveFinite(slice.tokensB) ||
+      !positiveFinite(slice.quality)
+    ) {
+      continue;
+    }
+    const aggregate = slicesBySource.get(slice.sourceId) ?? {
+      tokensB: 0,
+      qualityTokenProduct: 0,
+      domainTokens: new Map<DataDomain, number>(),
+    };
+    aggregate.tokensB += slice.tokensB;
+    aggregate.qualityTokenProduct += slice.tokensB * slice.quality;
+    aggregate.domainTokens.set(
+      slice.domain,
+      (aggregate.domainTokens.get(slice.domain) ?? 0) + slice.tokensB,
+    );
+    slicesBySource.set(slice.sourceId, aggregate);
+  }
+
+  return Object.freeze(
+    [...slicesBySource]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .flatMap(([id, aggregate]) => {
+        const availableTokensB = round(aggregate.tokensB * usableTokenRatio);
+        const rawQuality = aggregate.qualityTokenProduct / aggregate.tokensB;
+        const dataQualityFactor = round(rawQuality * usableQualityRatio);
+        const domain = [...aggregate.domainTokens]
+          .sort(
+            ([leftDomain, leftTokens], [rightDomain, rightTokens]) =>
+              rightTokens - leftTokens || leftDomain.localeCompare(rightDomain),
+          )[0]?.[0] ?? 'general';
+        const identity = acquiredSourceModelLabCorpusIds
+          ? resolveCorpusIdentity(
+              id,
+              domain,
+              acquiredSourceModelLabCorpusIds,
+            )
+          : CORPUS_DOMAIN_IDENTITY[domain];
+        return positiveFinite(availableTokensB) &&
+          positiveFinite(dataQualityFactor)
+          ? [
+              freezeCorpus({
+                id,
+                availableTokensB,
+                dataQualityFactor,
+                benchmarkBias: identity.benchmarkBias,
+                segmentBias: identity.segmentBias,
+              }),
+            ]
+          : [];
+      }),
+  );
+}
+
 export const DATA_SOURCE_TO_MODEL_LAB_CORPUS_ID = Object.freeze({
   refinedCrawl: 'refined-web',
   codeArchive: 'licensed-code',
@@ -267,6 +467,51 @@ export function resolveOwnedModelLabCorpusIds(
       .filter((id) => id !== BASELINE_MODEL_LAB_CORPUS_ID)
       .sort((left, right) => left.localeCompare(right)),
   ]);
+}
+
+/** Build the exact static plus actor-selected catalog available to one run. */
+export function resolveModelLabCorpusAccess(
+  acquiredIds: readonly string[],
+  actor?: ActorDataEconomyState,
+  acquiredSourceModelLabCorpusIds?: AcquiredSourceModelLabCorpusIdRules,
+): ModelLabCorpusAccess {
+  const dynamicDescriptors = actor
+    ? resolveActorModelLabCorpusDescriptors(
+        actor,
+        acquiredSourceModelLabCorpusIds,
+      )
+    : Object.freeze([]);
+  const catalogById = new Map<string, CorpusDescriptor>(
+    MODEL_LAB_CORPUS_CATALOG.map((descriptor) => [descriptor.id, descriptor]),
+  );
+  for (const descriptor of dynamicDescriptors) {
+    catalogById.set(descriptor.id, descriptor);
+  }
+
+  // Actor data is the current-ruleset authority. Acquired sources are already
+  // reconciled into exact actor-owned slices, then filtered through the stored
+  // selection and settled quality evidence. Adding their legacy aliases here
+  // would expose one asset twice and bypass consent, freshness, curation, and
+  // collapse. Calls without actor data retain the exact v0.5 static mapping.
+  const staticOwnedIds = actor
+    ? Object.freeze([BASELINE_MODEL_LAB_CORPUS_ID])
+    : resolveOwnedModelLabCorpusIds(acquiredIds);
+  const ownedCorpusIds = Object.freeze([
+    BASELINE_MODEL_LAB_CORPUS_ID,
+    ...[...new Set([
+      ...staticOwnedIds.filter(
+        (id) => id !== BASELINE_MODEL_LAB_CORPUS_ID,
+      ),
+      ...dynamicDescriptors
+        .map((descriptor) => descriptor.id)
+        .filter((id) => id !== BASELINE_MODEL_LAB_CORPUS_ID),
+    ])].sort((left, right) => left.localeCompare(right)),
+  ]);
+
+  return Object.freeze({
+    ownedCorpusIds,
+    corpusCatalog: Object.freeze([...catalogById.values()]),
+  });
 }
 
 /** Build the immutable production architecture registry. */

@@ -22,10 +22,18 @@ import {
 } from '../src/engine/core/rules.js';
 import type { SequencedTelemetryModelLabEvent } from '../src/telemetry/modelLab.js';
 import type { SequencedTelemetryModelPerceptionUpdate } from '../src/telemetry/modelPerception.js';
+import type {
+  SequencedTelemetryCohortDailyState,
+  SequencedTelemetryCorpusSliceState,
+  SequencedTelemetryDataPolicyOutcome,
+  SequencedTelemetrySyntheticSettlement,
+  SequencedTelemetryUserFlow,
+} from '../src/telemetry/userData.js';
 
 export interface TelemetryStatement {
   run(...params: unknown[]): void;
   get(...params: unknown[]): unknown;
+  all(...params: unknown[]): unknown[];
 }
 
 /** The slice of a better-sqlite3 handle the sink actually uses. */
@@ -125,6 +133,16 @@ export interface TelemetrySession {
   modelLabEvents?: SequencedTelemetryModelLabEvent[];
   /** Settled v0.5 earned-perception changes. Absent on schema-2 input. */
   modelPerceptionUpdates?: SequencedTelemetryModelPerceptionUpdate[];
+  /** Settled v0.6 cohort state. Absent on schema-3 input. */
+  cohortDailyStates?: SequencedTelemetryCohortDailyState[];
+  /** Exact v0.6 user movements. Absent on schema-3 input. */
+  userFlows?: SequencedTelemetryUserFlow[];
+  /** Settled v0.6 data-policy outcomes. Absent on schema-3 input. */
+  dataPolicyOutcomes?: SequencedTelemetryDataPolicyOutcome[];
+  /** Provenance-aware v0.6 corpus state. Absent on schema-3 input. */
+  corpusSliceStates?: SequencedTelemetryCorpusSliceState[];
+  /** Settled v0.6 synthetic-data programs. Absent on schema-3 input. */
+  syntheticSettlements?: SequencedTelemetrySyntheticSettlement[];
   reports?: Array<{
     quarter: number;
     actorFinance?: ActorQuarterFinanceStats[];
@@ -179,11 +197,58 @@ function send(res: ServerResponse, statusCode: number): void {
   res.end();
 }
 
+function sendJson(res: ServerResponse, statusCode: number, value: unknown): void {
+  res.statusCode = statusCode;
+  res.setHeader('content-type', 'application/json; charset=utf-8');
+  res.setHeader('cache-control', 'no-store');
+  res.end(JSON.stringify(value));
+}
+
+type SqliteRow = Record<string, unknown>;
+
+function parseJson<T>(value: unknown, fallback: T): T {
+  if (typeof value !== 'string') return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function parsedRecords<T>(statement: TelemetryStatement, runId: string): T[] {
+  return (statement.all(runId) as SqliteRow[]).flatMap((row) =>
+    typeof row.record === 'string' ? [JSON.parse(row.record) as T] : [],
+  );
+}
+
+function parsedCorpusSliceRecords(
+  statement: TelemetryStatement,
+  runId: string,
+): SequencedTelemetryCorpusSliceState[] {
+  return (statement.all(runId) as SqliteRow[]).flatMap((row) => {
+    if (typeof row.record !== 'string') return [];
+    const record = JSON.parse(row.record) as Partial<
+      SequencedTelemetryCorpusSliceState
+    >;
+    return [
+      {
+        ...record,
+        selected:
+          typeof record.selected === 'boolean'
+            ? record.selected
+            : Number(row.selected) !== 0,
+      } as SequencedTelemetryCorpusSliceState,
+    ];
+  });
+}
+
 export interface TelemetryStore {
   /** Ingest one session delta. Idempotent for replayed days and quarters. */
   writeSession(
     input: TelemetrySession | TelemetryEnvelope<TelemetrySession>,
   ): void;
+  /** Reconstruct one complete rich session from its SQLite rows. */
+  readSession(runId: string): TelemetryEnvelope<TelemetrySession> | undefined;
 }
 
 /**
@@ -199,13 +264,13 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       id, started_at, seed, telemetry_schema_version, game_version,
       ruleset_id, difficulty_id,
       event_mode, guidance_focus_history,
-      last_day, ending, terminal_state, updated_at
+      last_day, ending, ending_record, terminal_state, updated_at
     )
     VALUES (
       @id, @started_at, @seed, @telemetry_schema_version, @game_version,
       @ruleset_id, @difficulty_id,
       @event_mode, @guidance_focus_history,
-      @last_day, @ending, @terminal_state, @updated_at
+      @last_day, @ending, @ending_record, @terminal_state, @updated_at
     )
     ON CONFLICT(id) DO UPDATE SET
       started_at = excluded.started_at,
@@ -226,6 +291,7 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       ),
       last_day = MAX(runs.last_day, excluded.last_day),
       ending = COALESCE(excluded.ending, runs.ending),
+      ending_record = COALESCE(excluded.ending_record, runs.ending_record),
       terminal_state = COALESCE(excluded.terminal_state, runs.terminal_state),
       updated_at = excluded.updated_at
   `);
@@ -238,12 +304,12 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
     INSERT OR REPLACE INTO days(
       run_id, day, cash, revenue, cost, net, degradation, gpus_serving,
       free_gpus, reserved_gpus, rented_gpus, hype, trust, market_share, tam,
-      market_shares
+      market_shares, record
     )
     VALUES (
       @run_id, @day, @cash, @revenue, @cost, @net, @degradation, @gpus_serving,
       @free_gpus, @reserved_gpus, @rented_gpus, @hype, @trust, @market_share, @tam,
-      @market_shares
+      @market_shares, @record
     )
   `);
   const upsertAction = db.prepare(`
@@ -296,6 +362,79 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       @before_values, @after_values, @contributions, @record
     )
   `);
+  const upsertCohortDailyState = db.prepare(`
+    INSERT OR REPLACE INTO cohort_daily_states(
+      run_id, seq, day, actor_id, actor_kind, cohort_id, segment_id,
+      model_id, subscription_plan_id, users_before, users_after,
+      active_today, active_7d, active_30d, requested_tokens, served_tokens,
+      relationship_before, relationship_after, retention_reasons,
+      loyalty_contributions, record
+    )
+    VALUES (
+      @run_id, @seq, @day, @actor_id, @actor_kind, @cohort_id, @segment_id,
+      @model_id, @subscription_plan_id, @users_before, @users_after,
+      @active_today, @active_7d, @active_30d, @requested_tokens, @served_tokens,
+      @relationship_before, @relationship_after, @retention_reasons,
+      @loyalty_contributions, @record
+    )
+  `);
+  const upsertUserFlow = db.prepare(`
+    INSERT OR REPLACE INTO user_flows(
+      run_id, seq, day, cohort_id, segment_id, actor_id, model_id,
+      subscription_plan_id, users_before, acquired_users, switched_in_users,
+      switched_out_users, churned_users, users_after, record
+    )
+    VALUES (
+      @run_id, @seq, @day, @cohort_id, @segment_id, @actor_id, @model_id,
+      @subscription_plan_id, @users_before, @acquired_users, @switched_in_users,
+      @switched_out_users, @churned_users, @users_after, @record
+    )
+  `);
+  const upsertDataPolicyOutcome = db.prepare(`
+    INSERT OR REPLACE INTO data_policy_outcomes(
+      run_id, seq, day, actor_id, actor_kind, cohort_id, segment_id, model_id,
+      subscription_plan_id, policy_id, retention, served_tokens,
+      eligible_tokens, retained_tokens, corpus_tokens_b, consent_rate,
+      consent_quality, requested_trust_delta, applied_trust_delta,
+      requested_satisfaction_delta, applied_satisfaction_delta, record
+    )
+    VALUES (
+      @run_id, @seq, @day, @actor_id, @actor_kind, @cohort_id, @segment_id,
+      @model_id, @subscription_plan_id, @policy_id, @retention, @served_tokens,
+      @eligible_tokens, @retained_tokens, @corpus_tokens_b, @consent_rate,
+      @consent_quality, @requested_trust_delta, @applied_trust_delta,
+      @requested_satisfaction_delta, @applied_satisfaction_delta, @record
+    )
+  `);
+  const upsertCorpusSliceState = db.prepare(`
+    INSERT OR REPLACE INTO corpus_slice_states(
+      run_id, seq, day, actor_id, actor_kind, source_id, provenance, domain,
+      selected, tokens_b, tokens_added_b, quality, freshness, consent_quality,
+      total_tokens_b, usable_tokens_b, usable_quality, collapse_risk, reasons,
+      record
+    )
+    VALUES (
+      @run_id, @seq, @day, @actor_id, @actor_kind, @source_id, @provenance,
+      @domain, @selected, @tokens_b, @tokens_added_b, @quality, @freshness,
+      @consent_quality, @total_tokens_b, @usable_tokens_b, @usable_quality,
+      @collapse_risk, @reasons, @record
+    )
+  `);
+  const upsertSyntheticSettlement = db.prepare(`
+    INSERT OR REPLACE INTO synthetic_settlements(
+      run_id, seq, day, actor_id, actor_kind, program_id, generator_model_id,
+      requested_compute, compute_consumed, cash_requested, cash_consumed,
+      base_output_tokens_b, output_tokens_b, output_quality,
+      curation_program_id, curation_strength, reasons, record
+    )
+    VALUES (
+      @run_id, @seq, @day, @actor_id, @actor_kind, @program_id,
+      @generator_model_id, @requested_compute, @compute_consumed,
+      @cash_requested, @cash_consumed, @base_output_tokens_b,
+      @output_tokens_b, @output_quality, @curation_program_id,
+      @curation_strength, @reasons, @record
+    )
+  `);
   const upsertReport = db.prepare(`
     INSERT OR REPLACE INTO quarter_reports(run_id, quarter, report)
     VALUES (@run_id, @quarter, @report)
@@ -336,6 +475,52 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       @rationale
     )
   `);
+  const selectRun = db.prepare(`
+    SELECT id, started_at, seed, telemetry_schema_version, game_version,
+      ruleset_id, difficulty_id, event_mode, guidance_focus_history,
+      ending_record, terminal_state
+    FROM runs
+    WHERE id = ?
+  `);
+  const selectDays = db.prepare(
+    'SELECT * FROM days WHERE run_id = ? ORDER BY day',
+  );
+  const selectActorDays = db.prepare(
+    'SELECT * FROM actor_days WHERE run_id = ? ORDER BY day, actor_id',
+  );
+  const selectActions = db.prepare(
+    'SELECT * FROM actions WHERE run_id = ? ORDER BY seq, day',
+  );
+  const selectEvents = db.prepare(
+    'SELECT day, kind, message FROM events WHERE run_id = ? ORDER BY rowid',
+  );
+  const selectModelLabEvents = db.prepare(
+    'SELECT record FROM model_lab_events WHERE run_id = ? ORDER BY seq',
+  );
+  const selectModelPerceptionUpdates = db.prepare(
+    'SELECT record FROM model_perception_updates WHERE run_id = ? ORDER BY seq',
+  );
+  const selectCohortDailyStates = db.prepare(
+    'SELECT record FROM cohort_daily_states WHERE run_id = ? ORDER BY seq',
+  );
+  const selectUserFlows = db.prepare(
+    'SELECT record FROM user_flows WHERE run_id = ? ORDER BY seq',
+  );
+  const selectDataPolicyOutcomes = db.prepare(
+    'SELECT record FROM data_policy_outcomes WHERE run_id = ? ORDER BY seq',
+  );
+  const selectCorpusSliceStates = db.prepare(
+    'SELECT selected, record FROM corpus_slice_states WHERE run_id = ? ORDER BY seq',
+  );
+  const selectSyntheticSettlements = db.prepare(
+    'SELECT record FROM synthetic_settlements WHERE run_id = ? ORDER BY seq',
+  );
+  const selectReports = db.prepare(
+    'SELECT report FROM quarter_reports WHERE run_id = ? ORDER BY quarter',
+  );
+  const selectRivalDecisions = db.prepare(
+    'SELECT * FROM rival_decisions WHERE run_id = ? ORDER BY day, actor_id',
+  );
 
   const writeDecodedSession = db.transaction((
     session: TelemetrySession,
@@ -355,6 +540,26 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
         (max, update) => Math.max(max, update.day),
         0,
       ),
+      (session.cohortDailyStates ?? []).reduce(
+        (max, cohort) => Math.max(max, cohort.day),
+        0,
+      ),
+      (session.userFlows ?? []).reduce(
+        (max, flow) => Math.max(max, flow.day),
+        0,
+      ),
+      (session.dataPolicyOutcomes ?? []).reduce(
+        (max, outcome) => Math.max(max, outcome.day),
+        0,
+      ),
+      (session.corpusSliceStates ?? []).reduce(
+        (max, corpus) => Math.max(max, corpus.day),
+        0,
+      ),
+      (session.syntheticSettlements ?? []).reduce(
+        (max, settlement) => Math.max(max, settlement.day),
+        0,
+      ),
     );
     upsertRun.run({
       id: session.runId,
@@ -370,6 +575,7 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
         : null,
       last_day: lastDay,
       ending: session.ending?.primary ?? null,
+      ending_record: session.ending ? JSON.stringify(session.ending) : null,
       terminal_state: session.terminalState
         ? JSON.stringify(session.terminalState)
         : null,
@@ -393,6 +599,7 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
         market_share: day.marketShare,
         tam: day.tam,
         market_shares: JSON.stringify(day.shares ?? []),
+        record: JSON.stringify(day),
       });
       for (const actor of day.actorStats ?? []) {
         upsertActorDay.run({
@@ -465,6 +672,122 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
         after_values: JSON.stringify(update.after),
         contributions: JSON.stringify(update.contributions),
         record: JSON.stringify(update),
+      });
+    }
+    for (const cohort of session.cohortDailyStates ?? []) {
+      upsertCohortDailyState.run({
+        run_id: session.runId,
+        seq: cohort.seq,
+        day: cohort.day,
+        actor_id: cohort.actorId,
+        actor_kind: cohort.actorKind,
+        cohort_id: cohort.cohortId,
+        segment_id: cohort.segmentId,
+        model_id: cohort.modelId,
+        subscription_plan_id: cohort.subscriptionPlanId,
+        users_before: cohort.usersBefore,
+        users_after: cohort.usersAfter,
+        active_today: cohort.activeToday,
+        active_7d: cohort.active7d,
+        active_30d: cohort.active30d,
+        requested_tokens: cohort.requestedTokens,
+        served_tokens: cohort.servedTokens,
+        relationship_before: JSON.stringify(cohort.relationshipBefore),
+        relationship_after: JSON.stringify(cohort.relationshipAfter),
+        retention_reasons: JSON.stringify(cohort.retentionReasons),
+        loyalty_contributions: JSON.stringify(cohort.loyaltyContributions),
+        record: JSON.stringify(cohort),
+      });
+    }
+    for (const flow of session.userFlows ?? []) {
+      upsertUserFlow.run({
+        run_id: session.runId,
+        seq: flow.seq,
+        day: flow.day,
+        cohort_id: flow.cohortId,
+        segment_id: flow.segmentId,
+        actor_id: flow.actorId,
+        model_id: flow.modelId,
+        subscription_plan_id: flow.subscriptionPlanId,
+        users_before: flow.usersBefore,
+        acquired_users: flow.acquiredUsers,
+        switched_in_users: flow.switchedInUsers,
+        switched_out_users: flow.switchedOutUsers,
+        churned_users: flow.churnedUsers,
+        users_after: flow.usersAfter,
+        record: JSON.stringify(flow),
+      });
+    }
+    for (const outcome of session.dataPolicyOutcomes ?? []) {
+      upsertDataPolicyOutcome.run({
+        run_id: session.runId,
+        seq: outcome.seq,
+        day: outcome.day,
+        actor_id: outcome.actorId,
+        actor_kind: outcome.actorKind,
+        cohort_id: outcome.cohortId,
+        segment_id: outcome.segmentId,
+        model_id: outcome.modelId,
+        subscription_plan_id: outcome.subscriptionPlanId,
+        policy_id: outcome.policyId,
+        retention: outcome.retention,
+        served_tokens: outcome.servedTokens,
+        eligible_tokens: outcome.eligibleTokens,
+        retained_tokens: outcome.retainedTokens,
+        corpus_tokens_b: outcome.corpusTokensB,
+        consent_rate: outcome.consentRate,
+        consent_quality: outcome.consentQuality,
+        requested_trust_delta: outcome.requestedTrustDelta,
+        applied_trust_delta: outcome.appliedTrustDelta,
+        requested_satisfaction_delta: outcome.requestedSatisfactionDelta,
+        applied_satisfaction_delta: outcome.appliedSatisfactionDelta,
+        record: JSON.stringify(outcome),
+      });
+    }
+    for (const corpus of session.corpusSliceStates ?? []) {
+      upsertCorpusSliceState.run({
+        run_id: session.runId,
+        seq: corpus.seq,
+        day: corpus.day,
+        actor_id: corpus.actorId,
+        actor_kind: corpus.actorKind,
+        source_id: corpus.sourceId,
+        provenance: corpus.provenance,
+        domain: corpus.domain,
+        selected: corpus.selected ? 1 : 0,
+        tokens_b: corpus.tokensB,
+        tokens_added_b: corpus.tokensAddedB,
+        quality: corpus.quality,
+        freshness: corpus.freshness,
+        consent_quality: corpus.consentQuality,
+        total_tokens_b: corpus.totalTokensB,
+        usable_tokens_b: corpus.usableTokensB,
+        usable_quality: corpus.usableQuality,
+        collapse_risk: corpus.collapseRisk,
+        reasons: JSON.stringify(corpus.reasons),
+        record: JSON.stringify(corpus),
+      });
+    }
+    for (const settlement of session.syntheticSettlements ?? []) {
+      upsertSyntheticSettlement.run({
+        run_id: session.runId,
+        seq: settlement.seq,
+        day: settlement.day,
+        actor_id: settlement.actorId,
+        actor_kind: settlement.actorKind,
+        program_id: settlement.programId,
+        generator_model_id: settlement.generatorModelId,
+        requested_compute: settlement.requestedCompute,
+        compute_consumed: settlement.computeConsumed,
+        cash_requested: settlement.cashRequested,
+        cash_consumed: settlement.cashConsumed,
+        base_output_tokens_b: settlement.baseOutputTokensB,
+        output_tokens_b: settlement.outputTokensB,
+        output_quality: settlement.outputQuality,
+        curation_program_id: settlement.curationProgramId ?? null,
+        curation_strength: settlement.curationStrength,
+        reasons: JSON.stringify(settlement.reasons),
+        record: JSON.stringify(settlement),
       });
     }
     if (session.events.length > 0) {
@@ -543,6 +866,211 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
     }
   });
 
+  const readSession = (
+    runId: string,
+  ): TelemetryEnvelope<TelemetrySession> | undefined => {
+    const run = selectRun.get(runId) as SqliteRow | undefined;
+    if (!run) return undefined;
+
+    const actorRows = selectActorDays.all(runId) as SqliteRow[];
+    const actorsByDay = new Map<number, TelemetryActorDay[]>();
+    for (const row of actorRows) {
+      const day = Number(row.day);
+      const actor: TelemetryActorDay = {
+        day,
+        actorId: String(row.actor_id),
+        actorKind: row.actor_kind === 'rival' ? 'rival' : 'player',
+        labName: String(row.lab_name),
+        ...(typeof row.strategy_id === 'string'
+          ? { strategyId: row.strategy_id as RivalStrategy }
+          : {}),
+        cash: Number(row.cash),
+        demandTokens: Number(row.demand_tokens),
+        servedTokens: Number(row.served_tokens),
+        revenueToday: Number(row.revenue),
+        costToday: Number(row.cost),
+        netToday: Number(row.net),
+        degradation: Number(row.degradation),
+        ownedGpus: Number(row.owned_gpus),
+        rentedGpus: Number(row.rented_gpus),
+        reservedGpus: Number(row.reserved_gpus),
+        freeGpus: Number(row.free_gpus),
+        gpusServing: Number(row.gpus_serving),
+        trust: Number(row.trust),
+        trustDelta: Number(row.trust_delta),
+        sentiment: Number(row.sentiment),
+        momentum: Number(row.momentum),
+        models: parseJson<ActorModelDayStats[]>(row.model_margins, []),
+      };
+      const actors = actorsByDay.get(day) ?? [];
+      actors.push(actor);
+      actorsByDay.set(day, actors);
+    }
+
+    const days = (selectDays.all(runId) as SqliteRow[]).map((row) => {
+      if (typeof row.record === 'string') {
+        return JSON.parse(row.record) as TelemetryDay;
+      }
+      const day = Number(row.day);
+      return {
+        day,
+        cash: Number(row.cash),
+        revenueToday: Number(row.revenue),
+        costToday: Number(row.cost),
+        netToday: Number(row.net),
+        degradation: Number(row.degradation),
+        gpusServing: Number(row.gpus_serving),
+        freeGpus: Number(row.free_gpus),
+        reservedGpus: Number(row.reserved_gpus),
+        rentedGpus: Number(row.rented_gpus),
+        hype: Number(row.hype),
+        trust: Number(row.trust),
+        marketShare: Number(row.market_share),
+        tam: Number(row.tam),
+        shares: parseJson<MarketShareEntry[]>(row.market_shares, []),
+        actorStats: actorsByDay.get(day) ?? [],
+      } satisfies TelemetryDay;
+    });
+    const actions = (selectActions.all(runId) as SqliteRow[]).map((row) => ({
+      day: Number(row.day),
+      seq: Number(row.seq),
+      actorId: String(row.actor_id),
+      origin: row.origin === 'ai' ? 'ai' as const : 'human' as const,
+      action: parseJson<unknown>(row.action, {}),
+      status: row.status === 'rejected' ? 'rejected' as const : 'accepted' as const,
+      ...(typeof row.reason === 'string' ? { reason: row.reason } : {}),
+      warnings: parseJson<string[]>(row.warnings, []),
+    }));
+    const events = (selectEvents.all(runId) as SqliteRow[]).map((row) => ({
+      day: Number(row.day),
+      kind: String(row.kind),
+      message: String(row.message),
+    }));
+    const schemaVersion = Number(run.telemetry_schema_version);
+    const payload: TelemetrySession = {
+      runId: String(run.id),
+      startedAt: String(run.started_at),
+      seed: Number(run.seed),
+      ...(schemaVersion >= 2
+        ? {
+            rulesetId: String(run.ruleset_id),
+            difficultyId: String(run.difficulty_id) as DifficultyId,
+          }
+        : {}),
+      eventMode: run.event_mode === 'experimental' ? 'experimental' : 'off',
+      guidanceFocusHistory: parseJson(run.guidance_focus_history, []),
+      days,
+      actions,
+      events,
+      reports: (selectReports.all(runId) as SqliteRow[]).flatMap((row) =>
+        typeof row.report === 'string'
+          ? [JSON.parse(row.report) as NonNullable<TelemetrySession['reports']>[number]]
+          : [],
+      ),
+      rivalDecisions: (selectRivalDecisions.all(runId) as SqliteRow[]).map(
+        (row) => ({
+          day: Number(row.day),
+          actorId: String(row.actor_id),
+          coreStrategy: String(row.core_strategy),
+          previousProgram: String(row.previous_program),
+          activeProgram: String(row.active_program),
+          responseRuleId: String(row.response_rule_id),
+          ...(typeof row.evidence_day === 'number'
+            ? { evidenceDay: row.evidence_day }
+            : {}),
+          ...(typeof row.operating_rule_id === 'string'
+            ? { operatingRuleId: row.operating_rule_id }
+            : {}),
+          ...(typeof row.operating_evidence_day === 'number'
+            ? { operatingEvidenceDay: row.operating_evidence_day }
+            : {}),
+          ...(typeof row.operating_rationale === 'string'
+            ? { operatingRationale: row.operating_rationale }
+            : {}),
+          ...(typeof row.funding_rule_id === 'string'
+            ? { fundingRuleId: row.funding_rule_id }
+            : {}),
+          ...(typeof row.funding_evidence_day === 'number'
+            ? { fundingEvidenceDay: row.funding_evidence_day }
+            : {}),
+          ...(typeof row.funding_evidence_quarter === 'number'
+            ? { fundingEvidenceQuarter: row.funding_evidence_quarter }
+            : {}),
+          ...(typeof row.funding_runway_quarters === 'number'
+            ? { fundingRunwayQuarters: row.funding_runway_quarters }
+            : {}),
+          ...(typeof row.funding_rationale === 'string'
+            ? { fundingRationale: row.funding_rationale }
+            : {}),
+          rationale: String(row.rationale),
+        }),
+      ),
+      ...(schemaVersion >= 3
+        ? {
+            modelLabEvents: parsedRecords<SequencedTelemetryModelLabEvent>(
+              selectModelLabEvents,
+              runId,
+            ),
+            modelPerceptionUpdates:
+              parsedRecords<SequencedTelemetryModelPerceptionUpdate>(
+                selectModelPerceptionUpdates,
+                runId,
+              ),
+          }
+        : {}),
+      ...(schemaVersion >= 4
+        ? {
+            cohortDailyStates:
+              parsedRecords<SequencedTelemetryCohortDailyState>(
+                selectCohortDailyStates,
+                runId,
+              ),
+            userFlows: parsedRecords<SequencedTelemetryUserFlow>(
+              selectUserFlows,
+              runId,
+            ),
+            dataPolicyOutcomes:
+              parsedRecords<SequencedTelemetryDataPolicyOutcome>(
+                selectDataPolicyOutcomes,
+                runId,
+              ),
+            corpusSliceStates: parsedCorpusSliceRecords(
+              selectCorpusSliceStates,
+              runId,
+            ),
+            syntheticSettlements:
+              parsedRecords<SequencedTelemetrySyntheticSettlement>(
+                selectSyntheticSettlements,
+                runId,
+              ),
+          }
+        : {}),
+      ...(typeof run.ending_record === 'string'
+        ? { ending: JSON.parse(run.ending_record) as EndingEvaluation }
+        : {}),
+      ...(typeof run.terminal_state === 'string'
+        ? {
+            terminalState: JSON.parse(
+              run.terminal_state,
+            ) as NonNullable<TelemetrySession['terminalState']>,
+          }
+        : {}),
+    };
+
+    return {
+      schemaVersion,
+      gameVersion: String(run.game_version),
+      runId: payload.runId,
+      ...(schemaVersion >= 2
+        ? {
+            rulesetId: payload.rulesetId,
+            difficultyId: payload.difficultyId,
+          }
+        : {}),
+      payload,
+    };
+  };
+
   return {
     writeSession(input) {
       const decoded = decodeTelemetryEnvelope<TelemetrySession>(input);
@@ -593,6 +1121,7 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
         difficultyId,
       );
     },
+    readSession,
   };
 }
 
@@ -611,6 +1140,7 @@ function _createSchema(db: TelemetryDatabase): void {
       guidance_focus_history TEXT,
       last_day INTEGER,
       ending TEXT,
+      ending_record TEXT,
       terminal_state TEXT,
       updated_at TEXT
     );
@@ -631,6 +1161,7 @@ function _createSchema(db: TelemetryDatabase): void {
       market_share REAL,
       tam REAL,
       market_shares TEXT,
+      record TEXT,
       PRIMARY KEY(run_id, day)
     );
     CREATE TABLE IF NOT EXISTS actor_days(
@@ -703,6 +1234,117 @@ function _createSchema(db: TelemetryDatabase): void {
       record TEXT NOT NULL,
       PRIMARY KEY(run_id, seq)
     );
+    CREATE TABLE IF NOT EXISTS cohort_daily_states(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      actor_id TEXT,
+      actor_kind TEXT,
+      cohort_id TEXT,
+      segment_id TEXT,
+      model_id TEXT,
+      subscription_plan_id TEXT,
+      users_before INTEGER,
+      users_after INTEGER,
+      active_today INTEGER,
+      active_7d INTEGER,
+      active_30d INTEGER,
+      requested_tokens REAL,
+      served_tokens REAL,
+      relationship_before TEXT NOT NULL,
+      relationship_after TEXT NOT NULL,
+      retention_reasons TEXT NOT NULL,
+      loyalty_contributions TEXT NOT NULL,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
+    CREATE TABLE IF NOT EXISTS user_flows(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      cohort_id TEXT,
+      segment_id TEXT,
+      actor_id TEXT,
+      model_id TEXT,
+      subscription_plan_id TEXT,
+      users_before INTEGER,
+      acquired_users INTEGER,
+      switched_in_users INTEGER,
+      switched_out_users INTEGER,
+      churned_users INTEGER,
+      users_after INTEGER,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
+    CREATE TABLE IF NOT EXISTS data_policy_outcomes(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      actor_id TEXT,
+      actor_kind TEXT,
+      cohort_id TEXT,
+      segment_id TEXT,
+      model_id TEXT,
+      subscription_plan_id TEXT,
+      policy_id TEXT,
+      retention TEXT,
+      served_tokens REAL,
+      eligible_tokens REAL,
+      retained_tokens REAL,
+      corpus_tokens_b REAL,
+      consent_rate REAL,
+      consent_quality REAL,
+      requested_trust_delta REAL,
+      applied_trust_delta REAL,
+      requested_satisfaction_delta REAL,
+      applied_satisfaction_delta REAL,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
+    CREATE TABLE IF NOT EXISTS corpus_slice_states(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      actor_id TEXT,
+      actor_kind TEXT,
+      source_id TEXT,
+      provenance TEXT,
+      domain TEXT,
+      selected INTEGER NOT NULL DEFAULT 1,
+      tokens_b REAL,
+      tokens_added_b REAL,
+      quality REAL,
+      freshness REAL,
+      consent_quality REAL,
+      total_tokens_b REAL,
+      usable_tokens_b REAL,
+      usable_quality REAL,
+      collapse_risk REAL,
+      reasons TEXT NOT NULL,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
+    CREATE TABLE IF NOT EXISTS synthetic_settlements(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      actor_id TEXT,
+      actor_kind TEXT,
+      program_id TEXT,
+      generator_model_id TEXT,
+      requested_compute REAL,
+      compute_consumed REAL,
+      cash_requested REAL,
+      cash_consumed REAL,
+      base_output_tokens_b REAL,
+      output_tokens_b REAL,
+      output_quality REAL,
+      curation_program_id TEXT,
+      curation_strength REAL,
+      reasons TEXT NOT NULL,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
     CREATE TABLE IF NOT EXISTS quarter_reports(
       run_id TEXT,
       quarter INTEGER,
@@ -764,6 +1406,7 @@ function _migrateSchema(db: TelemetryDatabase): void {
   // migration idempotent so a dev-server restart upgrades them in place.
   for (const statement of [
     'ALTER TABLE runs ADD COLUMN terminal_state TEXT',
+    'ALTER TABLE runs ADD COLUMN ending_record TEXT',
     'ALTER TABLE runs ADD COLUMN strategy_intent TEXT',
     'ALTER TABLE runs ADD COLUMN event_mode TEXT',
     'ALTER TABLE runs ADD COLUMN guidance_focus_history TEXT',
@@ -776,6 +1419,7 @@ function _migrateSchema(db: TelemetryDatabase): void {
     'ALTER TABLE actions ADD COLUMN status TEXT',
     'ALTER TABLE actions ADD COLUMN reason TEXT',
     'ALTER TABLE days ADD COLUMN market_shares TEXT',
+    'ALTER TABLE days ADD COLUMN record TEXT',
     'ALTER TABLE rival_decisions ADD COLUMN operating_rule_id TEXT',
     'ALTER TABLE rival_decisions ADD COLUMN operating_evidence_day INTEGER',
     'ALTER TABLE rival_decisions ADD COLUMN operating_rationale TEXT',
@@ -785,6 +1429,11 @@ function _migrateSchema(db: TelemetryDatabase): void {
     'ALTER TABLE rival_decisions ADD COLUMN funding_runway_quarters REAL',
     'ALTER TABLE rival_decisions ADD COLUMN funding_rationale TEXT',
     "ALTER TABLE actor_days ADD COLUMN model_margins TEXT NOT NULL DEFAULT '[]'",
+    'ALTER TABLE data_policy_outcomes ADD COLUMN requested_trust_delta REAL',
+    'ALTER TABLE data_policy_outcomes ADD COLUMN applied_trust_delta REAL',
+    'ALTER TABLE data_policy_outcomes ADD COLUMN requested_satisfaction_delta REAL',
+    'ALTER TABLE data_policy_outcomes ADD COLUMN applied_satisfaction_delta REAL',
+    'ALTER TABLE corpus_slice_states ADD COLUMN selected INTEGER NOT NULL DEFAULT 1',
   ]) {
     try {
       db.exec(statement);
@@ -806,11 +1455,28 @@ export function telemetrySink(): Plugin {
       let loggedError = false;
 
       server.middlewares.use('/__telemetry', async (req, res) => {
-        if (req.method !== 'POST') {
-          send(res, 404);
-          return;
-        }
         try {
+          if (req.method === 'GET') {
+            const runId = new URL(
+              req.url ?? '/',
+              'http://localhost',
+            ).searchParams.get('runId');
+            if (!runId) {
+              send(res, 400);
+              return;
+            }
+            const session = store.readSession(runId);
+            if (!session) {
+              send(res, 404);
+              return;
+            }
+            sendJson(res, 200, session);
+            return;
+          }
+          if (req.method !== 'POST') {
+            send(res, 404);
+            return;
+          }
           const input: unknown = JSON.parse(await readBody(req));
           store.writeSession(
             input as TelemetrySession | TelemetryEnvelope<TelemetrySession>,

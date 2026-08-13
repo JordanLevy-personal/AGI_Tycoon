@@ -22,9 +22,11 @@ import {
 } from '../engine/core/rules';
 import { runDay } from '../engine/simulation';
 import { createInitialState } from '../engine/state';
+import type { DataRetention } from '../engine/data/contracts';
 import type {
   DayResult,
   DayStats,
+  CrownEndingId,
   EndingEvaluation,
   EndingId,
   GameState,
@@ -264,8 +266,43 @@ export interface AutoplayRun {
   compute: AutoplayComputeSummary;
   /** One row per rival lab: how it served, rented and bought over the run. */
   rivalOperations: RivalOperationsSample[];
+  /** Settled player-side user and data evidence. This keeps the v0.6
+   * privacy/flywheel checkpoint inside the same immutable run artifact as the
+   * financial and market outcome. */
+  userData: AutoplayUserDataSummary;
   /** Every day the run could not explain to itself. Empty is the goal. */
   anomalies: Anomaly[];
+}
+
+export interface AutoplayUserDataSummary {
+  retention: DataRetention;
+  users: number;
+  activeToday: number;
+  active7d: number;
+  active30d: number;
+  acquiredUsers: number;
+  switchedInUsers: number;
+  switchedOutUsers: number;
+  churnedUsers: number;
+  corpusTokensB: number;
+  usableCorpusTokensB: number;
+  usableCorpusQuality: number;
+  collapseRisk: number;
+  retainedUserTokensB: number;
+  syntheticComputeConsumed: number;
+  syntheticCashConsumed: number;
+  syntheticOutputTokensB: number;
+}
+
+interface AutoplayUserDataReadings {
+  acquiredUsers: number;
+  switchedInUsers: number;
+  switchedOutUsers: number;
+  churnedUsers: number;
+  retainedUserTokensB: number;
+  syntheticComputeConsumed: number;
+  syntheticCashConsumed: number;
+  syntheticOutputTokensB: number;
 }
 
 export function runAutoplay(options: AutoplayOptions): AutoplayRun {
@@ -310,6 +347,16 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
   const playerOrderDays = new Map<string, number>();
   const pending = { revenue: 0, net: 0, days: 0 };
   const anomalies: Anomaly[] = [];
+  const userDataReadings: AutoplayUserDataReadings = {
+    acquiredUsers: 0,
+    switchedInUsers: 0,
+    switchedOutUsers: 0,
+    churnedUsers: 0,
+    retainedUserTokensB: 0,
+    syntheticComputeConsumed: 0,
+    syntheticCashConsumed: 0,
+    syntheticOutputTokensB: 0,
+  };
   // Newest first, one launch ramp deep — all a detector is allowed to see.
   const recent: DayResult[] = [];
   let ending: EndingEvaluation | undefined;
@@ -338,6 +385,7 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     pending.revenue += result.dayStats.revenueToday;
     pending.net += result.dayStats.netToday;
     pending.days += 1;
+    _sampleUserData(userDataReadings, result);
 
     if (result.quarterReport) {
       quarters.push(
@@ -379,7 +427,70 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
     final: _finalSummary(last, quarters, pending),
     compute,
     rivalOperations: _summariseRivalOperations(rivalOps, compute),
+    userData: _summariseUserData(last, userDataReadings),
     anomalies,
+  };
+}
+
+function _sampleUserData(
+  readings: AutoplayUserDataReadings,
+  result: DayResult,
+): void {
+  for (const flow of result.userEconomy?.flows ?? []) {
+    if (flow.labId !== 'player') continue;
+    readings.acquiredUsers += flow.acquiredUsers;
+    readings.switchedInUsers += flow.switchedInUsers;
+    readings.switchedOutUsers += flow.switchedOutUsers;
+    readings.churnedUsers += flow.churnedUsers;
+  }
+  for (const row of result.dataEconomy?.dataPolicyOutcomes ?? []) {
+    if (row.actorId === 'player') {
+      readings.retainedUserTokensB += row.corpusTokensB;
+    }
+  }
+  for (const row of result.dataEconomy?.syntheticSettlements ?? []) {
+    if (row.actorId !== 'player') continue;
+    readings.syntheticComputeConsumed += row.computeConsumed;
+    readings.syntheticCashConsumed += row.cashConsumed;
+    readings.syntheticOutputTokensB += row.outputTokensB;
+  }
+}
+
+function _summariseUserData(
+  last: DayResult,
+  readings: AutoplayUserDataReadings,
+): AutoplayUserDataSummary {
+  const actor = last.state.dataEconomy.actors.find(
+    (candidate) => candidate.actorId === 'player',
+  );
+  const actorDay = last.userEconomy?.actorSummaries.find(
+    (candidate) => candidate.actorId === 'player',
+  );
+  const users = last.state.userMarket.cohorts
+    .filter((cohort) => cohort.labId === 'player')
+    .reduce((total, cohort) => total + cohort.users, 0);
+  const corpusTokensB = actor?.corpus.slices.reduce(
+    (total, slice) => total + slice.tokensB,
+    0,
+  ) ?? 0;
+  return {
+    retention: actor?.corpus.policy.retention ?? 'zero-retention',
+    users,
+    activeToday: actorDay?.activeToday ?? 0,
+    active7d: actorDay?.active7d ?? 0,
+    active30d: actorDay?.active30d ?? 0,
+    acquiredUsers: readings.acquiredUsers,
+    switchedInUsers: readings.switchedInUsers,
+    switchedOutUsers: readings.switchedOutUsers,
+    churnedUsers: readings.churnedUsers,
+    corpusTokensB,
+    usableCorpusTokensB: actor?.latestCorpusQuality?.usableTokensB ?? 0,
+    usableCorpusQuality: actor?.latestCorpusQuality?.usableQuality ?? 0,
+    collapseRisk: actor?.latestCorpusQuality?.collapseRisk ?? 0,
+    retainedUserTokensB: readings.retainedUserTokensB,
+    syntheticComputeConsumed: readings.syntheticComputeConsumed,
+    syntheticCashConsumed: readings.syntheticCashConsumed,
+    syntheticOutputTokensB: readings.syntheticOutputTokensB,
   };
 }
 
@@ -816,6 +927,28 @@ const ENDING_ORDER: EndingId[] = [
   'bankrupt',
 ];
 
+/** Crowns are memberships, not mutually exclusive result labels. Keep them in
+ * engine precedence order so archived reports remain easy to diff. */
+const CROWN_ORDER: CrownEndingId[] = [
+  'frontierLab',
+  'efficientUtility',
+  'openEcosystem',
+  'trustedEnterprise',
+];
+
+/** Maintained identity policies have an explicit crown that their balance
+ * contract exercises. The v0.6 comparison policies extend one of those
+ * identities with a user/data stance, so they keep the base identity target.
+ * Controls and probes have no crown target. */
+const POLICY_CROWN_TARGET: Readonly<Partial<Record<string, CrownEndingId>>> = {
+  frontier: 'frontierLab',
+  cheap: 'efficientUtility',
+  open: 'openEcosystem',
+  enterprise: 'trustedEnterprise',
+  'privacy-enterprise': 'trustedEnterprise',
+  'consumer-flywheel': 'efficientUtility',
+};
+
 const RANK_GLYPHS = ['█', '▇', '▅', '▃', '▁'];
 
 export function renderAutoplayReport(
@@ -856,8 +989,10 @@ export function renderAutoplayReport(
     '',
   ];
   lines.push(..._anomaliesSection(groupedRuns, policies));
-  lines.push(..._endingsSection(groupedRuns, policies));
+  lines.push(..._headlineEndingsSection(groupedRuns, policies));
+  lines.push(..._achievedCrownsSection(groupedRuns, policies));
   lines.push(..._outcomesSection(groupedRuns, policies));
+  lines.push(..._userDataSection(groupedRuns, policies));
   lines.push(..._segmentShareSection(groupedRuns, policies));
   lines.push(..._seedSpreadSection(groupedRuns, policies));
   lines.push(..._computeSection(groupedRuns, policies));
@@ -931,7 +1066,10 @@ function _anomaliesSection(runs: AutoplayRun[], policies: string[]): string[] {
   ];
 }
 
-function _endingsSection(runs: AutoplayRun[], policies: string[]): string[] {
+function _headlineEndingsSection(
+  runs: AutoplayRun[],
+  policies: string[],
+): string[] {
   const observed = ENDING_ORDER.filter((ending) =>
     runs.some((run) => run.ending?.primary === ending),
   );
@@ -948,13 +1086,62 @@ function _endingsSection(runs: AutoplayRun[], policies: string[]): string[] {
     return _row([policy, String(mine.length), ...cells]);
   });
   return [
-    '## Endings',
+    '## Headline endings',
+    '',
+    'One headline is selected per run. Crown headlines follow engine precedence and are not an exclusive list of crowns earned.',
     '',
     _row(['policy', 'runs', ...columns]),
     _row(['---', '---:', ...columns.map(() => '---:')]),
     ...rows,
     '',
   ];
+}
+
+function _achievedCrownsSection(
+  runs: AutoplayRun[],
+  policies: string[],
+): string[] {
+  const rows = policies.map((policy) => {
+    const mine = runs.filter((run) => run.policy === policy);
+    const target = _targetCrown(policy);
+    const targetCount = target
+      ? mine.filter((run) => run.ending?.achieved?.includes(target)).length
+      : undefined;
+    return _row([
+      policy,
+      String(mine.length),
+      target ?? '-',
+      targetCount === undefined
+        ? '-'
+        : `${targetCount}/${mine.length} (${_percent(targetCount / mine.length)})`,
+      ...CROWN_ORDER.map((crown) =>
+        String(
+          mine.filter((run) => run.ending?.achieved?.includes(crown)).length,
+        ),
+      ),
+    ]);
+  });
+  return [
+    '## Achieved crowns',
+    '',
+    'A run can earn more than one crown. Counts use `ending.achieved`; target achievement does not depend on which crown became the headline.',
+    '',
+    _row([
+      'policy',
+      'runs',
+      'target crown',
+      'target achieved',
+      ...CROWN_ORDER,
+    ]),
+    _row(['---', '---:', '---', '---:', ...CROWN_ORDER.map(() => '---:')]),
+    ...rows,
+    '',
+  ];
+}
+
+function _targetCrown(policy: string): CrownEndingId | undefined {
+  const policyId = policy.includes('/') ? policy.split('/', 2)[1]! : policy;
+  return POLICY_CROWN_TARGET[policyId];
 }
 
 function _outcomesSection(runs: AutoplayRun[], policies: string[]): string[] {
@@ -983,6 +1170,65 @@ function _outcomesSection(runs: AutoplayRun[], policies: string[]): string[] {
       'median final bench rank',
     ]),
     _row(['---', '---:', '---:', '---:', '---:', '---:', '---:']),
+    ...rows,
+    '',
+  ];
+}
+
+function _userDataOf(run: AutoplayRun): AutoplayUserDataSummary {
+  return run.userData ?? {
+    retention: 'zero-retention',
+    users: 0,
+    activeToday: 0,
+    active7d: 0,
+    active30d: 0,
+    acquiredUsers: 0,
+    switchedInUsers: 0,
+    switchedOutUsers: 0,
+    churnedUsers: 0,
+    corpusTokensB: 0,
+    usableCorpusTokensB: 0,
+    usableCorpusQuality: 0,
+    collapseRisk: 0,
+    retainedUserTokensB: 0,
+    syntheticComputeConsumed: 0,
+    syntheticCashConsumed: 0,
+    syntheticOutputTokensB: 0,
+  };
+}
+
+function _userDataSection(runs: AutoplayRun[], policies: string[]): string[] {
+  const rows = policies.map((policy) => {
+    const mine = runs.filter((run) => run.policy === policy);
+    const data = mine.map(_userDataOf);
+    const retentions = [...new Set(data.map((entry) => entry.retention))];
+    return _row([
+      policy,
+      retentions.length === 1 ? retentions[0]! : 'mixed',
+      _number(_median(data.map((entry) => entry.active30d)), 0),
+      _number(_median(data.map((entry) => entry.corpusTokensB)), 6),
+      _number(_median(data.map((entry) => entry.retainedUserTokensB)), 6),
+      _number(_median(data.map((entry) => entry.usableCorpusQuality)), 3),
+      _percent(_median(data.map((entry) => entry.collapseRisk))),
+      _number(_median(data.map((entry) => entry.syntheticOutputTokensB)), 6),
+      _money(_median(data.map((entry) => entry.syntheticCashConsumed))),
+    ]);
+  });
+  return [
+    '## Users and data',
+    '',
+    _row([
+      'policy',
+      'retention',
+      'median MAU',
+      'median corpus tokens (B)',
+      'median retained user tokens (B)',
+      'median usable quality',
+      'median collapse risk',
+      'median synthetic output (B)',
+      'median synthetic spend',
+    ]),
+    _row(['---', '---', '---:', '---:', '---:', '---:', '---:', '---:', '---:']),
     ...rows,
     '',
   ];

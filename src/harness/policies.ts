@@ -169,11 +169,21 @@ function _ownCapacityTopUp(
  * that stops shipping stops being a frontier lab, so a successor goes on the
  * board mid-game and lands before the final quarter's books close. */
 export const frontierPolicy: Policy = (state, quarter, lastDay) => {
-  const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
+  const currentUserData = _currentUserDataActions(state);
+  const actions: PlayerAction[] = [
+    ..._frontierCommercialActions(state, quarter),
+    ..._acceptAnyOffer(state),
+  ];
   const richModelLab = resolveRuleset(state).modelLab.enabled;
   if (quarter === 1) {
+    // Current cohort demand stays within the opening 100 racks through Q12.
+    // The 110-rack build rental already keeps Titan's 145-rack plan on
+    // schedule, so a current-rules lab does not buy 50 permanently idle racks.
+    // Tagged legacy runs keep the exact historical purchase and action order.
+    if (!currentUserData) {
+      actions.push({ type: 'buyGpus', count: richModelLab ? 50 : 100 });
+    }
     actions.push(
-      { type: 'buyGpus', count: richModelLab ? 50 : 100 },
       { type: 'setRentedGpus', count: FRONTIER_BUILD_RENTALS },
       // Nova-1 is capability 30 and it is the only thing this lab has to sell
       // for the next three quarters. At the reference price it sells nothing:
@@ -244,7 +254,9 @@ export const frontierPolicy: Policy = (state, quarter, lastDay) => {
       actions.push({
         type: 'deploy',
         modelId: model.id,
-        price: harnessModelDeploymentPrice(state, 'frontier', FRONTIER_PRICE),
+        price: currentUserData
+          ? FRONTIER_V06_API_PRICE
+          : harnessModelDeploymentPrice(state, 'frontier', FRONTIER_PRICE),
       });
       const nova = state.models.find(
         (candidate) => candidate.id === 'nova-1' && candidate.status === 'serving',
@@ -356,7 +368,10 @@ const CHEAP_PARAMS_B = 2.5;
 const CHEAP_PRICE = 2.1;
 
 export const cheapPolicy: Policy = (state, quarter, lastDay) => {
-  const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
+  const actions: PlayerAction[] = [
+    ..._cheapCommercialActions(state),
+    ..._acceptAnyOffer(state),
+  ];
   if (quarter === 1) {
     actions.push(
       // Throughput first: it compounds over every token the low price sells.
@@ -462,6 +477,7 @@ export const openPolicy: Policy = (state, quarter, lastDay) => {
     const model = state.models.find((m) => m.name === name);
     if (model?.status === 'ready') {
       actions.push({ type: 'deploy', modelId: model.id, price: OPEN_PRICE });
+      actions.push(..._openSupportContractActions(state, model.id));
     }
     if (model?.status === 'serving') {
       actions.push({ type: 'releaseOpenWeights', modelId: model.id });
@@ -495,10 +511,16 @@ const OPEN_PRICE = 11;
  * owned capacity to serve every token the market actually hands over — with
  * headroom, because an outage costs this identity more than a GPU does. */
 export const enterprisePolicy: Policy = (state, quarter, lastDay) => {
-  const actions: PlayerAction[] = [..._acceptAnyOffer(state)];
+  const enterprisePrice = _currentUserDataActions(state)
+    ? ENTERPRISE_V06_API_PRICE
+    : ENTERPRISE_PRICE;
+  const actions: PlayerAction[] = [
+    ..._enterpriseCommercialActions(state, quarter),
+    ..._acceptAnyOffer(state),
+  ];
   if (quarter === 1) {
     actions.push(
-      { type: 'setPrice', modelId: 'nova-1', price: ENTERPRISE_PRICE },
+      { type: 'setPrice', modelId: 'nova-1', price: enterprisePrice },
       {
         type: 'startPretrain',
         name: 'Steady',
@@ -529,7 +551,8 @@ export const enterprisePolicy: Policy = (state, quarter, lastDay) => {
   for (const name of ['Steady', 'Steady-2']) {
     const model = state.models.find((m) => m.name === name && m.status === 'ready');
     if (model) {
-      actions.push({ type: 'deploy', modelId: model.id, price: ENTERPRISE_PRICE });
+      actions.push({ type: 'deploy', modelId: model.id, price: enterprisePrice });
+      actions.push(..._enterpriseContractActions(state, model.id));
     }
   }
   return adaptHarnessModelLabActions(state, actions, 'enterprise');
@@ -564,9 +587,378 @@ const ENTERPRISE_CAPACITY_HEADROOM = 1.8;
  * the enterprise doctrine, not a departure from it. Measured across seeds 1-8:
  * $14 = 22% share, $38K/day, one seed short of the trust bar; $16 = 10.4%
  * share, $14.3K/day, trust pinned at its 72 ceiling on every seed; $20 = 6.2%
- * share and $5.3K/day, which is robust and no longer a business.
+ * share and $5.3K/day on metered API revenue alone. Current v0.6 uses that
+ * $20 reliability signal with the aggregate contract below; the API-only
+ * result was not a complete enterprise business.
  */
 const ENTERPRISE_PRICE = 16;
+
+function _playerDataEconomy(state: GameState) {
+  return state.dataEconomy.actors.find((actor) => actor.actorId === 'player');
+}
+
+function _currentUserDataActions(state: GameState): boolean {
+  const rules = resolveRuleset(state);
+  return rules.users.enabled && rules.dataEconomy.enabled;
+}
+
+interface PaidApiPackageTerms {
+  readonly pricePerMonth: number;
+  readonly includedTokens: number;
+  readonly overagePrice: number;
+  readonly dataPolicyId: string;
+}
+
+/** Publish one successor for each current paid API slot in a segment. Existing
+ * cohorts keep their accepted plan; this only changes the offer for new or
+ * switching users. */
+function _repricePaidApiSegment(
+  state: GameState,
+  segmentId: 'developers' | 'massMarket',
+  terms: PaidApiPackageTerms,
+): PlayerAction[] {
+  const actor = _playerDataEconomy(state);
+  if (!actor) return [];
+  const day = currentDay(state);
+  const superseded = new Set(
+    actor.subscriptionPriceChanges.map(
+      (fact) => fact.previousSubscriptionPlanId,
+    ),
+  );
+  return actor.subscriptionPlans
+    .filter(
+      (plan) =>
+        plan.kind === 'paid-api' &&
+        plan.segmentId === segmentId &&
+        !superseded.has(plan.id) &&
+        plan.startsDay <= day &&
+        plan.expiresDay >= day &&
+        (plan.pricePerMonth !== terms.pricePerMonth ||
+          plan.includedTokens !== terms.includedTokens ||
+          plan.overagePrice !== terms.overagePrice ||
+          plan.dataPolicyId !== terms.dataPolicyId),
+    )
+    .sort((left, right) => left.id.localeCompare(right.id))
+    .map((plan) => ({
+      type: 'repriceSubscriptionOffer' as const,
+      subscriptionPlanId: plan.id,
+      pricePerMonth: terms.pricePerMonth,
+      includedTokens: terms.includedTokens,
+      overagePrice: terms.overagePrice,
+      durationDays: Math.max(1, plan.expiresDay - day + 1),
+      dataPolicyId: terms.dataPolicyId,
+    }));
+}
+
+const FRONTIER_PROFESSIONAL_PACKAGE: PaidApiPackageTerms = {
+  // The rich frontier adapter lists at $48/M. On the finite v0.6 market that
+  // leaves a rank-one lab below the 3% material-adoption boundary. A committed
+  // professional tier and the metered fallback now form one $30/M price
+  // ladder: still premium, but large enough to fund the frontier fleet.
+  pricePerMonth: 3_600,
+  includedTokens: 120_000_000,
+  overagePrice: 0,
+  dataPolicyId: 'player-opt-in-retention',
+};
+
+const FRONTIER_V06_API_PRICE = 30;
+
+/** Frontier keeps its Q1 launch-price action authoritative, then publishes a
+ * premium professional package at the next normal quarterly review. */
+function _frontierCommercialActions(
+  state: GameState,
+  quarter: number,
+): PlayerAction[] {
+  if (!_currentUserDataActions(state) || quarter < 2) return [];
+  return _repricePaidApiSegment(
+    state,
+    'developers',
+    FRONTIER_PROFESSIONAL_PACKAGE,
+  );
+}
+
+const CHEAP_CONSUMER_PACKAGE: PaidApiPackageTerms = {
+  // Keep the exact $52 / 28M value rate while selling a package large enough
+  // for this high-volume utility business to cover its fixed platform cost.
+  pricePerMonth: 140,
+  includedTokens: 75_384_615,
+  overagePrice: 0,
+  dataPolicyId: 'player-opt-in-retention',
+};
+
+/** The efficient lab sells a prepaid high-usage consumer package near the
+ * effective token price of its metered API. */
+function _cheapCommercialActions(state: GameState): PlayerAction[] {
+  if (!_currentUserDataActions(state)) return [];
+  return _repricePaidApiSegment(state, 'massMarket', CHEAP_CONSUMER_PACKAGE);
+}
+
+const ENTERPRISE_V06_API_PRICE = 20;
+const ENTERPRISE_CONTRACT_PRICE_PER_MONTH = 600_000;
+// Scale the allowance with the contract so its public effective rate remains
+// the measured $449K / 56B plus $8/M overage.
+const ENTERPRISE_CONTRACT_INCLUDED_TOKENS = 74_832_962_138;
+const ENTERPRISE_CONTRACT_OVERAGE_PRICE = 8;
+const ENTERPRISE_CONTRACT_DURATION_DAYS = 540;
+
+const OPEN_SUPPORT_PRICE_PER_MONTH = 300_000;
+const OPEN_SUPPORT_INCLUDED_TOKENS = 27_272_727_273;
+const OPEN_SUPPORT_DURATION_DAYS = 540;
+
+/** Open weights keep the ordinary hosted API entirely metered at $11/M. Each
+ * shipped generation can also sell one finite enterprise support contract at
+ * that same effective rate. This is the open-source business model's second
+ * revenue stream, not a prepaid replacement for its public API. */
+function _openSupportContractActions(
+  state: GameState,
+  modelId: string,
+): PlayerAction[] {
+  if (!_currentUserDataActions(state)) return [];
+  const actor = _playerDataEconomy(state);
+  const alreadyPublished = actor?.subscriptionPlans.some(
+    (plan) =>
+      plan.modelId === modelId &&
+      plan.segmentId === 'enterprise' &&
+      plan.kind === 'enterprise-contract',
+  );
+  if (alreadyPublished) return [];
+  return [
+    {
+      type: 'publishSubscriptionOffer',
+      modelId,
+      segmentId: 'enterprise',
+      kind: 'enterprise-contract',
+      pricePerMonth: OPEN_SUPPORT_PRICE_PER_MONTH,
+      includedTokens: OPEN_SUPPORT_INCLUDED_TOKENS,
+      overagePrice: 0,
+      durationDays: OPEN_SUPPORT_DURATION_DAYS,
+      dataPolicyId: 'player-opt-in-retention',
+    },
+  ];
+}
+
+/** Adopt zero retention through canonical policy and successor-plan actions.
+ * The base enterprise policy waits until Q2 so its Q1 public API price change
+ * remains the only commercial change in that slot on launch day. The privacy
+ * wrapper below combines both terms in one legal Q1 successor instead. */
+function _enterpriseCommercialActions(
+  state: GameState,
+  quarter: number,
+): PlayerAction[] {
+  if (!_currentUserDataActions(state) || quarter < 2) return [];
+  const actor = _playerDataEconomy(state);
+  if (!actor) return [];
+  const policyId = 'player-zero-retention';
+  const actions: PlayerAction[] = [];
+  if (actor.corpus.policy.retention !== 'zero-retention') {
+    actions.push({ type: 'setDataPolicy', retention: 'zero-retention' });
+  }
+  const day = currentDay(state);
+  const superseded = new Set(
+    actor.subscriptionPriceChanges.map(
+      (fact) => fact.previousSubscriptionPlanId,
+    ),
+  );
+  for (const plan of [...actor.subscriptionPlans].sort((left, right) =>
+    left.id.localeCompare(right.id),
+  )) {
+    if (
+      plan.kind !== 'paid-api' ||
+      plan.dataPolicyId === policyId ||
+      superseded.has(plan.id) ||
+      plan.startsDay > day ||
+      plan.expiresDay < day
+    ) {
+      continue;
+    }
+    actions.push({
+      type: 'repriceSubscriptionOffer',
+      subscriptionPlanId: plan.id,
+      pricePerMonth: plan.pricePerMonth,
+      includedTokens: plan.includedTokens,
+      overagePrice: plan.overagePrice,
+      durationDays: Math.max(1, plan.expiresDay - day + 1),
+      dataPolicyId: policyId,
+    });
+  }
+  return actions;
+}
+
+/** Publish one aggregate contract when each enterprise model enters service.
+ * Accepted cohorts keep their prior model contract until it expires. The
+ * deploy action is deliberately queued first. */
+function _enterpriseContractActions(
+  state: GameState,
+  modelId: string,
+): PlayerAction[] {
+  if (!_currentUserDataActions(state)) return [];
+  const actor = _playerDataEconomy(state);
+  const alreadyPublished = actor?.subscriptionPlans.some(
+    (plan) =>
+      plan.modelId === modelId &&
+      plan.segmentId === 'enterprise' &&
+      plan.kind === 'enterprise-contract',
+  );
+  if (alreadyPublished) return [];
+  return [
+    {
+      type: 'publishSubscriptionOffer',
+      modelId,
+      segmentId: 'enterprise',
+      kind: 'enterprise-contract',
+      pricePerMonth: ENTERPRISE_CONTRACT_PRICE_PER_MONTH,
+      includedTokens: ENTERPRISE_CONTRACT_INCLUDED_TOKENS,
+      overagePrice: ENTERPRISE_CONTRACT_OVERAGE_PRICE,
+      durationDays: ENTERPRISE_CONTRACT_DURATION_DAYS,
+      dataPolicyId: 'player-zero-retention',
+    },
+  ];
+}
+
+/** Privacy-first enterprise path for the v0.6 product checkpoint. It keeps
+ * the proven reliability playbook, then makes the zero-retention promise and
+ * finite contract from Q1 through the same canonical actions a human uses.
+ * The base enterprise identity adopts that retention policy later. On Q1,
+ * each Nova
+ * paid-API slot gets one successor carrying both $20/M and zero retention; the
+ * inherited setPrice would attempt a second same-day successor, so this wrapper
+ * alone omits that one price action. */
+export const privacyEnterprisePolicy: Policy = (state, quarter, lastDay) => {
+  const inheritedActions = enterprisePolicy(state, quarter, lastDay);
+  if (!_currentUserDataActions(state)) return inheritedActions;
+  const actions =
+    quarter === 1
+      ? inheritedActions.filter(
+          (action) =>
+            action.type !== 'setPrice' || action.modelId !== 'nova-1',
+        )
+      : inheritedActions;
+  const actor = _playerDataEconomy(state);
+  const policyId = 'player-zero-retention';
+  const userDataActions: PlayerAction[] = [];
+  if (quarter === 1) {
+    if (actor?.corpus.policy.retention !== 'zero-retention') {
+      userDataActions.push({
+        type: 'setDataPolicy',
+        retention: 'zero-retention',
+      });
+    }
+    const day = currentDay(state);
+    const superseded = new Set(
+      actor?.subscriptionPriceChanges.map(
+        (fact) => fact.previousSubscriptionPlanId,
+      ) ?? [],
+    );
+    for (const plan of [...(actor?.subscriptionPlans ?? [])].sort(
+      (left, right) => left.id.localeCompare(right.id),
+    )) {
+      if (
+        plan.modelId !== 'nova-1' ||
+        plan.kind !== 'paid-api' ||
+        superseded.has(plan.id) ||
+        plan.startsDay > day ||
+        plan.expiresDay < day ||
+        (plan.dataPolicyId === policyId &&
+          plan.overagePrice === ENTERPRISE_V06_API_PRICE)
+      ) {
+        continue;
+      }
+      userDataActions.push({
+        type: 'repriceSubscriptionOffer',
+        subscriptionPlanId: plan.id,
+        pricePerMonth: plan.pricePerMonth,
+        includedTokens: plan.includedTokens,
+        overagePrice: ENTERPRISE_V06_API_PRICE,
+        durationDays: Math.max(1, plan.expiresDay - day + 1),
+        dataPolicyId: policyId,
+      });
+    }
+  }
+  const enterpriseOffer: Extract<
+    PlayerAction,
+    { type: 'publishSubscriptionOffer' }
+  > = {
+      type: 'publishSubscriptionOffer',
+      modelId: 'nova-1',
+      segmentId: 'enterprise',
+      kind: 'enterprise-contract',
+      pricePerMonth: 999,
+      includedTokens: 5_000_000,
+      overagePrice: 8,
+      durationDays: 10_000,
+      dataPolicyId: policyId,
+    };
+  const hasEnterpriseOffer = actor?.subscriptionPlans.some(
+    (plan) =>
+      plan.modelId === enterpriseOffer.modelId &&
+      plan.segmentId === enterpriseOffer.segmentId &&
+      plan.kind === enterpriseOffer.kind &&
+      plan.dataPolicyId === policyId,
+  );
+  if (!hasEnterpriseOffer) userDataActions.push(enterpriseOffer);
+  return [...userDataActions, ...actions];
+};
+
+/** Free-tier consumer flywheel for the v0.6 product checkpoint. It keeps the
+ * proven efficient-model playbook while explicitly paying compute and cash
+ * for a consent-visible user/synthetic data loop. */
+export const consumerFlywheelPolicy: Policy = (state, quarter, lastDay) => {
+  const actions = cheapPolicy(state, quarter, lastDay);
+  if (!_currentUserDataActions(state)) return actions;
+  const actor = _playerDataEconomy(state);
+  const policyId = 'player-standard-retention';
+  const userDataActions: PlayerAction[] = [];
+  if (actor?.corpus.policy.retention !== 'standard-retention') {
+    userDataActions.push({
+      type: 'setDataPolicy',
+      retention: 'standard-retention',
+    });
+  }
+  const hasFreeTier = actor?.subscriptionPlans.some(
+    (plan) =>
+      plan.modelId === 'nova-1' &&
+      plan.segmentId === 'massMarket' &&
+      plan.kind === 'free-tier',
+  );
+  if (!hasFreeTier) {
+    userDataActions.push({
+      type: 'publishSubscriptionOffer',
+      modelId: 'nova-1',
+      segmentId: 'massMarket',
+      kind: 'free-tier',
+      pricePerMonth: 0,
+      includedTokens: 10_000_000,
+      overagePrice: 0,
+      durationDays: 10_000,
+      dataPolicyId: policyId,
+    });
+  }
+  if ((actor?.syntheticPrograms.length ?? 0) === 0) {
+    userDataActions.push({
+      type: 'startSyntheticDataProgram',
+      generatorModelId: 'nova-1',
+      computePerDay: 4,
+      cashPerDay: 1_600,
+      curationProgramId: 'human-review',
+    });
+  }
+  const selectedSourceIds = [...(actor?.corpus.slices ?? [])]
+    .map((slice) => slice.sourceId)
+    .sort((left, right) => left.localeCompare(right));
+  if (
+    selectedSourceIds.length > 0 &&
+    (actor?.corpusSelection.curationStrength !== 0.7 ||
+      actor.corpusSelection.selectedSourceIds.join('\u0000') !==
+        selectedSourceIds.join('\u0000'))
+  ) {
+    userDataActions.push({
+      type: 'setCorpusSelection',
+      selectedSourceIds,
+      curationStrength: 0.7,
+    });
+  }
+  return [...userDataActions, ...actions];
+};
 
 /** The failure gradient: one competent model, shipped early, then nothing.
  * A fixed fleet, no research, no second run, no price move — the lab keeps
@@ -618,6 +1010,8 @@ export const POLICIES: Record<string, Policy> = {
   cheap: cheapPolicy,
   open: openPolicy,
   enterprise: enterprisePolicy,
+  'privacy-enterprise': privacyEnterprisePolicy,
+  'consumer-flywheel': consumerFlywheelPolicy,
   mediocre: mediocrePolicy,
   'starve-inference': starveInferencePolicy,
   'do-nothing': doNothingPolicy,

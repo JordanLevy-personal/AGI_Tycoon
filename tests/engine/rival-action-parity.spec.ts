@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   __resetFeatureFlags,
   __setDistillationEnabled,
@@ -22,7 +23,7 @@ import {
   makeState,
 } from './fixtures';
 
-const CANONICAL_ACTION_TYPES = [
+const LEGACY_RESOURCE_PARITY_ACTION_TYPES = [
   'startPretrain',
   'startPosttrain',
   'setTrainingReservation',
@@ -40,6 +41,61 @@ const CANONICAL_ACTION_TYPES = [
   'distill',
   'acceptFunding',
 ] satisfies PlayerAction['type'][];
+
+type ParityOwner =
+  | 'rival-action-parity'
+  | 'model-laboratory-integration'
+  | 'v05-posttrain-identity'
+  | 'auto-rent'
+  | 'v06-acquired-data-corpus'
+  | 'v06-commercial-price-authority'
+  | 'v06-user-data-actions';
+
+const ACTION_PARITY_OWNERS = {
+  startPretrain: 'model-laboratory-integration',
+  startPosttrain: 'v05-posttrain-identity',
+  setTrainingReservation: 'rival-action-parity',
+  setTrainingAutoReserve: 'rival-action-parity',
+  setTrainingAllocation: 'model-laboratory-integration',
+  deploy: 'rival-action-parity',
+  setPrice: 'v06-commercial-price-authority',
+  deprecate: 'rival-action-parity',
+  releaseOpenWeights: 'rival-action-parity',
+  buyGpus: 'rival-action-parity',
+  setRentedGpus: 'rival-action-parity',
+  setAutoRent: 'auto-rent',
+  setResearchFocus: 'rival-action-parity',
+  setResearchQueue: 'rival-action-parity',
+  acquireDataSource: 'v06-acquired-data-corpus',
+  publishSubscriptionOffer: 'v06-user-data-actions',
+  repriceSubscriptionOffer: 'v06-user-data-actions',
+  setDataPolicy: 'v06-user-data-actions',
+  startSyntheticDataProgram: 'v06-user-data-actions',
+  adjustSyntheticDataProgram: 'v06-user-data-actions',
+  stopSyntheticDataProgram: 'v06-user-data-actions',
+  setCorpusSelection: 'v06-user-data-actions',
+  setResearchBudget: 'rival-action-parity',
+  distill: 'rival-action-parity',
+  acceptFunding: 'rival-action-parity',
+} as const satisfies Record<PlayerAction['type'], ParityOwner>;
+
+function declaredPlayerActionTypes(): string[] {
+  const source = readFileSync(
+    new URL('../../src/engine/types.ts', import.meta.url),
+    'utf8',
+  );
+  const declaration = source.match(
+    /export type PlayerAction =([\s\S]*?)export interface ActorActionOutcome/,
+  )?.[1];
+  if (!declaration) throw new Error('Could not read the PlayerAction union.');
+  return [
+    ...new Set(
+      [...declaration.matchAll(/type:\s*'([^']+)'/g)].map(
+        (match) => match[1],
+      ),
+    ),
+  ].sort();
+}
 
 const OFFER = {
   amount: 6_000_000,
@@ -122,7 +178,7 @@ function rivalLab(rival: Rival) {
 }
 
 describe('Cycle 2: autonomous rival action parity', () => {
-  // `distill` is a canonical action, and parity means every canonical action.
+  // `distill` is part of this legacy-resource subset.
   // It is parked in this build (constants.ts DISTILLATION_ENABLED), so the flag
   // goes on here — the point of this suite is one executor, not which mechanics
   // happen to be reachable. Parity while it is OFF is pinned separately, in
@@ -130,7 +186,13 @@ describe('Cycle 2: autonomous rival action parity', () => {
   beforeEach(() => __setDistillationEnabled(true));
   afterEach(() => __resetFeatureFlags());
 
-  it('executes every canonical action for a rival with player-identical effects and actor-aware outcomes', () => {
+  it('assigns every declared canonical action type to a focused parity owner', () => {
+    expect(Object.keys(ACTION_PARITY_OWNERS).sort()).toEqual(
+      declaredPlayerActionTypes(),
+    );
+  });
+
+  it('executes the legacy-resource action subset for a rival with player-identical effects and actor-aware outcomes', () => {
     const models = [
       makeModel({
         id: 'serving-main',
@@ -275,7 +337,7 @@ describe('Cycle 2: autonomous rival action parity', () => {
     ] satisfies PlayerAction[];
 
     expect(new Set(actions.map((action) => action.type))).toEqual(
-      new Set(CANONICAL_ACTION_TYPES),
+      new Set(LEGACY_RESOURCE_PARITY_ACTION_TYPES),
     );
 
     // Desired minimal production seam:
@@ -290,7 +352,9 @@ describe('Cycle 2: autonomous rival action parity', () => {
     );
 
     expect(updatedRival).toBeDefined();
-    expect(rivalResult.actorActions).toHaveLength(CANONICAL_ACTION_TYPES.length);
+    expect(rivalResult.actorActions).toHaveLength(
+      LEGACY_RESOURCE_PARITY_ACTION_TYPES.length,
+    );
     expect(rivalResult.actorActions.map((entry) => entry.action.type)).toEqual(
       actions.map((action) => action.type),
     );

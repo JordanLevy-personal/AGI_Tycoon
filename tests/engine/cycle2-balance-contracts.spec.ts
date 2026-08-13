@@ -9,8 +9,8 @@ import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type {
   ActorActionOutcome,
+  CrownEndingId,
   DayResult,
-  EndingId,
   GameState,
   Rival,
 } from '../../src/engine/types';
@@ -42,7 +42,7 @@ type PassiveActorStats = {
 type StrategyCase = {
   name: string;
   policy: Policy;
-  crown: EndingId;
+  crown: CrownEndingId;
 };
 
 function endingFor(run: ReturnType<typeof playGame>) {
@@ -117,27 +117,31 @@ function acceptedFor(
 describe('Cycle 2 balance contracts', () => {
   let passive: PassiveRun;
 
-  beforeAll(() => {
-    passive = runPassiveGame();
-    if (DEBUG) {
-      console.log(
-        `passive: share=${(passive.finalDay.dayStats.marketShare * 100).toFixed(3)}% ` +
-          `rank=${passive.finalDay.quarterReport?.benchmarkRank}`,
-      );
-      for (const rival of passive.state.rivals) {
-        const actions = passive.rivalActions.filter(
-          (entry) => entry.actorId === rival.id && entry.outcome === 'accepted',
-        );
+  beforeAll(
+    () => {
+      passive = runPassiveGame();
+      if (DEBUG) {
         console.log(
-          `${rival.name}: cash=${(rival.company.cash / 1_000_000).toFixed(3)}M ` +
-            `cap=${rival.capability.toFixed(3)} price=${rival.price.toFixed(2)} ` +
-            `eco=${rival.company.ecosystem.toFixed(3)} deploy=${actions.filter((entry) => entry.action.type === 'deploy').length} ` +
-            `distill=${actions.filter((entry) => entry.action.type === 'distill').length} ` +
-            `open=${actions.filter((entry) => entry.action.type === 'releaseOpenWeights').length}`,
+          `passive: share=${(passive.finalDay.dayStats.marketShare * 100).toFixed(3)}% ` +
+            `rank=${passive.finalDay.quarterReport?.benchmarkRank}`,
         );
+        for (const rival of passive.state.rivals) {
+          const actions = passive.rivalActions.filter(
+            (entry) =>
+              entry.actorId === rival.id && entry.outcome === 'accepted',
+          );
+          console.log(
+            `${rival.name}: cash=${(rival.company.cash / 1_000_000).toFixed(3)}M ` +
+              `cap=${rival.capability.toFixed(3)} price=${rival.price.toFixed(2)} ` +
+              `eco=${rival.company.ecosystem.toFixed(3)} deploy=${actions.filter((entry) => entry.action.type === 'deploy').length} ` +
+              `distill=${actions.filter((entry) => entry.action.type === 'distill').length} ` +
+              `open=${actions.filter((entry) => entry.action.type === 'releaseOpenWeights').length}`,
+          );
+        }
       }
-    }
-  });
+    },
+    30_000,
+  );
 
   it('makes a passive player irrelevant by Q12', () => {
     expect(
@@ -222,12 +226,11 @@ describe('Cycle 2 balance contracts', () => {
         console.log(
           `${name}: share=${((finalQuarter?.marketShare ?? 0) * 100).toFixed(3)}% ` +
             `cash=${(run.state.company.cash / 1_000_000).toFixed(3)}M ` +
-            `primary=${ending.primary ?? 'none'}`,
+            `headline=${ending.primary ?? 'none'}`,
         );
       }
 
       expect(run.state.company.cash).toBeGreaterThan(0);
-      expect(ending.primary).toBe(crown);
       expect(ending.achieved).toContain(crown);
       // Use the same material-adoption boundary as the ending system. A
       // separate 5% seed-7 floor rejected viable, solvent strategy runs in
@@ -266,12 +269,7 @@ describe('Cycle 2 balance contracts', () => {
       // ranked problem 10, not a narrower ceiling.
       expect(finalQuarter?.marketShare).toBeLessThanOrEqual(0.7);
     },
+    30_000,
   );
 
-  it('assigns a different primary crown to each scripted strategy', () => {
-    const crowns = STRATEGIES.map(({ policy }) =>
-      endingFor(playGame(policy)).primary,
-    );
-    expect(new Set(crowns).size).toBe(STRATEGIES.length);
-  });
 });

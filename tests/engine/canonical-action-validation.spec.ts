@@ -18,6 +18,7 @@ import {
 
 const ACTOR_ID = 'validation-rival';
 const MODEL_ID = 'serving-model';
+const READY_MODEL_ID = 'ready-model';
 const RUN_ID = 'training-run';
 
 const trainingRun: TrainingRun = {
@@ -44,6 +45,11 @@ function validationRival(): Rival {
         status: 'serving',
         price: 10,
       }),
+      makeModel({
+        id: READY_MODEL_ID,
+        status: 'ready',
+        price: 0,
+      }),
     ],
     trainingRuns: [{ ...trainingRun }],
   });
@@ -61,6 +67,11 @@ function validationPlayer(): GameState {
         id: MODEL_ID,
         status: 'serving',
         price: 10,
+      }),
+      makeModel({
+        id: READY_MODEL_ID,
+        status: 'ready',
+        price: 0,
       }),
     ],
     trainingRuns: [{ ...trainingRun }],
@@ -104,6 +115,30 @@ function expectSharedRejection(
 }
 
 describe('canonical numeric action validation', () => {
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+    'rejects non-finite or non-positive deploy prices before mutating either actor: %s',
+    (price) => {
+      const result = expectSharedRejection(
+        { type: 'deploy', modelId: READY_MODEL_ID, price },
+        'deploy rejected: price must be a finite positive number',
+      );
+      expect(result.player.state.models[1]).toMatchObject({
+        id: READY_MODEL_ID,
+        status: 'ready',
+        price: 0,
+      });
+      expect(result.player.state.models[1].releasedDay).toBeUndefined();
+      expect(result.player.state.models[1].launchPrice).toBeUndefined();
+      expect(result.rivalState.models[1]).toMatchObject({
+        id: READY_MODEL_ID,
+        status: 'ready',
+        price: 0,
+      });
+      expect(result.rivalState.models[1].releasedDay).toBeUndefined();
+      expect(result.rivalState.models[1].launchPrice).toBeUndefined();
+    },
+  );
+
   it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
     'rejects non-finite or non-positive setPrice values for player and rival: %s',
     (price) => {

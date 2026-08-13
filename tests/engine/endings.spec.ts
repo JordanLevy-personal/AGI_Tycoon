@@ -13,6 +13,7 @@ import {
   resolveEndingForDayResult,
 } from '../../src/engine/endings';
 import { runDay, runQuarter } from '../../src/engine/simulation';
+import { createInitialState } from '../../src/engine/state';
 import { makeModel, makeRival, makeState } from './fixtures';
 
 const ADOPTED = { marketShare: 0.08 };
@@ -101,6 +102,60 @@ describe('evaluateEnding', () => {
     state.company.trust = 90;
     // run rate 50,000 * $10 = $500k < $2.1M opex
     expect(evaluateEnding(state, ADOPTED).achieved).not.toContain('trustedEnterprise');
+  });
+
+  it('uses the settled subscription book as v0.6 enterprise run-rate evidence', () => {
+    const state = createInitialState(606_990);
+    state.company.trust = TRUST_WIN_THRESHOLD;
+    for (const model of state.models) model.demandBase = 0;
+    state.lastClosedFinance = {
+      quarter: 12,
+      closedDay: 1_080,
+      revenue: 2_100_001,
+      opex: 2_100_000,
+      research: 0,
+      rent: 0,
+      dataLicenses: 0,
+      recurringCostsTotal: 2_100_000,
+      realizedNet: 1,
+      netBurn: 0,
+      runwayQuarters: null,
+      valuation: state.company.valuation,
+      cash: state.company.cash,
+      ownershipFraction: state.company.ownershipFraction,
+    };
+
+    expect(evaluateEnding(state, ADOPTED).achieved).toContain(
+      'trustedEnterprise',
+    );
+  });
+
+  it('keeps the v0.5 enterprise crown on its exact legacy demand projection', () => {
+    const state = makeState({
+      models: [makeModel({ demandBase: 300_000 })],
+      rivals: [makeRival({ capability: 99 })],
+    });
+    state.company.trust = TRUST_WIN_THRESHOLD;
+    state.lastClosedFinance = {
+      quarter: 12,
+      closedDay: 1_080,
+      revenue: 1,
+      opex: 0,
+      research: 0,
+      rent: 0,
+      dataLicenses: 0,
+      recurringCostsTotal: 0,
+      realizedNet: 1,
+      netBurn: 0,
+      runwayQuarters: null,
+      valuation: state.company.valuation,
+      cash: state.company.cash,
+      ownershipFraction: state.company.ownershipFraction,
+    };
+
+    expect(evaluateEnding(state, ADOPTED).achieved).toContain(
+      'trustedEnterprise',
+    );
   });
 
   // Cycle 2: winning has to pay. A crown says "this is what a won run looks

@@ -2,6 +2,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import { alignmentLeaderboard, benchmarkLeaderboard, knowledgeLeaderboard } from '../../engine/_market';
 import { SEGMENTS } from '../../engine/constants';
 import { findDataSource } from '../../engine/data/dataSources';
+import { playerLabName } from '../../engine/state';
 import type {
   ActorDayStats,
   LeaderboardEntry,
@@ -29,6 +30,7 @@ import {
 } from '../components/operatingCard';
 import { useGame, useToday } from '../store';
 import { buildUptime } from '../uptime';
+import { buildMarketUserTotalsView } from '../usersDataView';
 
 const PERSONALITY: Record<RivalStrategy, string> = {
   frontier: 'outspends everyone',
@@ -55,6 +57,7 @@ export function MarketTab() {
   const state = useGame((store) => store.state);
   const history = useGame((store) => store.history);
   const dailySeries = useGame((store) => store.dailySeries);
+  const lastUserEconomy = useGame((store) => store.lastUserEconomy);
   const { day: lastDay, projected } = useToday();
   const uptime = buildUptime(dailySeries);
   const benchmark = benchmarkLeaderboard(state);
@@ -64,6 +67,16 @@ export function MarketTab() {
   const marketShare = lastDay?.marketShare;
   const playerMarket = lastDay?.shares.find((entry) => entry.actorId === 'player');
   const tam = lastDay?.tam;
+  const userTotals = buildMarketUserTotalsView({
+    market: state.userMarket,
+    latestDay: lastUserEconomy,
+    actors: [
+      { actorId: 'player', label: playerLabName(state), isPlayer: true },
+      ...state.rivals.flatMap((rival) => [
+        { actorId: rival.id, label: rival.name, isPlayer: false },
+      ]),
+    ],
+  });
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -87,6 +100,42 @@ export function MarketTab() {
         </div>
         <div style={{ marginTop: 12 }}>
           <MarketShareStack dailySeries={dailySeries} height={300} />
+        </div>
+      </section>
+
+      <section className="panel" aria-label="Market user totals">
+        <div className="panel-title">USERS ACROSS THE MARKET</div>
+        <div className="dim">
+          {num(userTotals.allocatedUsers, 0)} allocated ·{' '}
+          {num(userTotals.unallocatedUsers, 0)} available ·{' '}
+          {num(userTotals.populationUsers, 0)} total
+        </div>
+        <div className="users-data-scroll" style={{ marginTop: 10 }}>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>LAB</th>
+                <th className="num">USERS</th>
+                <th className="num">ACTIVE TODAY</th>
+                <th className="num">WAU</th>
+                <th className="num">MAU</th>
+              </tr>
+            </thead>
+            <tbody>
+              {userTotals.actors.map((row) => (
+                <tr key={row.actorId}>
+                  <th scope="row">
+                    <LabLink actorId={row.actorId} label={row.label} />{' '}
+                    {row.isPlayer ? <span className="chip pos">YOU</span> : null}
+                  </th>
+                  <td className="num">{num(row.users, 0)}</td>
+                  <td className="num">{num(row.activeToday, 0)}</td>
+                  <td className="num">{num(row.wau, 0)}</td>
+                  <td className="num">{num(row.mau, 0)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </section>
 

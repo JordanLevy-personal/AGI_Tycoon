@@ -44,6 +44,7 @@ import {
   defaultDemandMix,
   emptySegments,
   modelSegmentDemandUtility,
+  modelSegmentProductQuality,
   normalizeFromTotals,
   perGpuDailyThroughput,
   segmentScore,
@@ -62,6 +63,7 @@ import {
   investorsAreDone,
   markValuationDaily,
   settleQuarterFinance,
+  type UserQualityValuationInput,
 } from './_funding';
 import {
   advanceGpuMarketDaily,
@@ -95,6 +97,7 @@ import {
 import { planRivalDecision } from './ai/RivalPolicy';
 import type { MarketPriceOffer } from './ai/RivalPricing';
 import { SERVICE_OUTAGE_THRESHOLD } from './ai/RivalServiceResponse';
+import type { RivalUserDataObservation } from './ai/RivalUserDataPolicy';
 import {
   estimateRivalDemand,
   type RivalMarketEstimate,
@@ -128,6 +131,7 @@ import {
   BASE_RULESET,
   resolveRuleset,
   type Ruleset,
+  type UserEconomyRules,
 } from './core/rules';
 import {
   completeModelLabRun,
@@ -150,10 +154,37 @@ import type {
 import { TRAINING_ALLOCATION_EPSILON } from './training/TrainingAllocator.js';
 import { dailyResearchSystem } from './research/DailyResearchSystem';
 import { findDataSource } from './data/dataSources';
+import { reconcileAcquiredDataSourceCorpus } from './data/AcquiredDataSourceCorpus.js';
+import { createCorpusQualityModel } from './data/CorpusQualityModel.js';
+import {
+  finalizeDataEconomyDay,
+  settleDataEconomy,
+  type DataEconomyActorResources,
+  type SettledDataEconomy,
+} from './data/DataEconomySystem.js';
 import { currentDay, normalizeRival, playerLabName } from './state';
+import {
+  prepareUserEconomy,
+  settleUserEconomy,
+  type PreparedUserEconomy,
+  type UserEconomyDay,
+  type UserMarketActorSnapshot,
+} from './users/UserEconomySystem.js';
+import { createCohortDemandModel } from './users/CohortDemandModel.js';
+import type { UserPopulationState } from './users/contracts.js';
+import {
+  createSubscriptionServingAdapter,
+  type CohortServingRow,
+} from './users/SubscriptionServingAdapter.js';
+import {
+  createSubscriptionPlanValidator,
+  createSubscriptionPriceChangeFact,
+  type SubscriptionPlan,
+} from './users/SubscriptionPlanValidator.js';
 import type {
   ActionResult,
   ActorActionOutcome,
+  ActorDataEconomyState,
   ActorDayStats,
   ActorQuarterFinanceStats,
   AutoRentSettings,
@@ -249,6 +280,7 @@ export function applyRivalActions(
   _snapshotQuarterStart(shell);
   const warningStart = shell.accrual.warnings.length;
   const context = _applyActions(shell, actions, rival.id, 'rival');
+  _sortDataEconomyActors(next);
   next.rivals[rivalIndex] = _projectRivalActions(
     _syncRivalResources(rival, shell, rival.decision),
     context.actorActions,
@@ -285,8 +317,12 @@ function _compatibilityScalingLaw(
 }
 
 export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): DayResult {
-  let next = _cloneState(state);
-  const rules = _rulesForState(next);
+  const rules = _rulesForState(state);
+  // Current-rules user state is read-only until `settleUserEconomy` returns a
+  // detached replacement. Avoid cloning the complete bounded ledger at both
+  // ends of the same tick. Action-only and legacy paths keep the normal
+  // boundary clone because they do not guarantee a final user settlement.
+  let next = _cloneState(state, { shareUserMarket: rules.users.enabled });
   next.accrual = _cloneAccrual(state.accrual);
   const day = currentDay(state);
   const events: GameEvent[] = [];
@@ -304,15 +340,42 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
   // that ran first would give the two paths different queues to build against.
   _advanceProducerDay(next, day);
   _advanceHyperscalerDay(next, day);
-  _applyAutoRent(next);
+  // Assigned-cohort activity is known at tick start. Project completed D-1 and
+  // D-2 buckets once for every actor so current demand and its volatility floor
+  // come from one actor-neutral source.
+  const assignedCohortForecasts = rules.users.enabled
+    ? _assignedCohortForecastsByActor(next.userMarket, day, rules.users)
+    : undefined;
+  _applyAutoRent(
+    next,
+    rules.users.enabled,
+    assignedCohortForecasts?.get('player'),
+  );
   _growTamDaily(next);
-  // Adoption ramps and switching settle the player's book *before* the market
-  // is contested, so every actor brings the same day's portfolio to the pool.
-  const rampingModelIds = _advanceDemandRamps(next);
-  _switchDemandDaily(next);
-  const rivalAdvance = _advanceRivalAgents(next, day, events, rules);
+  // Legacy rules keep the installed-token law byte-for-byte. Current rules
+  // allocate finite people once and never contest their tokens a second time.
+  const rampingModelIds = rules.users.enabled
+    ? new Set(_servableModels(next).map((model) => model.id))
+    : _advanceDemandRamps(next);
+  if (!rules.users.enabled) {
+    _switchDemandDaily(next);
+  }
+  const rivalAdvance = _advanceRivalAgents(
+    next,
+    day,
+    events,
+    rules,
+    assignedCohortForecasts,
+  );
+  _sortDataEconomyActors(next);
   modelLabEvents.push(...rivalAdvance.modelLabEvents);
-  const contest = _resolveMarketDay(next, rivalAdvance, day, rules);
+  const preparedUserEconomy = rules.users.enabled
+    ? _prepareUserMarketDay(next, rivalAdvance, day, rules)
+    : undefined;
+  const contest = preparedUserEconomy
+    ? _userMarketRequests(preparedUserEconomy)
+    : _resolveMarketDay(next, rivalAdvance, day, rules);
+  const cohortServingRows: CohortServingRow[] = [];
   _settleRivalDay(
     next,
     day,
@@ -321,6 +384,8 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     events,
     modelPerceptionUpdates,
     rules,
+    preparedUserEconomy,
+    cohortServingRows,
   );
   const reservations = _planReservations(
     next,
@@ -347,7 +412,36 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     servingGpus,
     rampingModelIds,
     contest.playerRequests,
+    !preparedUserEconomy,
   );
+  const playerSubscriptions = preparedUserEconomy
+    ? _settleActorSubscriptions(
+        preparedUserEconomy,
+        'player',
+        serving.models,
+        rules.users.daysPerMonth,
+        rules.users.demand.tokensPerEngineUnit,
+      )
+    : undefined;
+  if (playerSubscriptions) {
+    cohortServingRows.push(...playerSubscriptions.cohorts);
+    for (const modelOutcome of serving.models) {
+      const model = next.models.find(
+        (candidate) => candidate.id === modelOutcome.modelId,
+      );
+      if (!model) continue;
+      const revenue = playerSubscriptions.revenueByModel.get(model.id) ?? 0;
+      modelOutcome.revenue = revenue;
+      _mutateCash(
+        next,
+        `serving:${model.id}`,
+        `Subscription revenue from ${model.name}`,
+        revenue,
+      );
+      model.lifetime.revenue += revenue;
+    }
+    serving.revenueToday = playerSubscriptions.revenueToday;
+  }
   modelPerceptionUpdates.push(
     ..._updateEarnedModelPerceptions(
       next.models,
@@ -355,15 +449,92 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
       day,
       serving.models,
       rules,
+      playerSubscriptions?.activeUsersByModel,
     ),
   );
   _updateTrust(next, serving.degradation, actionContext.deprecationToday);
   _updateSentimentForServing(next, serving.degradation);
   _updateMomentum(next, serving.degradation, momentumKick);
   _decayHype(next);
+  const settledDataEconomy = preparedUserEconomy && rules.dataEconomy.enabled
+    ? settleDataEconomy({
+        day,
+        // Preparation already produced a detached, frozen commercial
+        // registry. Settlement clones its actors before mutation, so another
+        // whole-registry clone on `next` would only duplicate ownership work.
+        dataEconomy: preparedUserEconomy.dataEconomy,
+        serving: cohortServingRows,
+        resources: _dataEconomyResources(
+          next,
+          servingGpus,
+          serving.gpusServing,
+        ),
+        rules: rules.dataEconomy,
+      })
+    : undefined;
+  let syntheticDataSpend = 0;
+  let appliedTrustDeltaByActor: Record<string, number> = {};
+  if (settledDataEconomy) {
+    const trustBeforeByActor = Object.fromEntries([
+      ['player', next.company.trust],
+      ...next.rivals.map((rival) => [rival.id, rival.company.trust] as const),
+    ]);
+    next.dataEconomy = structuredClone(settledDataEconomy.dataEconomy);
+    syntheticDataSpend = _applyDataEconomySettlement(
+      next,
+      settledDataEconomy,
+      day,
+    );
+    appliedTrustDeltaByActor = Object.fromEntries([
+      ['player', next.company.trust - (trustBeforeByActor.player ?? 0)],
+      ...next.rivals.map(
+        (rival) => [
+          rival.id,
+          rival.company.trust - (trustBeforeByActor[rival.id] ?? 0),
+        ] as const,
+      ),
+    ]);
+  }
+  const settledUserEconomy = preparedUserEconomy
+    ? settleUserEconomy({
+        prepared: preparedUserEconomy,
+        serving: cohortServingRows,
+        actorTrust: Object.fromEntries([
+          ['player', next.company.trust],
+          ...next.rivals.map((rival) => [rival.id, rival.company.trust] as const),
+        ]),
+        dataPolicyHarmByCohortId: settledDataEconomy?.policyHarmByCohortId,
+        rules: rules.users,
+      })
+    : undefined;
+  if (settledUserEconomy) {
+    next.userMarket = structuredClone(settledUserEconomy.market);
+    _projectCohortDemandCompatibility(next, settledUserEconomy.day);
+  }
+  const dataEconomyDay = settledDataEconomy
+    ? finalizeDataEconomyDay({
+        day: settledDataEconomy.day,
+        appliedTrustDeltaByActor,
+        relationshipConsequences: (settledUserEconomy?.day.cohorts ?? [])
+          .flatMap((cohort) => {
+            const contribution = cohort.loyaltyContributions.find(
+              (candidate) => candidate.sourceKind === 'data-policy',
+            );
+            return contribution
+              ? [{
+                  cohortId: cohort.cohortId,
+                  requestedSatisfactionDelta:
+                    contribution.requestedDelta.satisfaction,
+                  appliedSatisfactionDelta:
+                    contribution.appliedDelta.satisfaction,
+                }]
+              : [];
+          }),
+      })
+    : undefined;
   const opex = _bookOpex(next);
   const rent = _bookRent(next);
-  const dataLicenses = _bookDataLicenses(next);
+  const dataLicenses = _bookDataLicenses(next) + syntheticDataSpend;
   const costBreakdown: DayCostBreakdown = {
     opex,
     rent,
@@ -403,6 +574,16 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
       rival.lastDayStats?.day === day ? [{ ...rival.lastDayStats }] : [],
     ),
   ];
+  if (state.dayOfQuarter === DAYS_PER_QUARTER) {
+    next.rivals = next.rivals.map((rival) =>
+      _closeRivalQuarterFinance(
+        rival,
+        next.quarter,
+        day,
+        _userQualityValuation(next, rival.id, rules),
+      ),
+    );
+  }
   const marketStats = _marketShareStats(next, actorStats);
 
   const dayStats: DayStats = {
@@ -422,6 +603,7 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
       revenueToDate: revenueQuarterToDate,
       daysElapsed: state.dayOfQuarter,
       hype: next.company.hype,
+      userQuality: _userQualityValuation(next, 'player', rules),
     }),
     gpusServing: serving.gpusServing,
     rentedGpus: next.company.rentedGpus,
@@ -463,6 +645,8 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
       rivalDecisions: rivalAdvance.rivalDecisions,
       modelLabEvents,
       modelPerceptionUpdates,
+      userEconomy: settledUserEconomy?.day,
+      dataEconomy: dataEconomyDay,
       quarterReport,
     };
   }
@@ -479,6 +663,8 @@ export function runDay(state: GameState, actions: PlayerAction[], rng?: Rng): Da
     rivalDecisions: rivalAdvance.rivalDecisions,
     modelLabEvents,
     modelPerceptionUpdates,
+    userEconomy: settledUserEconomy?.day,
+    dataEconomy: dataEconomyDay,
   };
 }
 
@@ -525,6 +711,266 @@ function _snapshotQuarterStart(state: GameState): void {
   }
 }
 
+function _requireUserDataActions(
+  state: GameState,
+  actionType: PlayerAction['type'],
+): boolean {
+  const rules = _rulesForState(state);
+  if (rules.users.enabled && rules.dataEconomy.enabled) return true;
+  _warn(
+    state,
+    `${actionType} rejected: v0.6 user and data actions require ruleset v0.6.0`,
+  );
+  return false;
+}
+
+function _actingDataEconomy(
+  state: GameState,
+  actorId: string,
+  actionType: PlayerAction['type'],
+): ActorDataEconomyState | undefined {
+  const actor = state.dataEconomy.actors.find(
+    (candidate) => candidate.actorId === actorId,
+  );
+  if (!actor) {
+    _warn(state, `${actionType} rejected: missing data-economy actor ${actorId}`);
+  }
+  return actor;
+}
+
+/** Map durable pre-v0.6 acquisition assets into the current actor's corpus.
+ * This adapter is deliberately inert under legacy rulesets. */
+function _reconcileActingAcquiredCorpus(
+  state: GameState,
+  actorId: string,
+): void {
+  const rules = _rulesForState(state);
+  if (!rules.users.enabled || !rules.dataEconomy.enabled) return;
+  const actor = state.dataEconomy.actors.find(
+    (candidate) => candidate.actorId === actorId,
+  );
+  if (!actor) return;
+  actor.corpus = reconcileAcquiredDataSourceCorpus(
+    actor.corpus,
+    state.dataSources,
+    rules.dataEconomy.acquiredSourceProfiles,
+  );
+}
+
+function _validateSubscriptionPlan(
+  state: GameState,
+  actor: ActorDataEconomyState,
+  plan: SubscriptionPlan,
+  actionType: PlayerAction['type'],
+): boolean {
+  const servingModelIds = state.models
+    .filter(
+      (model) =>
+        model.status === 'serving' || model.status === 'openWeights',
+    )
+    .map((model) => model.id);
+  const availableDataPolicyIds = [
+    actor.corpus.policy.id,
+    ...actor.subscriptionPlans.map((candidate) => candidate.dataPolicyId),
+  ];
+  const validation = createSubscriptionPlanValidator().validate(plan, {
+    actorId: actor.actorId,
+    servingModelIds,
+    availableDataPolicyIds: [...new Set(availableDataPolicyIds)],
+  });
+  if (validation.valid) return true;
+  _warn(
+    state,
+    `${actionType} rejected: ${validation.issues
+      .map((issue) => issue.code)
+      .join(', ')}`,
+  );
+  return false;
+}
+
+function _hasActiveSubscriptionSlot(
+  actor: ActorDataEconomyState,
+  candidate: SubscriptionPlan,
+  day: number,
+): boolean {
+  const superseded = new Set(
+    actor.subscriptionPriceChanges.map(
+      (fact) => fact.previousSubscriptionPlanId,
+    ),
+  );
+  return actor.subscriptionPlans.some(
+    (plan) =>
+      plan.modelId === candidate.modelId &&
+      plan.segmentId === candidate.segmentId &&
+      plan.kind === candidate.kind &&
+      plan.startsDay <= day &&
+      plan.expiresDay >= day &&
+      !superseded.has(plan.id),
+  );
+}
+
+function _isSupersededSubscriptionPlan(
+  actor: ActorDataEconomyState,
+  subscriptionPlanId: string,
+): boolean {
+  return actor.subscriptionPriceChanges.some(
+    (fact) => fact.previousSubscriptionPlanId === subscriptionPlanId,
+  );
+}
+
+function _commercialSlotChangedToday(
+  actor: ActorDataEconomyState,
+  plan: SubscriptionPlan,
+  day: number,
+): boolean {
+  const plansById = new Map(
+    actor.subscriptionPlans.map((candidate) => [candidate.id, candidate]),
+  );
+  return actor.subscriptionPriceChanges.some((fact) => {
+    if (fact.effectiveDay !== day) return false;
+    const current = plansById.get(fact.currentSubscriptionPlanId);
+    return (
+      current?.modelId === plan.modelId &&
+      current.segmentId === plan.segmentId &&
+      current.kind === plan.kind
+    );
+  });
+}
+
+/** Publish replacement overage terms for every current billable offer.
+ * Existing cohorts keep their prior immutable plan IDs until lifecycle
+ * renewal. This makes the old model-level command a shorthand for explicit
+ * v0.6 commercial facts instead of a second hidden price authority. */
+function _publishModelListPrice(
+  state: GameState,
+  actor: ActorDataEconomyState,
+  modelId: string,
+  overagePrice: number,
+): boolean {
+  const day = currentDay(state);
+  const currentPlans = actor.subscriptionPlans
+    .filter(
+      (plan) =>
+        plan.modelId === modelId &&
+        plan.kind !== 'free-tier' &&
+        plan.startsDay <= day &&
+        plan.expiresDay >= day &&
+        !_isSupersededSubscriptionPlan(actor, plan.id),
+    )
+    .sort((left, right) => left.id.localeCompare(right.id));
+  if (
+    currentPlans.some((plan) =>
+      _commercialSlotChangedToday(actor, plan, day),
+    )
+  ) {
+    _warn(
+      state,
+      'setPrice rejected: a commercial slot for this model already changed today',
+    );
+    return false;
+  }
+  if (!_hasSafeSequenceRoom(actor.nextSubscriptionPlanSequence, currentPlans.length)) {
+    _warn(state, 'setPrice rejected: the bounded commercial sequence is exhausted');
+    return false;
+  }
+  const limits = _rulesForState(state).dataEconomy.limits;
+  if (
+    actor.subscriptionPlans.length + currentPlans.length >
+      limits.maximumSubscriptionPlans ||
+    actor.subscriptionPriceChanges.length + currentPlans.length >
+      limits.maximumSubscriptionPriceChanges
+  ) {
+    _warn(state, 'setPrice rejected: the bounded commercial history is full');
+    return false;
+  }
+  const replacements = currentPlans.map((previous, index) => {
+    const sequence = Math.max(1, actor.nextSubscriptionPlanSequence) + index;
+    const durationDays = previous.expiresDay - day + 1;
+    const current: SubscriptionPlan = {
+      ...previous,
+      id: `${actor.actorId}-subscription-${String(sequence).padStart(6, '0')}`,
+      overagePrice,
+      startsDay: day,
+      durationDays,
+      expiresDay: day + durationDays - 1,
+    };
+    return { previous, current };
+  });
+
+  for (const replacement of replacements) {
+    if (
+      !_validateSubscriptionPlan(
+        state,
+        actor,
+        replacement.current,
+        'setPrice',
+      )
+    ) {
+      return false;
+    }
+  }
+  for (const replacement of replacements) {
+    actor.subscriptionPlans.push(replacement.current);
+    actor.subscriptionPriceChanges.push(
+      createSubscriptionPriceChangeFact({
+        previousPlan: replacement.previous,
+        currentPlan: replacement.current,
+        effectiveDay: day,
+      }),
+    );
+  }
+  actor.nextSubscriptionPlanSequence += replacements.length;
+  return true;
+}
+
+function _hasSafeSequenceRoom(sequence: number, count = 1): boolean {
+  return (
+    Number.isSafeInteger(sequence) &&
+    sequence >= 1 &&
+    Number.isSafeInteger(count) &&
+    count >= 0 &&
+    sequence <= Number.MAX_SAFE_INTEGER - count
+  );
+}
+
+function _validateSyntheticProgramAction(
+  state: GameState,
+  action: {
+    generatorModelId: string;
+    computePerDay: number;
+    cashPerDay: number;
+    curationProgramId?: string;
+  },
+  actionType: PlayerAction['type'],
+): boolean {
+  const generator = state.models.find(
+    (model) =>
+      model.id === action.generatorModelId &&
+      (model.status === 'serving' ||
+        model.status === 'openWeights' ||
+        model.status === 'ready'),
+  );
+  const invalidFields = [
+    ...(!generator ? ['generatorModelId'] : []),
+    ...(!Number.isFinite(action.computePerDay) || action.computePerDay <= 0
+      ? ['computePerDay']
+      : []),
+    ...(!Number.isFinite(action.cashPerDay) || action.cashPerDay < 0
+      ? ['cashPerDay']
+      : []),
+    ...(action.curationProgramId !== undefined &&
+    action.curationProgramId.trim().length === 0
+      ? ['curationProgramId']
+      : []),
+  ];
+  if (invalidFields.length === 0) return true;
+  _warn(
+    state,
+    `${actionType} rejected: ${invalidFields.join(', ')} are invalid`,
+  );
+  return false;
+}
+
 function _applyActions(
   state: GameState,
   actions: PlayerAction[],
@@ -534,6 +980,10 @@ function _applyActions(
   let deprecationToday = 0;
   const actorActions: ActorActionOutcome[] = [];
   const modelLabEvents: ModelLabDomainEvent[] = [];
+
+  // Native v0.6 saves can already own legacy data assets. Hydrate those
+  // assets without replaying the paid acquisition effects.
+  _reconcileActingAcquiredCorpus(state, actorId);
 
   for (const action of actions) {
     const warningStart = state.accrual.warnings.length;
@@ -610,6 +1060,14 @@ function _applyActions(
         if (!Number.isFinite(action.price) || action.price <= 0) {
           _warn(state, 'setPrice rejected: price must be a finite positive number');
           break;
+        }
+        const rules = _rulesForState(state);
+        if (rules.users.enabled && rules.dataEconomy.enabled) {
+          const actor = _actingDataEconomy(state, actorId, action.type);
+          if (!actor) break;
+          if (!_publishModelListPrice(state, actor, model.id, action.price)) {
+            break;
+          }
         }
         const oldPrice = model.price;
         model.price = action.price;
@@ -689,6 +1147,7 @@ function _applyActions(
           break;
         }
         state.dataSources.push(source.id);
+        _reconcileActingAcquiredCorpus(state, actorId);
         _mutateCash(state, 'dataAcquisition', `Acquired ${source.name}`, -source.cost);
         state.research.multipliers.dataQuality *= source.dataQualityFactor;
         if (source.trustOnAcquire) {
@@ -699,6 +1158,290 @@ function _applyActions(
             source.trustOnAcquire,
           );
         }
+        break;
+      }
+
+      case 'setDataPolicy': {
+        if (!_requireUserDataActions(state, action.type)) break;
+        const actor = _actingDataEconomy(state, actorId, action.type);
+        if (!actor) break;
+        if (
+          action.retention !== 'zero-retention' &&
+          action.retention !== 'opt-in-retention' &&
+          action.retention !== 'standard-retention'
+        ) {
+          _warn(state, 'setDataPolicy rejected: retention is not supported');
+          break;
+        }
+        actor.corpus = {
+          ...actor.corpus,
+          policy: {
+            id: `${actorId}-${action.retention}`,
+            retention: action.retention,
+          },
+        };
+        break;
+      }
+
+      case 'publishSubscriptionOffer': {
+        if (!_requireUserDataActions(state, action.type)) break;
+        const actor = _actingDataEconomy(state, actorId, action.type);
+        if (!actor) break;
+        if (
+          actor.subscriptionPlans.length >=
+          _rulesForState(state).dataEconomy.limits.maximumSubscriptionPlans
+        ) {
+          _warn(
+            state,
+            'publishSubscriptionOffer rejected: the bounded commercial history is full',
+          );
+          break;
+        }
+        if (!_hasSafeSequenceRoom(actor.nextSubscriptionPlanSequence)) {
+          _warn(
+            state,
+            'publishSubscriptionOffer rejected: the bounded commercial sequence is exhausted',
+          );
+          break;
+        }
+        const sequence = Math.max(1, actor.nextSubscriptionPlanSequence);
+        const day = currentDay(state);
+        const plan: SubscriptionPlan = {
+          id: `${actorId}-subscription-${String(sequence).padStart(6, '0')}`,
+          actorId,
+          modelId: action.modelId,
+          segmentId: action.segmentId,
+          kind: action.kind,
+          pricePerMonth: action.pricePerMonth,
+          includedTokens: action.includedTokens,
+          overagePrice: action.overagePrice,
+          startsDay: day,
+          durationDays: action.durationDays,
+          expiresDay: day + action.durationDays - 1,
+          dataPolicyId: action.dataPolicyId,
+        };
+        if (!_validateSubscriptionPlan(state, actor, plan, action.type)) break;
+        if (_hasActiveSubscriptionSlot(actor, plan, day)) {
+          _warn(
+            state,
+            'publishSubscriptionOffer rejected: an active offer already occupies this actor, model, segment, and kind slot',
+          );
+          break;
+        }
+        actor.subscriptionPlans.push(plan);
+        actor.nextSubscriptionPlanSequence = sequence + 1;
+        break;
+      }
+
+      case 'repriceSubscriptionOffer': {
+        if (!_requireUserDataActions(state, action.type)) break;
+        const actor = _actingDataEconomy(state, actorId, action.type);
+        if (!actor) break;
+        const previous = actor.subscriptionPlans.find(
+          (plan) => plan.id === action.subscriptionPlanId,
+        );
+        if (!previous) {
+          _warn(
+            state,
+            `repriceSubscriptionOffer rejected: unknown subscription plan ${action.subscriptionPlanId}`,
+          );
+          break;
+        }
+        if (_isSupersededSubscriptionPlan(actor, previous.id)) {
+          _warn(
+            state,
+            'repriceSubscriptionOffer rejected: the subscription plan is already superseded',
+          );
+          break;
+        }
+        const day = currentDay(state);
+        if (_commercialSlotChangedToday(actor, previous, day)) {
+          _warn(
+            state,
+            'repriceSubscriptionOffer rejected: this commercial slot already changed today',
+          );
+          break;
+        }
+        const limits = _rulesForState(state).dataEconomy.limits;
+        if (
+          actor.subscriptionPlans.length >=
+            limits.maximumSubscriptionPlans ||
+          actor.subscriptionPriceChanges.length >=
+            limits.maximumSubscriptionPriceChanges
+        ) {
+          _warn(
+            state,
+            'repriceSubscriptionOffer rejected: the bounded commercial history is full',
+          );
+          break;
+        }
+        if (!_hasSafeSequenceRoom(actor.nextSubscriptionPlanSequence)) {
+          _warn(
+            state,
+            'repriceSubscriptionOffer rejected: the bounded commercial sequence is exhausted',
+          );
+          break;
+        }
+        const sequence = Math.max(1, actor.nextSubscriptionPlanSequence);
+        const current: SubscriptionPlan = {
+          ...previous,
+          id: `${actorId}-subscription-${String(sequence).padStart(6, '0')}`,
+          pricePerMonth: action.pricePerMonth,
+          includedTokens: action.includedTokens,
+          overagePrice: action.overagePrice,
+          startsDay: day,
+          durationDays: action.durationDays,
+          expiresDay: day + action.durationDays - 1,
+          dataPolicyId: action.dataPolicyId ?? previous.dataPolicyId,
+        };
+        if (!_validateSubscriptionPlan(state, actor, current, action.type)) break;
+        actor.subscriptionPlans.push(current);
+        actor.subscriptionPriceChanges.push(
+          createSubscriptionPriceChangeFact({
+            previousPlan: previous,
+            currentPlan: current,
+            effectiveDay: day,
+          }),
+        );
+        actor.nextSubscriptionPlanSequence = sequence + 1;
+        break;
+      }
+
+      case 'startSyntheticDataProgram': {
+        if (!_requireUserDataActions(state, action.type)) break;
+        const actor = _actingDataEconomy(state, actorId, action.type);
+        if (!actor || !_validateSyntheticProgramAction(state, action, action.type)) {
+          break;
+        }
+        const limits = _rulesForState(state).dataEconomy.limits;
+        if (
+          actor.syntheticPrograms.length >=
+            limits.maximumActiveSyntheticPrograms
+        ) {
+          _warn(
+            state,
+            'startSyntheticDataProgram rejected: the active synthetic-program limit is reached',
+          );
+          break;
+        }
+        if (!_hasSafeSequenceRoom(actor.nextSyntheticProgramSequence)) {
+          _warn(
+            state,
+            'startSyntheticDataProgram rejected: the bounded synthetic-program sequence is exhausted',
+          );
+          break;
+        }
+        const retainedSyntheticSources = new Set(
+          actor.corpus.slices
+            .filter((slice) => slice.provenance === 'synthetic')
+            .map((slice) => slice.sourceId),
+        );
+        const unsettledPrograms = actor.syntheticPrograms.filter(
+          (program) =>
+            !retainedSyntheticSources.has(`synthetic:${program.id}`),
+        ).length;
+        if (
+          retainedSyntheticSources.size + unsettledPrograms >=
+            limits.maximumSyntheticCorpusSlices
+        ) {
+          _warn(
+            state,
+            'startSyntheticDataProgram rejected: the synthetic corpus-slice limit is reached',
+          );
+          break;
+        }
+        const sequence = Math.max(1, actor.nextSyntheticProgramSequence);
+        actor.syntheticPrograms.push({
+          id: `${actorId}-synthetic-${String(sequence).padStart(6, '0')}`,
+          generatorModelId: action.generatorModelId,
+          computePerDay: action.computePerDay,
+          cashPerDay: action.cashPerDay,
+          curationProgramId: action.curationProgramId,
+        });
+        actor.nextSyntheticProgramSequence = sequence + 1;
+        break;
+      }
+
+      case 'adjustSyntheticDataProgram': {
+        if (!_requireUserDataActions(state, action.type)) break;
+        const actor = _actingDataEconomy(state, actorId, action.type);
+        if (!actor || !_validateSyntheticProgramAction(state, action, action.type)) {
+          break;
+        }
+        const index = actor.syntheticPrograms.findIndex(
+          (program) => program.id === action.programId,
+        );
+        if (index < 0) {
+          _warn(
+            state,
+            `adjustSyntheticDataProgram rejected: unknown program ${action.programId}`,
+          );
+          break;
+        }
+        actor.syntheticPrograms[index] = {
+          id: action.programId,
+          generatorModelId: action.generatorModelId,
+          computePerDay: action.computePerDay,
+          cashPerDay: action.cashPerDay,
+          curationProgramId: action.curationProgramId,
+        };
+        break;
+      }
+
+      case 'stopSyntheticDataProgram': {
+        if (!_requireUserDataActions(state, action.type)) break;
+        const actor = _actingDataEconomy(state, actorId, action.type);
+        if (!actor) break;
+        const index = actor.syntheticPrograms.findIndex(
+          (program) => program.id === action.programId,
+        );
+        if (index < 0) {
+          _warn(
+            state,
+            `stopSyntheticDataProgram rejected: unknown program ${action.programId}`,
+          );
+          break;
+        }
+        actor.syntheticPrograms.splice(index, 1);
+        break;
+      }
+
+      case 'setCorpusSelection': {
+        if (!_requireUserDataActions(state, action.type)) break;
+        const actor = _actingDataEconomy(state, actorId, action.type);
+        if (!actor) break;
+        const selectedSourceIds = [...new Set(action.selectedSourceIds)].sort();
+        const owned = new Set(actor.corpus.slices.map((slice) => slice.sourceId));
+        const invalidSelection =
+          selectedSourceIds.length !== action.selectedSourceIds.length ||
+          selectedSourceIds.some((sourceId) => !owned.has(sourceId));
+        const invalidCuration =
+          !Number.isFinite(action.curationStrength) ||
+          action.curationStrength < 0 ||
+          action.curationStrength > 1;
+        if (invalidSelection || invalidCuration) {
+          const fields = [
+            ...(invalidSelection ? ['selectedSourceIds'] : []),
+            ...(invalidCuration ? ['curationStrength'] : []),
+          ];
+          _warn(
+            state,
+            `setCorpusSelection rejected: ${fields.join(', ')} are invalid`,
+          );
+          break;
+        }
+        actor.corpusSelection = {
+          selectedSourceIds,
+          curationStrength: action.curationStrength,
+        };
+        actor.latestCorpusQuality = structuredClone(
+          createCorpusQualityModel().evaluate({
+            corpus: actor.corpus,
+            selectedSourceIds,
+            curationStrength: action.curationStrength,
+            rules: _rulesForState(state).dataEconomy.corpusQuality,
+          }),
+        );
         break;
       }
 
@@ -726,6 +1469,14 @@ function _applyActions(
             runSequence,
             plan: action.plan,
             acquiredCorpusIds: state.dataSources,
+            actorData:
+              rules.users.enabled && rules.dataEconomy.enabled
+                ? state.dataEconomy.actors.find(
+                    (candidate) => candidate.actorId === actorId,
+                  )
+                : undefined,
+            acquiredSourceModelLabCorpusIds:
+              rules.dataEconomy.acquiredSourceModelLabCorpusIds,
             algorithmicEfficiency: state.research.multipliers.algoEfficiency,
             rulesetId: state.rulesetId,
             seed: state.seed,
@@ -987,6 +1738,10 @@ function _applyActions(
           _warn(state, `deploy rejected: unknown model ${action.modelId}`);
           break;
         }
+        if (!Number.isFinite(action.price) || action.price <= 0) {
+          _warn(state, 'deploy rejected: price must be a finite positive number');
+          break;
+        }
         model.status = 'serving';
         model.price = action.price;
         model.releasedQuarter = state.quarter;
@@ -1130,11 +1885,10 @@ function _applyActions(
  *
  * `demandGpus` is the fleet the day's serving book is going to ask for, and
  * every caller has to say what it is, because *where* that number comes from
- * differs by actor and getting it wrong is not a rounding error — it is the
+ * differs by ruleset and getting it wrong is not a rounding error — it is the
  * difference between an auto run taking the idle tail of a cluster and taking
- * the cluster. The player's comes from the contested allocation
- * `_serveDaily` is about to settle against; a rival's comes from its own last
- * settled book, because a rival plans one pass before the contest exists.
+ * the cluster. Current rules use the same cohort-derived tick-start forecast
+ * for every actor; legacy rules retain their installed-demand forecast.
  */
 function _planReservations(
   state: GameState,
@@ -1555,11 +2309,67 @@ function _marketPriceOffers(state: GameState): MarketPriceOffer[] {
   return offers;
 }
 
+function _rivalUserDataObservation(
+  state: GameState,
+  shell: GameState,
+  rival: Rival,
+  servingForecastGpus: number,
+): RivalUserDataObservation | undefined {
+  const actorData = state.dataEconomy.actors.find(
+    (actor) => actor.actorId === rival.id,
+  );
+  if (!actorData) return undefined;
+
+  const assignedUsersBySegment: Record<Segment, number> = {
+    developers: 0,
+    enterprise: 0,
+    massMarket: 0,
+  };
+  for (const cohort of state.userMarket.cohorts) {
+    if (cohort.labId !== rival.id) continue;
+    assignedUsersBySegment[cohort.segmentId] += cohort.users;
+  }
+  const unallocatedUsersBySegment: Record<Segment, number> = {
+    developers: 0,
+    enterprise: 0,
+    massMarket: 0,
+  };
+  for (const population of state.userMarket.segmentPopulations) {
+    unallocatedUsersBySegment[population.segmentId] =
+      population.unallocatedUsers;
+  }
+  const trainingHolds = shell.trainingRuns.reduce(
+    (total, run) =>
+      total +
+      Math.min(
+        Math.max(0, run.reservedGpus),
+        Math.max(0, run.targetGpuDays - run.investedGpuDays),
+      ),
+    0,
+  );
+
+  return {
+    actorData: structuredClone(actorData),
+    assignedUsersBySegment,
+    unallocatedUsersBySegment,
+    idleComputeGpus: Math.max(
+      0,
+      _fleetGpus(shell) -
+        Math.max(0, servingForecastGpus) -
+        trainingHolds,
+    ),
+  };
+}
+
 function _advanceRivalAgents(
   state: GameState,
   day: number,
   events: GameEvent[],
   rules: Ruleset,
+  assignedCohortForecasts?: ReadonlyMap<
+    string,
+    ActorCohortRequestForecast
+  >,
 ): RivalDayPlan {
   const actorActions: ActorActionOutcome[] = [];
   const rivalDecisions: RivalDecisionTelemetry[] = [];
@@ -1576,13 +2386,13 @@ function _advanceRivalAgents(
   // read once, at the opening of the day, so no rival prices against a move a
   // rival earlier in the loop made this morning.
   const marketOffers = _marketPriceOffers(state);
-
   const contexts = state.rivals.map((rawRival) => {
-    const rival = normalizeRival(
-      rawRival,
-      state.quarter,
-      state.dayOfQuarter,
-    );
+    // `runDay` already normalized and caller-detached every rival in
+    // `_cloneState`. Normalizing again here cloned every rich model and
+    // training record a second time before `_rivalShell` built the isolated
+    // actionable copy. Standalone `applyRivalActions` keeps its boundary
+    // normalization; this daily path owns an already-normalized record.
+    const rival = rawRival;
     let shell = _rivalShell(state, rival);
     const trustBefore = rival.company.trust;
     const solvency = _advanceRivalLifecycle(rival, shell, state, day, events);
@@ -1607,11 +2417,15 @@ function _advanceRivalAgents(
       };
     }
 
-    // The fleet yesterday's book asked for. Every capacity decision below —
-    // what to rent, what to buy, what training may hold, what is left to serve
-    // with — is made against this one number, so it is computed once, before
-    // the board meeting, rather than three times with three blind spots.
-    const servingForecastGpus = _rivalServingForecastGpus(shell, rival);
+    // The causal fleet forecast. Every capacity decision below — what to rent,
+    // what to buy, what training may hold, what is left to serve with — reads
+    // this one number, computed once before the board meeting.
+    const servingForecastGpus = _rivalServingForecastGpus(
+      shell,
+      rival,
+      rules.users.enabled,
+      assignedCohortForecasts?.get(rival.id),
+    );
 
     // A lab in wind-down is a going concern that has stopped making plans.
     if (solvency.status === 'active' && day >= decision.nextDecisionDay) {
@@ -1632,7 +2446,19 @@ function _advanceRivalAgents(
         marketOffers,
         trainingRules: rules.training,
         modelLabRules: rules.modelLab,
+        acquiredSourceModelLabCorpusIds:
+          rules.dataEconomy.acquiredSourceModelLabCorpusIds,
         rivalRules: rules.rivals,
+        commercialLimits: rules.dataEconomy.limits,
+        userData:
+          rules.users.enabled && rules.dataEconomy.enabled
+            ? _rivalUserDataObservation(
+                state,
+                shell,
+                rival,
+                servingForecastGpus,
+              )
+            : undefined,
       }, rules.rivals);
       const context = _applyActions(shell, plan.actions, rival.id, 'rival');
       deprecationToday = context.deprecationToday;
@@ -1770,10 +2596,9 @@ function _advanceRivalAgents(
     // Serve-first: training yields to a paying book, down to a floor. See
     // `_enforceRivalServeFirst`.
     _enforceRivalServeFirst(shell, servingForecastGpus);
-    // Pass one runs before `_resolveMarketDay`, so a rival cannot plan against
-    // today's contest. Its forecast is yesterday's settled book — the same
-    // discipline every other rival response uses, and, unlike the uncontested
-    // demand curve, a number that actually exists for a rival.
+    // Pass one runs before user allocation, so every current-rules actor plans
+    // from the same tick-start cohort activity forecast. Legacy rivals retain
+    // their installed-demand and settled-book recovery law.
     const reservations = _planReservations(shell, servingForecastGpus);
     const momentumKick = _advanceTraining(
       shell,
@@ -1852,6 +2677,8 @@ function _settleRivalDay(
   events: GameEvent[],
   modelPerceptionUpdates: EarnedPerceptionUpdate[],
   rules: Ruleset,
+  preparedUserEconomy?: PreparedUserEconomy,
+  cohortServingRows: CohortServingRow[] = [],
 ): void {
   state.rivals = plan.contexts.map((context) => {
     const {
@@ -1877,6 +2704,22 @@ function _settleRivalDay(
       contest.rivalRequests.get(operatingRival.id) ?? _emptyRivalRequest(),
       servingGpus,
     );
+    const subscriptions = preparedUserEconomy
+      ? _settleActorSubscriptions(
+          preparedUserEconomy,
+          operatingRival.id,
+          serving.models,
+          rules.users.daysPerMonth,
+          rules.users.demand.tokensPerEngineUnit,
+        )
+      : undefined;
+    if (subscriptions) {
+      cohortServingRows.push(...subscriptions.cohorts);
+      for (const modelOutcome of serving.models) {
+        modelOutcome.revenue =
+          subscriptions.revenueByModel.get(modelOutcome.modelId) ?? 0;
+      }
+    }
     for (const modelOutcome of serving.models) {
       const model = shell.models.find(
         (candidate) => candidate.id === modelOutcome.modelId,
@@ -1887,7 +2730,9 @@ function _settleRivalDay(
       _mutateCash(
         shell,
         `serving:${model.id}`,
-        `Revenue from ${model.name}`,
+        subscriptions
+          ? `Subscription revenue from ${model.name}`
+          : `Revenue from ${model.name}`,
         modelOutcome.revenue,
       );
       model.lifetime.revenue += modelOutcome.revenue;
@@ -1900,6 +2745,7 @@ function _settleRivalDay(
         day,
         serving.models,
         rules,
+        subscriptions?.activeUsersByModel,
       ),
     );
     _updateTrust(shell, serving.degradation, deprecationToday);
@@ -1969,14 +2815,6 @@ function _settleRivalDay(
       sentiment: rival.company.sentiment,
       momentum: rival.company.momentum,
     };
-    if (state.dayOfQuarter === DAYS_PER_QUARTER) {
-      rival = _closeRivalQuarterFinance(
-        rival,
-        state.quarter,
-        day,
-      );
-    }
-
     for (const entry of todayActions) {
       const action = entry.action;
       if (entry.outcome !== 'accepted' || action.type !== 'deploy') {
@@ -2010,6 +2848,7 @@ function _closeRivalQuarterFinance(
   rival: Rival,
   quarter: number,
   closedDay: number,
+  userQuality?: UserQualityValuationInput,
 ): Rival {
   const ledger =
     rival.finance.current.quarter === quarter
@@ -2036,6 +2875,7 @@ function _closeRivalQuarterFinance(
     cash: rival.company.cash,
     lastRoundValuation: rival.lastRoundValuation,
     patience: { distressedRaises: rival.solvency.distressedRaises },
+    userQuality,
   });
   const book = {
     quarter: ledger.quarter,
@@ -2167,11 +3007,30 @@ function _rivalShell(state: GameState, rival: Rival): GameState {
       ...delivery,
     })),
     dataSources: [...rival.dataSources],
+    // Rival shells only read the caller-owned immutable cohort snapshot, and
+    // final user settlement replaces it with a detached result. Sharing this
+    // snapshot avoids four full ledger clones per simulated day.
+    userMarket: state.userMarket,
+    // The outer day clone already owns a caller-detached actor record.
+    // Canonical rival actions can reach only this one record, so the shell can
+    // transfer that ownership by reference without another clone or copyback.
+    dataEconomy: {
+      actors: state.dataEconomy.actors.filter(
+        (actor) => actor.actorId === rival.id,
+      ),
+    },
     pendingOffer: rival.pendingOffer ? { ...rival.pendingOffer } : undefined,
     lastRoundValuation: rival.lastRoundValuation,
     eventsEnabled: false,
     accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
   };
+}
+
+/** Keep actor registry order independent from rival iteration order. */
+function _sortDataEconomyActors(state: GameState): void {
+  state.dataEconomy.actors.sort((left, right) =>
+    left.actorId.localeCompare(right.actorId),
+  );
 }
 
 function _syncRivalResources(
@@ -2570,6 +3429,380 @@ interface ContestedMarketDay {
   rivalRequests: Map<string, RivalDemandRequest>;
 }
 
+interface ActorSubscriptionSettlement {
+  readonly cohorts: readonly CohortServingRow[];
+  readonly revenueByModel: ReadonlyMap<string, number>;
+  readonly activeUsersByModel: ReadonlyMap<string, number>;
+  readonly revenueToday: number;
+}
+
+/** Convert durable cohort state into the bounded investor-facing user asset.
+ * Legacy rules omit this input and keep the exact revenue/hype valuation. */
+function _userQualityValuation(
+  state: Readonly<GameState>,
+  actorId: string,
+  rules: Ruleset,
+): UserQualityValuationInput | undefined {
+  const valuationRules = rules.finance.userQuality;
+  if (!rules.users.enabled || !valuationRules) return undefined;
+  const cohorts = state.userMarket.cohorts.filter(
+    (cohort) => cohort.labId === actorId,
+  );
+  const retainedUsers = cohorts.reduce(
+    (total, cohort) => total + Math.max(0, cohort.users),
+    0,
+  );
+  const monthlyActiveUsers = cohorts.reduce(
+    (total, cohort) => total + Math.max(0, cohort.active30d),
+    0,
+  );
+  const addressableUsers = state.userMarket.segmentPopulations.reduce(
+    (total, segment) => total + Math.max(0, segment.totalUsers),
+    0,
+  );
+  const weighted = (field: 'loyalty' | 'satisfaction'): number =>
+    retainedUsers > 0
+      ? cohorts.reduce(
+          (total, cohort) =>
+            total + Math.max(0, cohort.users) * cohort[field],
+          0,
+        ) / retainedUsers
+      : 0;
+  return {
+    monthlyActiveUsers,
+    retainedUsers,
+    addressableUsers,
+    averageLoyalty: weighted('loyalty'),
+    averageSatisfaction: weighted('satisfaction'),
+    ...valuationRules,
+  };
+}
+
+function _userMarketActors(
+  state: GameState,
+  plan: RivalDayPlan,
+): UserMarketActorSnapshot[] {
+  const snapshot = (
+    actorId: string,
+    awareness: number,
+    trust: number,
+    models: readonly ModelEntity[],
+  ): UserMarketActorSnapshot => ({
+    actorId,
+    awareness,
+    trust,
+    models: models
+      .filter((model) =>
+        model.status === 'serving' || model.status === 'openWeights',
+      )
+      .map((model) => ({
+        modelId: model.id,
+        releasedDay: model.releasedDay,
+        pricePerMillionTokens: model.price,
+        qualityBySegment: _modelProductQualityBySegment(model),
+      })),
+  });
+
+  return [
+    snapshot('player', state.company.hype, state.company.trust, state.models),
+    ...plan.contexts
+      .filter((context) => context.trading)
+      .map((context) =>
+        snapshot(
+          context.operatingRival.id,
+          context.shell.company.hype,
+          context.shell.company.trust,
+          context.shell.models,
+        ),
+      ),
+  ];
+}
+
+function _prepareUserMarketDay(
+  state: GameState,
+  plan: RivalDayPlan,
+  day: number,
+  rules: Ruleset,
+): PreparedUserEconomy {
+  const prepared = prepareUserEconomy({
+    seed: state.seed,
+    day,
+    market: state.userMarket,
+    dataEconomy: state.dataEconomy,
+    actors: _userMarketActors(state, plan),
+    rules: rules.users,
+    commercialLimits: {
+      maximumSubscriptionPlans:
+        rules.dataEconomy.limits.maximumSubscriptionPlans,
+    },
+  });
+  // The current rules settle data immediately below and install a detached
+  // settled registry. Keep this fallback only for a future rules combination
+  // that enables users without enabling daily data settlement.
+  if (!rules.dataEconomy.enabled) {
+    state.dataEconomy = structuredClone(prepared.dataEconomy);
+  }
+  return prepared;
+}
+
+/** Cohort assignments are already the market choice. This adapter only shapes
+ * their exact requested tokens for the existing serving-capacity machinery. */
+function _userMarketRequests(
+  prepared: PreparedUserEconomy,
+): ContestedMarketDay {
+  const playerRequests = new Map<string, Record<Segment, number>>();
+  const rivalRequests = new Map<string, MutableRivalRequest>();
+  for (const request of prepared.modelRequests) {
+    const tokensBySegment = { ...request.tokensBySegment };
+    if (request.actorId === 'player') {
+      playerRequests.set(request.modelId, tokensBySegment);
+      continue;
+    }
+    const bucket = rivalRequests.get(request.actorId) ?? _emptyRivalRequest();
+    bucket.modelDemand.push({
+      modelId: request.modelId,
+      demandTokens: request.requestedTokens,
+      demandBySegment: tokensBySegment,
+    });
+    addSegmentsInto(bucket.tokensBySegment, tokensBySegment);
+    rivalRequests.set(request.actorId, bucket);
+  }
+  return { playerRequests, rivalRequests };
+}
+
+/** Keep the legacy model field truthful for shared UI, reports, and ending
+ * consumers without making it an authority under the cohort ruleset. Cohort
+ * requests are daily engine-token units; demandBase is the same book expressed
+ * as a quarterly total. */
+function _projectCohortDemandCompatibility(
+  state: GameState,
+  userEconomy: UserEconomyDay,
+): void {
+  const requestedByModel = new Map<
+    string,
+    { readonly actorId: string; totals: Record<Segment, number> }
+  >();
+  for (const row of userEconomy.cohorts) {
+    const key = `${row.actorId}\u0000${row.modelId}`;
+    const current = requestedByModel.get(key) ?? {
+      actorId: row.actorId,
+      totals: emptySegments(),
+    };
+    current.totals[row.segmentId] += Math.max(0, row.requestedTokens);
+    requestedByModel.set(key, current);
+  }
+
+  const project = (
+    actorId: string,
+    models: ModelEntity[],
+    tracePlayer: boolean,
+  ) => {
+    for (const model of models) {
+      const serving = model.status === 'serving' || model.status === 'openWeights';
+      const totals = serving
+        ? requestedByModel.get(`${actorId}\u0000${model.id}`)?.totals ??
+          emptySegments()
+        : emptySegments();
+      const requestedToday = sumSegments(totals);
+      const projected = requestedToday * DAYS_PER_QUARTER;
+      const delta = projected - model.demandBase;
+      model.demandBase = projected;
+      if (requestedToday > 0) {
+        model.demandMix = normalizeFromTotals(totals);
+      }
+      if (tracePlayer && delta !== 0) {
+        _accrueDemand(
+          state,
+          model,
+          'users:cohort-demand',
+          `Cohort demand projection for ${model.name}`,
+          delta,
+        );
+      }
+    }
+  };
+
+  project('player', state.models, true);
+  for (const rival of state.rivals) {
+    project(rival.id, rival.models, false);
+  }
+}
+
+function _settleActorSubscriptions(
+  prepared: PreparedUserEconomy,
+  actorId: string,
+  models: readonly {
+    modelId: string;
+    demandTokens: number;
+    servedTokens: number;
+  }[],
+  daysPerMonth: number,
+  tokensPerEngineUnit: number,
+): ActorSubscriptionSettlement {
+  const cohorts = prepared.market.cohorts.filter(
+    (cohort) => cohort.labId === actorId,
+  );
+  const cohortIds = new Set(cohorts.map((cohort) => cohort.id));
+  const actorData = prepared.dataEconomy.actors.find(
+    (actor) => actor.actorId === actorId,
+  );
+  const demandRows = prepared.cohortDemand.rows.filter((row) =>
+    cohortIds.has(row.cohortId),
+  );
+  const outcome = createSubscriptionServingAdapter().settle({
+    day: prepared.day,
+    daysPerMonth,
+    tokensPerEngineUnit,
+    plans: actorData?.subscriptionPlans ?? [],
+    cohorts,
+    cohortDemand: {
+      rows: demandRows,
+      activeUsers: demandRows.reduce((sum, row) => sum + row.activeUsers, 0),
+      requestedTokens: demandRows.reduce(
+        (sum, row) => sum + row.requestedTokens,
+        0,
+      ),
+    },
+    capacityRows: models.map((model) => ({
+      actorId,
+      modelId: model.modelId,
+      requestedTokens: model.demandTokens,
+      servedTokens: model.servedTokens,
+    })),
+  });
+  if (outcome.billing.issues.length > 0) {
+    throw new Error(
+      `Subscription settlement failed for ${actorId}: ${outcome.billing.issues
+        .map((issue) => `${issue.code}:${issue.subjectId}`)
+        .join(', ')}`,
+    );
+  }
+  return {
+    cohorts: outcome.cohorts,
+    revenueByModel: new Map(
+      outcome.billing.models.map((model) => [model.modelId, model.revenue]),
+    ),
+    activeUsersByModel: new Map(
+      outcome.billing.models.map((model) => [model.modelId, model.activeUsers]),
+    ),
+    revenueToday: outcome.billing.revenue,
+  };
+}
+
+function _syntheticGeneratorQuality(model: ModelEntity): number {
+  const capability = Number.isFinite(model.stats.capability)
+    ? Math.max(0, model.stats.capability)
+    : 0;
+  const dataQuality = Number.isFinite(model.dataQuality)
+    ? Math.max(0, model.dataQuality)
+    : 0;
+  return Math.min(2, (capability / 50) * dataQuality);
+}
+
+function _dataEconomyResources(
+  state: GameState,
+  playerFreeGpus: number,
+  playerServingGpus: number,
+): DataEconomyActorResources[] {
+  const generators = (models: readonly ModelEntity[]) =>
+    models.map((model) => ({
+      modelId: model.id,
+      available:
+        model.status === 'serving' ||
+        model.status === 'openWeights' ||
+        model.status === 'ready',
+      quality: _syntheticGeneratorQuality(model),
+    }));
+  const resources: DataEconomyActorResources[] = [
+    {
+      actorId: 'player',
+      actorKind: 'player',
+      idleCompute: Math.max(0, playerFreeGpus - playerServingGpus),
+      availableCash: Math.max(0, state.company.cash),
+      generators: generators(state.models),
+    },
+  ];
+  for (const rival of state.rivals) {
+    const stats = rival.lastDayStats;
+    if (!stats || stats.day !== currentDay(state)) continue;
+    resources.push({
+      actorId: rival.id,
+      actorKind: 'rival',
+      idleCompute: Math.max(0, stats.freeGpus - stats.gpusServing),
+      // Rival operating books are already closed when this shared adapter
+      // runs. Add the standard daily costs back so both actor kinds expose
+      // the same pre-opex cash point to the synthetic-data law.
+      availableCash: Math.max(0, rival.company.cash + stats.costToday),
+      generators: generators(rival.models),
+    });
+  }
+  return resources;
+}
+
+function _applyDataEconomySettlement(
+  state: GameState,
+  settlement: SettledDataEconomy,
+  day: number,
+): number {
+  const playerTrustDelta = settlement.trustDeltaByActor.player ?? 0;
+  _mutateTrust(
+    state,
+    `dataPolicy:${day}`,
+    'Published data policy trust effect',
+    playerTrustDelta,
+  );
+
+  let playerSpend = 0;
+  for (const row of settlement.day.syntheticSettlements) {
+    if (row.actorId !== 'player' || row.cashConsumed <= 0) continue;
+    _mutateCash(
+      state,
+      row.cashContribution.source,
+      row.cashContribution.label,
+      row.cashContribution.amount,
+    );
+    playerSpend += row.cashConsumed;
+  }
+
+  state.rivals = state.rivals.map((rival) => {
+    const requestedTrustDelta = settlement.trustDeltaByActor[rival.id] ?? 0;
+    const trustBefore = rival.company.trust;
+    const trust = Math.min(100, Math.max(0, trustBefore + requestedTrustDelta));
+    const trustDelta = trust - trustBefore;
+    const syntheticSpend = settlement.cashCostByActor[rival.id] ?? 0;
+    const company = {
+      ...rival.company,
+      cash: rival.company.cash - syntheticSpend,
+      trust,
+    };
+    const lastDayStats = rival.lastDayStats?.day === day
+      ? {
+          ...rival.lastDayStats,
+          cash: company.cash,
+          costToday: rival.lastDayStats.costToday + syntheticSpend,
+          netToday: rival.lastDayStats.netToday - syntheticSpend,
+          trust,
+          trustDelta: rival.lastDayStats.trustDelta + trustDelta,
+        }
+      : rival.lastDayStats;
+    const finance = syntheticSpend > 0
+      ? {
+          ...rival.finance,
+          current: accrueQuarterFinance(rival.finance.current, {
+            revenue: 0,
+            opex: 0,
+            research: 0,
+            rent: 0,
+            dataLicenses: syntheticSpend,
+          }),
+        }
+      : rival.finance;
+    return { ...rival, company, lastDayStats, finance };
+  });
+
+  return playerSpend;
+}
+
 /**
  * Divide one contested pool per segment across every serving actor-model.
  *
@@ -2679,6 +3912,17 @@ function _modelQualityBySegment(model: ModelEntity): Record<Segment, number> {
   ) as Record<Segment, number>;
 }
 
+function _modelProductQualityBySegment(
+  model: ModelEntity,
+): Record<Segment, number> {
+  return Object.fromEntries(
+    _segmentKeys().map((segment) => [
+      segment,
+      modelSegmentProductQuality(model, segment),
+    ]),
+  ) as Record<Segment, number>;
+}
+
 interface SettledModelPerceptionRow {
   readonly modelId: string;
   readonly demandTokens: number;
@@ -2692,6 +3936,7 @@ function _updateEarnedModelPerceptions(
   day: number,
   settled: readonly SettledModelPerceptionRow[],
   rules: Ruleset,
+  activeUsersByModel?: ReadonlyMap<string, number>,
 ): EarnedPerceptionUpdate[] {
   if (!rules.modelLab.enabled) return [];
 
@@ -2720,6 +3965,13 @@ function _updateEarnedModelPerceptions(
         requestedTokens: row.demandTokens,
         servedTokens: row.servedTokens,
       },
+      ...(activeUsersByModel?.has(model.id)
+        ? {
+            usage: {
+              activeUsers: activeUsersByModel.get(model.id) ?? 0,
+            },
+          }
+        : {}),
       pricingValue: {
         pricePerMillionTokens: model.price,
         realizedValue: model.identity.compatibilityCapability,
@@ -2752,6 +4004,7 @@ function _serveDaily(
   freeGpus: number,
   suppressDemandEvolutionIds = new Set<string>(),
   requestedBySegment?: ReadonlyMap<string, Record<Segment, number>>,
+  bookLegacyRevenue = true,
 ): {
   demandTokens: number;
   servedTokens: number;
@@ -2783,13 +4036,15 @@ function _serveDaily(
     if (!model) {
       continue;
     }
-    _mutateCash(
-      state,
-      `serving:${model.id}`,
-      `Revenue from ${model.name}`,
-      modelOutcome.revenue,
-    );
-    model.lifetime.revenue += modelOutcome.revenue;
+    if (bookLegacyRevenue) {
+      _mutateCash(
+        state,
+        `serving:${model.id}`,
+        `Revenue from ${model.name}`,
+        modelOutcome.revenue,
+      );
+      model.lifetime.revenue += modelOutcome.revenue;
+    }
     model.lifetime.cost += modelOutcome.cost;
 
     const demandDelta = modelOutcome.nextDemandBase - model.demandBase;
@@ -3109,7 +4364,8 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
     rent: Math.max(0, -_sourceTotal(state, 'cash', 'rent')),
     dataLicenses: Math.max(
       0,
-      -_sourceTotal(state, 'cash', 'dataLicenses'),
+      -_sourceTotal(state, 'cash', 'dataLicenses') -
+        _sourcePrefixTotal(state, 'cash', 'syntheticData:'),
     ),
   };
   const settlement = settleQuarterFinance({
@@ -3118,11 +4374,12 @@ function _closeQuarter(state: GameState, rng: Rng, events: GameEvent[]): Quarter
     hype: state.company.hype,
     cash: state.company.cash,
     lastRoundValuation: state.lastRoundValuation,
+    userQuality: _userQualityValuation(state, 'player', _rulesForState(state)),
   });
   _mutateValuation(
     state,
     'valuationUpdate',
-    'Valuation marked to revenue and hype',
+    'Valuation marked to revenue, hype, and durable user quality',
     settlement.valuation - state.company.valuation,
   );
 
@@ -3548,10 +4805,8 @@ function _normalizedAutoRent(
 /**
  * The GPUs this lab needs on the floor today: what its serving book will ask
  * for, with a day of slack, plus whatever its manual training reservations are
- * holding. Sized off the lab's own demand curve rather than the contested
- * book, because that is the forecast every actor has at this point in the tick
- * — which is precisely what makes the player toggle and the rival rule the
- * same mechanism rather than two mechanisms with the same name.
+ * holding. The caller supplies the ruleset's actor-neutral demand forecast;
+ * this function applies the same capacity law for player and rival.
  */
 function _autoRentTargetFleet(state: GameState, servingGpus: number): number {
   const serving = Math.max(0, servingGpus) * AUTO_RENT_HEADROOM;
@@ -3596,8 +4851,19 @@ function _applyAutoRentFor(state: GameState, servingGpus: number): void {
 
 /** The player's own auto-rent pass. Rivals run the identical function against
  * their shell inside `_advanceRivalAgents`. */
-function _applyAutoRent(state: GameState): void {
-  _applyAutoRentFor(state, _servingHeadroomGpus(state));
+function _applyAutoRent(
+  state: GameState,
+  userEconomyEnabled: boolean,
+  assignedCohortForecast?: ActorCohortRequestForecast,
+): void {
+  _applyAutoRentFor(
+    state,
+    _actorServingForecastGpus(
+      state,
+      userEconomyEnabled,
+      assignedCohortForecast,
+    ),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -3605,27 +4871,93 @@ function _applyAutoRent(state: GameState): void {
 // ---------------------------------------------------------------------------
 
 /**
- * The fleet a rival's serving book asked for yesterday.
- *
- * A rival's models carry no `demandBase` — its book is estimated by
- * `estimateRivalDemand` and divided by the contest, never written back onto the
- * model — so `_servingHeadroomGpus` reads zero for every rival on every day,
- * and any allocator handed that number believes the whole cluster is idle. The
- * settled book is the only honest forecast a rival has at its point in the
- * tick, and `gpusRequested` is the half of it that survives a day the lab
- * served nothing.
+ * Ruleset-aware rival capacity forecast. Current rules use the shared cohort
+ * projection. Legacy rivals retain their installed demand curve and the prior
+ * settled request as a blackout-recovery floor.
  */
-function _rivalServingForecastGpus(shell: GameState, rival: Rival): number {
-  // The larger of what its own curve claims and what the market actually asked
-  // it for. A lab carrying the competitive halo is asked for well over its own
-  // curve; a rival's curve is usually silent altogether. Sizing off the bigger
-  // of the two is what a competent operator does, and it keeps the player's
-  // toggle and the rival rule the same mechanism reading the same kind of
-  // number rather than two rules with the same name.
-  return Math.max(
-    _servingHeadroomGpus(shell),
-    _settledRequestedGpus(rival.lastDayStats),
+function _rivalServingForecastGpus(
+  shell: GameState,
+  rival: Rival,
+  userEconomyEnabled: boolean,
+  assignedCohortForecast?: ActorCohortRequestForecast,
+): number {
+  const actorForecast = _actorServingForecastGpus(
+    shell,
+    userEconomyEnabled,
+    assignedCohortForecast,
   );
+  if (userEconomyEnabled) return actorForecast;
+
+  const settledRequest = _settledRequestedGpus(rival.lastDayStats);
+  // Tagged legacy rules still use the installed model demand curve as their
+  // authority. The settled book remains a floor for blackout recovery.
+  return Math.max(actorForecast, settledRequest);
+}
+
+interface ActorCohortRequestForecast {
+  readonly current: ReadonlyMap<string, Record<Segment, number>>;
+  readonly prior: ReadonlyMap<string, Record<Segment, number>>;
+}
+
+/** One actor-neutral forecast law. Current demand reads completed D-1 activity;
+ * the same cohorts projected from D-2 provide a one-day volatility floor. Both
+ * inputs are already durable in the bounded activity buckets. */
+function _actorServingForecastGpus(
+  state: GameState,
+  userEconomyEnabled: boolean,
+  forecast?: ActorCohortRequestForecast,
+): number {
+  if (!userEconomyEnabled) return _servingHeadroomGpus(state);
+  if (!forecast) return 0;
+  return Math.max(
+    _servingHeadroomGpus(state, forecast.current),
+    _servingHeadroomGpus(state, forecast.prior),
+  );
+}
+
+/** Exact request maps for the two completed activity buckets visible at tick
+ * start. Cohorts keep one current actor/model assignment, so the older activity
+ * floor cannot double-count a cohort across actors. */
+function _assignedCohortForecastsByActor(
+  userMarket: UserPopulationState,
+  day: number,
+  rules: UserEconomyRules,
+): Map<string, ActorCohortRequestForecast> {
+  const cohortById = new Map(
+    userMarket.cohorts.map((cohort) => [cohort.id, cohort] as const),
+  );
+  const project = (
+    projectionDay: number,
+  ): Map<string, Map<string, Record<Segment, number>>> => {
+    const projected = createCohortDemandModel(rules.demand).project({
+      day: projectionDay,
+      cohorts: userMarket.cohorts,
+    });
+    const requests = new Map<
+      string,
+      Map<string, Record<Segment, number>>
+    >();
+    for (const row of projected.rows) {
+      const cohort = cohortById.get(row.cohortId);
+      if (!cohort) continue;
+      const actorRequests = requests.get(cohort.labId) ?? new Map();
+      const modelRequest = actorRequests.get(cohort.modelId) ?? emptySegments();
+      modelRequest[cohort.segmentId] += Math.max(0, row.requestedTokens);
+      actorRequests.set(cohort.modelId, modelRequest);
+      requests.set(cohort.labId, actorRequests);
+    }
+    return requests;
+  };
+  const current = project(day);
+  const prior = project(day - 1);
+  const forecasts = new Map<string, ActorCohortRequestForecast>();
+  for (const actorId of new Set([...current.keys(), ...prior.keys()])) {
+    forecasts.set(actorId, {
+      current: current.get(actorId) ?? new Map(),
+      prior: prior.get(actorId) ?? new Map(),
+    });
+  }
+  return forecasts;
 }
 
 function _settledRequestedGpus(evidence: ActorDayStats | undefined): number {
@@ -3861,6 +5193,16 @@ function _sourceTotal(state: GameState, metric: string, source: string): number 
     .reduce((sum, contribution) => sum + contribution.amount, 0);
 }
 
+function _sourcePrefixTotal(
+  state: GameState,
+  metric: string,
+  prefix: string,
+): number {
+  return (state.accrual.contributions[metric] ?? [])
+    .filter((contribution) => contribution.source.startsWith(prefix))
+    .reduce((sum, contribution) => sum + contribution.amount, 0);
+}
+
 function _sumContributions(contributions: Contribution[]): number {
   return contributions.reduce((sum, contribution) => sum + contribution.amount, 0);
 }
@@ -3873,7 +5215,10 @@ function _segmentKeys(): Segment[] {
   return Object.keys(SEGMENTS) as Segment[];
 }
 
-function _cloneState(state: GameState): GameState {
+function _cloneState(
+  state: GameState,
+  options: { readonly shareUserMarket?: boolean } = {},
+): GameState {
   return {
     ...state,
     company: _cloneCompany(state.company),
@@ -3922,6 +5267,10 @@ function _cloneState(state: GameState): GameState {
     })),
     pendingGpuDeliveries: state.pendingGpuDeliveries.map((delivery) => ({ ...delivery })),
     dataSources: [...state.dataSources],
+    userMarket: options.shareUserMarket
+      ? state.userMarket
+      : structuredClone(state.userMarket),
+    dataEconomy: structuredClone(state.dataEconomy),
     pendingOffer: state.pendingOffer ? { ...state.pendingOffer } : undefined,
     accrual: _cloneAccrual(state.accrual),
   };

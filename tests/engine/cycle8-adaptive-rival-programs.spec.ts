@@ -286,7 +286,20 @@ describe('Cycle 8: evidence-backed adaptive rival programs', () => {
         expect(rival.decision.marketMemory.length).toBeLessThanOrEqual(
           GAME_LENGTH_QUARTERS * 2 + 1,
         );
-        expect(rival.decision.marketMemory.at(-1)?.day).toBe(day);
+        if (rival.solvency.status === 'exited') {
+          expect(
+            rival.solvency,
+            `${rival.name} needs an exact exit day for its final causal market observation`,
+          ).toMatchObject({
+            status: 'exited',
+            exitDay: expect.any(Number),
+          });
+          expect(rival.decision.marketMemory.at(-1)?.day).toBe(
+            rival.solvency.exitDay! - 1,
+          );
+        } else {
+          expect(rival.decision.marketMemory.at(-1)?.day).toBe(day);
+        }
       }
       state = result.state;
     }

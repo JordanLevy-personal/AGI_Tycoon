@@ -1,7 +1,7 @@
 {
-  "version": 13,
+  "version": 14,
   "updatedAt": "2026-08-12",
-  "purpose": "Canonical catalog of current AGI Tycoon playtest telemetry and planned records for comparing evidence-backed autonomous rival decisions, human-equivalent actions, run configuration, and emergent outcomes.",
+  "purpose": "Canonical catalog of current AGI Tycoon playtest telemetry and planned records for comparing evidence-backed autonomous rival decisions, human-equivalent actions, user and data outcomes, run configuration, and emergent outcomes.",
   "reviewPolicy": {
     "requiredForFeatureTypes": [
       "simulation",
@@ -50,7 +50,7 @@
           "type": "string",
           "source": "GameState.rulesetId -> TelemetrySession.rulesetId -> runs.ruleset_id",
           "implemented": true,
-          "rationale": "Identifies the immutable economic-law registry used by the run so analysis never mixes legacy v0.3.1 or v0.4 behavior with current v0.5 behavior."
+          "rationale": "Identifies the immutable economic-law registry used by the run so analysis never mixes legacy v0.3.1 through v0.5 behavior with current v0.6 behavior."
         },
         {
           "name": "difficultyId",
@@ -1259,6 +1259,193 @@
           "source": "TelemetryTerminalState.ownershipFraction -> runs.terminal_state JSON",
           "implemented": true,
           "rationale": "Preserves the dilution cost of the player's funding strategy in the terminal summary."
+        }
+      ]
+    },
+    {
+      "name": "cohortDailyStates",
+      "source": "UserEconomyDay.cohorts -> TelemetrySession.cohortDailyStates -> telemetry/plugin.ts cohort_daily_states table",
+      "rationale": "Stores the exact daily user, activity, service, retention, and loyalty outcome for each deterministic cohort.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,cohortId:string,segmentId:string,modelId:string,subscriptionPlanId:string}",
+          "source": "TelemetryCohortDailyState identity -> cohort_daily_states normalized identity columns",
+          "implemented": true,
+          "rationale": "Joins one settled cohort to its run, actor, offer, model, segment, and day without parsing a raw record."
+        },
+        {
+          "name": "usersAndActivity",
+          "type": "{usersBefore:integer,usersAfter:integer,activeToday:integer,active7d:integer,active30d:integer}",
+          "source": "TelemetryCohortDailyState -> cohort_daily_states user and activity columns",
+          "implemented": true,
+          "rationale": "Makes finite-population conservation and retention windows directly analyzable."
+        },
+        {
+          "name": "service",
+          "type": "{requestedTokens:number,servedTokens:number}",
+          "source": "TelemetryCohortDailyState -> cohort_daily_states requested_tokens and served_tokens",
+          "implemented": true,
+          "rationale": "Connects cohort activity to the exact serving capacity and reliability outcome."
+        },
+        {
+          "name": "relationshipAttribution",
+          "type": "{relationshipBefore:json,relationshipAfter:json,retentionReasons:json[],loyaltyContributions:json[]}",
+          "source": "TelemetryCohortDailyState -> cohort_daily_states relationship and attribution JSON columns",
+          "implemented": true,
+          "rationale": "Preserves before plus attributed contributions equals after evidence for retention and loyalty changes."
+        },
+        {
+          "name": "record",
+          "type": "json-object",
+          "source": "complete sequenced TelemetryCohortDailyState -> cohort_daily_states.record",
+          "implemented": true,
+          "rationale": "Keeps the complete schema-four source record beside normalized analysis columns."
+        }
+      ]
+    },
+    {
+      "name": "userFlows",
+      "source": "UserEconomyDay.flows -> TelemetrySession.userFlows -> telemetry/plugin.ts user_flows table",
+      "rationale": "Stores every acquisition, switch, and churn component needed to reconcile finite cohort populations.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,cohortId:string,segmentId:string,actorId:string,modelId:string,subscriptionPlanId:string}",
+          "source": "TelemetryUserFlow identity -> user_flows normalized identity columns",
+          "implemented": true,
+          "rationale": "Joins one population movement to its run, cohort, actor, model, offer, segment, and day."
+        },
+        {
+          "name": "flowReconciliation",
+          "type": "{usersBefore:integer,acquiredUsers:integer,switchedInUsers:integer,switchedOutUsers:integer,churnedUsers:integer,usersAfter:integer}",
+          "source": "TelemetryUserFlow -> user_flows population columns",
+          "implemented": true,
+          "rationale": "Supports the exact users-before plus inflows minus outflows equals users-after invariant."
+        },
+        {
+          "name": "record",
+          "type": "json-object",
+          "source": "complete sequenced TelemetryUserFlow -> user_flows.record",
+          "implemented": true,
+          "rationale": "Keeps the complete schema-four source record beside normalized analysis columns."
+        }
+      ]
+    },
+    {
+      "name": "dataPolicyOutcomes",
+      "source": "settled cohort usage policy -> TelemetrySession.dataPolicyOutcomes -> telemetry/plugin.ts data_policy_outcomes table",
+      "rationale": "Stores raw served usage, consent, retention, corpus growth, and relationship consequences for each visible data policy.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,cohortId:string,segmentId:string,modelId:string,subscriptionPlanId:string,policyId:string}",
+          "source": "TelemetryDataPolicyOutcome identity -> data_policy_outcomes normalized identity columns",
+          "implemented": true,
+          "rationale": "Joins one settled policy outcome to the cohort and immutable subscription terms that produced it."
+        },
+        {
+          "name": "usageRetention",
+          "type": "{retention:zero-retention|opt-in-retention|standard-retention,servedTokens:number,eligibleTokens:number,retainedTokens:number,corpusTokensB:number}",
+          "source": "TelemetryDataPolicyOutcome -> data_policy_outcomes usage columns",
+          "implemented": true,
+          "rationale": "Makes the data flywheel auditable from served usage through eligible and retained tokens to corpus growth."
+        },
+        {
+          "name": "consentAndRelationship",
+          "type": "{consentRate:number,consentQuality:number,requestedTrustDelta:number,appliedTrustDelta:number,requestedSatisfactionDelta:number,appliedSatisfactionDelta:number}",
+          "source": "TelemetryDataPolicyOutcome -> data_policy_outcomes consent and relationship columns",
+          "implemented": true,
+          "rationale": "Separates requested policy effects from bounded trust accrual and applied cohort relationship changes."
+        },
+        {
+          "name": "record",
+          "type": "json-object",
+          "source": "complete sequenced TelemetryDataPolicyOutcome -> data_policy_outcomes.record",
+          "implemented": true,
+          "rationale": "Keeps the complete schema-four source record beside normalized analysis columns."
+        }
+      ]
+    },
+    {
+      "name": "corpusSliceStates",
+      "source": "DataCorpus and CorpusQualityOutcome -> TelemetrySession.corpusSliceStates -> telemetry/plugin.ts corpus_slice_states table",
+      "rationale": "Stores every owned provenance-aware corpus slice, its explicit selection state, and the usable-data quality result used by later training decisions.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,sourceId:string,provenance:string,domain:string}",
+          "source": "TelemetryCorpusSliceState identity -> corpus_slice_states normalized identity columns",
+          "implemented": true,
+          "rationale": "Joins each data source to its owner, provenance class, domain, run, and day."
+        },
+        {
+          "name": "selectionState",
+          "type": "{selected:boolean}",
+          "source": "TelemetryCorpusSliceState.selected -> corpus_slice_states.selected",
+          "implemented": true,
+          "rationale": "Distinguishes owned inventory from the selected sources that contributed to the aggregate usable-data result."
+        },
+        {
+          "name": "sliceInputs",
+          "type": "{tokensB:number,tokensAddedB:number,quality:number,freshness:number,consentQuality:number}",
+          "source": "TelemetryCorpusSliceState -> corpus_slice_states raw slice columns",
+          "implemented": true,
+          "rationale": "Preserves the volume and quality inputs before corpus aggregation and collapse penalties."
+        },
+        {
+          "name": "usableOutcome",
+          "type": "{totalTokensB:number,usableTokensB:number,usableQuality:number,collapseRisk:number,reasons:json[]}",
+          "source": "TelemetryCorpusSliceState -> corpus_slice_states aggregate outcome columns",
+          "implemented": true,
+          "rationale": "Explains how provenance, freshness, consent, curation, and synthetic share changed usable data."
+        },
+        {
+          "name": "record",
+          "type": "json-object",
+          "source": "complete sequenced TelemetryCorpusSliceState -> corpus_slice_states.record",
+          "implemented": true,
+          "rationale": "Keeps the complete schema-four source record beside normalized analysis columns."
+        }
+      ]
+    },
+    {
+      "name": "syntheticSettlements",
+      "source": "SyntheticDataOutcome -> TelemetrySession.syntheticSettlements -> telemetry/plugin.ts synthetic_settlements table",
+      "rationale": "Stores requested and consumed compute and cash plus the resulting synthetic-data volume, quality, and curation evidence.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,programId:string,generatorModelId:string}",
+          "source": "TelemetrySyntheticSettlement identity -> synthetic_settlements normalized identity columns",
+          "implemented": true,
+          "rationale": "Joins each synthetic-data settlement to its run, owner, program, generator, and day."
+        },
+        {
+          "name": "resourceSettlement",
+          "type": "{requestedCompute:number,computeConsumed:number,cashRequested:number,cashConsumed:number}",
+          "source": "TelemetrySyntheticSettlement -> synthetic_settlements resource columns",
+          "implemented": true,
+          "rationale": "Makes capacity and cash constraints explicit instead of inferring them from the requested program."
+        },
+        {
+          "name": "outputAndCuration",
+          "type": "{baseOutputTokensB:number,outputTokensB:number,outputQuality:number,curationProgramId:nullable-string,curationStrength:number,reasons:json[]}",
+          "source": "TelemetrySyntheticSettlement -> synthetic_settlements output and curation columns",
+          "implemented": true,
+          "rationale": "Supports analysis of generated-data yield, curation loss, final quality, and collapse-risk inputs."
+        },
+        {
+          "name": "record",
+          "type": "json-object",
+          "source": "complete sequenced TelemetrySyntheticSettlement -> synthetic_settlements.record",
+          "implemented": true,
+          "rationale": "Keeps the complete schema-four source record beside normalized analysis columns."
         }
       ]
     }

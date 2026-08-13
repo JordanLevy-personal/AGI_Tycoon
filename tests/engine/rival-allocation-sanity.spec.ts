@@ -3,6 +3,7 @@ import {
   DAYS_PER_QUARTER,
   RIVAL_TRAINING_HOLD_FLOOR_FRACTION,
 } from '../../src/engine/constants';
+import { LEGACY_V05_RULESET_ID } from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type { ActorDayStats, GameState, Rival, Segment } from '../../src/engine/types';
@@ -16,11 +17,10 @@ import type { ActorDayStats, GameState, Rival, Segment } from '../../src/engine/
  * never revisits it, while `_planReservations` honours a *manual* hold in full
  * and gives serving whatever is left.
  *
- * The rule a competent operator follows, and the one the engine now enforces
- * daily off yesterday's settled book: training yields to an unserved serving
- * book, down to a floor. Both halves are load-bearing — a lab that trains
- * through an outage is broken, and so is one that stops training to chase
- * today's tokens.
+ * The settlement-book fixtures below preserve the tagged legacy rule:
+ * training yields to yesterday's model-level book, down to a floor. Current
+ * v0.6 rules derive the same serve-first decision from exact cohort activity
+ * in `rival-serve-first.spec.ts`.
  */
 
 const SEGMENTS: Segment[] = ['developers', 'enterprise', 'massMarket'];
@@ -73,7 +73,7 @@ function labParkedOnTraining(options: {
   degradation: number;
   gpusServing: number;
 }): { state: GameState; rivalId: string } {
-  const state = createInitialState(1);
+  const state = createInitialState(1, { rulesetId: LEGACY_V05_RULESET_ID });
   state.dayOfQuarter = 10;
   const rival = state.rivals[0]!;
   rival.company.gpus = options.fleet;

@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 3,
+  "gameVersion": "0.5.0-alpha.1",
+  "runId": "v0.5-schema-three",
+  "rulesetId": "v0.5.0",
+  "difficultyId": "challenger",
+  "payload": {
+    "runId": "v0.5-schema-three",
+    "startedAt": "2026-08-12T18:00:00.000Z",
+    "seed": 5050,
+    "rulesetId": "v0.5.0",
+    "difficultyId": "challenger",
+    "eventMode": "off",
+    "guidanceFocusHistory": [],
+    "days": [],
+    "actions": [],
+    "events": [],
+    "reports": [],
+    "rivalDecisions": [],
+    "modelLabEvents": [
+      {
+        "kind": "training-plan-created",
+        "day": 3,
+        "actorId": "player",
+        "actorKind": "player",
+        "trainingRunId": "pt-1",
+        "runSequence": 1,
+        "plan": {
+          "planId": "player-balanced-1",
+          "architectureId": "audited-dense",
+          "parameterCountB": 18,
+          "tokenBudgetB": 360,
+          "computeBudgetGpuDays": 2400,
+          "dataset": {
+            "slices": [
+              {
+                "corpusId": "public-web",
+                "tokensB": 260
+              },
+              {
+                "corpusId": "scientific-corpus",
+                "tokensB": 100
+              }
+            ],
+            "totalTokensB": 360,
+            "syntheticShare": 0
+          },
+          "objectiveWeights": {
+            "knowledge": 0.45,
+            "reasoning": 0.3,
+            "coding": 0.1,
+            "alignment": 0.15
+          },
+          "allocationPolicyId": "weighted-idle"
+        },
+        "allocationSharePercent": 65,
+        "seq": 0
+      }
+    ],
+    "modelPerceptionUpdates": []
+  }
+}

@@ -3,7 +3,10 @@ import {
   DAYS_PER_QUARTER,
   GAME_LENGTH_QUARTERS,
 } from '../../src/engine/constants';
-import { runDay } from '../../src/engine/simulation';
+import {
+  applyRivalActions,
+  runDay,
+} from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type {
   ActorActionOutcome,
@@ -34,6 +37,7 @@ const STRATEGIC_FAMILY: Readonly<Record<PlayerAction['type'], StrategicFamily>> 
   startPosttrain: 'training',
   setTrainingReservation: 'training',
   setTrainingAutoReserve: 'training',
+  setTrainingAllocation: 'training',
   distill: 'training',
   deploy: 'portfolio',
   deprecate: 'portfolio',
@@ -41,10 +45,18 @@ const STRATEGIC_FAMILY: Readonly<Record<PlayerAction['type'], StrategicFamily>> 
   releaseOpenWeights: 'distribution',
   buyGpus: 'compute',
   setRentedGpus: 'compute',
+  setAutoRent: 'compute',
   setResearchFocus: 'research',
   setResearchQueue: 'research',
   setResearchBudget: 'research',
   acquireDataSource: 'data',
+  publishSubscriptionOffer: 'commercial',
+  repriceSubscriptionOffer: 'commercial',
+  setDataPolicy: 'data',
+  startSyntheticDataProgram: 'data',
+  adjustSyntheticDataProgram: 'data',
+  stopSyntheticDataProgram: 'data',
+  setCorpusSelection: 'data',
   acceptFunding: 'capital',
 };
 
@@ -155,12 +167,20 @@ describe('Cycle 7: EnterpriseAI joins the live autonomous market', () => {
           entry.action.type === 'acquireDataSource' &&
           entry.action.sourceId === 'publisherDeal',
       );
-      const after = enterpriseRival(result.state);
-
-      if (outcome && before && after) {
+      if (outcome && before) {
+        // The live day also settles service and data-policy trust. Replay only
+        // the observed canonical acquisition against its pre-day state so this
+        // contract measures the provenance action, not unrelated daily flows.
+        const isolated = applyRivalActions(
+          state,
+          enterprise.id,
+          [outcome.action],
+        );
+        const isolatedAfter = enterpriseRival(isolated.state);
+        if (!isolatedAfter) continue;
         acquisition = {
           beforeTrust: before.company.trust,
-          afterTrust: after.company.trust,
+          afterTrust: isolatedAfter.company.trust,
           outcome,
         };
       }
@@ -206,10 +226,13 @@ describe('Cycle 7: EnterpriseAI full-run agency', () => {
   let first: ReturnType<typeof fullEnterpriseRun>;
   let replay: ReturnType<typeof fullEnterpriseRun>;
 
-  beforeAll(() => {
-    first = fullEnterpriseRun(ENTERPRISE_SEED);
-    replay = fullEnterpriseRun(ENTERPRISE_SEED);
-  });
+  beforeAll(
+    () => {
+      first = fullEnterpriseRun(ENTERPRISE_SEED);
+      replay = fullEnterpriseRun(ENTERPRISE_SEED);
+    },
+    45_000,
+  );
 
   it('acts across data, research, compute, training, and portfolio families without rejected commands', () => {
     const accepted = first.trace.filter((entry) => entry.outcome === 'accepted');

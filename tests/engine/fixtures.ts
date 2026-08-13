@@ -9,8 +9,8 @@ import {
 import { initialHyperscalers } from '../../src/engine/_hyperscalers';
 import { initialGpuMarket } from '../../src/engine/_market';
 import {
-  CURRENT_RULESET_ID,
   DEFAULT_DIFFICULTY_ID,
+  LEGACY_V05_RULESET_ID,
 } from '../../src/engine/core/rules';
 import type {
   Company,
@@ -81,7 +81,10 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
     trailingUtilization: 0,
   }));
   return {
-    rulesetId: CURRENT_RULESET_ID,
+    // Most engine unit tests pin the pre-cohort token-demand law. Keep this
+    // deliberately quiet fixture on the last tagged ruleset; v0.6 cohort
+    // behavior has its own live-state integration fixtures.
+    rulesetId: LEGACY_V05_RULESET_ID,
     difficultyId: DEFAULT_DIFFICULTY_ID,
     quarter: 1,
     dayOfQuarter: 1,
@@ -115,6 +118,13 @@ export function makeState(overrides: Partial<GameState> = {}): GameState {
     gpuMarket: initialGpuMarket(hyperscalers),
     pendingGpuDeliveries: [],
     dataSources: [],
+    userMarket: {
+      segmentPopulations: [],
+      cohorts: [],
+      nextCohortSequence: 1,
+      maximumCohorts: 256,
+    },
+    dataEconomy: { actors: [] },
     eventsEnabled: false,
     accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
     ...overrides,

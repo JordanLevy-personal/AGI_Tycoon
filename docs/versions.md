@@ -139,6 +139,61 @@ Validation at the tag:
 This tag is for `codex/finish-game-experiment`. It is not approval to merge or
 push to `main`.
 
+## v0.6.0-alpha.1 — users, loyalty, and the data economy (2026-08-12)
+
+This experimental prerelease replaces abstract current-rules demand with a
+bounded user market. Finite cohorts discover products, become active, switch,
+churn, build loyalty, and generate the exact token request book. Immutable
+subscription plans, consent-bound user data, provenance-aware corpora, and
+synthetic-data programs make pricing and data policy part of the model race.
+
+The player and autonomous rivals use the same current-rules actions and laws.
+Older rulesets keep their earlier demand, research, finance, and model behavior.
+Game version `0.6.0-alpha.1` uses ruleset `v0.6.0`, save schema 4, telemetry
+schema 4, and telemetry catalog 14. Frozen v0.5 fixtures protect both
+compatibility boundaries:
+
+- save fixture SHA-256:
+  `0a708f2eda202e7aac8a13adb4a0679117d9c0f37f4c466bf664de50fe90f939`;
+- telemetry fixture SHA-256:
+  `5f011be0faeda7ae351585f4b6915f62467da70a5d1899ffe17a5986d25a8477`;
+- peeled v0.5 tag commit:
+  `c0779f6148a1577c5d4eb33b8e7b0d75be157f32`.
+
+Validation at the tag:
+
+- 208 Vitest files and 1,658 tests passed.
+- The production build, zero-warning lint, catalog parse, diff check, and CLI
+  help passed.
+- The strict Node 26 performance gate passed at 8.478 ms mean per day,
+  10.615 ms p95, 9.202 seconds for 1,080 days, cohort high-water 83, and
+  28.364 ms for a real late-run Users & Data action. The raw result SHA-256 is
+  `10b04f0704cdc9f9a04616fca3bf536c22c5c58fb3a627c991cad877878b8b39`.
+- The final matrix contains 420 maintained cells and 120 controls. Every
+  maintained run reached day 1,080 with positive cash, and all 540 artifacts
+  recorded zero anomalies. Target-crown membership was Frontier 60/60, Cheap
+  48/60, Open 60/60, Enterprise 58/60, privacy-enterprise 60/60, and
+  consumer-flywheel 0/60. The consumer policy survived every cell and kept its
+  measured higher-corpus, lower-trust cost. Separate source contracts keep
+  ending evaluation independent of the selected strategy.
+- Matrix SHA-256 values for the maintained report, maintained JSON manifest,
+  control report, and control JSON manifest are
+  `627be865eed9cab55b7795788fbf076be48d34bf72921714d0605bf2f74a6df7`,
+  `11f08908365903c1afc53f8229f48d051ee9d361aa11f2a073b0ac6e522ae1a7`,
+  `56efda593fc344471fed885398220d809dd817b78a67fec8bfbf5634a3c14e1c`,
+  and `17ae48aeb43b148ea097b7ae63cc18d35d255282c17a2c86ee58febe3663faa5`.
+- The bundled-browser gate passed privacy-first and consumer-flywheel flows,
+  corpus-aware training, synthetic settlement, save/reload, complete rich
+  export, keyboard focus, responsive containment, and a clean captured console
+  and network window.
+- Tracked evidence:
+  `docs/testing/evidence/v0.6.0-alpha.1-performance.md`,
+  `docs/testing/evidence/v0.6.0-alpha.1-autoplay.md`, and
+  `docs/testing/v0.6-browser-smoke.md`.
+
+This tag is for `codex/finish-game-experiment`. It is not approval to merge or
+push to `main`.
+
 ## Compare or run an older version
 
 Compare two releases:
@@ -150,6 +205,8 @@ git diff --stat v0.3.1-alpha.1..v0.4.0-alpha.1
 git log --oneline v0.3.1-alpha.1..v0.4.0-alpha.1
 git diff --stat v0.4.0-alpha.1..v0.5.0-alpha.1
 git log --oneline v0.4.0-alpha.1..v0.5.0-alpha.1
+git diff --stat v0.5.0-alpha.1..v0.6.0-alpha.1
+git log --oneline v0.5.0-alpha.1..v0.6.0-alpha.1
 ```
 
 Create a side-by-side checkout without changing the active branch:

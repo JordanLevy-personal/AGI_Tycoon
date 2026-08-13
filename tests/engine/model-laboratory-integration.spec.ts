@@ -3,6 +3,7 @@ import { capabilityFromCompute } from '../../src/engine/_scaling';
 import { modelSegmentDemandUtility } from '../../src/engine/_demand';
 import {
   CURRENT_RULESET_ID,
+  LEGACY_V05_RULESET_ID,
   resolveRuleset,
 } from '../../src/engine/core/rules';
 import {
@@ -59,7 +60,9 @@ function richStart(
 }
 
 function quietState(seed = 50_001): GameState {
-  const state = createInitialState(seed);
+  const state = createInitialState(seed, {
+    rulesetId: LEGACY_V05_RULESET_ID,
+  });
   state.rivals = [];
   state.models[0].demandBase = 0;
   state.company.gpus = 100;
@@ -126,7 +129,9 @@ describe('v0.5 model laboratory engine integration', () => {
   });
 
   it('uses the same rich plan law for a player and rival without sharing actor provenance', () => {
-    const source = createInitialState(50_002);
+    const source = createInitialState(50_002, {
+      rulesetId: LEGACY_V05_RULESET_ID,
+    });
     const rival = source.rivals[0];
     source.company = structuredClone(rival.company);
     source.models = structuredClone(rival.models);
@@ -158,6 +163,72 @@ describe('v0.5 model laboratory engine integration', () => {
       actorId: rival.id,
       origin: 'rival',
       outcome: 'accepted',
+    });
+  });
+
+  it('changes a rich run allocation through the same player and rival action path', () => {
+    const source = createInitialState(50_006, {
+      rulesetId: LEGACY_V05_RULESET_ID,
+    });
+    const rival = source.rivals[0];
+    source.company = structuredClone(rival.company);
+    source.models = structuredClone(rival.models);
+    source.trainingRuns = [];
+    source.research = structuredClone(rival.research);
+    source.dataSources = [...rival.dataSources];
+    source.nextTrainingRunSequence = 1;
+    rival.trainingRuns = [];
+    rival.nextTrainingRunSequence = 1;
+    const plan = balancedPlan({ id: 'allocation-parity' });
+    const playerStarted = applyActions(source, [
+      richStart('Player Allocation', plan, 70),
+    ]);
+    const bothStarted = applyRivalActions(playerStarted.state, rival.id, [
+      richStart('Rival Allocation', plan, 70),
+    ]);
+    const playerRun = bothStarted.state.trainingRuns[0];
+    const rivalRun = bothStarted.state.rivals[0].trainingRuns[0];
+    const snapshot = structuredClone(bothStarted.state);
+    const playerAction: PlayerAction = {
+      type: 'setTrainingAllocation',
+      runId: playerRun.id,
+      sharePercent: 35,
+    };
+    const rivalAction: PlayerAction = {
+      type: 'setTrainingAllocation',
+      runId: rivalRun.id,
+      sharePercent: 35,
+    };
+
+    const playerResult = applyActions(bothStarted.state, [playerAction]);
+    const rivalResult = applyRivalActions(
+      bothStarted.state,
+      rival.id,
+      [rivalAction],
+    );
+
+    expect(bothStarted.state).toEqual(snapshot);
+    expect(playerResult.warnings).toEqual([]);
+    expect(rivalResult.warnings).toEqual([]);
+    expect(playerResult.actorActions[0]).toMatchObject({
+      actorId: 'player',
+      origin: 'player',
+      action: playerAction,
+      outcome: 'accepted',
+    });
+    expect(rivalResult.actorActions[0]).toMatchObject({
+      actorId: rival.id,
+      origin: 'rival',
+      action: rivalAction,
+      outcome: 'accepted',
+    });
+    expect(playerResult.state.trainingRuns[0].allocation).toEqual({
+      runId: playerRun.id,
+      sharePercent: 35,
+    });
+    expect(rivalResult.state.rivals[0].trainingRuns[0].allocation).toEqual({
+      runId: rivalRun.id,
+      sharePercent: 35,
     });
   });
 

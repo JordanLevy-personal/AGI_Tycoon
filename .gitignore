@@ -14,6 +14,8 @@ dist-ssr
 telemetry/*.db*
 # Generated headless-harness artifacts (see scripts/autoplay.ts).
 telemetry/autoplay/
+# Raw target-machine timings (see scripts/v06-performance.ts).
+telemetry/performance/
 
 # Editor directories and files
 .vscode/*

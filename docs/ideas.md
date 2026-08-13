@@ -40,8 +40,62 @@ differently. The next depth comes from:
    identity, explained demand, and earned perceptions. Central actions,
    schema-three saves and telemetry, live rival rich plans, the player Models
    flow, prior-tag migration fixtures, atomic storage, browser containment, and
-   the final 420-run matrix are Green. The next implementation milestone is
-   v0.6 users, loyalty, and the data economy.
+   the final 420-run matrix are Green. **v0.6 users, loyalty, and the data
+   economy is validated and tagged on the experiment branch.**
+   Deterministic cohorts are the only source of token demand under the v0.6
+   ruleset. User assignment happens once; serving
+   does not contest the same users a second time. Cohort demand, allocation,
+   retention, loyalty, immutable subscription billing, consent-bound corpus
+   growth, synthetic-data settlement, corpus-aware training, schema-four
+   save/telemetry, autonomous rival actions, and the Users & Data UI are now
+   integrated. Legacy rulesets keep their exact model-level demand law. Exact
+   acquired-source identity exposed
+   one narrow Frontier seed-3 commercial shortfall, so its current-ruleset
+   calibration follow-up is Green without changing the frozen v0.5 path. The
+   first standard full-suite run then exposed bounded rival-service,
+   user-demand anomaly-attribution, and exact agency-invariant integration
+   Reds; their focused Greens are now complete. The final exact shared
+   auto-rent forecast then invalidated the earlier maintained-policy economics:
+   the first serial gate was Green in 204 of 208 files and 1,633 of 1,651
+   tests. A Red parity contract then proved that rivals alone retained a hidden
+   prior-settled demand floor. The corrected law gives player and rivals the
+   same bounded maximum of their durable D-1 and D-2 cohort requests. Resource
+   evidence then drove v0.6-only commercial decisions for all four maintained
+   policies. The unchanged strategy, balance, Cycle 2, and Founder recovery
+   contracts are Green, every measured seed 1/2/3/7 identity closes Q12 with a
+   positive net, and exact v0.5 hashes remain unchanged. Exact
+   final-source optimized-versus-full-registry parity is Green through D1,080.
+   The final standard
+   serial suite first reached 206 of 208 files and 1,649 of 1,651 tests. Its
+   duplicate seeded-variance sweep is now shared without reducing coverage,
+   and the historical settlement-book allocation fixture is explicitly pinned
+   to v0.5. Both former Reds are focused-Green, and the unchanged standard
+   rerun passes all 208 files and 1,652 tests. The bounded
+   final-source performance attempt completed D1,080 and passed p95, total,
+   cohort-bound, and late-action budgets, but its 11.351 ms mean exceeded the
+   strict `<10 ms` gate. Red ownership contracts then exposed one redundant
+   rival normalization, a second whole user-ledger clone before the same tick's
+   detached settlement, and an intermediate whole data-registry clone between
+   detached preparation and actor-copying settlement. Their smallest Green is
+   exact through the D1,080 full-registry parity golden and 140 focused tests.
+   The unchanged optimized suite now passes all 208 files and 1,654 tests;
+   build, zero-warning lint, catalog parse, diff, and CLI help are also Green.
+   The isolated strict performance recertification is now Green on that exact
+   source: mean 8.478 ms/day, p95 10.615 ms, full run 9.202 seconds, cohort
+   high-water 83, and the late real UI-store action 28.364 ms. The frozen final
+   matrix is also Green: all 540 exact cells are present, all maintained runs
+   survive, all four core strategy identities remain viable, every control
+   keeps its expected difficulty gradient, and all recorded anomalies are
+   zero. The bundled-browser pass is Green for the privacy and flywheel flows,
+   save/reload, complete rich export, focus behavior, responsive containment,
+   and a clean console/network window. The post-UI standard suite is Green at
+   208 files and 1,658 tests; build, zero-warning lint, catalog parse, diff,
+   and CLI help are Green. The save-slot dialog shares the new-game dialog's
+   initial-focus, Tab-cycle, Escape-close, and focus-restoration contract in
+   both focused tests and the rendered app. The bounded architecture,
+   acceptance examples, and validation ledger are in
+   `docs/design/v0.6-users-loyalty-data.md`. The next finish-game slice is v0.7
+   research, aggregate talent, and startup finance.
 
 0. **Adaptive rival agency** (Jordan 2026-07-07; Codex worktree
    `codex/agi-autonomous-rivals`, 2026-07-26) — competitors become autonomous
@@ -99,7 +153,8 @@ differently. The next depth comes from:
   longer park their whole cluster on a training run while dropping paying
   requests. Notes: docs/design/compute-market-v2.md.
   Cycle 4 training-run depth is now shipped through the v0.5 model laboratory.
-  The next finish-game slice is v0.6 users, loyalty, and the data economy.
+  The next finish-game slice is v0.7 research, aggregate talent, and startup
+  finance.
   Builds on codex/agi-autonomous-rivals (rival agency via action parity —
   ideas item "Rival agency" is now substantially shipped there, with gaps
   documented in the plan).
@@ -144,13 +199,7 @@ differently. The next depth comes from:
      price hikes after deployment hurt, price cuts help, effective serving
      helps, bad price-to-performance at release hurts, open releases help.
      Sentiment feeds demand growth and momentum.
-3. **Users, loyalty, and the data economy — next v0.6 milestone.**
-   - Add deterministic user cohorts and derive token demand from active users.
-   - Make switching, loyalty, churn, and contracts explicit per segment.
-   - Turn served usage into a bounded data flywheel with provenance and consent.
-   - Keep user counts out of v0.5 perception evidence until this real system
-     supplies them.
-4. **Claude playtest** — Fable plays a full run and files mechanical/UI
+3. **Claude playtest** — Fable plays a full run and files mechanical/UI
    findings before the next balance pass.
 
 ## Queued
@@ -214,13 +263,16 @@ differently. The next depth comes from:
   aggregate talent domains/capacity so the model-development and AGI loops do
   not wait for the much larger individual-employee game. Individual
   researchers, hiring, loyalty, and poaching can later implement the same
-  talent interface without rewriting research.
-- **Customer loyalty and switching costs** (Jordan 2026-08-06) — once the
-  user-count demand model exists, track earned loyalty by segment and possibly
-  by model/lab. Reliability, satisfaction, price history, model identity, and
-  trust build retention; outages, exploitative data retention, and abrupt
-  price changes spend it. This is the player-facing form of the deeper-segment
-  retention/switching-cost item, not a generic permanent demand bonus.
+  talent interface without rewriting research. The v0.7 architecture preflight
+  keeps `_research.ts`, `_funding.ts`, and `DailyResearchSystem` as frozen
+  legacy adapters. Fresh v0.7 rules use `AggregateTalentProvider`, proportional
+  requested-capacity allocation, a `ResearchProgramSystem`, and a typed
+  `ResearchEffectReader`. Program progress records cash, compute, and talent
+  fulfillment, names every tied bottleneck, and applies typed effects exactly
+  once with attribution traces. Schema 5 adds inert portfolios, talent, and
+  capital records to migrated v0.6 saves without changing their ruleset or
+  mechanics. Telemetry 5 adds program-day, effect, talent, funding, and cap-table
+  streams while schemas 0–4 remain sparse and unchanged.
 - **Individual employees, employee loyalty, and talent poaching** (Jordan
   2026-08-06; deliberately later) — named researchers and operators have
   domain skill, status goals, compensation, attachment to teams, and loyalty.
@@ -234,9 +286,18 @@ differently. The next depth comes from:
   runway, investor terms, and down-round pressure. Contrast the startup with a
   cash-flow-funded incumbent that does not need external capital; the startup's
   route to victory is disruption, focus, and faster compounding rather than
-  matching the incumbent's opening balance sheet. Research real funding-round
-  mechanics before the design cycle; reuse the existing offer/dilution engine
-  where it fits.
+  matching the incumbent's opening balance sheet. The v0.7 source preflight
+  recommends a share-based cap table, priced preferred rounds, normal 1x
+  non-participating preference, broad-based weighted-average anti-dilution,
+  explicit board and protective terms, and objective milestone tranches.
+  Percent ownership, price per share, dilution, runway, and exit proceeds must
+  be derived from those records instead of stored as independent mutable
+  scalars. Keep SAFE conversion, full-ratchet protection, participating
+  preferred, and debt outside the first slice or label them as rare distress
+  terms. Use the same finance contracts for player and rival startups; model
+  the incumbent with attributed operating cash, obligations, capital budget,
+  and decision delay rather than free capability. Record the NVCA, YC, Carta,
+  SVB, and public-filing sources in the v0.7 design note before implementation.
 - **Priority pricing / queue auctions for compute** (Jordan 2026-07-28,
   playtest first-thoughts on v2: "day 1 it feels too easy to secure cheaper
   compute") — paying more buys queue position: either (a) a priority
@@ -257,19 +318,6 @@ differently. The next depth comes from:
   surface as a Wire line or order-queue tooltip; (c) honest fleet reading:
   ActorDayStats.gpusRequested replaces the gpusServing/(1-degradation)
   derivation that lies on zero-serving days.
-- **Users, not just tokens: per-segment user counts + WAU/MAU valuation**
-  (Jordan 2026-07-28) — each segment carries a COUNT of individual users,
-  with tokens/day per user drawn from a right-tailed distribution (a small
-  share of power users burns most of the tokens — lognormal/power-law per
-  segment; enterprise likely fatter-tailed than massMarket). Demand tokens
-  become emergent (users × their draw) instead of a single pool number.
-  Track WAU/MAU as first-class metrics and key VALUATION substantially on
-  them (user-based multiples — realistic for consumer AI) rather than pure
-  revenue run-rate. Ties into the untouched model EFFICIENCY stat later:
-  token-efficient models serve more users per GPU, so efficiency becomes a
-  user-capacity lever, not just a cost lever. Big engine change — touches
-  contest/demand, valuation, telemetry; deserves its own design doc before
-  a cycle.
 - **Pareto frontier: ghost retired releases** (Jordan 2026-07-28, small UI)
   — show ALL historical releases on the Pareto chart, with no-longer-
   purchasable models (deprecated, shelved-on-exit) rendered as dimmed

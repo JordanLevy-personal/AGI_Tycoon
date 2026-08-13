@@ -19,6 +19,7 @@ import {
   type RivalRules,
   type RulesetId,
 } from './core/rules';
+import { modelSegmentProductQuality } from './_demand';
 import { emptyQuarterFinanceLedger } from './_funding';
 import {
   hyperscalerExpansionOrder,
@@ -27,6 +28,7 @@ import {
   initialHyperscalers,
 } from './_hyperscalers';
 import { initialGpuMarket } from './_market';
+import { initializeUserEconomy } from './users/UserEconomySystem.js';
 import {
   gpuSpotPriceTarget,
   initialGpuProducer,
@@ -546,7 +548,7 @@ export function createInitialState(
   const rulesetId = options.rulesetId ?? CURRENT_RULESET_ID;
   const difficultyId = options.difficultyId ?? DEFAULT_DIFFICULTY_ID;
   const rules = resolveRuleset(rulesetId, difficultyId);
-  return {
+  const state: GameState = {
     rulesetId,
     difficultyId,
     quarter: 1,
@@ -618,7 +620,62 @@ export function createInitialState(
     ..._freshComputeMarket(rules.compute),
     pendingGpuDeliveries: [],
     dataSources: [],
+    userMarket: {
+      segmentPopulations: [],
+      cohorts: [],
+      nextCohortSequence: 1,
+      maximumCohorts: rules.users.population.maximumCohorts,
+    },
+    dataEconomy: { actors: [] },
     eventsEnabled: options.experimentalEvents ?? false,
     accrual: { startValues: {}, contributions: {}, headlines: [], warnings: [] },
   };
+  const userEconomy = initializeUserEconomy({
+    seed,
+    day: 1,
+    rules: rules.users,
+    commercialLimits: {
+      maximumSubscriptionPlans:
+        rules.dataEconomy.limits.maximumSubscriptionPlans,
+    },
+    actors: [
+      {
+        actorId: 'player',
+        awareness: state.company.hype,
+        trust: state.company.trust,
+        models: state.models
+          .filter((model) => model.status === 'serving' || model.status === 'openWeights')
+          .map((model) => ({
+            modelId: model.id,
+            releasedDay: model.releasedDay,
+            pricePerMillionTokens: model.price,
+            qualityBySegment: {
+              developers: modelSegmentProductQuality(model, 'developers'),
+              enterprise: modelSegmentProductQuality(model, 'enterprise'),
+              massMarket: modelSegmentProductQuality(model, 'massMarket'),
+            },
+          })),
+      },
+      ...state.rivals.map((rival) => ({
+        actorId: rival.id,
+        awareness: rival.company.hype,
+        trust: rival.company.trust,
+        models: rival.models
+          .filter((model) => model.status === 'serving' || model.status === 'openWeights')
+          .map((model) => ({
+            modelId: model.id,
+            releasedDay: model.releasedDay,
+            pricePerMillionTokens: model.price,
+            qualityBySegment: {
+              developers: modelSegmentProductQuality(model, 'developers'),
+              enterprise: modelSegmentProductQuality(model, 'enterprise'),
+              massMarket: modelSegmentProductQuality(model, 'massMarket'),
+            },
+          })),
+      })),
+    ],
+  });
+  state.userMarket = structuredClone(userEconomy.userMarket);
+  state.dataEconomy = structuredClone(userEconomy.dataEconomy);
+  return state;
 }

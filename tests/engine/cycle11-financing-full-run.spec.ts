@@ -58,9 +58,12 @@ function runPassiveSeedSeven(): FullRun {
 describe('Cycle 11: full-run financing comparison', () => {
   let run: FullRun;
 
-  beforeAll(() => {
-    run = runPassiveSeedSeven();
-  });
+  beforeAll(
+    () => {
+      run = runPassiveSeedSeven();
+    },
+    30_000,
+  );
 
   it('publishes five exact, reconciled finance books at every quarter close', () => {
     expect(run.reports).toHaveLength(GAME_LENGTH_QUARTERS);

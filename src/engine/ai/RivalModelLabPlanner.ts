@@ -1,12 +1,20 @@
 import { capabilityFromCompute } from '../_scaling';
-import type { ModelLabRules, TrainingRules } from '../core/rules';
+import type {
+  AcquiredSourceModelLabCorpusIdRules,
+  ModelLabRules,
+  TrainingRules,
+} from '../core/rules';
 import {
   MODEL_LAB_ARCHITECTURE_DEFINITIONS,
-  MODEL_LAB_CORPUS_CATALOG,
-  resolveOwnedModelLabCorpusIds,
+  resolveModelLabCorpusAccess,
 } from '../modelLab/catalogs';
+import type { CorpusDescriptor } from '../training/DatasetSelectionResolver';
 import type { BenchmarkWeights, TrainingPlan } from '../training/contracts';
-import type { PlayerAction, RivalStrategy } from '../types';
+import type {
+  ActorDataEconomyState,
+  PlayerAction,
+  RivalStrategy,
+} from '../types';
 
 type RichStartAction = Extract<
   Extract<PlayerAction, { type: 'startPretrain' }>,
@@ -26,6 +34,8 @@ export interface RivalModelLabPlanInput {
   readonly minimumTrainingDays: number;
   readonly fleetGpus: number;
   readonly acquiredDataSourceIds: readonly string[];
+  readonly actorData?: ActorDataEconomyState;
+  readonly acquiredSourceModelLabCorpusIds?: AcquiredSourceModelLabCorpusIdRules;
   readonly trainingRules: TrainingRules;
   readonly rules: ModelLabRules;
 }
@@ -149,33 +159,69 @@ function clamp(value: number, minimum: number, maximum: number): number {
   );
 }
 
-function selectedCorpusId(
-  strategy: RivalStrategy,
-  acquiredDataSourceIds: readonly string[],
-): string {
-  const owned = new Set(
-    resolveOwnedModelLabCorpusIds(acquiredDataSourceIds),
+function selectedCorpus(
+  input: RivalModelLabPlanInput,
+): CorpusDescriptor | undefined {
+  const access = resolveModelLabCorpusAccess(
+    input.acquiredDataSourceIds,
+    input.actorData?.actorId === input.actorId ? input.actorData : undefined,
+    input.acquiredSourceModelLabCorpusIds,
   );
-  return (
-    CORPUS_PRIORITY_BY_STRATEGY[strategy].find((corpusId) =>
+  const owned = new Set(access.ownedCorpusIds);
+  const selectedDynamicIds = new Set(
+    input.actorData?.actorId === input.actorId
+      ? input.actorData.corpusSelection.selectedSourceIds
+      : [],
+  );
+  const selectedDynamic = access.corpusCatalog
+    .filter(
+      (descriptor) =>
+        owned.has(descriptor.id) && selectedDynamicIds.has(descriptor.id),
+    )
+    .sort(
+      (left, right) =>
+        right.dataQualityFactor - left.dataQualityFactor ||
+        left.id.localeCompare(right.id),
+    )[0];
+  if (selectedDynamic) return selectedDynamic;
+
+  const staticCorpusId =
+    CORPUS_PRIORITY_BY_STRATEGY[input.strategy].find((corpusId) =>
       owned.has(corpusId),
-    ) ?? 'public-web'
+    ) ?? 'public-web';
+  return access.corpusCatalog.find(
+    (descriptor) => descriptor.id === staticCorpusId,
   );
+}
+
+function syntheticShare(
+  input: RivalModelLabPlanInput,
+  corpusId: string,
+): number {
+  if (input.actorData?.actorId !== input.actorId) return 0;
+  const slices = input.actorData.corpus.slices.filter(
+    (slice) => slice.sourceId === corpusId && positive(slice.tokensB),
+  );
+  const totalTokensB = slices.reduce((sum, slice) => sum + slice.tokensB, 0);
+  if (!positive(totalTokensB)) return 0;
+  const syntheticTokensB = slices.reduce(
+    (sum, slice) =>
+      sum + (slice.provenance === 'synthetic' ? slice.tokensB : 0),
+    0,
+  );
+  return round(clamp(syntheticTokensB / totalTokensB, 0, 1));
 }
 
 function projectedCompatibility(
   input: RivalModelLabPlanInput,
   computeBudgetGpuDays: number,
-  corpusId: string,
+  corpus: CorpusDescriptor,
 ): number {
   const architectureId = ARCHITECTURE_BY_STRATEGY[input.strategy];
   const architecture = MODEL_LAB_ARCHITECTURE_DEFINITIONS.find(
     (definition) => definition.id === architectureId,
   );
-  const corpus = MODEL_LAB_CORPUS_CATALOG.find(
-    (descriptor) => descriptor.id === corpusId,
-  );
-  if (!architecture || !corpus) return 0;
+  if (!architecture) return 0;
 
   const aggregate = capabilityFromCompute(
     computeBudgetGpuDays,
@@ -198,7 +244,7 @@ function projectedCompatibility(
 
 function requiredComputeBudget(
   input: RivalModelLabPlanInput,
-  corpusId: string,
+  corpus: CorpusDescriptor,
 ): number | undefined {
   const doctrineTarget = capabilityFromCompute(
     input.doctrineComputeBudgetGpuDays,
@@ -220,14 +266,14 @@ function requiredComputeBudget(
   const maximumComputeBudget = 1_000_000_000;
 
   while (
-    projectedCompatibility(input, upper, corpusId) < conservativeTarget &&
+    projectedCompatibility(input, upper, corpus) < conservativeTarget &&
     upper < maximumComputeBudget
   ) {
     lower = upper;
     upper = Math.min(maximumComputeBudget, upper * 2);
   }
   if (
-    projectedCompatibility(input, upper, corpusId) < conservativeTarget
+    projectedCompatibility(input, upper, corpus) < conservativeTarget
   ) {
     return undefined;
   }
@@ -235,7 +281,7 @@ function requiredComputeBudget(
   for (let iteration = 0; iteration < 64; iteration += 1) {
     const midpoint = (lower + upper) / 2;
     if (
-      projectedCompatibility(input, midpoint, corpusId) >=
+      projectedCompatibility(input, midpoint, corpus) >=
       conservativeTarget
     ) {
       upper = midpoint;
@@ -270,15 +316,10 @@ export function createRivalModelLabStartAction(
     return undefined;
   }
 
-  const corpusId = selectedCorpusId(
-    input.strategy,
-    input.acquiredDataSourceIds,
-  );
-  const corpus = MODEL_LAB_CORPUS_CATALOG.find(
-    (descriptor) => descriptor.id === corpusId,
-  );
-  const computeBudgetGpuDays = requiredComputeBudget(input, corpusId);
-  if (!corpus || computeBudgetGpuDays === undefined) return undefined;
+  const corpus = selectedCorpus(input);
+  if (!corpus) return undefined;
+  const computeBudgetGpuDays = requiredComputeBudget(input, corpus);
+  if (computeBudgetGpuDays === undefined) return undefined;
 
   const plannedTokensB = tokenBudget(computeBudgetGpuDays, input.rules);
   const selectedTokensB = Math.min(
@@ -298,14 +339,14 @@ export function createRivalModelLabStartAction(
     id: `${input.actorId}-plan-${input.runSequence}`,
     architectureId: ARCHITECTURE_BY_STRATEGY[input.strategy],
     parameterCountB: parameterCount(computeBudgetGpuDays, input.rules),
-    tokenBudgetB: plannedTokensB,
+    tokenBudgetB: selectedTokensB,
     computeBudgetGpuDays,
     dataset: Object.freeze({
       slices: Object.freeze([
-        Object.freeze({ corpusId, tokensB: selectedTokensB }),
+        Object.freeze({ corpusId: corpus.id, tokensB: selectedTokensB }),
       ]),
       totalTokensB: selectedTokensB,
-      syntheticShare: 0,
+      syntheticShare: syntheticShare(input, corpus.id),
     }),
     objectiveWeights: OBJECTIVES_BY_STRATEGY[input.strategy],
     allocationPolicyId,

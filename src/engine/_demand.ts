@@ -305,6 +305,25 @@ export function dailyDemandBySegment(
 export function modelSegmentDemandUtility(model: ModelEntity, segment: Segment): number {
   const config = SEGMENTS[segment];
   const price = Math.max(model.price, 0.01);
+  return (
+    modelSegmentProductQuality(model, segment) *
+    (REFERENCE_PRICE / price) ** config.elasticity
+  );
+}
+
+/**
+ * Product quality without commercial terms.
+ *
+ * Legacy demand multiplies this value by ModelEntity.price above. The v0.6
+ * user market instead multiplies it by the immutable subscription terms that
+ * a cohort can actually accept. Keeping the two parts separate prevents a
+ * stale model list price from changing allocation without changing billing.
+ */
+export function modelSegmentProductQuality(
+  model: ModelEntity,
+  segment: Segment,
+): number {
+  const config = SEGMENTS[segment];
   if (model.identity) {
     const explanation =
       model.demandExplanation ??
@@ -312,17 +331,13 @@ export function modelSegmentDemandUtility(model: ModelEntity, segment: Segment):
     const strength =
       explanation.segments.find((entry) => entry.segment === segment)
         ?.strength ?? 1;
-    return strength * (REFERENCE_PRICE / price) ** config.elasticity;
+    return strength;
   }
   const score = segmentScore(model, segment);
   const appeal =
     (Math.max(1, score) / 50) **
     (config.capabilityExponent ?? CAPABILITY_DEMAND_EXPONENT);
-  return (
-    appeal *
-    (REFERENCE_PRICE / price) ** config.elasticity *
-    (model.segmentBias?.[segment] ?? 1)
-  );
+  return appeal * (model.segmentBias?.[segment] ?? 1);
 }
 
 export function perGpuDailyThroughput(

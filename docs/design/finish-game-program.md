@@ -1,6 +1,8 @@
 # AGI Tycoon finish-game program
 
-Status: planning candidate, implementation not started.
+Status: active implementation program. v0.3.1 through v0.6 are validated and
+tagged on the experiment branch; v0.7 research, aggregate talent, and startup
+finance is next.
 
 Branch: `codex/finish-game-experiment`.
 
@@ -793,6 +795,10 @@ Exit gates:
 
 Jordan checkpoint: compare a privacy-first enterprise lab with a free-tier
 consumer data flywheel.
+
+Technical comparison evidence is complete. It shows higher trust for privacy
+and more corpus plus synthetic output for the flywheel in all 60 matched cells.
+Jordan's product review remains pending; the matrix does not replace it.
 
 ### v0.7.0 — research, aggregate talent, and startup finance
 

@@ -11,6 +11,8 @@ import {
 import { canFocus } from '../_research';
 import {
   CURRENT_BASE_RULESET,
+  type AcquiredSourceModelLabCorpusIdRules,
+  type DataEconomyFeatureRules,
   type ModelLabRules,
   type RivalRules,
   type TrainingRules,
@@ -18,6 +20,7 @@ import {
 import { isTechNodeEnabled } from '../data/techTree';
 import { isDistillationEnabled } from '../featureFlags';
 import type {
+  ActorDataEconomyState,
   ModelEntity,
   PlayerAction,
   Rival,
@@ -51,6 +54,10 @@ import {
 } from './RivalPricing';
 import { createRivalModelLabStartAction } from './RivalModelLabPlanner';
 import { selectRivalPriceLadderActions } from './RivalPriceLadder';
+import {
+  selectRivalUserDataPlan,
+  type RivalUserDataObservation,
+} from './RivalUserDataPolicy';
 
 /**
  * The bounded information a rival policy receives at a decision point.
@@ -89,9 +96,20 @@ export interface RivalObservation {
   trainingRules?: TrainingRules;
   /** The versioned rich-plan law. Undefined keeps pre-v0.5 callers legacy. */
   modelLabRules?: ModelLabRules;
+  /** v0.6 acquired-source identity law for dynamic training descriptors. */
+  acquiredSourceModelLabCorpusIds?: AcquiredSourceModelLabCorpusIdRules;
   /** Difficulty-specific rival ambition. The simulation supplies this from the
    * immutable ruleset stored on the game. */
   rivalRules?: RivalRules;
+  /** v0.6 actor-owned and public user/data evidence. Its absence keeps older
+   * rulesets inert and preserves their exact policy output. */
+  userData?: RivalUserDataObservation;
+  /** Resolved replay-law bounds for commands that append commercial history.
+   * The policy uses these only with its injected actor-owned v0.6 ledger. */
+  commercialLimits?: Pick<
+    DataEconomyFeatureRules['limits'],
+    'maximumSubscriptionPlans' | 'maximumSubscriptionPriceChanges'
+  >;
 }
 
 /** A deterministic batch of canonical commands plus its player-facing intent. */
@@ -419,6 +437,83 @@ function newestServingModel(rival: Rival): ModelEntity | undefined {
   }, undefined);
 }
 
+function activeBillablePlanCount(
+  actor: ActorDataEconomyState,
+  modelId: string,
+  day: number,
+): number {
+  const superseded = new Set(
+    actor.subscriptionPriceChanges.map(
+      (fact) => fact.previousSubscriptionPlanId,
+    ),
+  );
+  return actor.subscriptionPlans.filter(
+    (plan) =>
+      plan.modelId === modelId &&
+      plan.kind !== 'free-tier' &&
+      plan.startsDay <= day &&
+      plan.expiresDay >= day &&
+      !superseded.has(plan.id),
+  ).length;
+}
+
+/**
+ * Keep autonomous list-price commands inside the same bounded append-only
+ * ledger that the canonical executor validates. Other commands retain their
+ * composed order and reserve their own known commercial append capacity.
+ */
+function retainCommerciallyBoundedPrices(
+  actions: readonly PlayerAction[],
+  observation: RivalObservation,
+): PlayerAction[] {
+  const actor = observation.userData?.actorData;
+  const limits = observation.commercialLimits;
+  if (!actor || !limits || actor.actorId !== observation.rival.id) {
+    return [...actions];
+  }
+
+  const nonPriceReservations = actions.reduce(
+    (reserved, action) => {
+      if (action.type === 'publishSubscriptionOffer') {
+        reserved.plans += 1;
+      } else if (action.type === 'repriceSubscriptionOffer') {
+        reserved.plans += 1;
+        reserved.facts += 1;
+      }
+      return reserved;
+    },
+    { plans: 0, facts: 0 },
+  );
+  let plannedPlans =
+    actor.subscriptionPlans.length + nonPriceReservations.plans;
+  let plannedFacts =
+    actor.subscriptionPriceChanges.length + nonPriceReservations.facts;
+  const retained: PlayerAction[] = [];
+
+  for (const action of actions) {
+    if (action.type !== 'setPrice') {
+      retained.push(action);
+      continue;
+    }
+    const appendCount = activeBillablePlanCount(
+      actor,
+      action.modelId,
+      observation.day,
+    );
+    if (
+      plannedPlans + appendCount > limits.maximumSubscriptionPlans ||
+      plannedFacts + appendCount > limits.maximumSubscriptionPriceChanges
+    ) {
+      continue;
+    }
+    plannedPlans += appendCount;
+    plannedFacts += appendCount;
+    retained.push(action);
+  }
+
+  return retained;
+}
+
 function bestReadyModel(rival: Rival): ModelEntity | undefined {
   return rival.models
     .filter((model) => model.status === 'ready')
@@ -640,6 +735,9 @@ function startPretrain(
       minimumTrainingDays: profile.minimumTrainingDays,
       fleetGpus: rivalFleet(rival),
       acquiredDataSourceIds: rival.dataSources,
+      actorData: observation.userData?.actorData,
+      acquiredSourceModelLabCorpusIds:
+        observation.acquiredSourceModelLabCorpusIds,
       trainingRules:
         observation.trainingRules ?? CURRENT_BASE_RULESET.training,
       rules: observation.modelLabRules,
@@ -1224,16 +1322,27 @@ export function planRivalDecision(
     settledQuarter: rival.finance.lastClosed,
     autoRent: rival.company.autoRent,
   });
-  const actions = composeRivalActions([
-    { source: 'funding', actions: fundingPlan.actions },
-    {
-      source: 'service',
-      actions: [...ladderPriceActions, ...servicePlan.actions],
-    },
-    { source: 'compute', actions: computePlan.actions },
-    { source: 'core', actions: corePlan.actions },
-    { source: 'program', actions: program },
-  ]);
+  const userDataPlan = selectRivalUserDataPlan({
+    day: observation.day,
+    rival,
+    evidence: observation.userData,
+  });
+  const actions = retainCommerciallyBoundedPrices(
+    composeRivalActions([
+      { source: 'funding', actions: fundingPlan.actions },
+      {
+        source: 'service',
+        actions: [...ladderPriceActions, ...servicePlan.actions],
+      },
+      { source: 'compute', actions: computePlan.actions },
+      { source: 'core', actions: corePlan.actions },
+      {
+        source: 'program',
+        actions: [...userDataPlan.actions, ...program],
+      },
+    ]),
+    observation,
+  );
   const responseRationale = changedProgram
     ? selection.rationale
     : selection.mode === 'recovery'
@@ -1257,6 +1366,7 @@ export function planRivalDecision(
       operatingRationale,
       computeRationale,
       corePlan.rationale,
+      userDataPlan.rationale,
       programNote(program),
     ]
       .filter(Boolean)

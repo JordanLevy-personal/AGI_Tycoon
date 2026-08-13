@@ -233,6 +233,112 @@ export interface StartupValuationRules {
   readonly maximumValuation: number;
 }
 
+export type ProtectedDecision =
+  | 'new-financing'
+  | 'sale'
+  | 'major-debt'
+  | 'charter-change';
+
+export interface GovernanceTerms {
+  readonly founderSeats: number;
+  readonly investorSeats: number;
+  readonly independentSeats: number;
+  readonly protectedDecisions: readonly ProtectedDecision[];
+}
+
+export type FundingStage = Exclude<StartupStage, 'founder'>;
+
+/** A published offer keeps the priced terms and adds visible lifecycle terms. */
+export interface FundingRoundOffer extends TermSheet {
+  readonly roundId: string;
+  readonly stage: FundingStage;
+  readonly governance: GovernanceTerms;
+  readonly expiresDay: number;
+}
+
+export type FundingRoundStatus =
+  | 'preparing'
+  | 'open'
+  | 'accepted'
+  | 'failed';
+
+export interface FundingRound {
+  readonly id: string;
+  readonly stage: FundingStage;
+  readonly openedDay: number;
+  readonly closesDay: number;
+  readonly offers: readonly FundingRoundOffer[];
+  readonly status: FundingRoundStatus;
+  readonly acceptedOfferId?: string;
+}
+
+export interface AcceptedFundingAgreement {
+  readonly offer: FundingRoundOffer;
+  readonly fundedTrancheIds: readonly string[];
+  readonly cancelledTrancheIds: readonly string[];
+}
+
+export interface CompanyCapitalState {
+  readonly stage: StartupStage;
+  readonly capTable: CapTable;
+  readonly governance: GovernanceTerms;
+  readonly rounds: readonly FundingRound[];
+  readonly activeRoundId?: string;
+  readonly acceptedAgreements: readonly AcceptedFundingAgreement[];
+  readonly nextRoundSequence: number;
+}
+
+export interface FundingRoundWindow {
+  readonly openedDay: number;
+  readonly closesDay: number;
+}
+
+export interface FundingRoundTransitionResult {
+  readonly state: CompanyCapitalState;
+  /** The integration layer must book this through the cash accrual helper. */
+  readonly cashProceeds: number;
+  readonly fundedTrancheIds: readonly string[];
+  readonly cancelledTrancheIds: readonly string[];
+}
+
+export interface FundingRoundRules {
+  readonly version: 'v0.7';
+  readonly maximumRounds: number;
+  readonly maximumOffersPerRound: number;
+  readonly maximumTranchesPerOffer: number;
+  readonly maximumSecurityClasses: number;
+  readonly maximumHoldings: number;
+  readonly maximumAcceptedAgreements: number;
+  readonly maximumRoundSequence: number;
+  readonly maximumBoardSeats: number;
+}
+
+export interface FundingRoundSystem {
+  readonly rules: FundingRoundRules;
+  startFundingRound(
+    state: CompanyCapitalState,
+    window: FundingRoundWindow,
+  ): CompanyCapitalState;
+  publishFundingOffers(
+    state: CompanyCapitalState,
+    offers: readonly FundingRoundOffer[],
+  ): CompanyCapitalState;
+  acceptFundingOffer(
+    state: CompanyCapitalState,
+    offerId: string,
+    evidence: FundingEvidence,
+  ): FundingRoundTransitionResult;
+  evaluateFundingTranches(
+    state: CompanyCapitalState,
+    roundId: string,
+    evidence: FundingEvidence,
+  ): FundingRoundTransitionResult;
+  expireFundingRound(
+    state: CompanyCapitalState,
+    day: number,
+  ): CompanyCapitalState;
+}
+
 function freezeInPlace(value: unknown): void {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return;
   for (const child of Object.values(value as Record<string, unknown>)) {

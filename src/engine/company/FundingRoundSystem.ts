@@ -48,6 +48,12 @@ const PROTECTED_DECISIONS: readonly ProtectedDecision[] = [
   'new-financing',
   'sale',
 ];
+const FOUNDER_ONLY_GOVERNANCE: GovernanceTerms = {
+  founderSeats: 1,
+  investorSeats: 0,
+  independentSeats: 0,
+  protectedDecisions: [],
+};
 const VALUATION_CONTRIBUTION_SOURCES: readonly ValuationContributionSource[] = [
   'revenue-run-rate',
   'gross-margin',
@@ -620,6 +626,14 @@ function canonicalRoundValue(
   if (publication !== undefined && offers.length < 2) {
     throw new Error('A funding publication must reference published offers');
   }
+  if (
+    (status === 'open' || status === 'accepted') &&
+    publication === undefined
+  ) {
+    throw new Error(
+      'Funding publication context is required for an open or accepted round',
+    );
+  }
   if ((status === 'open' || status === 'accepted') && offers.length < 2) {
     throw new Error('An open or accepted round must contain at least two offers');
   }
@@ -707,6 +721,21 @@ function sameCanonicalOffer(
   right: FundingRoundOffer,
 ): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function sameCanonicalGovernance(
+  left: GovernanceTerms,
+  right: GovernanceTerms,
+): boolean {
+  return (
+    left.founderSeats === right.founderSeats &&
+    left.investorSeats === right.investorSeats &&
+    left.independentSeats === right.independentSeats &&
+    left.protectedDecisions.length === right.protectedDecisions.length &&
+    left.protectedDecisions.every(
+      (decision, index) => decision === right.protectedDecisions[index],
+    )
+  );
 }
 
 function requireAcceptedFundingStageHistory(
@@ -838,6 +867,32 @@ function canonicalStateValue(
       `Company stage must match ${latestAgreement ? 'its latest accepted round' : 'founder before an accepted round'}`,
     );
   }
+  const activeRound = activeRounds[0];
+  if (activeRound) {
+    let expectedActiveStage: FundingStage;
+    try {
+      expectedActiveStage = nextFundingStage(value.stage);
+    } catch {
+      throw new Error(
+        'Growth is the final supported startup funding stage and cannot have an active round',
+      );
+    }
+    if (activeRound.stage !== expectedActiveStage) {
+      throw new Error(
+        `Active round stage must match the next legal stage ${expectedActiveStage} after company stage ${value.stage}`,
+      );
+    }
+  }
+  const governance = canonicalGovernance(value.governance, rules);
+  const expectedGovernance =
+    latestAgreement?.offer.governance ?? FOUNDER_ONLY_GOVERNANCE;
+  if (!sameCanonicalGovernance(governance, expectedGovernance)) {
+    throw new Error(
+      latestAgreement
+        ? 'Company governance must match its latest accepted offer'
+        : 'Company governance must match the founder-only baseline before an accepted agreement',
+    );
+  }
   const capTable = canonicalizeCapTable(value.capTable);
   if (capTable.securityClasses.length > rules.maximumSecurityClasses) {
     throw new Error(
@@ -852,7 +907,7 @@ function canonicalStateValue(
   return {
     stage: value.stage,
     capTable,
-    governance: canonicalGovernance(value.governance, rules),
+    governance,
     rounds,
     ...(value.activeRoundId === undefined
       ? {}
@@ -1059,6 +1114,9 @@ function acceptFundingOffer(
   }
   if (evidence.day < activeRound.openedDay) {
     throw new Error('Offer cannot be accepted before the round opens');
+  }
+  if (evidence.day < activeRound.publication!.publishedDay) {
+    throw new Error('Offer cannot be accepted before its publication day');
   }
   if (evidence.day > offer.expiresDay) {
     throw new Error(`Funding offer has expired: ${offerId}`);

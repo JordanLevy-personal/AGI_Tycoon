@@ -4,6 +4,7 @@ import { priceTermSheet } from '../../src/engine/company/funding';
 import { createFundingRoundSystem } from '../../src/engine/company/FundingRoundSystem';
 import type {
   CompanyCapitalState,
+  FundingRoundPublication,
   FundingRoundOffer,
   FundingRoundRules,
   GovernanceTerms,
@@ -168,6 +169,39 @@ const INVESTOR_GOVERNANCE: GovernanceTerms = {
   protectedDecisions: ['new-financing', 'sale'],
 };
 
+function fundingPublication(publishedDay: number): FundingRoundPublication {
+  return {
+    publishedDay,
+    snapshot: {
+      stage: 'founder',
+      revenueRunRate: 2_000_000,
+      grossMargin: 0.6,
+      growth: 0.5,
+      wau: 80_000,
+      mau: 200_000,
+      retention: 0.55,
+      researchAssetValue: 5_000_000,
+      frontierPosition: 0.75,
+      risk: 0.2,
+      cash: 3_000_000,
+      recurringBurn: 100_000,
+    },
+    valuation: {
+      before: 10_000_000,
+      low: 30_000_000,
+      base: 40_000_000,
+      high: 50_000_000,
+      contributions: [
+        {
+          source: 'revenue-run-rate',
+          label: 'Revenue run rate',
+          amount: 30_000_000,
+        },
+      ],
+    },
+  };
+}
+
 function v07State(seed = 70_007): GameState {
   return createInitialState(seed, { rulesetId: V07_RULESET_ID });
 }
@@ -272,10 +306,14 @@ function openSeriesA(source: CompanyCapitalState): CompanyCapitalState {
     openedDay: 1,
     closesDay: 30,
   });
-  return system.publishFundingOffers(preparing, [
-    offer(preparing, 'funding-round-0001', 'zeta-offer', 'zeta-investor'),
-    offer(preparing, 'funding-round-0001', 'alpha-offer', 'alpha-investor'),
-  ]);
+  return system.publishFundingOffers(
+    preparing,
+    [
+      offer(preparing, 'funding-round-0001', 'zeta-offer', 'zeta-investor'),
+      offer(preparing, 'funding-round-0001', 'alpha-offer', 'alpha-investor'),
+    ],
+    fundingPublication(1),
+  );
 }
 
 function cashTraceReconciles(before: number, state: GameState): boolean {

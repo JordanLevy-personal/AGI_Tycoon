@@ -344,7 +344,7 @@ function requireSchemaFiveActorFinance(
       'startup and legacy actors cannot have public-incumbent finance',
     );
   }
-  requireSchemaFiveCapital(actor, rules);
+  requireSchemaFiveCapital(actor, rules, day);
 }
 
 function requireSchemaFiveTalent(
@@ -868,6 +868,7 @@ function requireSchemaFivePortfolio(
 function requireSchemaFiveCapital(
   actor: SchemaFiveActor,
   rules: Ruleset,
+  day: number,
 ): void {
   const path = `${actor.path}.company.capital`;
   const capital = requireRecord(actor.company.capital, path, 'capital state');
@@ -1048,6 +1049,28 @@ function requireSchemaFiveCapital(
   } catch (cause) {
     const detail = cause instanceof Error ? cause.message : String(cause);
     invalidSchemaFive(path, `capital state is invalid: ${detail}`);
+  }
+  for (const [index, value] of rounds.entries()) {
+    const roundPath = `${path}.rounds[${index}]`;
+    const round = requireRecord(value, roundPath, 'funding round');
+    if ((round.openedDay as number) > day) {
+      invalidSchemaFive(
+        `${roundPath}.openedDay`,
+        `funding round opened day cannot be after current day ${day}`,
+      );
+    }
+    if (round.publication === undefined) continue;
+    const publication = requireRecord(
+      round.publication,
+      `${roundPath}.publication`,
+      'funding publication',
+    );
+    if ((publication.publishedDay as number) > day) {
+      invalidSchemaFive(
+        `${roundPath}.publication.publishedDay`,
+        `funding publication day cannot be after current day ${day}`,
+      );
+    }
   }
   if (
     rules.finance.mode === 'legacy-offer' &&

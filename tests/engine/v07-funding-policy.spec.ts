@@ -114,7 +114,11 @@ describe('v0.7 pure funding policy', () => {
     });
     const open = createFundingRoundSystem(
       RULESET.finance.startupRounds.lifecycle,
-    ).publishFundingOffers(preparing, generated);
+    ).publishFundingOffers(preparing, generated, {
+      publishedDay: 90,
+      snapshot: input,
+      valuation,
+    });
 
     expect(generated).toHaveLength(2);
     expect(generated.map(({ investorId }) => investorId)).toEqual([

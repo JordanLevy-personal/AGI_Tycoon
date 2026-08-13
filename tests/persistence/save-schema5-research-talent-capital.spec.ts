@@ -330,7 +330,7 @@ function installPreparingRound(envelope: MutableEnvelope): MutableRecord {
   return capital(actor);
 }
 
-function installAcceptedRound(envelope: MutableEnvelope): MutableRecord {
+function installOpenRound(envelope: MutableEnvelope): MutableRecord {
   const actor = mutableActor(envelope);
   const prepared = V07_FUNDING_SYSTEM.startFundingRound(
     capital(actor) as unknown as CompanyCapitalState,
@@ -358,6 +358,13 @@ function installAcceptedRound(envelope: MutableEnvelope): MutableRecord {
     ],
     fundingPublication('founder', 11),
   );
+  actor.company.capital = structuredClone(open) as unknown as MutableRecord;
+  return capital(actor);
+}
+
+function installAcceptedRound(envelope: MutableEnvelope): MutableRecord {
+  const actor = mutableActor(envelope);
+  const open = installOpenRound(envelope) as unknown as CompanyCapitalState;
   const accepted = V07_FUNDING_SYSTEM.acceptFundingOffer(
     open,
     'alpha-offer',
@@ -367,6 +374,15 @@ function installAcceptedRound(envelope: MutableEnvelope): MutableRecord {
   actor.company.ownershipFraction = ownershipBreakdown(
     accepted.capTable,
   ).positions.find(({ holderId }) => holderId === 'founder')!.ownershipFraction;
+  return capital(actor);
+}
+
+function installFailedRound(envelope: MutableEnvelope): MutableRecord {
+  const actor = mutableActor(envelope);
+  const open = installOpenRound(envelope) as unknown as CompanyCapitalState;
+  actor.company.capital = structuredClone(
+    V07_FUNDING_SYSTEM.expireFundingRound(open, 41),
+  ) as unknown as MutableRecord;
   return capital(actor);
 }
 
@@ -1157,4 +1173,76 @@ describe('save schema 5 research, talent, and capital state', () => {
     expect((failure as Error).message).toContain(testCase.path);
     expect((failure as Error).message).toMatch(testCase.hint);
   });
+
+  it.each([
+    {
+      status: 'preparing',
+      chronology: 'opened day',
+      currentDay: 9,
+      expectedPath: 'state.company.capital.rounds[0].openedDay',
+      install: installPreparingRound,
+    },
+    {
+      status: 'open',
+      chronology: 'opened day',
+      currentDay: 9,
+      expectedPath: 'state.company.capital.rounds[0].openedDay',
+      install: installOpenRound,
+    },
+    {
+      status: 'open',
+      chronology: 'publication day',
+      currentDay: 10,
+      expectedPath: 'state.company.capital.rounds[0].publication.publishedDay',
+      install: installOpenRound,
+    },
+    {
+      status: 'accepted',
+      chronology: 'opened day',
+      currentDay: 9,
+      expectedPath: 'state.company.capital.rounds[0].openedDay',
+      install: installAcceptedRound,
+    },
+    {
+      status: 'accepted',
+      chronology: 'publication day',
+      currentDay: 10,
+      expectedPath: 'state.company.capital.rounds[0].publication.publishedDay',
+      install: installAcceptedRound,
+    },
+    {
+      status: 'failed',
+      chronology: 'opened day',
+      currentDay: 9,
+      expectedPath: 'state.company.capital.rounds[0].openedDay',
+      install: installFailedRound,
+    },
+    {
+      status: 'failed',
+      chronology: 'publication day',
+      currentDay: 10,
+      expectedPath: 'state.company.capital.rounds[0].publication.publishedDay',
+      install: installFailedRound,
+    },
+  ])(
+    'rejects a native $status round whose $chronology is after the current day',
+    ({ currentDay, expectedPath, install }) => {
+      const source = nativeV07Envelope();
+      source.state.dayOfQuarter = currentDay;
+      install(source);
+      const before = structuredClone(source);
+      let failure: unknown;
+
+      try {
+        migrateSave(source);
+      } catch (error) {
+        failure = error;
+      }
+
+      expect(source).toEqual(before);
+      expect(failure).toBeInstanceOf(SaveMigrationError);
+      expect((failure as Error).message).toContain(expectedPath);
+      expect((failure as Error).message).toMatch(/after current day/i);
+    },
+  );
 });

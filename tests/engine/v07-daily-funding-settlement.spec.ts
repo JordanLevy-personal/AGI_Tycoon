@@ -3,6 +3,7 @@ import { ownershipBreakdown } from '../../src/engine/company/capTable';
 import type {
   CompanyCapitalState,
   FundingRoundOffer,
+  FundingRoundPublication,
   GovernanceTerms,
 } from '../../src/engine/company/contracts';
 import { priceTermSheet } from '../../src/engine/company/funding';
@@ -27,6 +28,39 @@ const INVESTOR_GOVERNANCE = {
   independentSeats: 1,
   protectedDecisions: ['new-financing', 'sale'],
 } as const satisfies GovernanceTerms;
+
+function fundingPublication(publishedDay: number): FundingRoundPublication {
+  return {
+    publishedDay,
+    snapshot: {
+      stage: 'founder',
+      revenueRunRate: 2_000_000,
+      grossMargin: 0.6,
+      growth: 0.5,
+      wau: 80_000,
+      mau: 200_000,
+      retention: 0.55,
+      researchAssetValue: 5_000_000,
+      frontierPosition: 0.75,
+      risk: 0.2,
+      cash: 3_000_000,
+      recurringBurn: 100_000,
+    },
+    valuation: {
+      before: 10_000_000,
+      low: 30_000_000,
+      base: 40_000_000,
+      high: 50_000_000,
+      contributions: [
+        {
+          source: 'revenue-run-rate',
+          label: 'Revenue run rate',
+          amount: 30_000_000,
+        },
+      ],
+    },
+  };
+}
 
 type ActorKind = 'player' | 'rival';
 
@@ -146,10 +180,14 @@ function openCapital(
   });
   const roundId = preparing.activeRoundId;
   if (!roundId) throw new Error('Funding fixture did not create a round');
-  return system.publishFundingOffers(preparing, [
-    offer(preparing, roundId, 'zeta-offer', 'zeta-investor', options),
-    offer(preparing, roundId, 'alpha-offer', 'alpha-investor', options),
-  ]);
+  return system.publishFundingOffers(
+    preparing,
+    [
+      offer(preparing, roundId, 'zeta-offer', 'zeta-investor', options),
+      offer(preparing, roundId, 'alpha-offer', 'alpha-investor', options),
+    ],
+    fundingPublication(openedDay),
+  );
 }
 
 function acceptedCapital(

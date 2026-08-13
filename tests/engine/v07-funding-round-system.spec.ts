@@ -394,24 +394,25 @@ describe('v0.7 pure funding-round lifecycle', () => {
     mutablePublication.valuation.contributions[0]!.amount = 1;
     expect(round.publication).toEqual(publication());
 
-    const compatibleWithoutPublication = publishFundingOffers(
-      preparing,
-      [
-        offer(
-          preparing.capTable,
-          'funding-round-0001',
-          'legacy-alpha',
-          'legacy-investor-a',
-        ),
-        offer(
-          preparing.capTable,
-          'funding-round-0001',
-          'legacy-zeta',
-          'legacy-investor-z',
-        ),
-      ],
-    );
-    expect(compatibleWithoutPublication.rounds[0]?.publication).toBeUndefined();
+    expect(() =>
+      publishFundingOffers(
+        preparing,
+        [
+          offer(
+            preparing.capTable,
+            'funding-round-0001',
+            'legacy-alpha',
+            'legacy-investor-a',
+          ),
+          offer(
+            preparing.capTable,
+            'funding-round-0001',
+            'legacy-zeta',
+            'legacy-investor-z',
+          ),
+        ],
+      ),
+    ).toThrow(/publication.*required/i);
 
     expect(() =>
       publishFundingOffers(preparing, [
@@ -646,6 +647,17 @@ describe('v0.7 pure funding-round lifecycle', () => {
     expect(next.rounds.at(-1)?.stage).toBe('series-b');
   });
 
+  it('rejects an offer acceptance before its durable publication day', () => {
+    const open = openRound();
+
+    expect(() =>
+      acceptFundingOffer(open, 'alpha-offer', {
+        day: 10,
+        metrics: {},
+      }),
+    ).toThrow(/accept.*before.*publication day|publication day.*accept/i);
+  });
+
   it('funds a qualifying milestone once and returns cash for central booking', () => {
     const accepted = freezeFixture(acceptedRound().state);
     const before = structuredClone(accepted);
@@ -706,6 +718,117 @@ describe('v0.7 pure funding-round lifecycle', () => {
 
     expect(() => assertValidCompanyCapitalState(state, TEST_RULES)).toThrow(
       /accepted agreement.*published offer|terms.*match/i,
+    );
+  });
+
+  it.each([
+    {
+      name: 'preparing',
+      state: (() => {
+        const source = preparingRound();
+        return {
+          ...source,
+          rounds: source.rounds.map((round) => ({
+            ...round,
+            stage: 'series-b' as const,
+          })),
+        };
+      })(),
+    },
+    {
+      name: 'open',
+      state: (() => {
+        const source = openRound();
+        return {
+          ...source,
+          rounds: source.rounds.map((round) => ({
+            ...round,
+            stage: 'series-b' as const,
+            offers: round.offers.map((publishedOffer) => ({
+              ...publishedOffer,
+              stage: 'series-b' as const,
+            })),
+            publication: {
+              ...round.publication!,
+              snapshot: {
+                ...round.publication!.snapshot,
+                stage: 'series-a' as const,
+              },
+            },
+          })),
+        };
+      })(),
+    },
+  ])('rejects an active $name round that skips the next legal stage', ({ state }) => {
+    expect(() => assertValidCompanyCapitalState(state, TEST_RULES)).toThrow(
+      /active round stage.*next legal stage.*series-a/i,
+    );
+  });
+
+  it('rejects an active round after the company reaches growth stage', () => {
+    const seriesA = acceptedRound().state;
+    const seriesB = acceptNextRound(seriesA, 21);
+    const growth = acceptNextRound(seriesB, 24);
+    const state: CompanyCapitalState = {
+      ...growth,
+      rounds: [
+        ...growth.rounds,
+        {
+          id: 'funding-round-0004',
+          stage: 'growth',
+          openedDay: 30,
+          closesDay: 60,
+          offers: [],
+          status: 'preparing',
+        },
+      ],
+      activeRoundId: 'funding-round-0004',
+      nextRoundSequence: 5,
+    };
+    const growthRules: FundingRoundRules = {
+      ...TEST_RULES,
+      maximumRounds: 4,
+      maximumRoundSequence: 4,
+    };
+
+    expect(() => assertValidCompanyCapitalState(state, growthRules)).toThrow(
+      /growth.*final supported.*active round|active round.*growth/i,
+    );
+  });
+
+  it.each([
+    { name: 'open', source: openRound() },
+    { name: 'accepted', source: acceptedRound().state },
+  ])('rejects a durable $name round without publication context', ({ source }) => {
+    const state: CompanyCapitalState = {
+      ...source,
+      rounds: source.rounds.map(({ publication: _publication, ...round }) =>
+        round,
+      ),
+    };
+
+    expect(() => assertValidCompanyCapitalState(state, TEST_RULES)).toThrow(
+      /open or accepted round.*publication|publication.*required/i,
+    );
+  });
+
+  it('rejects durable governance that differs from the latest accepted offer', () => {
+    const accepted = acceptedRound().state;
+    const state: CompanyCapitalState = {
+      ...accepted,
+      governance: FOUNDER_GOVERNANCE,
+    };
+
+    expect(() => assertValidCompanyCapitalState(state, TEST_RULES)).toThrow(
+      /governance.*latest accepted offer/i,
+    );
+  });
+
+  it('rejects non-founder governance before the first accepted agreement', () => {
+    const state = founderCapitalState({ governance: BALANCED_GOVERNANCE });
+
+    expect(() => assertValidCompanyCapitalState(state, TEST_RULES)).toThrow(
+      /governance.*founder-only baseline/i,
     );
   });
 

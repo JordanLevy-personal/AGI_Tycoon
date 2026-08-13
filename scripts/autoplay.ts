@@ -47,6 +47,7 @@ function main(): void {
           seed,
           policyId: policy,
           difficultyId,
+          rulesetId: options.rulesetId,
           days: options.days,
           eventsEnabled: options.eventsEnabled,
         });

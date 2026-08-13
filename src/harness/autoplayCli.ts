@@ -3,9 +3,12 @@ import {
   DEFAULT_AUTOPLAY_DAYS,
 } from './autoplay.js';
 import {
+  CURRENT_RULESET_ID,
   DEFAULT_DIFFICULTY_ID,
   DIFFICULTY_PRESETS,
+  resolveRuleset,
   type DifficultyId,
+  type RulesetId,
 } from '../engine/core/rules.js';
 
 export interface AutoplayCliOptions {
@@ -13,6 +16,7 @@ export interface AutoplayCliOptions {
   seeds: number[];
   policies: string[];
   difficulties: DifficultyId[];
+  rulesetId: RulesetId;
   days: number;
   eventsEnabled: boolean;
   runstamp: string;
@@ -90,6 +94,10 @@ function parseDifficulties(value: string): DifficultyId[] {
   return difficulties as DifficultyId[];
 }
 
+function parseRuleset(value: string): RulesetId {
+  return resolveRuleset(value as RulesetId).id;
+}
+
 export function parseAutoplayCli(
   argv: string[],
   environment: AutoplayCliEnvironment = {},
@@ -101,6 +109,7 @@ export function parseAutoplayCli(
       seeds: [],
       policies: [],
       difficulties: [],
+      rulesetId: CURRENT_RULESET_ID,
       days: DEFAULT_AUTOPLAY_DAYS,
       eventsEnabled: false,
       runstamp: '',
@@ -121,6 +130,7 @@ export function parseAutoplayCli(
     difficulties: parseDifficulties(
       flags.get('difficulties') ?? DEFAULT_DIFFICULTY_ID,
     ),
+    rulesetId: parseRuleset(flags.get('ruleset') ?? CURRENT_RULESET_ID),
     days,
     eventsEnabled: flags.get('events') === 'true',
     runstamp:
@@ -151,6 +161,7 @@ Options:
   --seeds <count|list>       Number of seeds or comma-separated seed values (default: 5)
   --policies <all|list>      Maintained policies to run (default: all)
   --difficulties <all|list>  founder, challenger, frontier (default: challenger)
+  --ruleset <id>             v0.3.1, v0.4.0, v0.5.0, v0.6.0, v0.7.0 (default: ${CURRENT_RULESET_ID})
   --days <count>             Maximum simulated days (default: ${DEFAULT_AUTOPLAY_DAYS})
   --events                   Enable the experimental event deck
   --runstamp <name>          Output directory name

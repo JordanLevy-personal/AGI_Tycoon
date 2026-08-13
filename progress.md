@@ -1593,4 +1593,8 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
 - The v0.7 `do-nothing` control remains inert and reaches an honest bankruptcy
   on Challenger seed 1 because the visible lean talent bench has real payroll.
   The frozen v0.6 market-irrelevance control stays separate. The full
-  three-difficulty sweep must set the exact v0.7 control timing contract.
+  seed-1 preset sweep now gives D912 Founder, D772 Challenger, and D659 Frontier
+  bankruptcy with zero anomalies or rejections. `starve-inference` reaches
+  operating collapse on D540 in all three presets. The full 20-seed sweep must
+  set any tighter timing ranges; the contract can already require the ending
+  families and monotone do-nothing timing by difficulty.

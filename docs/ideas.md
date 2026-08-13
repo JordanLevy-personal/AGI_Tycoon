@@ -260,8 +260,14 @@ differently. The next depth comes from:
    `do-nothing` control also
    now reaches an honest v0.7 bankruptcy on D772 from the visible lean-bench
    payroll; this is not the frozen v0.6 market-irrelevance contract and must be
-   specified separately in the v0.7 matrix audit. A multi-difficulty sweep is
-   still required before release.
+   specified separately in the v0.7 matrix audit. The first exact seed-1
+   preset sweep is coherent: `starve-inference` reaches `operatingCollapse` on
+   D540 under Founder, Challenger, and Frontier; `do-nothing` reaches
+   `bankrupt` on D912, D772, and D659 respectively. All six runs have zero
+   anomalies and zero rejected actions. The matrix must require the collapse
+   family and monotone difficulty timing, then use all 20 seeds to set any
+   tighter per-preset timing bounds. A full multi-difficulty maintained-policy
+   sweep is still required before release.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

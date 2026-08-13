@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ownershipBreakdown } from '../../src/engine/company/capTable';
-import type { CompanyCapitalState } from '../../src/engine/company/contracts';
+import type {
+  CompanyCapitalState,
+  IncumbentFinanceState,
+} from '../../src/engine/company/contracts';
 import {
   LEGACY_V06_RULESET_ID,
   resolveRuleset,
@@ -8,7 +11,7 @@ import {
 } from '../../src/engine/core/rules';
 import type { ResearchPortfolioState } from '../../src/engine/research/contracts';
 import { applyActions, applyRivalActions } from '../../src/engine/simulation';
-import { createInitialState } from '../../src/engine/state';
+import { createInitialState, normalizeRival } from '../../src/engine/state';
 import {
   TALENT_DOMAINS,
   type AggregateTalentState,
@@ -22,6 +25,7 @@ import type {
 type V07Company = Company & {
   talent?: AggregateTalentState;
   capital?: CompanyCapitalState;
+  incumbentFinance?: IncumbentFinanceState;
 };
 
 type V07ResearchState = ResearchState & {
@@ -34,9 +38,12 @@ interface V07ActorState {
   readonly research: V07ResearchState;
 }
 
-interface V07ActorResources {
+interface V07CommonActorResources {
   readonly portfolio: ResearchPortfolioState;
   readonly talent: AggregateTalentState;
+}
+
+interface V07StartupActorResources extends V07CommonActorResources {
   readonly capital: CompanyCapitalState;
 }
 
@@ -89,26 +96,44 @@ function actorStates(state: GameState): V07ActorState[] {
   ];
 }
 
-function requireResources(actor: V07ActorState): V07ActorResources {
+function requireCommonResources(actor: V07ActorState): V07CommonActorResources {
   if (!actor.research.portfolio) {
     throw new Error(`${actor.id} has no v0.7 research portfolio`);
   }
   if (!actor.company.talent) {
     throw new Error(`${actor.id} has no v0.7 aggregate talent state`);
   }
-  if (!actor.company.capital) {
-    throw new Error(`${actor.id} has no v0.7 startup capital state`);
-  }
   return {
     portfolio: actor.research.portfolio,
     talent: actor.company.talent,
-    capital: actor.company.capital,
   };
 }
 
+function requireStartupResources(actor: V07ActorState): V07StartupActorResources {
+  const common = requireCommonResources(actor);
+  if (!actor.company.capital) {
+    throw new Error(`${actor.id} has no v0.7 startup capital state`);
+  }
+  if (actor.company.incumbentFinance) {
+    throw new Error(`${actor.id} cannot have public-incumbent finance`);
+  }
+  return { ...common, capital: actor.company.capital };
+}
+
+function requireIncumbentFinance(actor: V07ActorState): IncumbentFinanceState {
+  requireCommonResources(actor);
+  if (actor.company.capital) {
+    throw new Error(`${actor.id} cannot have startup capital`);
+  }
+  if (!actor.company.incumbentFinance) {
+    throw new Error(`${actor.id} has no public-incumbent finance state`);
+  }
+  return actor.company.incumbentFinance;
+}
+
 function expectDetachedResources(
-  before: V07ActorResources,
-  after: V07ActorResources,
+  before: V07StartupActorResources,
+  after: V07StartupActorResources,
 ): void {
   expect(after).toEqual(before);
 
@@ -142,12 +167,13 @@ function expectDetachedResources(
 }
 
 describe('v0.7 initial research, talent, and startup capital state', () => {
-  it('creates one complete and detached resource state for the player and every rival', () => {
+  it('creates detached startup finance for startups and public finance for EnterpriseAI', () => {
     const rules = resolveRuleset(V07_RULESET_ID, 'challenger');
     const state = createInitialState(70_701, { rulesetId: V07_RULESET_ID });
-    const resources = actorStates(state).map((actor) => ({
+    const actors = actorStates(state);
+    const resources = actors.map((actor) => ({
       id: actor.id,
-      ...requireResources(actor),
+      ...requireCommonResources(actor),
     }));
 
     expect(resources.map(({ id }) => id)).toEqual([
@@ -168,6 +194,18 @@ describe('v0.7 initial research, talent, and startup capital state', () => {
       expect(actor.talent.domains.map(({ domain }) => domain)).toEqual(
         TALENT_DOMAINS,
       );
+    }
+
+    const startups = actors
+      .filter(({ id }) => id !== 'enterpriseai')
+      .map((actor) => ({ id: actor.id, ...requireStartupResources(actor) }));
+    expect(startups.map(({ id }) => id)).toEqual([
+      'player',
+      'frontiermax',
+      'cheapmind',
+      'openforge',
+    ]);
+    for (const actor of startups) {
       expect(actor.capital).toEqual(OPENING_CAPITAL);
       expect(ownershipBreakdown(actor.capital.capTable)).toEqual({
         totalAsConvertedShares: 10_000_000,
@@ -187,8 +225,8 @@ describe('v0.7 initial research, talent, and startup capital state', () => {
     expect(new Set(resources.map(({ talent }) => talent)).size).toBe(
       resources.length,
     );
-    expect(new Set(resources.map(({ capital }) => capital)).size).toBe(
-      resources.length,
+    expect(new Set(startups.map(({ capital }) => capital)).size).toBe(
+      startups.length,
     );
     expect(new Set(resources.map(({ portfolio }) => portfolio.programs)).size).toBe(
       resources.length,
@@ -196,12 +234,28 @@ describe('v0.7 initial research, talent, and startup capital state', () => {
     expect(new Set(resources.map(({ talent }) => talent.domains)).size).toBe(
       resources.length,
     );
-    expect(new Set(resources.map(({ capital }) => capital.capTable)).size).toBe(
-      resources.length,
+    expect(new Set(startups.map(({ capital }) => capital.capTable)).size).toBe(
+      startups.length,
     );
     for (const actor of resources) {
       expect(actor.talent.domains).not.toBe(rules.talent.openingDomains);
     }
+
+    const incumbent = actors.find(({ id }) => id === 'enterpriseai');
+    if (!incumbent) throw new Error('Missing EnterpriseAI.');
+    expect(requireIncumbentFinance(incumbent)).toEqual({
+      stage: 'public-incumbent',
+      obligations: rules.finance.publicIncumbent?.openingObligations,
+      approvalDecisionDelayDays: 30,
+      capitalBudget: {
+        approvedAmount: 15_000_000,
+        committedAmount: 0,
+        approvedDay: 0,
+      },
+      commitments: [],
+      nextBudgetRequestSequence: 1,
+      lastSettledDay: 0,
+    });
   });
 
   it('does not inject v0.7 resources into an explicit v0.6 opening', () => {
@@ -214,29 +268,30 @@ describe('v0.7 initial research, talent, and startup capital state', () => {
       expect(actor.research.portfolio).toBeUndefined();
       expect(actor.company.talent).toBeUndefined();
       expect(actor.company.capital).toBeUndefined();
+      expect(actor.company.incumbentFinance).toBeUndefined();
     }
   });
 
   it('deep-clones the new actor resources across both canonical action adapters', () => {
     const source = createInitialState(70_703, { rulesetId: V07_RULESET_ID });
-    const playerBefore = requireResources(actorStates(source)[0]!);
+    const playerBefore = requireStartupResources(actorStates(source)[0]!);
     const rivalId = source.rivals[0]!.id;
-    const rivalBefore = requireResources(
+    const rivalBefore = requireStartupResources(
       actorStates(source).find(({ id }) => id === rivalId)!,
     );
 
     const playerResult = applyActions(source, []);
-    const playerAfter = requireResources(actorStates(playerResult.state)[0]!);
+    const playerAfter = requireStartupResources(actorStates(playerResult.state)[0]!);
     expectDetachedResources(playerBefore, playerAfter);
 
     const rivalResult = applyRivalActions(source, rivalId, []);
-    const rivalAfter = requireResources(
+    const rivalAfter = requireStartupResources(
       actorStates(rivalResult.state).find(({ id }) => id === rivalId)!,
     );
     expectDetachedResources(rivalBefore, rivalAfter);
 
-    const unchangedPlayer = requireResources(actorStates(source)[0]!);
-    const unchangedRival = requireResources(
+    const unchangedPlayer = requireStartupResources(actorStates(source)[0]!);
+    const unchangedRival = requireStartupResources(
       actorStates(source).find(({ id }) => id === rivalId)!,
     );
     expect(unchangedPlayer).toEqual(playerBefore);
@@ -247,5 +302,28 @@ describe('v0.7 initial research, talent, and startup capital state', () => {
     expect(unchangedRival.portfolio).toBe(rivalBefore.portfolio);
     expect(unchangedRival.talent).toBe(rivalBefore.talent);
     expect(unchangedRival.capital).toBe(rivalBefore.capital);
+  });
+
+  it('deep-clones public-incumbent finance when a rival is normalized', () => {
+    const source = createInitialState(70_704, { rulesetId: V07_RULESET_ID });
+    const incumbent = source.rivals.find(({ id }) => id === 'enterpriseai');
+    if (!incumbent) throw new Error('Missing EnterpriseAI.');
+    const before = requireIncumbentFinance({
+      id: incumbent.id,
+      company: incumbent.company,
+      research: incumbent.research,
+    });
+
+    const normalized = normalizeRival(incumbent);
+    const after = requireIncumbentFinance({
+      id: normalized.id,
+      company: normalized.company,
+      research: normalized.research,
+    });
+
+    expect(after).toEqual(before);
+    expect(after).not.toBe(before);
+    expect(after.obligations).not.toBe(before.obligations);
+    expect(after.commitments).not.toBe(before.commitments);
   });
 });

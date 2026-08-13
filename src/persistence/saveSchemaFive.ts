@@ -2,7 +2,12 @@ import type { GameState } from '../engine/types';
 import { V07_RULESET_ID, type Ruleset } from '../engine/core/rules';
 import { ownershipBreakdown } from '../engine/company/capTable.js';
 import { assertValidCompanyCapitalState } from '../engine/company/FundingRoundSystem.js';
-import type { CapTable, CompanyCapitalState } from '../engine/company/contracts.js';
+import { assertValidIncumbentFinanceState } from '../engine/company/IncumbentFinanceSystem.js';
+import type {
+  CapTable,
+  CompanyCapitalState,
+  IncumbentFinanceState,
+} from '../engine/company/contracts.js';
 import { assertValidResearchPortfolio } from '../engine/research/ResearchProgramActions.js';
 import type { ResearchPortfolioState } from '../engine/research/contracts.js';
 import { V07_RESEARCH_PROGRAM_DEFINITIONS } from '../engine/research/programCatalog.js';
@@ -191,6 +196,8 @@ function requireFreshSequence(
 }
 
 interface SchemaFiveActor {
+  readonly id: string;
+  readonly kind: 'startup' | 'public-incumbent';
   readonly path: string;
   readonly company: Record<string, unknown>;
   readonly research: Record<string, unknown>;
@@ -221,6 +228,8 @@ const RESEARCH_EFFECT_IDS = new Set([
 function schemaFiveActors(state: Record<string, unknown>): SchemaFiveActor[] {
   const result: SchemaFiveActor[] = [
     {
+      id: 'player',
+      kind: 'startup',
       path: 'state',
       company: requireRecord(state.company, 'state.company', 'company'),
       research: requireRecord(state.research, 'state.research', 'research'),
@@ -233,13 +242,79 @@ function schemaFiveActors(state: Record<string, unknown>): SchemaFiveActor[] {
   ).entries()) {
     const path = `state.rivals[${index}]`;
     const rival = requireRecord(value, path, 'rival');
+    const id = requireNonemptyString(rival.id, `${path}.id`, 'rival ID');
+    const kind = rival.strategy === 'enterprise'
+      ? 'public-incumbent' as const
+      : 'startup' as const;
     result.push({
+      id,
+      kind,
       path,
       company: requireRecord(rival.company, `${path}.company`, 'company'),
       research: requireRecord(rival.research, `${path}.research`, 'research'),
     });
   }
   return result;
+}
+
+function requireSchemaFiveIncumbentFinance(
+  actor: SchemaFiveActor,
+  rules: Ruleset,
+): void {
+  const path = `${actor.path}.company.incumbentFinance`;
+  if (actor.company.capital !== undefined) {
+    invalidSchemaFive(
+      `${actor.path}.company.capital`,
+      'public incumbent cannot have startup venture capital',
+    );
+  }
+  if (!rules.finance.publicIncumbent) {
+    invalidSchemaFive(path, 'resolved rules do not define public-incumbent finance');
+  }
+  const finance = requireRecord(
+    actor.company.incumbentFinance,
+    path,
+    'public-incumbent finance state',
+  );
+  requireArray(finance.obligations, `${path}.obligations`, 'incumbent obligations');
+  requireArray(finance.commitments, `${path}.commitments`, 'incumbent commitments');
+  requireRecord(finance.capitalBudget, `${path}.capitalBudget`, 'incumbent capital budget');
+  if (finance.pendingBudgetRequest !== undefined) {
+    requireRecord(
+      finance.pendingBudgetRequest,
+      `${path}.pendingBudgetRequest`,
+      'incumbent capital-budget request',
+    );
+  }
+  try {
+    assertValidIncumbentFinanceState(
+      finance as unknown as IncumbentFinanceState,
+      rules.finance.publicIncumbent,
+    );
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    invalidSchemaFive(path, `public-incumbent finance state is invalid: ${detail}`);
+  }
+}
+
+function requireSchemaFiveActorFinance(
+  actor: SchemaFiveActor,
+  rules: Ruleset,
+): void {
+  if (
+    rules.finance.mode === 'startup-rounds' &&
+    actor.kind === 'public-incumbent'
+  ) {
+    requireSchemaFiveIncumbentFinance(actor, rules);
+    return;
+  }
+  if (actor.company.incumbentFinance !== undefined) {
+    invalidSchemaFive(
+      `${actor.path}.company.incumbentFinance`,
+      'startup and legacy actors cannot have public-incumbent finance',
+    );
+  }
+  requireSchemaFiveCapital(actor, rules);
 }
 
 function requireSchemaFiveTalent(
@@ -1055,7 +1130,7 @@ export function assertValidSchemaFiveResearchTalentCapitalState(
   for (const actor of schemaFiveActors(state)) {
     requireSchemaFivePortfolio(actor, rules, day);
     requireSchemaFiveTalent(actor, rules);
-    requireSchemaFiveCapital(actor, rules);
+    requireSchemaFiveActorFinance(actor, rules);
   }
 }
 

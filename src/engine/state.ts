@@ -28,6 +28,7 @@ import {
   initialHyperscalers,
 } from './_hyperscalers';
 import { initialGpuMarket } from './_market';
+import { createIncumbentFinanceState } from './company/IncumbentFinanceSystem.js';
 import { initializeUserEconomy } from './users/UserEconomySystem.js';
 import {
   gpuSpotPriceTarget,
@@ -142,7 +143,8 @@ function blankResearch(
 
 function freshActorCompanyResources(
   rules: Pick<Ruleset, 'finance' | 'talent'>,
-): Pick<Company, 'talent' | 'capital'> {
+  actorKind: 'startup' | 'public-incumbent' = 'startup',
+): Pick<Company, 'talent' | 'capital' | 'incumbentFinance'> {
   return {
     ...(rules.talent.mode === 'aggregate'
       ? {
@@ -156,7 +158,7 @@ function freshActorCompanyResources(
           },
         }
       : {}),
-    ...(rules.finance.mode === 'startup-rounds'
+    ...(rules.finance.mode === 'startup-rounds' && actorKind === 'startup'
       ? {
           capital: {
             stage: 'founder' as const,
@@ -182,6 +184,20 @@ function freshActorCompanyResources(
           },
         }
       : {}),
+    ...(rules.finance.mode === 'startup-rounds' && actorKind === 'public-incumbent'
+      ? {
+          incumbentFinance: createIncumbentFinanceState({
+            rules: (() => {
+              if (!rules.finance.publicIncumbent) {
+                throw new Error(
+                  'Startup-round rules require public-incumbent finance rules.',
+                );
+              }
+              return rules.finance.publicIncumbent;
+            })(),
+          }),
+        }
+      : {}),
   };
 }
 
@@ -189,6 +205,7 @@ function rivalCompany(
   setup: RivalSetup,
   resourceRules?: Pick<Ruleset, 'finance' | 'talent'>,
   overrides: Partial<Company> = {},
+  actorKind: 'startup' | 'public-incumbent' = 'startup',
 ): Company {
   return {
     cash: setup.cash,
@@ -203,7 +220,12 @@ function rivalCompany(
     ecosystem: 0,
     sentiment: 50,
     momentum: 0,
-    ...(resourceRules ? freshActorCompanyResources(resourceRules) : {}),
+    ...(resourceRules
+      ? freshActorCompanyResources(
+          resourceRules,
+          actorKind,
+        )
+      : {}),
     ...overrides,
   };
 }
@@ -263,7 +285,12 @@ function createRival(
     hype: setup.hype,
     momentum: 0,
     lastReleaseQuarter: 0,
-    company: rivalCompany(setup, rules),
+    company: rivalCompany(
+      setup,
+      rules,
+      {},
+      strategy === 'enterprise' ? 'public-incumbent' : 'startup',
+    ),
     models: [rivalModel(id, modelName, modelVersion, setup.capability, setup.price)],
     trainingRuns: [],
     nextTrainingRunSequence: 1,
@@ -313,6 +340,13 @@ export function normalizeRival(
           : {}),
         ...(rival.company.capital
           ? { capital: structuredClone(rival.company.capital) }
+          : {}),
+        ...(rival.company.incumbentFinance
+          ? {
+              incumbentFinance: structuredClone(
+                rival.company.incumbentFinance,
+              ),
+            }
           : {}),
       }
     : rivalCompany(setup, undefined, {

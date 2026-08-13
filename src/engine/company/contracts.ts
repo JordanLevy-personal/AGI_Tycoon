@@ -317,6 +317,69 @@ export interface CompanyCapitalState {
   readonly nextRoundSequence: number;
 }
 
+export interface IncumbentOperatingObligation {
+  readonly id: string;
+  readonly label: string;
+  readonly amountPerDay: number;
+}
+
+export interface IncumbentCapitalBudget {
+  readonly approvedAmount: number;
+  readonly committedAmount: number;
+  readonly approvedDay: number;
+}
+
+export interface IncumbentCapitalBudgetRequest {
+  readonly id: string;
+  readonly requestedDay: number;
+  readonly decisionDay: number;
+  readonly amount: number;
+}
+
+export interface IncumbentProgramCommitment {
+  readonly programId: string;
+  readonly committedDay: number;
+  readonly amount: number;
+}
+
+/** Separate authority for a public incumbent. It never substitutes for a
+ * startup cap table or venture funding lifecycle. */
+export interface IncumbentFinanceState {
+  readonly stage: 'public-incumbent';
+  readonly obligations: readonly IncumbentOperatingObligation[];
+  readonly approvalDecisionDelayDays: number;
+  readonly capitalBudget: IncumbentCapitalBudget;
+  readonly pendingBudgetRequest?: IncumbentCapitalBudgetRequest;
+  readonly commitments: readonly IncumbentProgramCommitment[];
+  readonly nextBudgetRequestSequence: number;
+  readonly lastSettledDay: number;
+}
+
+export interface IncumbentFinanceContribution {
+  readonly source: string;
+  readonly label: string;
+  readonly amount: number;
+}
+
+export interface IncumbentFinanceMetricTrace {
+  readonly metric: 'operating-cash' | 'approved-capital-budget' | 'committed-capital';
+  readonly before: number;
+  readonly contributions: readonly IncumbentFinanceContribution[];
+  readonly after: number;
+}
+
+export interface IncumbentFinanceRules {
+  readonly version: 'v0.7';
+  readonly approvalDecisionDelayDays: number;
+  readonly maximumObligations: number;
+  readonly maximumCommitments: number;
+  readonly maximumCapitalBudget: number;
+  readonly maximumBudgetRequestAmount: number;
+  readonly maximumBudgetRequestSequence: number;
+  readonly openingApprovedCapitalBudget: number;
+  readonly openingObligations: readonly IncumbentOperatingObligation[];
+}
+
 export interface FundingRoundWindow {
   readonly openedDay: number;
   readonly closesDay: number;

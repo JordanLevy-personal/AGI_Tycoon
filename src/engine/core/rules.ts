@@ -35,6 +35,7 @@ import type { Segment } from '../types.js';
 import type {
   FundingPolicyRules,
   FundingRoundRules,
+  IncumbentFinanceRules,
   StartupValuationRules,
 } from '../company/contracts.js';
 import type { ResearchProgramRules } from '../research/contracts.js';
@@ -108,6 +109,8 @@ export interface FinanceRules {
     readonly preparationDays: number;
     readonly roundWindowDays: number;
   };
+  /** Present only when the ruleset gives a public incumbent its own authority. */
+  readonly publicIncumbent?: IncumbentFinanceRules;
 }
 
 export interface ResearchRules {
@@ -296,6 +299,18 @@ function freezeRuleset(rules: Ruleset): Ruleset {
           ...rules.finance.startupRounds.policy,
         }),
       }),
+      ...(rules.finance.publicIncumbent
+        ? {
+            publicIncumbent: Object.freeze({
+              ...rules.finance.publicIncumbent,
+              openingObligations: Object.freeze(
+                rules.finance.publicIncumbent.openingObligations.map(
+                  (obligation) => Object.freeze({ ...obligation }),
+                ),
+              ),
+            }),
+          }
+        : {}),
     }),
     research: Object.freeze({
       ...rules.research,
@@ -986,6 +1001,34 @@ const V07_STARTUP_ROUND_RULES = {
   },
 } as const satisfies FinanceRules['startupRounds'];
 
+const V07_PUBLIC_INCUMBENT_RULES = {
+  version: 'v0.7',
+  approvalDecisionDelayDays: 30,
+  maximumObligations: 8,
+  maximumCommitments: 32,
+  maximumCapitalBudget: 250_000_000,
+  maximumBudgetRequestAmount: 100_000_000,
+  maximumBudgetRequestSequence: 9_999,
+  openingApprovedCapitalBudget: 15_000_000,
+  openingObligations: [
+    {
+      id: 'legacy-products',
+      label: 'Legacy product support',
+      amountPerDay: 45_000,
+    },
+    {
+      id: 'public-company-base',
+      label: 'Public-company cost base',
+      amountPerDay: 30_000,
+    },
+    {
+      id: 'infrastructure-commitments',
+      label: 'Infrastructure commitments',
+      amountPerDay: 25_000,
+    },
+  ],
+} as const satisfies IncumbentFinanceRules;
+
 const INERT_TALENT_DOMAINS: AggregateTalentDomainState[] = ([
   'alignment',
   'architectures',
@@ -1151,6 +1194,7 @@ export const V07_BASE_RULESET: Ruleset = freezeRuleset({
     ...LEGACY_V06_RULESET.finance,
     mode: 'startup-rounds',
     startupRounds: V07_STARTUP_ROUND_RULES,
+    publicIncumbent: V07_PUBLIC_INCUMBENT_RULES,
   },
   research: {
     ...LEGACY_V06_RULESET.research,

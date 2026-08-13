@@ -35,7 +35,10 @@ import type {
 import type { UserPopulationState } from './users/contracts.js';
 import type { UserEconomyDay } from './users/UserEconomySystem.js';
 import type { DataEconomyDay } from './data/DataEconomySystem.js';
-import type { CompanyCapitalState } from './company/contracts.js';
+import type {
+  CompanyCapitalState,
+  IncumbentFinanceState,
+} from './company/contracts.js';
 import type { ActorFundingDayResult } from './company/ActorFundingDay.js';
 import type { ResearchPortfolioState } from './research/contracts.js';
 import type { ActorResearchTalentDayResult } from './research/ActorResearchTalentDay.js';
@@ -472,6 +475,8 @@ export interface Company {
   talent?: AggregateTalentState;
   /** v0.7 share-based startup finance authority. */
   capital?: CompanyCapitalState;
+  /** v0.7 public-incumbent authority. Mutually exclusive with `capital`. */
+  incumbentFinance?: IncumbentFinanceState;
 }
 
 export type RivalStrategy = 'frontier' | 'cheap' | 'open' | 'enterprise';

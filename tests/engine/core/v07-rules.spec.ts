@@ -84,6 +84,33 @@ describe('v0.7 versioned research, talent, and finance laws', () => {
         milestoneDeadlineDays: 120,
       },
     });
+    expect(challenger.finance.publicIncumbent).toEqual({
+      version: 'v0.7',
+      approvalDecisionDelayDays: 30,
+      maximumObligations: 8,
+      maximumCommitments: 32,
+      maximumCapitalBudget: 250_000_000,
+      maximumBudgetRequestAmount: 100_000_000,
+      maximumBudgetRequestSequence: 9_999,
+      openingApprovedCapitalBudget: 15_000_000,
+      openingObligations: [
+        {
+          id: 'legacy-products',
+          label: 'Legacy product support',
+          amountPerDay: 45_000,
+        },
+        {
+          id: 'public-company-base',
+          label: 'Public-company cost base',
+          amountPerDay: 30_000,
+        },
+        {
+          id: 'infrastructure-commitments',
+          label: 'Infrastructure commitments',
+          amountPerDay: 25_000,
+        },
+      ],
+    });
     expect(founder.finance.openingCash).toBeGreaterThan(
       challenger.finance.openingCash,
     );

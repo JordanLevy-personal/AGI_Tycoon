@@ -140,6 +140,43 @@ describe('v0.7 versioned research, talent, and finance laws', () => {
     expectDeepFrozen(founder);
   });
 
+  it('defines the exact lean six-domain opening roster for fresh v0.7 games', () => {
+    const openingDomains = resolveRuleset(
+      V07_RULESET_ID,
+      'challenger',
+    ).talent.openingDomains;
+
+    expect(
+      openingDomains.map(({ domain, headcount, capacityPerHead }) => ({
+        domain,
+        headcount,
+        capacity: headcount * capacityPerHead,
+      })),
+    ).toEqual([
+      { domain: 'alignment', headcount: 2, capacity: 2 },
+      { domain: 'architectures', headcount: 3, capacity: 3 },
+      { domain: 'automation', headcount: 0, capacity: 0 },
+      { domain: 'data', headcount: 3, capacity: 3 },
+      { domain: 'efficiency', headcount: 0, capacity: 0 },
+      { domain: 'systems', headcount: 0, capacity: 0 },
+    ]);
+  });
+
+  it('prices the fresh v0.7 opening roster at exactly $9,700 per day', () => {
+    const openingDomains = resolveRuleset(
+      V07_RULESET_ID,
+      'challenger',
+    ).talent.openingDomains;
+
+    expect(
+      openingDomains.reduce(
+        (total, { headcount, salaryPerHeadPerDay }) =>
+          total + headcount * salaryPerHeadPerDay,
+        0,
+      ),
+    ).toBe(9_700);
+  });
+
   it.each(['v0.3.1', 'v0.4.0', 'v0.5.0', 'v0.6.0'] as const)(
     'keeps %s on inert legacy modes',
     (rulesetId) => {

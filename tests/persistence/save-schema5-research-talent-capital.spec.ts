@@ -31,6 +31,7 @@ import { createInitialState } from '../../src/engine/state';
 import { startAggregateHire } from '../../src/engine/talent/TalentHiringSystem';
 import {
   TALENT_DOMAINS,
+  type AggregateTalentDomainState,
   type AggregateTalentState,
 } from '../../src/engine/talent/contracts';
 import type {
@@ -99,6 +100,51 @@ const INERT_TALENT = {
   pendingHires: [],
   nextHireSequence: 1,
 } as const;
+
+const HISTORICAL_V07_OPENING_DOMAINS = [
+  {
+    domain: 'alignment',
+    headcount: 3,
+    quality: 1,
+    capacityPerHead: 1,
+    salaryPerHeadPerDay: 1_100,
+  },
+  {
+    domain: 'architectures',
+    headcount: 5,
+    quality: 1.05,
+    capacityPerHead: 1,
+    salaryPerHeadPerDay: 1_400,
+  },
+  {
+    domain: 'automation',
+    headcount: 2,
+    quality: 1,
+    capacityPerHead: 1,
+    salaryPerHeadPerDay: 1_200,
+  },
+  {
+    domain: 'data',
+    headcount: 4,
+    quality: 1,
+    capacityPerHead: 1,
+    salaryPerHeadPerDay: 1_100,
+  },
+  {
+    domain: 'efficiency',
+    headcount: 3,
+    quality: 1,
+    capacityPerHead: 1,
+    salaryPerHeadPerDay: 1_200,
+  },
+  {
+    domain: 'systems',
+    headcount: 4,
+    quality: 1,
+    capacityPerHead: 1,
+    salaryPerHeadPerDay: 1_100,
+  },
+] as const satisfies readonly AggregateTalentDomainState[];
 
 function fixture(): unknown {
   return JSON.parse(readFileSync(FIXTURE_URL, 'utf8')) as unknown;
@@ -1050,6 +1096,23 @@ describe('save schema 5 research, talent, and capital state', () => {
     expect(restored.state).toEqual(state);
     expect(restored.state).not.toBe(state);
     expect(canonicalStateHash(restored.state)).toBe(canonicalStateHash(state));
+  });
+
+  it('does not rewrite an existing schema-five v0.7 talent roster from its saved rules', () => {
+    const envelope = nativeV07Envelope();
+    for (const actor of mutableActors(envelope)) {
+      talent(actor).domains = structuredClone(HISTORICAL_V07_OPENING_DOMAINS);
+    }
+    const before = structuredClone(envelope);
+
+    const restored = migrateSave(envelope);
+
+    expect(envelope).toEqual(before);
+    for (const actor of stateActors(restored.state)) {
+      expect(actor.company.talent?.domains).toEqual(
+        HISTORICAL_V07_OPENING_DOMAINS,
+      );
+    }
   });
 
   it('round-trips valid nonempty v0.7 programs, hiring, and funding lifecycles exactly', () => {

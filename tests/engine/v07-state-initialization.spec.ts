@@ -76,6 +76,15 @@ const OPENING_CAPITAL = {
   nextRoundSequence: 1,
 } satisfies CompanyCapitalState;
 
+const V07_OPENING_HEADCOUNT = {
+  alignment: 2,
+  architectures: 3,
+  automation: 0,
+  data: 3,
+  efficiency: 0,
+  systems: 0,
+} as const;
+
 function actorStates(state: GameState): V07ActorState[] {
   const player = state as GameState & {
     company: V07Company;
@@ -194,6 +203,21 @@ describe('v0.7 initial research, talent, and startup capital state', () => {
       expect(actor.talent.domains.map(({ domain }) => domain)).toEqual(
         TALENT_DOMAINS,
       );
+      expect(
+        Object.fromEntries(
+          actor.talent.domains.map(({ domain, headcount }) => [
+            domain,
+            headcount,
+          ]),
+        ),
+      ).toEqual(V07_OPENING_HEADCOUNT);
+      expect(
+        actor.talent.domains.reduce(
+          (total, { headcount, salaryPerHeadPerDay }) =>
+            total + headcount * salaryPerHeadPerDay,
+          0,
+        ),
+      ).toBe(9_700);
     }
 
     const startups = actors

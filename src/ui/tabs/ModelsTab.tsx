@@ -15,9 +15,6 @@ import { capabilityFromCompute, posttrainCeiling } from '../../engine/_scaling';
 import { resolveRuleset } from '../../engine/core/rules';
 import { DATA_SOURCES } from '../../engine/data/dataSources';
 import {
-  prepareModelLabRun,
-} from '../../engine/modelLab/ModelLaboratory';
-import {
   MODEL_LAB_ARCHITECTURE_DEFINITIONS,
   resolveModelLabCorpusAccess,
 } from '../../engine/modelLab/catalogs';
@@ -36,6 +33,7 @@ import {
 } from '../components/TrainingPlanForm';
 import { getPortfolioPrefs, rememberPortfolioPrefs } from '../chartPrefs';
 import { distillPanelView } from '../distillPanel';
+import { preparePlayerModelLabPreview } from '../modelLaboratoryPreparation';
 import { portfolioView } from '../modelPortfolio';
 import { useGame } from '../store';
 import { trainingEta } from '../trainingEta';
@@ -455,52 +453,10 @@ function ModelLaboratorySection({ defaultName }: { defaultName: string }) {
     ownedCorpusIds: corpusAccess.ownedCorpusIds,
     availableAllocationPolicyIds: rules.modelLab.allocationPolicyIds,
   });
-  const compatibilityScalingLaw = {
-    estimate(input: {
-      computeBudgetGpuDays: number;
-      algorithmicEfficiency: number;
-      dataQuality: number;
-      parameterCountB: number;
-    }) {
-      return capabilityFromCompute(
-        input.computeBudgetGpuDays,
-        input.algorithmicEfficiency,
-        input.dataQuality,
-        input.parameterCountB,
-        rules.training,
-      );
-    },
-  };
-  const preparation = prepareModelLabRun({
-    actorId: 'player',
-    runSequence: state.nextTrainingRunSequence ?? 1,
-    plan: draft.plan,
-    acquiredCorpusIds: state.dataSources,
-    actorData,
-    acquiredSourceModelLabCorpusIds:
-      rules.dataEconomy.acquiredSourceModelLabCorpusIds,
-    algorithmicEfficiency: state.research.multipliers.algoEfficiency,
-    rulesetId: state.rulesetId,
-    seed: state.seed,
-    rules: rules.modelLab,
-    compatibilityScalingLaw,
-  });
+  const preparation = preparePlayerModelLabPreview(state, draft.plan);
   const fallbackPreparation = preparation.ok
     ? preparation
-    : prepareModelLabRun({
-        actorId: 'player',
-        runSequence: state.nextTrainingRunSequence ?? 1,
-        plan: _defaultModelLabPlan(),
-        acquiredCorpusIds: state.dataSources,
-        actorData,
-        acquiredSourceModelLabCorpusIds:
-          rules.dataEconomy.acquiredSourceModelLabCorpusIds,
-        algorithmicEfficiency: state.research.multipliers.algoEfficiency,
-        rulesetId: state.rulesetId,
-        seed: state.seed,
-        rules: rules.modelLab,
-        compatibilityScalingLaw,
-      });
+    : preparePlayerModelLabPreview(state, _defaultModelLabPlan());
   if (!fallbackPreparation.ok) {
     throw new Error('The current model-laboratory rules rejected the baseline plan.');
   }

@@ -8,6 +8,19 @@ import { ProgramResearchEffectReader } from '../engine/research/ResearchEffectRe
 import type { TrainingPlan } from '../engine/training/contracts';
 import type { GameState } from '../engine/types';
 
+export function isPlayerFundedDistillationUnlocked(
+  state: Readonly<GameState>,
+): boolean {
+  const rules = resolveRuleset(state);
+  return (
+    rules.research.mode === 'funded-programs' &&
+    state.research.portfolio !== undefined &&
+    new ProgramResearchEffectReader(state.research.portfolio).isUnlocked(
+      'feature.distillation',
+    )
+  );
+}
+
 /**
  * Builds the player preview through the same resolved, actor-owned resources
  * that the canonical startPretrain action uses.

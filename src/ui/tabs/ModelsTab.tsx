@@ -33,7 +33,10 @@ import {
 } from '../components/TrainingPlanForm';
 import { getPortfolioPrefs, rememberPortfolioPrefs } from '../chartPrefs';
 import { distillPanelView } from '../distillPanel';
-import { preparePlayerModelLabPreview } from '../modelLaboratoryPreparation';
+import {
+  isPlayerFundedDistillationUnlocked,
+  preparePlayerModelLabPreview,
+} from '../modelLaboratoryPreparation';
 import { portfolioView } from '../modelPortfolio';
 import { useGame } from '../store';
 import { trainingEta } from '../trainingEta';
@@ -1225,7 +1228,11 @@ function TrainNewModel({ defaultName, idleNow }: { defaultName: string; idleNow:
 
 function DistillPanel() {
   const { state, act } = useGame();
-  const view = distillPanelView({ models: state.models, unlocked: state.research.unlocked });
+  const view = distillPanelView({
+    models: state.models,
+    unlocked: state.research.unlocked,
+    fundedDistillationUnlocked: isPlayerFundedDistillationUnlocked(state),
+  });
   const sources = view.sources;
   const [sourceId, setSourceId] = useState(sources[0]?.id ?? '');
   const [name, setName] = useState('Distill-1');

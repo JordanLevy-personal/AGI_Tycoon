@@ -36,6 +36,18 @@ describe('the distill panel while the mechanic is parked', () => {
 
     expect(view.mode).toBe('disabled');
   });
+
+  it('opens for the completed v0.7 funded distillation program', () => {
+    const view = distillPanelView({
+      models: MODELS,
+      unlocked: [],
+      fundedDistillationUnlocked: true,
+    });
+
+    expect(view.mode).toBe('form');
+    expect(view.sources.map((model) => model.id)).toEqual(['m1', 'm2']);
+    expect(view.note).toBeUndefined();
+  });
 });
 
 describe('the distill panel when the mechanic is live', () => {

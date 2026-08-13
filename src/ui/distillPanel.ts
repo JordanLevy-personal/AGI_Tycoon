@@ -17,6 +17,8 @@ export interface DistillPanelInput {
   models: ModelEntity[];
   /** `state.research.unlocked`. */
   unlocked: string[];
+  /** Completed funded-program authority for explicit v0.7 games. */
+  fundedDistillationUnlocked?: boolean;
 }
 
 export interface DistillPanelView {
@@ -40,7 +42,7 @@ const TEACHER_STATUSES: readonly ModelStatus[] = [
 ];
 
 export function distillPanelView(input: DistillPanelInput): DistillPanelView {
-  if (!isDistillationEnabled()) {
+  if (!isDistillationEnabled() && !input.fundedDistillationUnlocked) {
     return {
       mode: 'disabled',
       sources: [],
@@ -49,7 +51,10 @@ export function distillPanelView(input: DistillPanelInput): DistillPanelView {
     };
   }
 
-  if (!input.unlocked.includes('distillation')) {
+  if (
+    !input.fundedDistillationUnlocked &&
+    !input.unlocked.includes('distillation')
+  ) {
     return { mode: 'hidden', sources: [], empty: true };
   }
 

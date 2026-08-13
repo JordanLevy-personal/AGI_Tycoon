@@ -266,8 +266,14 @@ differently. The next depth comes from:
    `bankrupt` on D912, D772, and D659 respectively. All six runs have zero
    anomalies and zero rejected actions. The matrix must require the collapse
    family and monotone difficulty timing, then use all 20 seeds to set any
-   tighter per-preset timing bounds. A full multi-difficulty maintained-policy
-   sweep is still required before release.
+   tighter per-preset timing bounds. The read-only final-matrix auditor is now
+   Green before the expensive sweep. It requires the exact 540-cell Cartesian
+   set, complete research/talent/funding/incumbent evidence, exact controls,
+   target-crown floors, matched privacy/flywheel direction, zero integrity
+   failures, canonical shard reports, and SHA-256 identity for every artifact
+   and the combined manifest. One real Challenger/Frontier D1080 artifact
+   passes the same single-artifact contract. A full multi-difficulty
+   maintained-policy sweep is still required before release.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

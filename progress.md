@@ -1598,3 +1598,43 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   operating collapse on D540 in all three presets. The full 20-seed sweep must
   set any tighter timing ranges; the contract can already require the ending
   families and monotone do-nothing timing by difficulty.
+
+### v0.7 final-matrix evidence contract — 2026-08-13
+
+- `AutoplayRun.releaseEvidence` now has a release-owned consumer. The read-only
+  matrix core validates the exact 20-seed x 3-difficulty x 9-policy Cartesian
+  set: 420 maintained cells and 120 controls. It validates complete compute,
+  rival, quarter, ending, user/data, research, talent, startup-finance,
+  incumbent-finance, action-receipt, and integrity evidence before it applies
+  balance thresholds.
+- The release contract requires every maintained run to survive D1080 with
+  positive cash. Frontier, Cheap, Open, Enterprise, and Privacy Enterprise
+  must earn their target crown in at least 48/60 cells and 12/20 cells at each
+  difficulty. Cheap cannot earn the frontier crown. Mediocre and Consumer
+  Flywheel stay solvent comparison outcomes without a required crown. Every
+  matched flywheel cell must exceed its privacy counterpart on corpus,
+  retained data, and each synthetic-data measure; privacy must retain higher
+  trust.
+- Behavior evidence is identity-specific. Five funded-research policies must
+  complete a real program with positive cash, compute, talent, and effects.
+  Mediocre and Consumer Flywheel remain funding-only. Every maintained policy
+  completes Series A, Series B, and growth through canonical actions. The
+  public incumbent must show attributed operating cash, obligations, budget
+  approval, and accepted program commitments. `do-nothing` has no player
+  action; `starve-inference` has exactly one accepted `startPretrain` action.
+- The thin CLI accepts four exact five-seed `ruleset-v0.7.0` leaves. It
+  byte-checks each canonical `report.md`, emits each resolved leaf and
+  runstamp, and records SHA-256 for each report, each canonical relative-path
+  artifact manifest, and the combined 540-artifact manifest. It performs no
+  simulation or writes.
+- TDD began with missing-module and missing-provenance Reds. The final focused
+  audit file is 34/34 Green; the adjacent audit/evidence/CLI/resource-policy
+  gate is 55/55. TypeScript, scoped zero-warning lint, and whitespace checks
+  are Green. A real Challenger/Frontier seed-1 D1080 artifact also passes the
+  single-artifact validator: `frontierLab`, $20.324M terminal cash, one
+  completed program with two effects, three accepted rounds, growth stage,
+  48.06% founder ownership, active incumbent attribution, zero anomalies, and
+  zero integrity failures. Its retained JSON SHA-256 is
+  `46e91631f82e236f253cf0f0d08c27ba85f2429eb4526c542a84dd2dc1d2b9d7` under
+  `/Users/jordanlevy/Documents/Codex/2026-08-13/agi-tycoon-v07-audit-smoke-a01`.
+  The 540-run serial matrix is still pending.

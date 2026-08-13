@@ -225,6 +225,81 @@ function acceptedRound() {
   });
 }
 
+function acceptNextRound(
+  source: CompanyCapitalState,
+  openedDay: number,
+): CompanyCapitalState {
+  const preparing = startFundingRound(source, {
+    openedDay,
+    closesDay: 40,
+  });
+  const round = preparing.rounds.find(
+    ({ id }) => id === preparing.activeRoundId,
+  )!;
+  const alphaOfferId = `${round.id}-alpha`;
+  const open = publishFundingOffers(
+    preparing,
+    [
+      offer(
+        preparing.capTable,
+        round.id,
+        alphaOfferId,
+        `${round.stage}-investor-a`,
+        BALANCED_GOVERNANCE,
+        round.stage,
+        openedDay + 6,
+      ),
+      offer(
+        preparing.capTable,
+        round.id,
+        `${round.id}-zeta`,
+        `${round.stage}-investor-z`,
+        BALANCED_GOVERNANCE,
+        round.stage,
+        openedDay + 6,
+      ),
+    ],
+    publication({
+      publishedDay: openedDay + 1,
+      snapshot: financeSnapshot(source.stage),
+    }),
+  );
+  return acceptFundingOffer(open, alphaOfferId, {
+    day: openedDay + 2,
+    metrics: {},
+  }).state;
+}
+
+function relabelOnlyAcceptedRound(
+  source: CompanyCapitalState,
+  stage: FundingRoundOffer['stage'],
+  snapshotStage: FinanceSnapshot['stage'],
+): CompanyCapitalState {
+  const state = structuredClone(source);
+  state.stage = stage;
+  const round = state.rounds[0]!;
+  round.stage = stage;
+  round.offers = round.offers.map((publishedOffer) => ({
+    ...publishedOffer,
+    stage,
+  }));
+  round.publication = {
+    ...round.publication!,
+    snapshot: {
+      ...round.publication!.snapshot,
+      stage: snapshotStage,
+    },
+  };
+  state.acceptedAgreements[0] = {
+    ...state.acceptedAgreements[0]!,
+    offer: {
+      ...state.acceptedAgreements[0]!.offer,
+      stage,
+    },
+  };
+  return state;
+}
+
 describe('v0.7 pure funding-round lifecycle', () => {
   it('starts the next stage with one canonical bounded round id', () => {
     const input = freezeFixture(founderCapitalState());
@@ -632,6 +707,63 @@ describe('v0.7 pure funding-round lifecycle', () => {
     expect(() => assertValidCompanyCapitalState(state, TEST_RULES)).toThrow(
       /accepted agreement.*published offer|terms.*match/i,
     );
+  });
+
+  it.each([
+    {
+      name: 'Series B without accepted Series A',
+      state: relabelOnlyAcceptedRound(
+        acceptedRound().state,
+        'series-b',
+        'series-a',
+      ),
+    },
+    {
+      name: 'growth without accepted Series A and Series B',
+      state: relabelOnlyAcceptedRound(
+        acceptedRound().state,
+        'growth',
+        'series-b',
+      ),
+    },
+  ])('rejects accepted $name', ({ state }) => {
+    expect(() => assertValidCompanyCapitalState(state, TEST_RULES)).toThrow(
+      /accepted funding stage history.*series-a.*series-b.*growth/i,
+    );
+  });
+
+  it('accepts the ordered Series A, Series B, and growth stage history', () => {
+    const seriesA = acceptedRound().state;
+    const seriesB = acceptNextRound(seriesA, 21);
+    const growth = acceptNextRound(seriesB, 24);
+    const before = structuredClone(growth);
+
+    expect(() =>
+      assertValidCompanyCapitalState(growth, TEST_RULES),
+    ).not.toThrow();
+    expect(growth.acceptedAgreements.map(({ offer }) => offer.stage)).toEqual([
+      'series-a',
+      'series-b',
+      'growth',
+    ]);
+    expect(growth).toEqual(before);
+  });
+
+  it('allows a failed Series A followed by an accepted Series A retry', () => {
+    const firstAttempt = startFundingRound(founderCapitalState(), {
+      openedDay: 10,
+      closesDay: 20,
+    });
+    const failed = expireFundingRound(firstAttempt, 21);
+    const retried = acceptNextRound(failed, 22);
+
+    expect(() =>
+      assertValidCompanyCapitalState(retried, TEST_RULES),
+    ).not.toThrow();
+    expect(retried.rounds.map(({ stage, status }) => ({ stage, status }))).toEqual([
+      { stage: 'series-a', status: 'failed' },
+      { stage: 'series-a', status: 'accepted' },
+    ]);
   });
 
   it('atomically rejects a later offer made stale by an older milestone share issue', () => {

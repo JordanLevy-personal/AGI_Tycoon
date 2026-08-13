@@ -811,6 +811,44 @@ const CORRUPTIONS: readonly CorruptionCase[] = [
     },
   },
   {
+    name: 'an accepted Series B without an accepted Series A',
+    path: 'state.company.capital',
+    hint: /accepted funding stage history.*series-a.*series-b.*growth/i,
+    corrupt(envelope) {
+      const actorCapital = installAcceptedRound(envelope);
+      actorCapital.stage = 'series-b';
+      const round = records(
+        actorCapital.rounds,
+        'state.company.capital.rounds',
+      )[0]!;
+      round.stage = 'series-b';
+      for (const publishedOffer of records(
+        round.offers,
+        'state.company.capital.rounds[0].offers',
+      )) {
+        publishedOffer.stage = 'series-b';
+      }
+      nestedRecord(
+        nestedRecord(
+          round,
+          'publication',
+          'state.company.capital.rounds[0]',
+        ),
+        'snapshot',
+        'state.company.capital.rounds[0].publication',
+      ).stage = 'series-a';
+      const agreement = records(
+        actorCapital.acceptedAgreements,
+        'state.company.capital.acceptedAgreements',
+      )[0]!;
+      nestedRecord(
+        agreement,
+        'offer',
+        'state.company.capital.acceptedAgreements[0]',
+      ).stage = 'series-b';
+    },
+  },
+  {
     name: 'a funding publication with a broken valuation trace',
     path: 'state.company.capital',
     hint: /valuation.*reconcile exactly/i,

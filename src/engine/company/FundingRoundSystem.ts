@@ -709,6 +709,18 @@ function sameCanonicalOffer(
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function requireAcceptedFundingStageHistory(
+  agreements: readonly AcceptedFundingAgreement[],
+): void {
+  for (const [index, agreement] of agreements.entries()) {
+    if (agreement.offer.stage !== FUNDING_STAGES[index]) {
+      throw new Error(
+        `Accepted funding stage history must follow ${FUNDING_STAGES.join(', ')} without skips or duplicates`,
+      );
+    }
+  }
+}
+
 function roundSequence(roundId: string): number {
   return Number(roundId.slice('funding-round-'.length));
 }
@@ -802,6 +814,7 @@ function canonicalStateValue(
       throw new Error('Accepted round must have one accepted agreement');
     }
   }
+  requireAcceptedFundingStageHistory(acceptedAgreements);
   const activeRounds = rounds.filter(
     ({ status }) => status === 'preparing' || status === 'open',
   );

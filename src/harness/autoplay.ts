@@ -168,6 +168,12 @@ export function v07AutoplayResourceActions(
       day: currentDay(state),
       quarter: state.quarter,
       cash: state.company.cash,
+      ...(state.lastClosedFinance
+        ? { lastClosedFinance: state.lastClosedFinance }
+        : {}),
+      daysPerQuarter: rules.research.daysPerQuarter,
+      cashReceiptLeadDays:
+        rules.finance.startupRounds.preparationDays + 1,
       portfolio: state.research.portfolio,
       talent: state.company.talent,
       capital: state.company.capital,

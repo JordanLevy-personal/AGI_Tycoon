@@ -6,12 +6,74 @@ import {
 import { planRivalDecision } from '../../src/engine/ai/RivalPolicy';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
+import type { Rival } from '../../src/engine/types';
 
 const LEGACY_RESEARCH_ACTIONS = new Set([
   'setResearchBudget',
   'setResearchFocus',
   'setResearchQueue',
 ]);
+
+function armGrowthRunwayEvidence(rival: Rival, cash: number): void {
+  const capital = rival.company.capital;
+  if (!capital) throw new Error('Missing v0.7 rival startup capital state.');
+  rival.company.cash = cash;
+  rival.finance.lastClosed = {
+    quarter: 4,
+    closedDay: 360,
+    revenue: 0,
+    opex: 6_766_000,
+    research: 0,
+    talent: 0,
+    rent: 0,
+    dataLicenses: 0,
+    recurringCostsTotal: 6_766_000,
+    realizedNet: -6_766_000,
+    netBurn: 6_766_000,
+    runwayQuarters: cash / 6_766_000,
+    valuation: 20_000_000,
+    cash,
+    ownershipFraction: 0.6,
+  };
+  rival.company.capital = {
+    ...capital,
+    stage: 'series-b',
+    rounds: [
+      {
+        id: 'funding-round-0002',
+        stage: 'series-b',
+        openedDay: 271,
+        closesDay: 302,
+        offers: [],
+        status: 'accepted',
+        publication: {
+          publishedDay: 272,
+          snapshot: {
+            stage: 'series-a',
+            revenueRunRate: 0,
+            grossMargin: 0,
+            growth: 0,
+            wau: 0,
+            mau: 0,
+            retention: 0,
+            researchAssetValue: 0,
+            frontierPosition: 0,
+            risk: 0,
+            cash: 0,
+            recurringBurn: 0,
+          },
+          valuation: {
+            before: 0,
+            low: 0,
+            base: 0,
+            high: 0,
+            contributions: [],
+          },
+        },
+      },
+    ],
+  };
+}
 
 describe('v0.7 autonomous rival resource policy', () => {
   it('uses canonical funded research and talent for every rival and startup rounds for startup labs', () => {
@@ -96,6 +158,37 @@ describe('v0.7 autonomous rival resource policy', () => {
         ({ type }) => type === 'startFundingRound' || type === 'acceptFunding',
       ),
     ).toBe(false);
+  });
+
+  it('uses the closed rival book and its decision cadence as a conservative receipt lead', () => {
+    const state = createInitialState(70_713, { rulesetId: V07_RULESET_ID });
+    const rules = resolveRuleset(state);
+    const frontier = state.rivals.find(
+      ({ strategy }) => strategy === 'frontier',
+    );
+    if (!frontier) throw new Error('Missing FrontierMax rival.');
+    armGrowthRunwayEvidence(frontier, 20_600_000);
+
+    const plan = planRivalDecision({
+      day: 361,
+      quarter: 5,
+      playerBestCapability: Math.max(
+        ...state.models.map((model) => model.stats.capability),
+      ),
+      benchmarkCeiling: state.market.benchmarkCeiling,
+      rival: frontier,
+      resourceRules: {
+        research: rules.research,
+        talent: rules.talent,
+        finance: rules.finance,
+      },
+    });
+
+    expect(frontier.decision.cadenceDays).toBe(7);
+    expect(plan.actions).toContainEqual({
+      type: 'startFundingRound',
+      stage: 'growth',
+    });
   });
 
   it('executes each startup resource program and selected offer without rejected or legacy research actions', () => {

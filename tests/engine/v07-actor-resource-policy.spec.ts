@@ -171,6 +171,55 @@ function observation(
   };
 }
 
+function acceptedRoundAt(
+  publishedDay: number,
+): CompanyCapitalState['rounds'][number] {
+  return {
+    id: 'funding-round-0002',
+    stage: 'series-b',
+    openedDay: publishedDay - 1,
+    closesDay: publishedDay + 30,
+    offers: [],
+    status: 'accepted',
+    publication: {
+      publishedDay,
+      snapshot: {
+        stage: 'series-a',
+        revenueRunRate: 0,
+        grossMargin: 0,
+        growth: 0,
+        wau: 0,
+        mau: 0,
+        retention: 0,
+        researchAssetValue: 0,
+        frontierPosition: 0,
+        risk: 0,
+        cash: 0,
+        recurringBurn: 0,
+      },
+      valuation: {
+        before: 0,
+        low: 0,
+        base: 0,
+        high: 0,
+        contributions: [],
+      },
+    },
+  };
+}
+
+const FUNDING_ONLY_DOCTRINE: ActorResearchTalentFinanceDoctrine = {
+  ...DOCTRINE,
+  programs: [],
+  funding: {
+    earliestQuarterByStage: {
+      founder: 1,
+      'series-a': 4,
+      'series-b': 8,
+    },
+  },
+};
+
 describe('v0.7 actor-neutral research, talent, and finance policy', () => {
   it('accepts finite negative cash as a valid distressed-company observation', () => {
     expect(
@@ -649,5 +698,123 @@ describe('v0.7 actor-neutral research, talent, and finance policy', () => {
         new FounderControlOfferSelector(),
       ),
     ).toEqual([]);
+  });
+
+  it('opens growth early when the latest closed book proves current cash cannot reach the planned receipt', () => {
+    const actions = planV07ResearchTalentFinance(
+      observation({
+        day: 361,
+        quarter: 5,
+        cash: 7_375_000,
+        capital: capital({
+          stage: 'series-b',
+          rounds: [acceptedRoundAt(272)],
+        }),
+        lastClosedFinance: {
+          quarter: 4,
+          closedDay: 360,
+          netBurn: 6_766_000,
+        },
+        daysPerQuarter: 90,
+        cashReceiptLeadDays: 2,
+      }),
+      FUNDING_ONLY_DOCTRINE,
+      new FounderControlOfferSelector(),
+    );
+
+    expect(actions).toEqual([{ type: 'startFundingRound', stage: 'growth' }]);
+
+    expect(
+      planV07ResearchTalentFinance(
+        observation({
+          day: 361,
+          quarter: 5,
+          cash: 21_000_000,
+          capital: capital({
+            stage: 'series-b',
+            rounds: [acceptedRoundAt(272)],
+          }),
+          lastClosedFinance: {
+            quarter: 4,
+            closedDay: 360,
+            netBurn: 6_766_000,
+          },
+          daysPerQuarter: 90,
+          cashReceiptLeadDays: 2,
+        }),
+        FUNDING_ONLY_DOCTRINE,
+        new FounderControlOfferSelector(),
+      ),
+    ).toEqual([]);
+  });
+
+  it('waits when early-round evidence is absent, non-causal, non-burning, or stale after an accepted round', () => {
+    const causalCapital = capital({
+      stage: 'series-b',
+      rounds: [acceptedRoundAt(272)],
+    });
+    const cases: Partial<ActorResearchTalentFinanceObservation>[] = [
+      {},
+      {
+        lastClosedFinance: {
+          quarter: 3,
+          closedDay: 270,
+          netBurn: 6_766_000,
+        },
+      },
+      {
+        lastClosedFinance: {
+          quarter: 4,
+          closedDay: 361,
+          netBurn: 6_766_000,
+        },
+      },
+      {
+        lastClosedFinance: {
+          quarter: 4,
+          closedDay: Number.NaN,
+          netBurn: 6_766_000,
+        },
+      },
+      {
+        lastClosedFinance: { quarter: 4, closedDay: 360, netBurn: 0 },
+      },
+      {
+        lastClosedFinance: {
+          quarter: 4,
+          closedDay: 360,
+          netBurn: Number.NaN,
+        },
+      },
+      {
+        capital: capital({
+          stage: 'series-b',
+          rounds: [acceptedRoundAt(360)],
+        }),
+        lastClosedFinance: {
+          quarter: 4,
+          closedDay: 360,
+          netBurn: 6_766_000,
+        },
+      },
+    ];
+
+    for (const source of cases) {
+      expect(
+        planV07ResearchTalentFinance(
+          observation({
+            day: 361,
+            quarter: 5,
+            cash: 7_375_000,
+            capital: causalCapital,
+            daysPerQuarter: 90,
+            cashReceiptLeadDays: 2,
+            ...source,
+          }),
+          FUNDING_ONLY_DOCTRINE,
+          new FounderControlOfferSelector(),
+        ),
+      ).toEqual([]);
+    }
   });
 });

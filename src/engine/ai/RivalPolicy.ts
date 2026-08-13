@@ -917,6 +917,13 @@ function v07ResourceActions(observation: RivalObservation): PlayerAction[] {
         day: observation.day,
         quarter: observation.quarter,
         cash: rival.company.cash,
+        ...(rival.finance.lastClosed
+          ? { lastClosedFinance: rival.finance.lastClosed }
+          : {}),
+        daysPerQuarter: resourceRules.research.daysPerQuarter,
+        cashReceiptLeadDays:
+          resourceRules.finance.startupRounds.preparationDays +
+          rival.decision.cadenceDays,
         portfolio: rival.research.portfolio,
         talent: rival.company.talent,
         ...(resourceRules.finance.mode === 'startup-rounds' &&

@@ -14,7 +14,7 @@ import type {
   AggregateTalentState,
   TalentDomain,
 } from '../talent/contracts.js';
-import type { PlayerAction } from '../types.js';
+import type { PlayerAction, QuarterFinanceSummary } from '../types.js';
 
 export interface ActorProgramDoctrine {
   readonly definitionId: string;
@@ -46,6 +46,14 @@ export interface ActorResearchTalentFinanceObservation {
   readonly day: number;
   readonly quarter: number;
   readonly cash: number;
+  /** The latest immutable quarter book. It is optional before the first close. */
+  readonly lastClosedFinance?: Readonly<
+    Pick<QuarterFinanceSummary, 'quarter' | 'closedDay' | 'netBurn'>
+  >;
+  /** Injected calendar law for converting quarter burn into current runway. */
+  readonly daysPerQuarter?: number;
+  /** Days from opening a round until cash can conservatively be received. */
+  readonly cashReceiptLeadDays?: number;
   readonly portfolio: Readonly<ResearchPortfolioState>;
   readonly talent: Readonly<AggregateTalentState>;
   /** Startup actors supply a cap table. Public incumbents omit it. */
@@ -241,6 +249,63 @@ function activeRound(
     : undefined;
 }
 
+function latestAcceptedRoundPublicationDay(
+  capital: Readonly<CompanyCapitalState>,
+): number | undefined {
+  const publicationDays = capital.rounds.flatMap((round) =>
+    round.status === 'accepted' && round.publication !== undefined
+      ? [round.publication.publishedDay]
+      : [],
+  );
+  return publicationDays.length > 0 ? Math.max(...publicationDays) : undefined;
+}
+
+function shouldOpenBeforePlannedQuarter(
+  observation: ActorResearchTalentFinanceObservation,
+  earliestQuarter: number,
+): boolean {
+  const evidence = observation.lastClosedFinance;
+  const daysPerQuarter = observation.daysPerQuarter;
+  const cashReceiptLeadDays = observation.cashReceiptLeadDays;
+  const capital = observation.capital;
+  if (
+    evidence === undefined ||
+    capital === undefined ||
+    daysPerQuarter === undefined ||
+    !Number.isSafeInteger(daysPerQuarter) ||
+    daysPerQuarter < 1 ||
+    cashReceiptLeadDays === undefined ||
+    !Number.isSafeInteger(cashReceiptLeadDays) ||
+    cashReceiptLeadDays < 0 ||
+    !Number.isSafeInteger(earliestQuarter) ||
+    earliestQuarter < 1 ||
+    evidence.quarter !== observation.quarter - 1 ||
+    !(evidence.closedDay < observation.day) ||
+    !Number.isFinite(evidence.netBurn) ||
+    evidence.netBurn <= 0
+  ) {
+    return false;
+  }
+
+  const latestPublicationDay = latestAcceptedRoundPublicationDay(capital);
+  if (
+    capital.stage !== 'founder' &&
+    (latestPublicationDay === undefined ||
+      evidence.closedDay <= latestPublicationDay)
+  ) {
+    return false;
+  }
+
+  const plannedReceiptDay =
+    (earliestQuarter - 1) * daysPerQuarter + 1 + cashReceiptLeadDays;
+  const daysUntilReceipt = plannedReceiptDay - observation.day;
+  if (!Number.isFinite(plannedReceiptDay) || daysUntilReceipt <= 0) {
+    return false;
+  }
+  const burnPerDay = evidence.netBurn / daysPerQuarter;
+  return observation.cash < burnPerDay * daysUntilReceipt;
+}
+
 function fundingActions(
   observation: ActorResearchTalentFinanceObservation,
   doctrine: ActorResearchTalentFinanceDoctrine,
@@ -299,7 +364,8 @@ function fundingActions(
   if (
     nextStage !== undefined &&
     earliest !== undefined &&
-    observation.quarter >= earliest
+    (observation.quarter >= earliest ||
+      shouldOpenBeforePlannedQuarter(observation, earliest))
   ) {
     return {
       actions: [{ type: 'startFundingRound', stage: nextStage }],

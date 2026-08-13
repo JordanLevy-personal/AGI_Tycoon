@@ -8,6 +8,7 @@ import { V07_RESEARCH_PROGRAM_DEFINITIONS } from '../../src/engine/research/prog
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import { V07_RESOURCE_POLICY_PROFILES } from '../../src/engine/strategy/V07ResourceDoctrines';
+import type { GameState } from '../../src/engine/types';
 import {
   v07AutoplayResourceActions,
 } from '../../src/harness/autoplay';
@@ -21,6 +22,71 @@ const MAINTAINED = [
   'consumer-flywheel',
   'mediocre',
 ] as const;
+
+function growthRunwayState(cash: number): GameState {
+  const state = createInitialState(70_713, { rulesetId: V07_RULESET_ID });
+  const capital = state.company.capital;
+  if (!capital) throw new Error('Missing v0.7 startup capital state.');
+  state.quarter = 5;
+  state.dayOfQuarter = 1;
+  state.company.cash = cash;
+  state.lastClosedFinance = {
+    quarter: 4,
+    closedDay: 360,
+    revenue: 0,
+    opex: 6_766_000,
+    research: 0,
+    talent: 0,
+    rent: 0,
+    dataLicenses: 0,
+    recurringCostsTotal: 6_766_000,
+    realizedNet: -6_766_000,
+    netBurn: 6_766_000,
+    runwayQuarters: cash / 6_766_000,
+    valuation: 20_000_000,
+    cash,
+    ownershipFraction: 0.6,
+  };
+  state.company.capital = {
+    ...capital,
+    stage: 'series-b',
+    rounds: [
+      {
+        id: 'funding-round-0002',
+        stage: 'series-b',
+        openedDay: 271,
+        closesDay: 302,
+        offers: [],
+        status: 'accepted',
+        publication: {
+          publishedDay: 272,
+          snapshot: {
+            stage: 'series-a',
+            revenueRunRate: 0,
+            grossMargin: 0,
+            growth: 0,
+            wau: 0,
+            mau: 0,
+            retention: 0,
+            researchAssetValue: 0,
+            frontierPosition: 0,
+            risk: 0,
+            cash: 0,
+            recurringBurn: 0,
+          },
+          valuation: {
+            before: 0,
+            low: 0,
+            base: 0,
+            high: 0,
+            contributions: [],
+          },
+        },
+      },
+    ],
+  };
+  return state;
+}
 
 describe('v0.7 autoplay resource policy hook', () => {
   it('keeps every doctrine prerequisite-closed with resource-matched talent', () => {
@@ -111,6 +177,15 @@ describe('v0.7 autoplay resource policy hook', () => {
 
     expect(acceptedDay).toBeDefined();
     expect(acceptedDay).toBeLessThanOrEqual(3);
+  });
+
+  it('uses the player closed book and preparation-plus-one receipt lead for an early growth round', () => {
+    expect(v07AutoplayResourceActions(growthRunwayState(7_375_000), 'frontier')).toContainEqual(
+      { type: 'startFundingRound', stage: 'growth' },
+    );
+    expect(v07AutoplayResourceActions(growthRunwayState(20_600_000), 'frontier')).not.toContainEqual(
+      { type: 'startFundingRound', stage: 'growth' },
+    );
   });
 
   it('does not change the v0.6 action clock or action surface', () => {

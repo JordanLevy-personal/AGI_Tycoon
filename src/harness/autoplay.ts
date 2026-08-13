@@ -1026,6 +1026,19 @@ export function renderAutoplayReport(
   runs: AutoplayRun[],
   meta: AutoplayReportMeta,
 ): string {
+  const rulesetIds = [
+    ...new Set(
+      runs.map((run) => run.config.rulesetId ?? CURRENT_RULESET_ID),
+    ),
+  ].sort();
+  if (rulesetIds.length !== 1) {
+    throw new Error(
+      `Autoplay report requires exactly one ruleset; received: ${
+        rulesetIds.join(', ') || 'none'
+      }.`,
+    );
+  }
+  const rulesetId = rulesetIds[0];
   const difficulties = [
     ...new Set(runs.map((run) => run.config.difficultyId)),
   ];
@@ -1051,6 +1064,7 @@ export function renderAutoplayReport(
     '# Autoplay report',
     '',
     `- runstamp: ${meta.runstamp}`,
+    `- ruleset: ${rulesetId}`,
     ...(meta.label ? [`- label: ${meta.label}`] : []),
     `- runs: ${runs.length} (${dimensions})`,
     `- seeds: ${_seeds(runs).join(', ')}`,

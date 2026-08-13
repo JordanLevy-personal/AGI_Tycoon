@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { DAYS_PER_QUARTER, GAME_LENGTH_QUARTERS } from '../../src/engine/constants';
-import { CURRENT_RULESET_ID } from '../../src/engine/core/rules';
+import {
+  CURRENT_RULESET_ID,
+  V07_RULESET_ID,
+} from '../../src/engine/core/rules';
 import { createInitialState } from '../../src/engine/state';
 import type { EndingEvaluation } from '../../src/engine/types';
 import { advanceTickBatch } from '../../src/ui/tickBatch';
@@ -262,6 +265,29 @@ describe('renderAutoplayReport', () => {
     fixtureRun('frontier', 2, 'alsoRan'),
     fixtureRun('do-nothing', 1, 'marketIrrelevance'),
   ];
+
+  it('states the report ruleset exactly once', () => {
+    const report = renderAutoplayReport(runs, { runstamp: 'ruleset-header' });
+
+    expect(
+      report.split('\n').filter((line) => line.startsWith('- ruleset:')),
+    ).toEqual([`- ruleset: ${CURRENT_RULESET_ID}`]);
+  });
+
+  it('rejects a report that mixes rulesets', () => {
+    const v07Run = fixtureRun('frontier', 3, 'alsoRan', {
+      config: {
+        days: FULL_RUN,
+        eventsEnabled: false,
+        rulesetId: V07_RULESET_ID,
+        difficultyId: 'challenger',
+      },
+    });
+
+    expect(() =>
+      renderAutoplayReport([...runs, v07Run], { runstamp: 'mixed' }),
+    ).toThrow(/exactly one ruleset.*v0\.6\.0.*v0\.7\.0/i);
+  });
 
   it('tabulates the headline-ending distribution per policy', () => {
     const report = renderAutoplayReport(runs, { runstamp: '2026-07-27' });

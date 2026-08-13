@@ -6,6 +6,7 @@ import {
   CURRENT_RULESET_ID,
   DEFAULT_DIFFICULTY_ID,
   DIFFICULTY_PRESETS,
+  LEGACY_V06_RULESET_ID,
   resolveRuleset,
   type DifficultyId,
   type RulesetId,
@@ -153,6 +154,17 @@ export function autoplayArtifactName(
   seed: number,
 ): string {
   return `${difficultyId}-${policyId}-seed${seed}.json`;
+}
+
+export function autoplayArtifactDirectory(
+  outDir: string,
+  runstamp: string,
+  rulesetId: RulesetId,
+): string {
+  const runDirectory = `${outDir}/${runstamp}`;
+  return rulesetId === LEGACY_V06_RULESET_ID
+    ? runDirectory
+    : `${runDirectory}/ruleset-${rulesetId}`;
 }
 
 export const AUTOPLAY_HELP = `Usage: npm run autoplay -- [options]

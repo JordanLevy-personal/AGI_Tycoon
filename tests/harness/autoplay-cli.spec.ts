@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   CURRENT_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
   resolveRuleset,
   V07_RULESET_ID,
 } from '../../src/engine/core/rules';
@@ -62,7 +63,7 @@ describe('autoplay CLI matrix contract', () => {
     expect(resolveRuleset(parsed.rulesetId).id).toBe(V07_RULESET_ID);
   });
 
-  it('keeps the current v0.6 ruleset when the option is omitted', () => {
+  it('uses the configured current ruleset when the option is omitted', () => {
     expect(parseAutoplayCli([]).rulesetId).toBe(CURRENT_RULESET_ID);
   });
 
@@ -76,11 +77,48 @@ describe('autoplay CLI matrix contract', () => {
     );
   });
 
-  it('writes the selected ruleset into standard autoplay artifacts', () => {
+  it('keeps the v0.6 artifact path stable and isolates v0.7 under the same runstamp', () => {
     const outDir = mkdtempSync(join(tmpdir(), 'agi-tycoon-autoplay-cli-'));
-    const runstamp = 'v07-cli-contract';
+    const runstamp = 'shared-ruleset-contract';
+    const artifactName = autoplayArtifactName(
+      'challenger',
+      'do-nothing',
+      1,
+    );
+    const legacyArtifactPath = join(outDir, runstamp, artifactName);
+    const v07ArtifactPath = join(
+      outDir,
+      runstamp,
+      `ruleset-${V07_RULESET_ID}`,
+      artifactName,
+    );
 
     try {
+      execFileSync(
+        'node_modules/.bin/tsx',
+        [
+          'scripts/autoplay.ts',
+          '--seeds',
+          '1',
+          '--policies',
+          'do-nothing',
+          '--days',
+          '1',
+          '--ruleset',
+          LEGACY_V06_RULESET_ID,
+          '--runstamp',
+          runstamp,
+          '--out',
+          outDir,
+          '--quiet',
+        ],
+        { cwd: process.cwd(), stdio: 'pipe' },
+      );
+      const legacyArtifact = JSON.parse(
+        readFileSync(legacyArtifactPath, 'utf8'),
+      ) as { config?: { rulesetId?: string } };
+      expect(legacyArtifact.config?.rulesetId).toBe(LEGACY_V06_RULESET_ID);
+
       execFileSync(
         'node_modules/.bin/tsx',
         [
@@ -101,18 +139,21 @@ describe('autoplay CLI matrix contract', () => {
         ],
         { cwd: process.cwd(), stdio: 'pipe' },
       );
-      const artifact = JSON.parse(
-        readFileSync(
-          join(
-            outDir,
-            runstamp,
-            autoplayArtifactName('challenger', 'do-nothing', 1),
-          ),
-          'utf8',
-        ),
+
+      expect(existsSync(v07ArtifactPath)).toBe(true);
+      if (!existsSync(v07ArtifactPath)) return;
+
+      const retainedLegacyArtifact = JSON.parse(
+        readFileSync(legacyArtifactPath, 'utf8'),
+      ) as { config?: { rulesetId?: string } };
+      const v07Artifact = JSON.parse(
+        readFileSync(v07ArtifactPath, 'utf8'),
       ) as { config?: { rulesetId?: string } };
 
-      expect(artifact.config?.rulesetId).toBe(V07_RULESET_ID);
+      expect(retainedLegacyArtifact.config?.rulesetId).toBe(
+        LEGACY_V06_RULESET_ID,
+      );
+      expect(v07Artifact.config?.rulesetId).toBe(V07_RULESET_ID);
     } finally {
       rmSync(outDir, { force: true, recursive: true });
     }

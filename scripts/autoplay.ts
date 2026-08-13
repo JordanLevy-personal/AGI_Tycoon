@@ -5,8 +5,10 @@
  *   npm run autoplay -- --seeds 1,7,13 --policies frontier,cheap --runstamp v2.7
  *   npm run autoplay -- --seeds 10 --events   # deal in the experimental deck
  *
- * Writes telemetry/autoplay/<runstamp>/<difficulty>-<policy>-seed<seed>.json plus an
- * aggregate report.md designed to be diffed across engine versions.
+ * Writes legacy v0.6 to telemetry/autoplay/<runstamp>/ and isolates every
+ * other ruleset under <runstamp>/ruleset-<id>/. Artifact filenames stay
+ * stable inside each directory. Every directory also gets one aggregate
+ * report.md designed to be diffed across engine versions.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
@@ -17,6 +19,7 @@ import {
 } from '../src/harness/autoplay';
 import {
   AUTOPLAY_HELP,
+  autoplayArtifactDirectory,
   autoplayArtifactName,
   parseAutoplayCli,
   type AutoplayCliOptions,
@@ -35,7 +38,11 @@ function main(): void {
     process.stdout.write(AUTOPLAY_HELP);
     return;
   }
-  const dir = `${options.outDir}/${options.runstamp}`;
+  const dir = autoplayArtifactDirectory(
+    options.outDir,
+    options.runstamp,
+    options.rulesetId,
+  );
   mkdirSync(dir, { recursive: true });
 
   const runs: AutoplayRun[] = [];

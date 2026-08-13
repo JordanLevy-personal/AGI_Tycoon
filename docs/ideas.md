@@ -211,7 +211,17 @@ differently. The next depth comes from:
    only 2-2.5 capacity. A narrow fresh-v0.7 opening-bench correction is now in
    flight; it keeps all six domain records, salary and hiring laws, saved
    states, player/rival parity, and v0.6 unchanged. Seeded remeasurement and
-   any later resource ramp remain in flight.
+   any later resource ramp remain in flight. The first combined seed-7
+   remeasurement is Green for survival but Red for crown economics: Frontier,
+   Cheap, Open, and Enterprise all reach D1080 with positive cash, zero
+   anomalies, and zero rejected canonical actions, but all four finish
+   `alsoRan` because their Q12 books remain negative. Frontier completes
+   architecture on D836 and then starts automation too late; Cheap starts
+   efficiency on D666; Open starts automation on D1012; Enterprise starts
+   efficiency on D862. A pure horizon-aware start projection is now in flight
+   so policies do not recruit or spend on a new program that cannot complete
+   even under its configured best-case resources by D1080. The executor and
+   projection will share one resource-ratio and daily-work law.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

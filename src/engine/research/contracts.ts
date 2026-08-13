@@ -1,4 +1,4 @@
-import type { TalentDomain } from '../talent/contracts';
+import type { TalentDomain } from '../talent/contracts.js';
 
 export interface TalentDemand {
   readonly domain: TalentDomain;
@@ -215,4 +215,79 @@ export interface ResearchProgramDayResult {
 /** Small simulation boundary. Central orchestration depends on this interface. */
 export interface ResearchProgramSystem {
   settleDay(input: ResearchProgramDayInput): ResearchProgramDayResult;
+}
+
+/** Shared evidence required by every pure research-program transition. */
+export interface ResearchProgramActionContext {
+  readonly portfolio: Readonly<ResearchPortfolioState>;
+  readonly definitions: readonly ResearchProgramDefinition[];
+  /** Imported legacy completions can satisfy prerequisites without fake programs. */
+  readonly completedDefinitionIds: readonly string[];
+  readonly day: number;
+  readonly rules: ResearchProgramRules;
+}
+
+export interface StartResearchProgramInput
+  extends ResearchProgramActionContext {
+  readonly actorId: string;
+  readonly definitionId: string;
+  readonly definitionVersion: number;
+}
+
+export interface SetResearchProgramCashBudgetInput
+  extends ResearchProgramActionContext {
+  readonly programId: string;
+  readonly cashBudgetPerDay: number;
+}
+
+export interface SetResearchProgramComputeBudgetInput
+  extends ResearchProgramActionContext {
+  readonly programId: string;
+  readonly computeBudgetPerDay: number;
+}
+
+export interface SetResearchProgramRequestedTalentInput
+  extends ResearchProgramActionContext {
+  readonly programId: string;
+  readonly requestedTalentCapacity: number;
+}
+
+export interface SetResearchProgramActiveInput
+  extends ResearchProgramActionContext {
+  readonly programId: string;
+  readonly active: boolean;
+}
+
+/** A daily compute request is separate from its durable program budget so a
+ * caller can ask for less than the configured ceiling without changing state. */
+export interface ResearchComputeRequest {
+  readonly programId: string;
+  readonly requestedCompute: number;
+}
+
+export interface ResearchComputeAllocationInput {
+  /** GPUs left after training reservations and serving protection. */
+  readonly availableGpus: number;
+  /** The actor's program registry is the authority for identity and budget. */
+  readonly programs: readonly ResearchProgram[];
+  readonly requests: readonly ResearchComputeRequest[];
+}
+
+export interface ResearchComputeAssignment {
+  readonly programId: string;
+  readonly requestedCompute: number;
+  readonly budgetedCompute: number;
+  readonly budgetLimitedCompute: number;
+  readonly assignedCompute: number;
+}
+
+export interface ResearchComputeAllocationResult {
+  readonly assignments: readonly ResearchComputeAssignment[];
+  readonly availableGpus: number;
+  readonly requestedCompute: number;
+  readonly budgetedCompute: number;
+  readonly budgetLimitedCompute: number;
+  readonly assignedCompute: number;
+  readonly idleCompute: number;
+  readonly overcommittedCompute: number;
 }

@@ -1543,3 +1543,30 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   checks are Green. Autonomous research/hiring/funding policy, public-incumbent
   finance, seeded balance, bundled-browser evidence, performance, the complete
   repository gate, version flip, and prerelease tag remain open.
+
+### v0.7 autonomous resources and complete research effects — 2026-08-13
+
+- One pure actor-neutral planner now selects funded programs, bounded hires,
+  the next startup stage, and one deterministic offer. Doctrine data is the
+  extension point, while interchangeable offer selectors own the one strategy
+  judgment. The planner does not validate or mutate game state.
+- Rival decisions and the autoplay driver use the same planner under explicit
+  v0.7 rules. The daily harness hook can accept offers before their short
+  lifetime ends without changing the frozen v0.6 quarterly identity clock.
+  Controls remain controls. The canonical executor remains the only mutation
+  authority for every player and rival command.
+- A bounded 35-day rival run proves every rival starts funded research and
+  aggregate hiring, each startup rival opens and accepts a real round, no
+  funded-mode rival emits a legacy research command, and no canonical action
+  rejects. A resolved capability gate also lets v0.7 rich model plans use the
+  same actor-owned corpus law as v0.6; v0.5 stays static.
+- Every catalog research effect now reaches a named model, data, evaluation,
+  post-training, or distillation consumer. The stored traces are bounded,
+  reconcile exactly, and survive save/reload. Funded distillation is unlocked
+  only by its completed v0.7 program; v0.6 keeps the parked feature law.
+- Accepted startup rounds must follow Series A, Series B, then growth without
+  skips or duplicates. Failed attempts may retry the same legal stage.
+- The combined checkpoint passes 22 files and 169 tests. TypeScript, full
+  zero-warning lint, engine purity, and diff checks are Green. The source is
+  committed as `2286720` and `7121661`. Public-incumbent finance and measured
+  v0.7 balance remain next; the default ruleset is still v0.6.

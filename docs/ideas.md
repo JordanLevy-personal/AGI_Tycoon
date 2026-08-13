@@ -136,7 +136,10 @@ differently. The next depth comes from:
    rejection. The actor-neutral daily adapter now matures hires, books salary,
    allocates only compute left after training and serving protection, assigns
    domain talent proportionally, settles program cash/progress, and projects
-   the complete typed effect-fact set without replay compounding. Player and
+   the complete typed effect-fact set without replay compounding. Every v0.7
+   catalog effect now reaches a named downstream model, data, evaluation,
+   post-training, or distillation consumer with bounded exact evidence.
+   Player and
    rival substitution, pause inertness, completion, save/reload, recurring
    quarter costs, and frozen v0.6 behavior are focused-Green. Versioned
    schema-five telemetry now preserves research-program, completion-effect,
@@ -145,8 +148,12 @@ differently. The next depth comes from:
    sparse. The player-visible research/talent flow is Green: the mode-gated
    Research tab consumes the pure portfolio view, shows exact resource and
    bottleneck evidence, routes canonical program and hiring actions, and keeps
-   the frozen legacy node UI unchanged. Autonomous program selection and
-   full-milestone validation remain in flight.
+   the frozen legacy node UI unchanged. One actor-neutral doctrine planner now
+   chooses funded programs, bounded aggregate hires, and selected startup
+   offers for both autonomous rivals and the daily v0.7 harness hook. The
+   canonical executor remains the only mutation authority, while explicit
+   v0.6 runs keep their exact quarterly policy clock and legacy research law.
+   Seeded balance and full-milestone validation remain in flight.
 
 2. **v0.7 startup rounds and incumbent finance** (started 2026-08-12) — use
    share-based cap tables, priced preferred rounds, normal 1x
@@ -173,8 +180,11 @@ differently. The next depth comes from:
    proceeds retain exact event-level cash traces in schema-five telemetry. The
    mode-gated Finance tab is Green for preparing, open, accepted, and failed
    startup rounds through pure projection and canonical actions, while the
-   frozen legacy finance UI remains unchanged. Autonomous selection and the
-   option-pool term are still in flight.
+   frozen legacy finance UI remains unchanged. Autonomous startup selection,
+   the employee option-pool top-up and pro forma dilution, several preferred
+   classes, exact stage-history validation, and deterministic exit-waterfall
+   projection are Green. Public-incumbent finance and seeded balance remain in
+   flight.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

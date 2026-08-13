@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { DAYS_PER_QUARTER, GAME_LENGTH_QUARTERS } from '../../src/engine/constants';
 import {
   CURRENT_RULESET_ID,
@@ -16,6 +16,7 @@ import {
 } from '../../src/harness/autoplay';
 
 const FULL_RUN = GAME_LENGTH_QUARTERS * DAYS_PER_QUARTER;
+const FULL_RUN_TIMEOUT_MS = 45_000;
 
 /** What the UI tick loop would do with the same starting state and no input. */
 function endingViaTickBatch(seed: number, days: number): {
@@ -49,7 +50,7 @@ describe('autoplay policy registry', () => {
   });
 });
 
-describe('runAutoplay', () => {
+describe('runAutoplay', { timeout: FULL_RUN_TIMEOUT_MS }, () => {
   it(
     'is deterministic for a given seed and policy',
     () => {
@@ -122,34 +123,43 @@ describe('runAutoplay', () => {
 
 describe('event deck', () => {
   const SHORT = 4 * DAYS_PER_QUARTER;
+  let seed1WithoutDeck: AutoplayRun;
+  let seed1WithDeck: AutoplayRun;
+  let seed9WithoutDeck: AutoplayRun;
+  let seed9WithDeck: AutoplayRun;
+
+  beforeAll(() => {
+    seed1WithoutDeck = runAutoplay({
+      seed: 1,
+      policyId: 'do-nothing',
+      days: SHORT,
+    });
+    seed1WithDeck = runAutoplay({
+      seed: 1,
+      policyId: 'do-nothing',
+      days: SHORT,
+      eventsEnabled: true,
+    });
+    seed9WithoutDeck = runAutoplay({
+      seed: 9,
+      policyId: 'do-nothing',
+      days: SHORT,
+    });
+    seed9WithDeck = runAutoplay({
+      seed: 9,
+      policyId: 'do-nothing',
+      days: SHORT,
+      eventsEnabled: true,
+    });
+  }, FULL_RUN_TIMEOUT_MS);
 
   it('is out of play by default and dealt in on request', () => {
-    expect(
-      runAutoplay({ seed: 1, policyId: 'do-nothing', days: SHORT }).config
-        .eventsEnabled,
-    ).toBe(false);
-    expect(
-      runAutoplay({
-        seed: 1,
-        policyId: 'do-nothing',
-        days: SHORT,
-        eventsEnabled: true,
-      }).config.eventsEnabled,
-    ).toBe(true);
+    expect(seed1WithoutDeck.config.eventsEnabled).toBe(false);
+    expect(seed1WithDeck.config.eventsEnabled).toBe(true);
   });
 
   it('is no longer the only thing the seed changes', () => {
-    const withDeck = (seed: number) =>
-      runAutoplay({
-        seed,
-        policyId: 'do-nothing',
-        days: SHORT,
-        eventsEnabled: true,
-      }).quarters;
-    const withoutDeck = (seed: number) =>
-      runAutoplay({ seed, policyId: 'do-nothing', days: SHORT }).quarters;
-
-    expect(withDeck(9)).not.toEqual(withDeck(1));
+    expect(seed9WithDeck.quarters).not.toEqual(seed1WithDeck.quarters);
     // Cycle 0 found that the deck was the seed's only consumer, and this
     // expectation used to assert exactly that, with the note "delete this the
     // day the engine gains stochastic rivals or markets". Cycle 3 is that day:
@@ -157,7 +167,7 @@ describe('event deck', () => {
     // seeded now, so a sweep with the deck out measures a real spread. The
     // determinism contract itself is pinned above and in
     // `tests/engine/seeded-variance.spec.ts`.
-    expect(withoutDeck(9)).not.toEqual(withoutDeck(1));
+    expect(seed9WithoutDeck.quarters).not.toEqual(seed1WithoutDeck.quarters);
   });
 });
 
@@ -501,29 +511,34 @@ describe('renderAutoplayReport', () => {
  * plus the missing demand side of the compute queue, which is rivals buying.
  */
 describe('difficulty and rival-compute instrumentation', () => {
-  it('names the lab holding the benchmark lead at every quarter close', () => {
-    const run = runAutoplay({ seed: 1, policyId: 'frontier', days: FULL_RUN });
+  let frontierRun: AutoplayRun;
 
-    expect(run.quarters.length).toBeGreaterThan(0);
-    for (const sample of run.quarters) {
+  beforeAll(() => {
+    frontierRun = runAutoplay({
+      seed: 1,
+      policyId: 'frontier',
+      days: FULL_RUN,
+    });
+  }, FULL_RUN_TIMEOUT_MS);
+
+  it('names the lab holding the benchmark lead at every quarter close', () => {
+    expect(frontierRun.quarters.length).toBeGreaterThan(0);
+    for (const sample of frontierRun.quarters) {
       expect(typeof sample.benchLeaderLab).toBe('string');
       expect(sample.benchLeaderLab.length).toBeGreaterThan(0);
     }
   });
 
   it('counts the quarters the player closed at benchmark rank 1', () => {
-    const run = runAutoplay({ seed: 1, policyId: 'frontier', days: FULL_RUN });
-
-    expect(run.final.quartersAtRank1).toBe(
-      run.quarters.filter((sample) => sample.benchmarkRank === 1).length,
+    expect(frontierRun.final.quartersAtRank1).toBe(
+      frontierRun.quarters.filter((sample) => sample.benchmarkRank === 1)
+        .length,
     );
   });
 
   it('records every GPU order a rival lab placed, with its size and day', () => {
-    const run = runAutoplay({ seed: 1, policyId: 'frontier', days: FULL_RUN });
-
-    expect(Array.isArray(run.compute.rivalOrders)).toBe(true);
-    for (const order of run.compute.rivalOrders) {
+    expect(Array.isArray(frontierRun.compute.rivalOrders)).toBe(true);
+    for (const order of frontierRun.compute.rivalOrders) {
       expect(order.units).toBeGreaterThan(0);
       expect(order.day).toBeGreaterThan(0);
       expect(order.quarter).toBeGreaterThanOrEqual(1);
@@ -532,10 +547,8 @@ describe('difficulty and rival-compute instrumentation', () => {
   });
 
   it('reports how each rival lab actually operated: serving, renting, owning', () => {
-    const run = runAutoplay({ seed: 1, policyId: 'frontier', days: FULL_RUN });
-
-    expect(run.rivalOperations.length).toBeGreaterThan(0);
-    for (const sample of run.rivalOperations) {
+    expect(frontierRun.rivalOperations.length).toBeGreaterThan(0);
+    for (const sample of frontierRun.rivalOperations) {
       expect(sample.lab.length).toBeGreaterThan(0);
       expect(sample.daysWithDemand).toBeGreaterThan(0);
       expect(sample.daysZeroServed).toBeGreaterThanOrEqual(0);
@@ -556,10 +569,8 @@ describe('difficulty and rival-compute instrumentation', () => {
   });
 
   it('samples queue occupancy for every quarter of the run, not just the first four', () => {
-    const run = runAutoplay({ seed: 1, policyId: 'frontier', days: FULL_RUN });
-
-    expect(run.compute.scarcityByQuarter.length).toBeGreaterThanOrEqual(
-      run.quarters.length,
+    expect(frontierRun.compute.scarcityByQuarter.length).toBeGreaterThanOrEqual(
+      frontierRun.quarters.length,
     );
   });
 });

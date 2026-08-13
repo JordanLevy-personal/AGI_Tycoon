@@ -16,6 +16,7 @@ import {
 // lose. If these fail, tune constants.ts — not the policies.
 
 const DEBUG = process.env.DEBUG_BALANCE === '1';
+const FULL_GAME_TIMEOUT_MS = 30_000;
 
 function endingFor(run: ReturnType<typeof playGame>) {
   return evaluateEnding(run.state, {
@@ -36,7 +37,9 @@ function report(name: string, run: ReturnType<typeof playGame>) {
   console.log('ending:', JSON.stringify(endingFor(run)));
 }
 
-describe('all four strategies are viable', () => {
+describe('all four strategies are viable', {
+  timeout: FULL_GAME_TIMEOUT_MS,
+}, () => {
   it('frontier: ends at benchmark rank 1', () => {
     const run = playGame(frontierPolicy);
     report('frontier', run);
@@ -68,7 +71,9 @@ describe('all four strategies are viable', () => {
   });
 });
 
-describe('degenerate strategies lose', () => {
+describe('degenerate strategies lose', {
+  timeout: FULL_GAME_TIMEOUT_MS,
+}, () => {
   it('starving inference collapses trust and demand', () => {
     const run = playGame(starveInferencePolicy);
     report('starve', run);

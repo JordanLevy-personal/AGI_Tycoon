@@ -241,8 +241,27 @@ differently. The next depth comes from:
    membership. Open seed 5 is a clean, solvent D1080 `alsoRan` whose Q12 book
    misses by $51K; keeping that outcome preserves variance while the 87.5%
    sample rate stays above the planned 80% matrix floor. All 32 cells remain
-   anomaly-free and rejection-free. A multi-difficulty sweep is still required
-   before release.
+   anomaly-free and rejection-free. The remaining comparison-policy smoke is
+   now Red for an identity-specific reason, not a global economy defect.
+   Challenger seed 1 `mediocre` goes bankrupt on D981 after spending $24.525M
+   on two funded programs, and `consumer-flywheel` goes bankrupt on D1035 after
+   spending $15.75M on a synthetic-data research program even though its
+   product identity already pays for a separate canonical synthetic-data loop.
+   Both runs have zero anomalies and zero rejected actions. A bounded doctrine
+   correction is focused-Green: retain canonical startup funding, but do not give
+   these two comparison policies a helpful funded-research schedule unless the
+   schedule is part of the identity being tested. Across Challenger seeds 1-8,
+   every corrected `mediocre` run now reaches D1080 as a crownless `alsoRan`,
+   with minimum terminal cash $18.61M, all 24 offered rounds accepted, and zero
+   anomalies or rejected actions. All eight corrected `consumer-flywheel`
+   runs also reach D1080 as crownless `alsoRan` outcomes, retain one canonical
+   synthetic-data program per run, accept all 24 offered rounds, keep at least
+   $14.29M cash, and report zero anomalies or rejected actions. The
+   `do-nothing` control also
+   now reaches an honest v0.7 bankruptcy on D772 from the visible lean-bench
+   payroll; this is not the frozen v0.6 market-irrelevance contract and must be
+   specified separately in the v0.7 matrix audit. A multi-difficulty sweep is
+   still required before release.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

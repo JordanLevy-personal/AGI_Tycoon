@@ -1060,7 +1060,7 @@ export const starveInferencePolicy: Policy = (state, quarter) => {
   return [];
 };
 
-/** Degenerate: do nothing at all. Should drift into irrelevance. */
+/** Degenerate: do nothing at all. The ruleset decides the visible failure. */
 export const doNothingPolicy: Policy = () => [];
 
 /** Every policy the headless harness can drive, keyed by its CLI id. */

@@ -1570,3 +1570,27 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   zero-warning lint, engine purity, and diff checks are Green. The source is
   committed as `2286720` and `7121661`. Public-incumbent finance and measured
   v0.7 balance remain next; the default ruleset is still v0.6.
+
+### v0.7 comparison-policy research correction — 2026-08-13
+
+- The four core identities remain Green across 32 Challenger cells. The next
+  seed-1 smoke isolated two comparison-policy failures: `mediocre` spent
+  $24.525M on funded research and went bankrupt on D981, while
+  `consumer-flywheel` spent $15.75M on a separate research program and went
+  bankrupt on D1035 even though its identity already pays for the canonical
+  user-data synthetic loop. Both failures had zero anomalies and zero rejected
+  actions.
+- Red/Green doctrine contracts now separate five funded-research identities
+  from two funding-only comparisons. `mediocre` keeps its stated one-model,
+  no-research identity. `consumer-flywheel` keeps its canonical synthetic-data
+  program. Both still open and accept startup rounds through canonical actions;
+  no engine cost, research law, ending, or control changed.
+- Across Challenger seeds 1-8, all 16 corrected comparison runs reach D1080 as
+  crownless `alsoRan` outcomes with positive cash. `mediocre` keeps at least
+  $18.61M; `consumer-flywheel` keeps at least $14.29M and starts its canonical
+  synthetic program in every run. Each policy accepts all 24 offered rounds.
+  The combined evidence has zero anomalies and zero rejected actions.
+- The v0.7 `do-nothing` control remains inert and reaches an honest bankruptcy
+  on Challenger seed 1 because the visible lean talent bench has real payroll.
+  The frozen v0.6 market-irrelevance control stays separate. The full
+  three-difficulty sweep must set the exact v0.7 control timing contract.

@@ -126,24 +126,14 @@ export const V07_RESOURCE_POLICY_PROFILES: Readonly<
     offerPreference: 'founder-control',
   }),
   'consumer-flywheel': Object.freeze({
-    doctrine: doctrine(
-      'consumer-flywheel',
-      [
-        minimumResourceProgram('data-synthetic-curricula'),
-        minimumResourceProgram('architecture-recipes'),
-        minimumResourceProgram('automation-research'),
-      ],
-    ),
+    // The identity already pays for the canonical user/data synthetic loop.
+    // Startup funding keeps it solvent without buying a research crown.
+    doctrine: doctrine('consumer-flywheel', []),
     offerPreference: 'immediate-runway',
   }),
   mediocre: Object.freeze({
-    doctrine: doctrine(
-      'mediocre',
-      [
-        minimumResourceProgram('architecture-recipes'),
-        minimumResourceProgram('data-synthetic-curricula'),
-      ],
-    ),
+    // The failure-gradient policy promises one fixed model and no research.
+    doctrine: doctrine('mediocre', []),
     offerPreference: 'immediate-runway',
   }),
 });

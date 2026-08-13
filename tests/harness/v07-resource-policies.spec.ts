@@ -24,6 +24,19 @@ const MAINTAINED = [
   'mediocre',
 ] as const;
 
+const FUNDED_RESEARCH_IDENTITIES = [
+  'frontier',
+  'cheap',
+  'open',
+  'enterprise',
+  'privacy-enterprise',
+] as const;
+
+const FUNDING_ONLY_COMPARISONS = [
+  'consumer-flywheel',
+  'mediocre',
+] as const;
+
 function growthRunwayState(cash: number): GameState {
   const state = createInitialState(70_713, { rulesetId: V07_RULESET_ID });
   const capital = state.company.capital;
@@ -170,9 +183,9 @@ describe('v0.7 autoplay resource policy hook', () => {
     }
   });
 
-  it('gives every maintained identity canonical daily resource decisions and keeps controls inert', () => {
+  it('gives funded-research identities canonical program decisions', () => {
     const state = createInitialState(70_713, { rulesetId: V07_RULESET_ID });
-    for (const policyId of MAINTAINED) {
+    for (const policyId of FUNDED_RESEARCH_IDENTITIES) {
       const types = v07AutoplayResourceActions(state, policyId).map(
         ({ type }) => type,
       );
@@ -180,6 +193,26 @@ describe('v0.7 autoplay resource policy hook', () => {
       expect(types, policyId).not.toContain('hireAggregateTalent');
       expect(types, policyId).toContain('startFundingRound');
     }
+  });
+
+  it('keeps comparison identities funded without buying a research crown', () => {
+    const state = createInitialState(70_713, { rulesetId: V07_RULESET_ID });
+    for (const policyId of FUNDING_ONLY_COMPARISONS) {
+      expect(
+        V07_RESOURCE_POLICY_PROFILES[policyId].doctrine.programs,
+        policyId,
+      ).toEqual([]);
+      const types = v07AutoplayResourceActions(state, policyId).map(
+        ({ type }) => type,
+      );
+      expect(types, policyId).not.toContain('startResearchProgram');
+      expect(types, policyId).not.toContain('hireAggregateTalent');
+      expect(types, policyId).toContain('startFundingRound');
+    }
+  });
+
+  it('keeps degenerate controls inert', () => {
+    const state = createInitialState(70_713, { rulesetId: V07_RULESET_ID });
     expect(v07AutoplayResourceActions(state, 'do-nothing')).toEqual([]);
     expect(v07AutoplayResourceActions(state, 'starve-inference')).toEqual([]);
   });

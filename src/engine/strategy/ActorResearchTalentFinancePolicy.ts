@@ -157,7 +157,9 @@ function validateInputs(
       'Actor resource policy quarter must be a positive integer.',
     );
   }
-  requireFiniteNonnegative(observation.cash, 'Actor cash');
+  if (!Number.isFinite(observation.cash)) {
+    throw new RangeError('Actor cash must be finite.');
+  }
   if (doctrine.id.trim().length === 0) {
     throw new Error('Actor resource doctrine requires an id.');
   }
@@ -374,7 +376,9 @@ export function planV07ResearchTalentFinance(
 ): readonly PlayerAction[] {
   validateInputs(observation, doctrine);
   const funding = fundingActions(observation, doctrine, offerSelector);
-  if (funding.openOfferHandled) return deepFreeze(funding.actions);
+  if (funding.openOfferHandled || observation.cash < 0) {
+    return deepFreeze(funding.actions);
+  }
   return deepFreeze([
     ...funding.actions,
     ...researchActions(observation, doctrine),

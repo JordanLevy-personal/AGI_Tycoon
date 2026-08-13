@@ -85,4 +85,22 @@ describe('v0.7 autonomous rival resource policy', () => {
       }
     }
   });
+
+  it('advances one bounded v0.7 market through D450 after a rival becomes insolvent', () => {
+    let state = createInitialState(70_713, { rulesetId: V07_RULESET_ID });
+    let observedNegativeRivalCash = false;
+    let lastDay = 0;
+
+    for (let day = 1; day <= 450; day += 1) {
+      const result = runDay(state, []);
+      lastDay = result.dayStats.day;
+      state = result.state;
+      observedNegativeRivalCash ||= state.rivals.some(
+        (rival) => rival.company.cash < 0,
+      );
+    }
+
+    expect(lastDay).toBe(450);
+    expect(observedNegativeRivalCash).toBe(true);
+  });
 });

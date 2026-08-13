@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   LEGACY_V06_RULESET_ID,
   V07_RULESET_ID,
+  resolveRuleset,
 } from '../../src/engine/core/rules';
+import { V07_RESEARCH_PROGRAM_DEFINITIONS } from '../../src/engine/research/programCatalog';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
+import { V07_RESOURCE_POLICY_PROFILES } from '../../src/engine/strategy/V07ResourceDoctrines';
 import {
   v07AutoplayResourceActions,
 } from '../../src/harness/autoplay';
@@ -20,6 +23,51 @@ const MAINTAINED = [
 ] as const;
 
 describe('v0.7 autoplay resource policy hook', () => {
+  it('keeps every doctrine prerequisite-closed with minimum domain talent', () => {
+    const rules = resolveRuleset(V07_RULESET_ID, 'challenger');
+    const definitions = new Map(
+      V07_RESEARCH_PROGRAM_DEFINITIONS.map((definition) => [
+        definition.id,
+        definition,
+      ]),
+    );
+    const openingHeadcount = new Map(
+      rules.talent.openingDomains.map((domain) => [
+        domain.domain,
+        domain.headcount,
+      ]),
+    );
+
+    for (const [profileId, profile] of Object.entries(
+      V07_RESOURCE_POLICY_PROFILES,
+    )) {
+      const completed = new Set<string>();
+      const targetHeadcount = new Map(
+        profile.doctrine.talentTargets.map((target) => [
+          target.domain,
+          target.headcount,
+        ]),
+      );
+
+      for (const program of profile.doctrine.programs) {
+        const definition = definitions.get(program.definitionId);
+        expect(definition, `${profileId}:${program.definitionId}`).toBeDefined();
+        if (!definition) continue;
+        expect(
+          definition.prerequisiteDefinitionIds.every((id) => completed.has(id)),
+          `${profileId}:${program.definitionId} has an unreachable prerequisite`,
+        ).toBe(true);
+        expect(
+          targetHeadcount.get(definition.domain) ??
+            openingHeadcount.get(definition.domain) ??
+            0,
+          `${profileId}:${program.definitionId} lacks minimum domain talent`,
+        ).toBeGreaterThanOrEqual(definition.talent.minimumCapacity);
+        completed.add(definition.id);
+      }
+    }
+  });
+
   it('gives every maintained identity canonical daily resource decisions and keeps controls inert', () => {
     const state = createInitialState(70_713, { rulesetId: V07_RULESET_ID });
     for (const policyId of MAINTAINED) {

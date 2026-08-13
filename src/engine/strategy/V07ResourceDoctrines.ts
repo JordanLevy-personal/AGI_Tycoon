@@ -107,6 +107,7 @@ export const V07_RESOURCE_POLICY_PROFILES: Readonly<
       [
         { domain: 'efficiency', headcount: 7 },
         { domain: 'architectures', headcount: 7 },
+        { domain: 'automation', headcount: 3 },
       ],
     ),
     offerPreference: 'immediate-runway',
@@ -156,6 +157,12 @@ export const V07_RESOURCE_POLICY_PROFILES: Readonly<
           cashBudgetPerDay: 100_000,
           computeBudgetPerDay: 16,
           requestedTalentCapacity: 10,
+        },
+        {
+          definitionId: 'efficiency-inference',
+          cashBudgetPerDay: 90_000,
+          computeBudgetPerDay: 12,
+          requestedTalentCapacity: 9,
         },
         {
           definitionId: 'systems-serving',

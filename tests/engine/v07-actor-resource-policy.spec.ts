@@ -176,6 +176,23 @@ function observation(
 }
 
 describe('v0.7 actor-neutral research, talent, and finance policy', () => {
+  it('accepts finite negative cash as a valid distressed-company observation', () => {
+    expect(
+      planV07ResearchTalentFinance(
+        observation({ cash: -1, capital: capital({ stage: 'growth' }) }),
+        DOCTRINE,
+        new FounderControlOfferSelector(),
+      ),
+    ).toEqual([]);
+    expect(
+      planV07ResearchTalentFinance(
+        observation({ cash: -1 }),
+        DOCTRINE,
+        new FounderControlOfferSelector(),
+      ),
+    ).toEqual([{ type: 'startFundingRound', stage: 'series-a' }]);
+  });
+
   it('uses one shared stage law and starts the next eligible round once', () => {
     expect(nextStartupFundingStage('founder')).toBe('series-a');
     expect(nextStartupFundingStage('series-a')).toBe('series-b');

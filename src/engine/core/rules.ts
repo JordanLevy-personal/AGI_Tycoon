@@ -32,7 +32,10 @@ import type {
   SyntheticDataRules,
 } from '../data/contracts.js';
 import type { Segment } from '../types.js';
-import type { StartupValuationRules } from '../company/contracts.js';
+import type {
+  FundingRoundRules,
+  StartupValuationRules,
+} from '../company/contracts.js';
 import type { ResearchProgramRules } from '../research/contracts.js';
 import type {
   AggregateTalentDomainState,
@@ -98,15 +101,7 @@ export interface FinanceRules {
     readonly maximumUserAssetValue: number;
   };
   readonly startupRounds: {
-    readonly limits: {
-      readonly maximumRounds: number;
-      readonly maximumOffersPerRound: number;
-      readonly maximumTranchesPerOffer: number;
-      readonly maximumSecurityClasses: number;
-      readonly maximumHoldings: number;
-      readonly maximumAgreements: number;
-      readonly maximumRoundSequence: number;
-    };
+    readonly lifecycle: FundingRoundRules;
     readonly valuation: StartupValuationRules;
   };
 }
@@ -282,7 +277,9 @@ function freezeRuleset(rules: Ruleset): Ruleset {
         ? Object.freeze({ ...rules.finance.userQuality })
         : undefined,
       startupRounds: Object.freeze({
-        limits: Object.freeze({ ...rules.finance.startupRounds.limits }),
+        lifecycle: Object.freeze({
+          ...rules.finance.startupRounds.lifecycle,
+        }),
         valuation: Object.freeze({
           ...rules.finance.startupRounds.valuation,
           stageBaseValuations: Object.freeze({
@@ -916,14 +913,16 @@ const FUNDED_RESEARCH_RULES = {
 } as const satisfies ResearchRules['fundedPrograms'];
 
 const STARTUP_ROUND_RULES = {
-  limits: {
+  lifecycle: {
+    version: 'v0.7',
     maximumRounds: 3,
     maximumOffersPerRound: 4,
     maximumTranchesPerOffer: 4,
     maximumSecurityClasses: 8,
     maximumHoldings: 32,
-    maximumAgreements: 3,
-    maximumRoundSequence: 1_000_000,
+    maximumAcceptedAgreements: 3,
+    maximumRoundSequence: 9_999,
+    maximumBoardSeats: 7,
   },
   valuation: {
     stageBaseValuations: {

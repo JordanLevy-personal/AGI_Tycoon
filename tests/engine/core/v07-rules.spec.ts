@@ -52,8 +52,16 @@ describe('v0.7 versioned research, talent, and finance laws', () => {
       challenger.research.fundedPrograms.limits.maximumPrograms,
     );
     expect(
-      challenger.finance.startupRounds.limits.maximumSecurityClasses,
+      challenger.finance.startupRounds.lifecycle.maximumSecurityClasses,
     ).toBeGreaterThanOrEqual(3);
+    expect(challenger.finance.startupRounds.lifecycle).toMatchObject({
+      version: 'v0.7',
+      maximumRounds: 3,
+      maximumOffersPerRound: 4,
+      maximumTranchesPerOffer: 4,
+      maximumAcceptedAgreements: 3,
+      maximumBoardSeats: 7,
+    });
     expect(
       challenger.finance.startupRounds.valuation.maximumValuation,
     ).toBeGreaterThan(

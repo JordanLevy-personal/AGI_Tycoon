@@ -18,6 +18,7 @@ import type {
   OwnershipBreakdown,
   StartupStage,
 } from '../../engine/company/contracts';
+import { nextStartupFundingStage } from '../../engine/strategy/ActorResearchTalentFinancePolicy';
 import { resolveRuleset, type FinanceRules } from '../../engine/core/rules';
 import { currentDay } from '../../engine/state';
 import type { DayStats, GameState, PlayerAction } from '../../engine/types';
@@ -329,19 +330,6 @@ function stageLabel(stage: FundingStage | StartupStage): string {
     .join(' ');
 }
 
-function nextFundingStage(stage: StartupStage): FundingStage | undefined {
-  switch (stage) {
-    case 'founder':
-      return 'series-a';
-    case 'series-a':
-      return 'series-b';
-    case 'series-b':
-      return 'growth';
-    case 'growth':
-      return undefined;
-  }
-}
-
 function activeOrLatestRound(
   capital: Readonly<CompanyCapitalState>,
 ): Readonly<FundingRound> | undefined {
@@ -358,7 +346,7 @@ export function StartupFundingPanel({
   act,
 }: StartupFundingPanelProps) {
   const round = activeOrLatestRound(capital);
-  const nextStage = nextFundingStage(capital.stage);
+  const nextStage = nextStartupFundingStage(capital.stage);
   const canStart =
     capital.activeRoundId === undefined &&
     nextStage !== undefined &&
@@ -526,15 +514,27 @@ export function OpenFundingRound({
   readonly round: Readonly<FundingRound>;
   readonly act: Act;
 }) {
-  const availableOffers = round.offers.filter(
-    (offer) => day <= offer.expiresDay,
+  const offerRows = round.offers.map((offer) => ({
+    offer,
+    projection: buildFundingRoundProjection({
+      day,
+      capital,
+      roundId: round.id,
+      offerId: offer.id,
+    }),
+  }));
+  const availableOffers = offerRows.filter(
+    ({ projection }) => projection.kind === 'ready',
   );
-  const defaultOfferId = availableOffers[0]?.id;
+  const defaultOfferId = availableOffers[0]?.offer.id;
 
   const acceptSelectedOffer = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const offerId = selectedOfferId(event.currentTarget);
-    if (offerId) act({ type: 'acceptFunding', offerId });
+    const selected = offerRows.find(({ offer }) => offer.id === offerId);
+    if (selected?.projection.kind === 'ready') {
+      act({ type: 'acceptFunding', offerId: selected.offer.id });
+    }
   };
 
   return (
@@ -548,8 +548,8 @@ export function OpenFundingRound({
         <fieldset>
           <legend>SELECT AN INVESTOR OFFER</legend>
           <div style={{ display: 'grid', gap: 12 }}>
-            {round.offers.map((offer) => {
-              const expired = day > offer.expiresDay;
+            {offerRows.map(({ offer, projection }) => {
+              const unavailable = projection.kind === 'unavailable';
               return (
                 <div
                   key={`${offer.id}:${defaultOfferId ?? 'none'}`}
@@ -575,20 +575,23 @@ export function OpenFundingRound({
                       type="radio"
                       value={offer.id}
                       defaultChecked={offer.id === defaultOfferId}
-                      disabled={expired}
-                      required={!expired}
+                      disabled={unavailable}
+                      required={!unavailable}
                     />
                     <strong>{offer.investorId}</strong>
                     <span className="num">
                       {money(totalInvestment(offer))} total
                     </span>
-                    {expired ? <span className="chip neg">EXPIRED</span> : null}
+                    {unavailable ? (
+                      <span className="chip neg">UNAVAILABLE</span>
+                    ) : null}
                   </label>
                   <FundingOfferProjection
                     day={day}
                     capital={capital}
                     round={round}
                     offer={offer}
+                    projection={projection}
                     initiallyOpen={offer.id === defaultOfferId}
                   />
                 </div>
@@ -607,8 +610,7 @@ export function OpenFundingRound({
           </button>
         ) : (
           <div className="neg" style={{ marginTop: 12 }}>
-            All term sheets have expired. This round closes on D
-            {round.closesDay}.
+            No term sheet can be accepted. Review the reason on each offer.
           </div>
         )}
       </form>
@@ -742,20 +744,24 @@ function FundingOfferProjection({
   capital,
   round,
   offer,
+  projection: suppliedProjection,
   initiallyOpen,
 }: {
   readonly day: number;
   readonly capital: Readonly<CompanyCapitalState>;
   readonly round: Readonly<FundingRound>;
   readonly offer: Readonly<FundingRoundOffer>;
+  readonly projection?: FundingRoundProjection;
   readonly initiallyOpen: boolean;
 }) {
-  const projection: FundingRoundProjection = buildFundingRoundProjection({
-    day,
-    capital,
-    roundId: round.id,
-    offerId: offer.id,
-  });
+  const projection: FundingRoundProjection =
+    suppliedProjection ??
+    buildFundingRoundProjection({
+      day,
+      capital,
+      roundId: round.id,
+      offerId: offer.id,
+    });
   if (projection.kind === 'unavailable') {
     return <div className="dim">{projection.reason}</div>;
   }
@@ -968,10 +974,16 @@ function ownershipByHolder(
 
 function ProjectionCapTable({ view }: { readonly view: FundingRoundView }) {
   const before = ownershipByHolder(view.capTable.before);
+  const proFormaPreMoney = ownershipByHolder(view.capTable.proFormaPreMoney);
   const immediate = ownershipByHolder(view.capTable.immediate);
   const fullyFunded = ownershipByHolder(view.capTable.fullyFunded);
   const holders = [
-    ...new Set([...before.keys(), ...immediate.keys(), ...fullyFunded.keys()]),
+    ...new Set([
+      ...before.keys(),
+      ...proFormaPreMoney.keys(),
+      ...immediate.keys(),
+      ...fullyFunded.keys(),
+    ]),
   ];
   return (
     <section aria-label="Cap table and dilution projection">
@@ -983,6 +995,27 @@ function ProjectionCapTable({ view }: { readonly view: FundingRoundView }) {
         <span className="num">{percentExact(view.dilution.fullyFunded)}</span>{' '}
         after all milestones.
       </div>
+      {view.optionPool ? (
+        <section aria-label="Option pool top-up" style={{ marginBottom: 12 }}>
+          <div className="panel-title">OPTION POOL TOP-UP</div>
+          <MetricGrid>
+            <Metric
+              label="Target pre-money ownership"
+              value={percentExact(
+                view.optionPool.targetPreMoneyOwnershipFraction,
+              )}
+            />
+            <Metric
+              label="Added option shares"
+              value={view.optionPool.addedShares.toLocaleString('en-US')}
+            />
+            <Metric
+              label="Dilution borne by"
+              value={view.optionPool.dilutionBearerHolderIds.join(', ')}
+            />
+          </MetricGrid>
+        </section>
+      ) : null}
       <TableRegion label="Projected cap table">
         <table className="data-table">
           <caption>Projected cap table</caption>
@@ -990,6 +1023,7 @@ function ProjectionCapTable({ view }: { readonly view: FundingRoundView }) {
             <tr>
               <th>HOLDER</th>
               <th className="num">BEFORE</th>
+              <th className="num">PRO FORMA PRE-MONEY</th>
               <th className="num">ON CLOSE</th>
               <th className="num">ALL MILESTONES</th>
             </tr>
@@ -1000,6 +1034,9 @@ function ProjectionCapTable({ view }: { readonly view: FundingRoundView }) {
                 <td>{holderId}</td>
                 <td className="num">
                   {percentExact(before.get(holderId) ?? 0)}
+                </td>
+                <td className="num">
+                  {percentExact(proFormaPreMoney.get(holderId) ?? 0)}
                 </td>
                 <td className="num">
                   {percentExact(immediate.get(holderId) ?? 0)}

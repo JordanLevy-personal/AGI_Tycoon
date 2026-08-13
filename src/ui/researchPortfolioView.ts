@@ -51,6 +51,48 @@ export interface ResearchProgramView {
   readonly completionEffects: readonly ResearchEffect[];
 }
 
+export interface ResearchPrerequisiteView {
+  readonly definitionId: string;
+  readonly name: string;
+  readonly complete: boolean;
+}
+
+export type ResearchOpportunityActionView =
+  | {
+      readonly kind: 'start' | 'resume';
+      readonly enabled: true;
+      readonly reason?: undefined;
+    }
+  | {
+      readonly kind: 'start' | 'resume';
+      readonly enabled: false;
+      readonly reason: string;
+    }
+  | {
+      readonly kind: 'pause';
+      readonly enabled: true;
+      readonly reason?: undefined;
+    }
+  | {
+      readonly kind: 'complete';
+      readonly enabled: false;
+      readonly reason: string;
+    };
+
+export interface ResearchOpportunityView {
+  readonly definitionId: string;
+  readonly name: string;
+  readonly programId?: string;
+  readonly status: ResearchProgramStatus | 'not-started';
+  readonly prerequisites: readonly ResearchPrerequisiteView[];
+  readonly action: ResearchOpportunityActionView;
+}
+
+export interface ResearchViewLimits {
+  readonly maximumPrograms: number;
+  readonly maximumActivePrograms: number;
+}
+
 export interface TalentDomainView {
   readonly domain: TalentDomain;
   readonly headcount: number;
@@ -76,6 +118,7 @@ export interface ResearchPortfolioView {
   readonly day: number;
   readonly hasSettlement: boolean;
   readonly programs: readonly ResearchProgramView[];
+  readonly opportunities: readonly ResearchOpportunityView[];
   readonly talent: AggregateTalentView;
 }
 
@@ -84,6 +127,7 @@ export interface BuildResearchPortfolioViewInput {
   readonly actorId?: string;
   readonly day: number;
   readonly definitions: readonly ResearchProgramDefinition[];
+  readonly limits: ResearchViewLimits;
   /** Durable state keeps the screen useful before the first settled day. */
   readonly portfolio?: Readonly<ResearchPortfolioState>;
   readonly talent?: Readonly<AggregateTalentState>;
@@ -108,10 +152,128 @@ function definitionKey(
   return `${definitionId}\u0000${definitionVersion}`;
 }
 
+function requirePositiveLimit(value: number, label: string): void {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new RangeError(`${label} must be a positive integer.`);
+  }
+}
+
+function activeProgramLimitReason(maximumActivePrograms: number): string {
+  return `All ${maximumActivePrograms} active program slots are in use. Pause one program before starting or resuming another.`;
+}
+
+function buildResearchOpportunities(
+  definitions: readonly ResearchProgramDefinition[],
+  portfolio: Readonly<ResearchPortfolioState>,
+  limits: ResearchViewLimits,
+): readonly ResearchOpportunityView[] {
+  requirePositiveLimit(limits.maximumPrograms, 'Maximum research programs');
+  requirePositiveLimit(
+    limits.maximumActivePrograms,
+    'Maximum active research programs',
+  );
+  if (limits.maximumActivePrograms > limits.maximumPrograms) {
+    throw new RangeError(
+      'Maximum active research programs cannot exceed the portfolio limit.',
+    );
+  }
+
+  const definitionsById = new Map(
+    definitions.map((definition) => [definition.id, definition] as const),
+  );
+  const programsByDefinition = new Map(
+    portfolio.programs.map(
+      (program) => [program.definitionId, program] as const,
+    ),
+  );
+  const completedDefinitionIds = new Set(
+    portfolio.programs
+      .filter((program) => program.completedDay !== undefined)
+      .map((program) => program.definitionId),
+  );
+  const activeProgramCount = portfolio.programs.filter(
+    (program) => program.active && program.completedDay === undefined,
+  ).length;
+  const atPortfolioLimit = portfolio.programs.length >= limits.maximumPrograms;
+  const atActiveLimit = activeProgramCount >= limits.maximumActivePrograms;
+
+  return definitions.map((definition): ResearchOpportunityView => {
+    const program = programsByDefinition.get(definition.id);
+    const prerequisites = definition.prerequisiteDefinitionIds.map(
+      (definitionId): ResearchPrerequisiteView => {
+        const prerequisite = definitionsById.get(definitionId);
+        if (!prerequisite) {
+          throw new Error(
+            `Research view cannot find prerequisite definition ${definitionId}.`,
+          );
+        }
+        return {
+          definitionId,
+          name: prerequisite.name,
+          complete: completedDefinitionIds.has(definitionId),
+        };
+      },
+    );
+    const missingPrerequisites = prerequisites.filter(
+      ({ complete }) => !complete,
+    );
+    const missingReason =
+      missingPrerequisites.length === 0
+        ? undefined
+        : `Complete prerequisites: ${missingPrerequisites
+            .map(({ name }) => name)
+            .join(', ')}.`;
+
+    if (program?.completedDay !== undefined || program?.status === 'complete') {
+      return {
+        definitionId: definition.id,
+        name: definition.name,
+        programId: program.id,
+        status: 'complete',
+        prerequisites,
+        action: {
+          kind: 'complete',
+          enabled: false,
+          reason: 'This program is complete.',
+        },
+      };
+    }
+    if (program?.active) {
+      return {
+        definitionId: definition.id,
+        name: definition.name,
+        programId: program.id,
+        status: program.status,
+        prerequisites,
+        action: { kind: 'pause', enabled: true },
+      };
+    }
+
+    const kind = program ? 'resume' : 'start';
+    const reason = atActiveLimit
+      ? activeProgramLimitReason(limits.maximumActivePrograms)
+      : !program && atPortfolioLimit
+        ? `The research portfolio is at its ${limits.maximumPrograms}-program limit.`
+        : missingReason;
+    const action: ResearchOpportunityActionView =
+      reason === undefined
+        ? { kind, enabled: true }
+        : { kind, enabled: false, reason };
+    return {
+      definitionId: definition.id,
+      name: definition.name,
+      ...(program === undefined ? {} : { programId: program.id }),
+      status: program?.status ?? 'not-started',
+      prerequisites,
+      action,
+    };
+  });
+}
+
 /**
  * Prepare the research screen from durable actor state and, when available,
- * one canonical actor-day settlement. The builder copies facts only. It does
- * not allocate or settle resources.
+ * one canonical actor-day settlement. The builder derives display action
+ * availability from supplied limits, but does not allocate or settle resources.
  */
 export function buildResearchPortfolioView(
   input: BuildResearchPortfolioViewInput,
@@ -130,6 +292,11 @@ export function buildResearchPortfolioView(
       'Research view requires a settlement or durable actor, portfolio, and talent state.',
     );
   }
+  const opportunities = buildResearchOpportunities(
+    input.definitions,
+    portfolio,
+    input.limits,
+  );
   if (!input.settlement) {
     const programViews = portfolio.programs.map(
       (program): ResearchProgramView => {
@@ -181,6 +348,7 @@ export function buildResearchPortfolioView(
       day: input.day,
       hasSettlement: false,
       programs: programViews,
+      opportunities,
       talent: {
         providerId: talent.providerId,
         salaryPerDay: talent.domains.reduce(
@@ -269,6 +437,7 @@ export function buildResearchPortfolioView(
     day: input.day,
     hasSettlement: true,
     programs: programViews,
+    opportunities,
     talent: {
       providerId: talent.providerId,
       salaryPerDay: -input.settlement.salaryCashContribution,

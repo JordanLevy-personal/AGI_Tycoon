@@ -216,12 +216,15 @@ describe('v0.7 Research tab', () => {
       day: fixture.evidence.day,
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
       settlement: fixture.evidence.research!,
+      limits: RULES.research.fundedPrograms.limits,
     });
     const actions: PlayerAction[] = [];
     const card = FundedResearchProgramCard({
       definition: ALIGNMENT,
       program: view.programs[0],
-      prerequisitesComplete: true,
+      opportunity: view.opportunities.find(
+        ({ definitionId }) => definitionId === ALIGNMENT.id,
+      )!,
       hasSettlement: true,
       act: (action) => {
         actions.push(action);
@@ -276,6 +279,7 @@ describe('v0.7 Research tab', () => {
       day: fixture.evidence.day,
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
       settlement: fixture.evidence.research!,
+      limits: RULES.research.fundedPrograms.limits,
     });
     const actions: PlayerAction[] = [];
     const act = (action: PlayerAction) => {
@@ -284,7 +288,10 @@ describe('v0.7 Research tab', () => {
     };
     const opportunity = FundedResearchProgramCard({
       definition: V07_RESEARCH_PROGRAM_DEFINITIONS[1]!,
-      prerequisitesComplete: true,
+      opportunity: view.opportunities.find(
+        ({ definitionId }) =>
+          definitionId === V07_RESEARCH_PROGRAM_DEFINITIONS[1]!.id,
+      )!,
       hasSettlement: true,
       act,
     });
@@ -329,5 +336,114 @@ describe('v0.7 Research tab', () => {
         headcount: 4,
       },
     ]);
+  });
+
+  it('shows the pure active-cap reason and does not dispatch START or RESUME', () => {
+    const state = createInitialState(707_103, {
+      rulesetId: V07_RULESET_ID,
+    });
+    const portfolio = state.research.portfolio!;
+    const alignment = V07_RESEARCH_PROGRAM_DEFINITIONS.find(
+      ({ id }) => id === 'alignment-control',
+    )!;
+    const activeDefinitions = V07_RESEARCH_PROGRAM_DEFINITIONS.filter(
+      ({ id }) => id !== alignment.id,
+    ).slice(0, RULES.research.fundedPrograms.limits.maximumActivePrograms);
+    portfolio.programs = [
+      ...activeDefinitions.map((definition, index) => ({
+        id: `player-research-${String(index + 1).padStart(6, '0')}`,
+        definitionId: definition.id,
+        definitionVersion: definition.version,
+        createdDay: 1,
+        cashBudgetPerDay: 0,
+        computeBudgetPerDay: 0,
+        requestedTalentCapacity: 0,
+        progress: 0,
+        active: true,
+        status: 'active' as const,
+      })),
+      {
+        id: 'player-research-000005',
+        definitionId: alignment.id,
+        definitionVersion: alignment.version,
+        createdDay: 1,
+        cashBudgetPerDay: 0,
+        computeBudgetPerDay: 0,
+        requestedTalentCapacity: 0,
+        progress: 0,
+        active: false,
+        status: 'planned',
+      },
+    ];
+    portfolio.nextProgramSequence = 6;
+    const view = buildResearchPortfolioView({
+      actorId: 'player',
+      day: 1,
+      definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      portfolio,
+      talent: state.company.talent!,
+      limits: RULES.research.fundedPrograms.limits,
+    });
+    const opportunity = view.opportunities.find(
+      ({ definitionId }) => definitionId === alignment.id,
+    )!;
+    const actions: PlayerAction[] = [];
+    const card = FundedResearchProgramCard({
+      definition: alignment,
+      program: view.programs.find(
+        ({ definitionId }) => definitionId === alignment.id,
+      ),
+      opportunity,
+      hasSettlement: false,
+      act: (action) => {
+        actions.push(action);
+        return [];
+      },
+    });
+    const html = renderToStaticMarkup(card);
+    const resume = findElement(
+      card,
+      (element) =>
+        element.type === 'button' && element.props.children === 'RESUME',
+    );
+    const onResume = resume?.props.onClick as (() => void) | undefined;
+
+    expect(html).toContain(
+      'All 4 active program slots are in use. Pause one program before starting or resuming another.',
+    );
+    expect(html).toMatch(/<button[^>]+disabled=""[^>]*>RESUME<\/button>/);
+    onResume?.();
+    expect(actions).toEqual([]);
+
+    const startOpportunity = view.opportunities.find(
+      ({ definitionId }) => definitionId === 'systems-serving',
+    )!;
+    const startDefinition = V07_RESEARCH_PROGRAM_DEFINITIONS.find(
+      ({ id }) => id === startOpportunity.definitionId,
+    )!;
+    const startCard = FundedResearchProgramCard({
+      definition: startDefinition,
+      opportunity: startOpportunity,
+      hasSettlement: false,
+      act: (action) => {
+        actions.push(action);
+        return [];
+      },
+    });
+    const startForm = findElement(
+      startCard,
+      (element) =>
+        element.props.ariaLabel === `${startDefinition.name} start plan`,
+    );
+    const onStart = startForm?.props.onSubmit as
+      ((event: FormEvent<HTMLFormElement>) => void) | undefined;
+    onStart?.(
+      fakeSubmit({
+        cashBudgetPerDay: startDefinition.usefulCashPerDay,
+        computeBudgetPerDay: startDefinition.usefulComputePerDay,
+        requestedTalentCapacity: startDefinition.talent.usefulCapacity,
+      }),
+    );
+    expect(actions).toEqual([]);
   });
 });

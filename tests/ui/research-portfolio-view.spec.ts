@@ -52,6 +52,7 @@ describe('v0.7 research portfolio pure view', () => {
       definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
       portfolio,
       talent,
+      limits: RULES.research.fundedPrograms.limits,
     });
 
     expect(view.hasSettlement).toBe(false);
@@ -160,6 +161,7 @@ describe('v0.7 research portfolio pure view', () => {
       settlement,
       portfolio: settlement.portfolio,
       talent: currentTalent,
+      limits: RULES.research.fundedPrograms.limits,
     });
 
     expect(view.hasSettlement).toBe(true);
@@ -220,5 +222,152 @@ describe('v0.7 research portfolio pure view', () => {
         ],
       }),
     );
+  });
+
+  it('derives prerequisite, portfolio-cap, active-cap, and existing-status actions', () => {
+    const talent: AggregateTalentState = {
+      providerId: 'aggregate-v1',
+      domains: RULES.talent.openingDomains.map((domain) => ({ ...domain })),
+      pendingHires: [],
+      nextHireSequence: 1,
+    };
+    const empty: ResearchPortfolioState = {
+      programs: [],
+      effectFacts: [],
+      nextProgramSequence: 1,
+    };
+    const prerequisiteView = buildResearchPortfolioView({
+      actorId: 'player',
+      day: 1,
+      definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      portfolio: empty,
+      talent,
+      limits: RULES.research.fundedPrograms.limits,
+    });
+
+    expect(
+      prerequisiteView.opportunities.find(
+        ({ definitionId }) => definitionId === 'automation-research',
+      ),
+    ).toMatchObject({
+      status: 'not-started',
+      prerequisites: [
+        {
+          definitionId: 'architecture-recipes',
+          name: 'Architecture Scaling Recipes',
+          complete: false,
+        },
+      ],
+      action: {
+        kind: 'start',
+        enabled: false,
+        reason: 'Complete prerequisites: Architecture Scaling Recipes.',
+      },
+    });
+
+    const alignment = V07_RESEARCH_PROGRAM_DEFINITIONS.find(
+      ({ id }) => id === 'alignment-control',
+    )!;
+    const oneProgram: ResearchPortfolioState = {
+      programs: [
+        {
+          id: 'player-research-000001',
+          definitionId: alignment.id,
+          definitionVersion: alignment.version,
+          createdDay: 1,
+          cashBudgetPerDay: 0,
+          computeBudgetPerDay: 0,
+          requestedTalentCapacity: 0,
+          progress: 0,
+          active: false,
+          status: 'planned',
+        },
+      ],
+      effectFacts: [],
+      nextProgramSequence: 2,
+    };
+    const portfolioCapView = buildResearchPortfolioView({
+      actorId: 'player',
+      day: 1,
+      definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      portfolio: oneProgram,
+      talent,
+      limits: {
+        ...RULES.research.fundedPrograms.limits,
+        maximumPrograms: 1,
+        maximumActivePrograms: 1,
+      },
+    });
+
+    expect(
+      portfolioCapView.opportunities.find(
+        ({ definitionId }) => definitionId === 'architecture-recipes',
+      )?.action,
+    ).toEqual({
+      kind: 'start',
+      enabled: false,
+      reason: 'The research portfolio is at its 1-program limit.',
+    });
+
+    const activeDefinitions = V07_RESEARCH_PROGRAM_DEFINITIONS.filter(
+      ({ id }) => id !== alignment.id,
+    ).slice(0, RULES.research.fundedPrograms.limits.maximumActivePrograms);
+    const activeCapPortfolio: ResearchPortfolioState = {
+      programs: [
+        ...activeDefinitions.map((definition, index) => ({
+          id: `player-research-${String(index + 1).padStart(6, '0')}`,
+          definitionId: definition.id,
+          definitionVersion: definition.version,
+          createdDay: 1,
+          cashBudgetPerDay: 0,
+          computeBudgetPerDay: 0,
+          requestedTalentCapacity: 0,
+          progress: 0,
+          active: true,
+          status: 'active' as const,
+        })),
+        {
+          id: 'player-research-000005',
+          definitionId: alignment.id,
+          definitionVersion: alignment.version,
+          createdDay: 1,
+          cashBudgetPerDay: 0,
+          computeBudgetPerDay: 0,
+          requestedTalentCapacity: 0,
+          progress: 0,
+          active: false,
+          status: 'planned' as const,
+        },
+      ],
+      effectFacts: [],
+      nextProgramSequence: 6,
+    };
+    const activeCapView = buildResearchPortfolioView({
+      actorId: 'player',
+      day: 1,
+      definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      portfolio: activeCapPortfolio,
+      talent,
+      limits: RULES.research.fundedPrograms.limits,
+    });
+
+    expect(
+      activeCapView.opportunities.find(
+        ({ definitionId }) => definitionId === alignment.id,
+      ),
+    ).toMatchObject({
+      status: 'planned',
+      action: {
+        kind: 'resume',
+        enabled: false,
+        reason:
+          'All 4 active program slots are in use. Pause one program before starting or resuming another.',
+      },
+    });
+    expect(
+      activeCapView.opportunities.find(
+        ({ definitionId }) => definitionId === activeDefinitions[0]!.id,
+      )?.action,
+    ).toEqual({ kind: 'pause', enabled: true });
   });
 });

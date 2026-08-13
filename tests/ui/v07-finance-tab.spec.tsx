@@ -184,6 +184,19 @@ describe('v0.7 Finance tab', () => {
     expect(html).toContain(money(view.valuation.high));
     expect(html).toContain('RUNWAY');
     expect(html).toContain('CAP TABLE AND DILUTION');
+    expect(html).toContain('OPTION POOL TOP-UP');
+    expect(html).toContain('Target pre-money ownership');
+    expect(html).toContain(
+      `${((view.optionPool?.targetPreMoneyOwnershipFraction ?? 0) * 100).toFixed(2)}%`,
+    );
+    expect(html).toContain('Added option shares');
+    expect(html).toContain(
+      (view.optionPool?.addedShares ?? 0).toLocaleString('en-US'),
+    );
+    expect(html).toContain('Dilution borne by');
+    expect(html).toContain(
+      view.optionPool?.dilutionBearerHolderIds.join(', ') ?? '',
+    );
     expect(html).toContain(`${(view.dilution.immediate * 100).toFixed(2)}%`);
     expect(html).toContain(`${(view.dilution.fullyFunded * 100).toFixed(2)}%`);
     expect(html).toContain('1x non-participating');
@@ -195,6 +208,7 @@ describe('v0.7 Finance tab', () => {
     expect(html).toContain('EXIT EXAMPLE');
     expect(html).toContain(money(view.exitExample.proceeds));
     expect(html).toMatch(/<caption>Projected cap table<\/caption>/);
+    expect(html).toContain('PRO FORMA PRE-MONEY');
     expect(html).toMatch(/<caption>Offer tranches and deadlines<\/caption>/);
     expect(html).toMatch(/<caption>Exit payout example<\/caption>/);
     expect(html).toMatch(/aria-live="polite"/);
@@ -221,6 +235,113 @@ describe('v0.7 Finance tab', () => {
     onSubmit?.(fakeSubmit(selected.id));
 
     expect(actions).toEqual([{ type: 'acceptFunding', offerId: selected.id }]);
+  });
+
+  it('disables a stale cap-table offer and does not dispatch acceptance', () => {
+    const fixture = openRoundFixture();
+    const capital = structuredClone(fixture.capital);
+    capital.capTable = {
+      ...capital.capTable,
+      holdings: [
+        ...capital.capTable.holdings,
+        {
+          holderId: 'later-holder',
+          securityClassId: 'common',
+          shares: 1_000_000,
+        },
+      ],
+    };
+    const round = capital.rounds.find(({ id }) => id === fixture.round.id)!;
+    const actions: PlayerAction[] = [];
+    const panel = OpenFundingRound({
+      day: currentDay(fixture.open),
+      capital,
+      round,
+      act: (action) => {
+        actions.push(action);
+        return [];
+      },
+    });
+    const html = renderToStaticMarkup(panel);
+    const form = findElement(
+      panel,
+      (element) =>
+        element.type === 'form' &&
+        element.props['aria-label'] === 'Open funding offers',
+    );
+    const onSubmit = form?.props.onSubmit as
+      ((event: FormEvent<HTMLFormElement>) => void) | undefined;
+
+    expect(html).toContain(
+      'This funding offer is stale for the current cap table.',
+    );
+    expect(html).toMatch(
+      new RegExp(`id="funding-offer-${fixture.offer.id}"[^>]+disabled=""`),
+    );
+    onSubmit?.(fakeSubmit(fixture.offer.id));
+    expect(actions).toEqual([]);
+  });
+
+  it('disables an offer with a missed milestone and does not dispatch acceptance', () => {
+    const fixture = openRoundFixture();
+    const capital = structuredClone(fixture.capital);
+    const roundIndex = capital.rounds.findIndex(
+      ({ id }) => id === fixture.round.id,
+    );
+    const sourceRound = capital.rounds[roundIndex]!;
+    capital.rounds[roundIndex] = {
+      ...sourceRound,
+      offers: sourceRound.offers.map((offer) =>
+        offer.id === fixture.offer.id
+          ? {
+              ...offer,
+              tranches: offer.tranches.map((tranche) =>
+                tranche.condition.kind === 'milestone'
+                  ? {
+                      ...tranche,
+                      condition: {
+                        kind: 'milestone' as const,
+                        milestone: {
+                          ...tranche.condition.milestone,
+                          deadlineDay: currentDay(fixture.open) - 1,
+                        },
+                      },
+                    }
+                  : tranche,
+              ),
+            }
+          : offer,
+      ),
+    };
+    const round = capital.rounds[roundIndex]!;
+    const actions: PlayerAction[] = [];
+    const panel = OpenFundingRound({
+      day: currentDay(fixture.open),
+      capital,
+      round,
+      act: (action) => {
+        actions.push(action);
+        return [];
+      },
+    });
+    const html = renderToStaticMarkup(panel);
+    const form = findElement(
+      panel,
+      (element) =>
+        element.type === 'form' &&
+        element.props['aria-label'] === 'Open funding offers',
+    );
+    const onSubmit = form?.props.onSubmit as
+      ((event: FormEvent<HTMLFormElement>) => void) | undefined;
+
+    expect(html).toContain(
+      'This funding offer has a missed milestone deadline.',
+    );
+    expect(html).toMatch(
+      new RegExp(`id="funding-offer-${fixture.offer.id}"[^>]+disabled=""`),
+    );
+    onSubmit?.(fakeSubmit(fixture.offer.id));
+    expect(actions).toEqual([]);
   });
 
   it('keeps accepted and failed round outcomes legible and starts the correct next stage', () => {

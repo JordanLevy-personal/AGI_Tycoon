@@ -25,7 +25,9 @@ import { money, num } from '../format';
 import {
   buildResearchPortfolioView,
   type AggregateTalentView,
+  type ResearchOpportunityView,
   type ResearchProgramView,
+  type ResearchViewLimits,
 } from '../researchPortfolioView';
 import { useGame } from '../store';
 
@@ -79,6 +81,7 @@ export function ResearchTabContent({
       state={state}
       act={act}
       lastResearchTalentFinance={lastResearchTalentFinance}
+      limits={rules.research.fundedPrograms.limits}
     />
   ) : (
     <LegacyResearchTab />
@@ -138,10 +141,13 @@ function LegacyResearchTab() {
 
 type ResearchAct = (action: PlayerAction) => string[];
 
-const RESEARCH_DEFINITION_NAMES: ReadonlyMap<string, string> = new Map(
+const V07_RESEARCH_DEFINITIONS_BY_ID: ReadonlyMap<
+  string,
+  ResearchProgramDefinition
+> = new Map(
   V07_RESEARCH_PROGRAM_DEFINITIONS.map((definition) => [
     definition.id,
-    definition.name,
+    definition,
   ]),
 );
 
@@ -160,7 +166,8 @@ function FundedResearchTab({
   state,
   act,
   lastResearchTalentFinance,
-}: ResearchTabContentProps) {
+  limits,
+}: ResearchTabContentProps & { readonly limits: ResearchViewLimits }) {
   const portfolio = state.research.portfolio;
   const talent = state.company.talent;
   if (!portfolio || !talent) {
@@ -187,14 +194,10 @@ function FundedResearchTab({
     portfolio,
     talent,
     settlement: latestSettlement,
+    limits,
   });
   const programsByDefinition = new Map(
     view.programs.map((program) => [program.definitionId, program]),
-  );
-  const completedDefinitions = new Set(
-    view.programs
-      .filter((program) => program.status === 'complete')
-      .map((program) => program.definitionId),
   );
 
   return (
@@ -220,18 +223,22 @@ function FundedResearchTab({
             gap: 12,
           }}
         >
-          {V07_RESEARCH_PROGRAM_DEFINITIONS.map((definition) => {
-            const program = programsByDefinition.get(definition.id);
-            const prerequisitesComplete =
-              definition.prerequisiteDefinitionIds.every((id) =>
-                completedDefinitions.has(id),
+          {view.opportunities.map((opportunity) => {
+            const definition = V07_RESEARCH_DEFINITIONS_BY_ID.get(
+              opportunity.definitionId,
+            );
+            if (!definition) {
+              throw new Error(
+                `Research tab cannot find definition ${opportunity.definitionId}.`,
               );
+            }
+            const program = programsByDefinition.get(definition.id);
             return (
               <FundedResearchProgramCard
                 key={definition.id}
                 definition={definition}
                 program={program}
-                prerequisitesComplete={prerequisitesComplete}
+                opportunity={opportunity}
                 hasSettlement={program?.bottlenecks !== undefined}
                 act={act}
               />
@@ -254,7 +261,7 @@ function FundedResearchTab({
 interface FundedResearchProgramCardProps {
   readonly definition: ResearchProgramDefinition;
   readonly program?: ResearchProgramView;
-  readonly prerequisitesComplete: boolean;
+  readonly opportunity: ResearchOpportunityView;
   readonly hasSettlement: boolean;
   readonly act: ResearchAct;
 }
@@ -262,19 +269,18 @@ interface FundedResearchProgramCardProps {
 export function FundedResearchProgramCard({
   definition,
   program,
-  prerequisitesComplete,
+  opportunity,
   hasSettlement,
   act,
 }: FundedResearchProgramCardProps) {
   const complete = program?.status === 'complete';
-  const status = program
-    ? program.status.replaceAll('-', ' ').toUpperCase()
-    : prerequisitesComplete
-      ? 'AVAILABLE'
-      : 'LOCKED';
-  const prerequisiteNames = definition.prerequisiteDefinitionIds.map(
-    (id) => RESEARCH_DEFINITION_NAMES.get(id) ?? id,
-  );
+  const status =
+    opportunity.status === 'not-started'
+      ? opportunity.action.enabled
+        ? 'AVAILABLE'
+        : 'LOCKED'
+      : opportunity.status.replaceAll('-', ' ').toUpperCase();
+  const prerequisiteNames = opportunity.prerequisites.map(({ name }) => name);
   const progress = program?.progress.completed ?? 0;
   const progressPercent = Math.min(
     100,
@@ -311,6 +317,12 @@ export function FundedResearchProgramCard({
 
   function submitNewProgram(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (
+      opportunity.action.kind !== 'start' ||
+      !opportunity.action.enabled
+    ) {
+      return;
+    }
     act({
       type: 'startResearchProgram',
       definitionId: definition.id,
@@ -330,7 +342,7 @@ export function FundedResearchProgramCard({
     <article
       aria-label={definition.name}
       style={{
-        border: `1px solid ${complete ? COLORS.green : program ? COLORS.cyan : prerequisitesComplete ? COLORS.amber : COLORS.grid}`,
+        border: `1px solid ${complete ? COLORS.green : program ? COLORS.cyan : opportunity.action.enabled ? COLORS.amber : COLORS.grid}`,
         borderRadius: 8,
         padding: 12,
         background: '#101623',
@@ -431,29 +443,58 @@ export function FundedResearchProgramCard({
               <button
                 className="btn"
                 type="button"
-                onClick={() =>
+                disabled={!opportunity.action.enabled}
+                aria-describedby={
+                  opportunity.action.reason
+                    ? `${program.programId}-action-reason`
+                    : undefined
+                }
+                onClick={() => {
+                  if (
+                    !opportunity.action.enabled ||
+                    (opportunity.action.kind !== 'resume' &&
+                      opportunity.action.kind !== 'pause')
+                  ) {
+                    return;
+                  }
                   act({
                     type: 'setResearchProgramActive',
                     programId: program.programId,
-                    active: program.status === 'planned',
-                  })
-                }
+                    active: opportunity.action.kind === 'resume',
+                  });
+                }}
               >
-                {program.status === 'planned' ? 'RESUME' : 'PAUSE'}
+                {opportunity.action.kind === 'resume' ? 'RESUME' : 'PAUSE'}
               </button>
+              {opportunity.action.reason ? (
+                <div
+                  className="warn"
+                  id={`${program.programId}-action-reason`}
+                  role="status"
+                >
+                  {opportunity.action.reason}
+                </div>
+              ) : null}
             </>
           ) : null}
         </>
       ) : (
-        <ResearchResourceForm
-          ariaLabel={`${definition.name} start plan`}
-          cash={definition.usefulCashPerDay}
-          compute={definition.usefulComputePerDay}
-          talent={definition.talent.usefulCapacity}
-          disabled={!prerequisitesComplete}
-          submitLabel="START PROGRAM"
-          onSubmit={submitNewProgram}
-        />
+        <>
+          <ResearchResourceForm
+            ariaLabel={`${definition.name} start plan`}
+            cash={definition.usefulCashPerDay}
+            compute={definition.usefulComputePerDay}
+            talent={definition.talent.usefulCapacity}
+            disabled={!opportunity.action.enabled}
+            submitLabel="START PROGRAM"
+            onSubmit={submitNewProgram}
+          />
+          {opportunity.action.reason ? (
+            <div className="warn" role="status">
+              {opportunity.action.reason}
+            </div>
+          ) : null}
+        </>
       )}
     </article>
   );

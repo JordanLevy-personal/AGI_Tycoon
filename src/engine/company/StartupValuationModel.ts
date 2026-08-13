@@ -115,6 +115,32 @@ function bounded(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));
 }
 
+function sumContributions(
+  contributions: readonly ValuationContribution[],
+): number {
+  return contributions.reduce(
+    (sum, current) => sum + current.amount,
+    0,
+  );
+}
+
+function boundContribution(
+  before: number,
+  base: number,
+  contributions: readonly ValuationContribution[],
+): ValuationContribution {
+  const contributionSum = sumContributions(contributions);
+  let amount = base - before - contributionSum;
+  for (let correction = 0; correction < 4; correction += 1) {
+    const tracedBase = before + (contributionSum + amount);
+    if (tracedBase === base) {
+      return contribution('valuation-bound', 'Valuation bound', amount);
+    }
+    amount += base - tracedBase;
+  }
+  throw new Error('Valuation contributions do not reconcile');
+}
+
 function valuationFor(
   input: FinanceSnapshot,
   rules: StartupValuationRules,
@@ -180,23 +206,14 @@ function valuationFor(
       -before * input.risk * rules.riskStageWeight,
     ),
   ];
-  const unboundedBase = contributions.reduce(
-    (value, current) => value + current.amount,
-    before,
-  );
+  const unboundedBase = before + sumContributions(contributions);
   requireFinite(unboundedBase, 'Unbounded valuation');
   const base = bounded(
     unboundedBase,
     rules.minimumValuation,
     rules.maximumValuation,
   );
-  contributions.push(
-    contribution(
-      'valuation-bound',
-      'Valuation bound',
-      base - unboundedBase,
-    ),
-  );
+  contributions.push(boundContribution(before, base, contributions));
   const low = bounded(
     base * (1 - rules.lowDiscount),
     rules.minimumValuation,

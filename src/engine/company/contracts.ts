@@ -339,6 +339,35 @@ export interface FundingRoundSystem {
   ): CompanyCapitalState;
 }
 
+/** Injected balance values for the first two normal startup investor offers. */
+export interface FundingPolicyRules {
+  readonly version: 'v0.7';
+  readonly offerLifetimeDays: number;
+  readonly minimumOnCloseInvestment: number;
+  readonly maximumOnCloseInvestment: number;
+  readonly milestoneInvestmentFraction: number;
+  readonly minimumTotalInvestment: number;
+  readonly maximumTotalInvestment: number;
+  readonly founderFriendlyValuationFactor: number;
+  readonly protectiveValuationFactor: number;
+  readonly milestoneMonthlyActiveUserGrowthFactor: number;
+  readonly milestoneDeadlineDays: number;
+}
+
+export interface FundingPolicyInput {
+  readonly snapshot: FinanceSnapshot;
+  readonly valuation: ValuationExplanation;
+  readonly capital: Readonly<CompanyCapitalState>;
+  readonly round: Readonly<FundingRound>;
+  /** One seeded stream supplied by the engine or a deterministic test. */
+  readonly rng: () => number;
+}
+
+/** Offer creation is substitutable; legal settlement stays in FundingRoundSystem. */
+export interface FundingPolicy {
+  createOffers(input: FundingPolicyInput): readonly FundingRoundOffer[];
+}
+
 function freezeInPlace(value: unknown): void {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return;
   for (const child of Object.values(value as Record<string, unknown>)) {

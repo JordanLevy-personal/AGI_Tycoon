@@ -156,8 +156,12 @@ differently. The next depth comes from:
    open rounds and funds or cancels accepted milestone tranches from public
    actor evidence, returning proceeds for central attribution. Player/rival
    parity, one-time settlement, missed deadlines, and frozen v0.6 behavior are
-   focused-Green. Offer generation, telemetry, and product presentation remain
-   in flight.
+   focused-Green. The pure `FundingPolicy` dependency is now Green: it creates
+   two distinct, seeded, stage-valid offers from the same public snapshot and
+   exact valuation explanation for player and rival startups. The round system
+   validates every generated legal term; no policy can add cash or shares.
+   Daily publication, autonomous selection, telemetry, and product
+   presentation remain in flight.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

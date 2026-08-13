@@ -33,6 +33,7 @@ import type {
 } from '../data/contracts.js';
 import type { Segment } from '../types.js';
 import type {
+  FundingPolicyRules,
   FundingRoundRules,
   StartupValuationRules,
 } from '../company/contracts.js';
@@ -103,6 +104,9 @@ export interface FinanceRules {
   readonly startupRounds: {
     readonly lifecycle: FundingRoundRules;
     readonly valuation: StartupValuationRules;
+    readonly policy: FundingPolicyRules;
+    readonly preparationDays: number;
+    readonly roundWindowDays: number;
   };
 }
 
@@ -277,6 +281,8 @@ function freezeRuleset(rules: Ruleset): Ruleset {
         ? Object.freeze({ ...rules.finance.userQuality })
         : undefined,
       startupRounds: Object.freeze({
+        preparationDays: rules.finance.startupRounds.preparationDays,
+        roundWindowDays: rules.finance.startupRounds.roundWindowDays,
         lifecycle: Object.freeze({
           ...rules.finance.startupRounds.lifecycle,
         }),
@@ -285,6 +291,9 @@ function freezeRuleset(rules: Ruleset): Ruleset {
           stageBaseValuations: Object.freeze({
             ...rules.finance.startupRounds.valuation.stageBaseValuations,
           }),
+        }),
+        policy: Object.freeze({
+          ...rules.finance.startupRounds.policy,
         }),
       }),
     }),
@@ -913,6 +922,8 @@ const FUNDED_RESEARCH_RULES = {
 } as const satisfies ResearchRules['fundedPrograms'];
 
 const STARTUP_ROUND_RULES = {
+  preparationDays: 1,
+  roundWindowDays: 30,
   lifecycle: {
     version: 'v0.7',
     maximumRounds: 3,
@@ -947,6 +958,19 @@ const STARTUP_ROUND_RULES = {
     highPremium: 0.25,
     minimumValuation: 1_000_000,
     maximumValuation: 1_000_000_000,
+  },
+  policy: {
+    version: 'v0.7',
+    offerLifetimeDays: 20,
+    minimumOnCloseInvestment: 2_000_000,
+    maximumOnCloseInvestment: 8_000_000,
+    milestoneInvestmentFraction: 0.5,
+    minimumTotalInvestment: 4_000_000,
+    maximumTotalInvestment: 15_000_000,
+    founderFriendlyValuationFactor: 1,
+    protectiveValuationFactor: 0.9,
+    milestoneMonthlyActiveUserGrowthFactor: 1.25,
+    milestoneDeadlineDays: 120,
   },
 } as const satisfies FinanceRules['startupRounds'];
 

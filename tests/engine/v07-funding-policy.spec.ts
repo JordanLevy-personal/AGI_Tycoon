@@ -13,20 +13,7 @@ import { resolveRuleset, V07_RULESET_ID } from '../../src/engine/core/rules';
 import { createRng } from '../../src/engine/rng';
 
 const RULESET = resolveRuleset(V07_RULESET_ID, 'challenger');
-
-const POLICY_RULES = Object.freeze({
-  version: 'v0.7',
-  offerLifetimeDays: 20,
-  minimumOnCloseInvestment: 2_000_000,
-  maximumOnCloseInvestment: 8_000_000,
-  milestoneInvestmentFraction: 0.5,
-  minimumTotalInvestment: 4_000_000,
-  maximumTotalInvestment: 15_000_000,
-  founderFriendlyValuationFactor: 1,
-  protectiveValuationFactor: 0.9,
-  milestoneMonthlyActiveUserGrowthFactor: 1.25,
-  milestoneDeadlineDays: 120,
-} as const satisfies FundingPolicyRules);
+const POLICY_RULES = RULESET.finance.startupRounds.policy;
 
 function capital(): CompanyCapitalState {
   return {

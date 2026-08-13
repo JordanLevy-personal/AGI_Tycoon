@@ -67,6 +67,23 @@ describe('v0.7 versioned research, talent, and finance laws', () => {
     ).toBeGreaterThan(
       challenger.finance.startupRounds.valuation.minimumValuation,
     );
+    expect(challenger.finance.startupRounds).toMatchObject({
+      preparationDays: 1,
+      roundWindowDays: 30,
+      policy: {
+        version: 'v0.7',
+        offerLifetimeDays: 20,
+        minimumOnCloseInvestment: 2_000_000,
+        maximumOnCloseInvestment: 8_000_000,
+        milestoneInvestmentFraction: 0.5,
+        minimumTotalInvestment: 4_000_000,
+        maximumTotalInvestment: 15_000_000,
+        founderFriendlyValuationFactor: 1,
+        protectiveValuationFactor: 0.9,
+        milestoneMonthlyActiveUserGrowthFactor: 1.25,
+        milestoneDeadlineDays: 120,
+      },
+    });
     expect(founder.finance.openingCash).toBeGreaterThan(
       challenger.finance.openingCash,
     );

@@ -1,0 +1,6896 @@
+{
+  "schemaVersion": 4,
+  "gameVersion": "0.6.0-alpha.1",
+  "createdAtIso": "2026-08-12T23:45:00.000Z",
+  "state": {
+    "rulesetId": "v0.6.0",
+    "difficultyId": "challenger",
+    "quarter": 1,
+    "dayOfQuarter": 31,
+    "seed": 707001,
+    "company": {
+      "name": "You",
+      "cash": 30038174.000000037,
+      "gpus": 100,
+      "rentedGpus": 0,
+      "rentals": {},
+      "autoRentedGpus": 0,
+      "hype": 18.945364743718187,
+      "trust": 51.30689166929551,
+      "ownershipFraction": 0.85,
+      "valuation": 25000000,
+      "ecosystem": 0,
+      "sentiment": 50,
+      "momentum": 0
+    },
+    "models": [
+      {
+        "id": "nova-1",
+        "name": "Nova-1",
+        "status": "serving",
+        "stats": {
+          "capability": 30,
+          "knowledge": 36,
+          "alignment": 24,
+          "efficiency": 50,
+          "safety": 50
+        },
+        "paramsB": 10,
+        "baseCapability": 30,
+        "investedPretrainCompute": 31.622776601683793,
+        "investedPosttrainCompute": 0,
+        "dataQuality": 1,
+        "algoEfficiency": 1,
+        "price": 10,
+        "demandBase": 25412.4,
+        "demandMix": {
+          "developers": 0.3817821221136138,
+          "enterprise": 0.27199320016999573,
+          "massMarket": 0.3462246777163904
+        },
+        "releasedQuarter": 0,
+        "releasedDay": 0,
+        "launchPrice": 10,
+        "lifetime": {
+          "revenue": 98174,
+          "cost": 23561.759999999995
+        }
+      }
+    ],
+    "trainingRuns": [],
+    "nextTrainingRunSequence": 1,
+    "research": {
+      "focusNodeId": "quantization",
+      "queue": [],
+      "budgetPerQuarter": 1080000,
+      "progress": {
+        "quantization": 30
+      },
+      "unlocked": [],
+      "multipliers": {
+        "algoEfficiency": 1,
+        "inferenceThroughput": 1,
+        "dataQuality": 1,
+        "postTrainHeadroom": 0.15
+      }
+    },
+    "rivals": [
+      {
+        "id": "frontiermax",
+        "name": "FrontierMax",
+        "strategy": "frontier",
+        "modelName": "FM-1",
+        "modelVersion": 1,
+        "capability": 45,
+        "price": 25,
+        "hype": 56.83609423115456,
+        "momentum": 0,
+        "lastReleaseQuarter": 0,
+        "company": {
+          "cash": 77889656.84761925,
+          "gpus": 220,
+          "rentedGpus": 40,
+          "rentals": {
+            "nimbus": 40
+          },
+          "autoRentedGpus": 0,
+          "hype": 56.83609423115456,
+          "trust": 57.028463138872546,
+          "ownershipFraction": 1,
+          "valuation": 80000000,
+          "ecosystem": 0,
+          "sentiment": 50,
+          "momentum": 0,
+          "autoRent": {
+            "enabled": true,
+            "maxRatePerQuarter": 24000,
+            "maxGpus": 20
+          }
+        },
+        "models": [
+          {
+            "id": "frontiermax-model-1",
+            "name": "FM-1",
+            "status": "serving",
+            "stats": {
+              "capability": 45,
+              "knowledge": 47.25,
+              "alignment": 42.75,
+              "efficiency": 50,
+              "safety": 55
+            },
+            "paramsB": 10,
+            "baseCapability": 45,
+            "investedPretrainCompute": 177.82794100389228,
+            "investedPosttrainCompute": 0,
+            "dataQuality": 1,
+            "algoEfficiency": 1,
+            "price": 25,
+            "demandBase": 49119.840000000004,
+            "demandMix": {
+              "developers": 0.34061593034504994,
+              "enterprise": 0.4089589868370906,
+              "massMarket": 0.2504250828178593
+            },
+            "releasedQuarter": 0,
+            "releasedDay": 0,
+            "launchPrice": 25,
+            "lifetime": {
+              "revenue": 414987.8,
+              "cost": 39838.82879999999
+            }
+          },
+          {
+            "id": "model-2",
+            "name": "FM-2",
+            "status": "training",
+            "stats": {
+              "capability": 0,
+              "knowledge": 0,
+              "alignment": 0,
+              "efficiency": 50,
+              "safety": 50
+            },
+            "paramsB": 12.949903,
+            "baseCapability": 0,
+            "investedPretrainCompute": 0,
+            "investedPosttrainCompute": 0,
+            "dataQuality": 1,
+            "algoEfficiency": 1,
+            "price": 0,
+            "demandBase": 0,
+            "demandMix": {
+              "developers": 0.3,
+              "enterprise": 0.3,
+              "massMarket": 0.4
+            },
+            "lifetime": {
+              "revenue": 0,
+              "cost": 0
+            }
+          }
+        ],
+        "trainingRuns": [
+          {
+            "id": "run-1-1",
+            "kind": "pretrain",
+            "modelId": "model-2",
+            "reservedGpus": 0,
+            "autoReserve": true,
+            "targetGpuDays": 1677,
+            "investedGpuDays": 1243.8053938550004,
+            "runSequence": 1,
+            "plan": {
+              "id": "frontiermax-plan-1",
+              "architectureId": "balanced-dense",
+              "parameterCountB": 12.949903,
+              "tokenBudgetB": 258.998069,
+              "computeBudgetGpuDays": 1677,
+              "dataset": {
+                "slices": [
+                  {
+                    "corpusId": "public-web",
+                    "tokensB": 258.998069
+                  }
+                ],
+                "totalTokensB": 258.998069,
+                "syntheticShare": 0
+              },
+              "objectiveWeights": {
+                "knowledge": 0.35,
+                "reasoning": 0.35,
+                "coding": 0.2,
+                "alignment": 0.1
+              },
+              "allocationPolicyId": "weighted-idle"
+            },
+            "projection": {
+              "p10": {
+                "knowledge": 70.2361,
+                "reasoning": 70.2361,
+                "coding": 60.658451,
+                "alignment": 54.27335
+              },
+              "p50": {
+                "knowledge": 73.162604,
+                "reasoning": 73.162604,
+                "coding": 63.185886,
+                "alignment": 56.53474
+              },
+              "p90": {
+                "knowledge": 76.089108,
+                "reasoning": 76.089108,
+                "coding": 65.713321,
+                "alignment": 58.79613
+              },
+              "confidence": 0.8,
+              "reasons": [
+                {
+                  "code": "parameter-balance",
+                  "message": "The parameter count is near the compute-optimal range for this compute budget."
+                },
+                {
+                  "code": "token-balance",
+                  "message": "The token budget is near the compute-optimal range for this compute budget."
+                },
+                {
+                  "code": "algorithmic-efficiency",
+                  "message": "Algorithmic efficiency changes how much useful work the compute budget can do."
+                },
+                {
+                  "code": "data-quality",
+                  "message": "Data quality changes how much capability the selected training data can support."
+                },
+                {
+                  "code": "architecture-benchmark-factors",
+                  "message": "Balanced Dense applies its benchmark factors to this projection."
+                },
+                {
+                  "code": "selected-dataset-benchmark-bias",
+                  "message": "Only the selected dataset applies benchmark bias to this projection."
+                }
+              ]
+            },
+            "datasetEvidence": {
+              "selection": {
+                "slices": [
+                  {
+                    "corpusId": "public-web",
+                    "tokensB": 258.998069
+                  }
+                ],
+                "totalTokensB": 258.998069,
+                "syntheticShare": 0
+              },
+              "dataQualityFactor": 1,
+              "benchmarkBias": {
+                "knowledge": 1,
+                "reasoning": 1,
+                "coding": 1,
+                "alignment": 1
+              },
+              "segmentBias": {
+                "developers": 1,
+                "enterprise": 1,
+                "massMarket": 1
+              }
+            },
+            "allocation": {
+              "runId": "run-1-1",
+              "sharePercent": 17.272727
+            },
+            "checkpointRecord": {
+              "key": {
+                "actorId": "frontiermax",
+                "runSequence": 1
+              },
+              "targetGpuDays": 1677,
+              "initialLoss": 4,
+              "projectedFinalBenchmarks": {
+                "knowledge": 73.162604,
+                "reasoning": 73.162604,
+                "coding": 63.185886,
+                "alignment": 56.53474
+              },
+              "investedGpuDays": 1243.805393855,
+              "complete": false,
+              "checkpoints": [
+                {
+                  "progress": 0.1,
+                  "investedGpuDays": 167.7,
+                  "loss": 2.963272883,
+                  "projectedBenchmarks": {
+                    "knowledge": 23.136046819,
+                    "reasoning": 23.136046819,
+                    "coding": 19.981131574,
+                    "alignment": 17.877854533
+                  }
+                },
+                {
+                  "progress": 0.25,
+                  "investedGpuDays": 419.25,
+                  "loss": 1.889466211,
+                  "projectedBenchmarks": {
+                    "knowledge": 36.581302,
+                    "reasoning": 36.581302,
+                    "coding": 31.592943,
+                    "alignment": 28.26737
+                  }
+                },
+                {
+                  "progress": 0.5,
+                  "investedGpuDays": 838.5,
+                  "loss": 0.892520641,
+                  "projectedBenchmarks": {
+                    "knowledge": 51.733773418,
+                    "reasoning": 51.733773418,
+                    "coding": 44.679168466,
+                    "alignment": 39.976098027
+                  }
+                }
+              ]
+            },
+            "lastInvestedGpus": 41.505543563
+          }
+        ],
+        "nextTrainingRunSequence": 2,
+        "research": {
+          "focusNodeId": "moe",
+          "queue": [
+            "syntheticData",
+            "longContext"
+          ],
+          "budgetPerQuarter": 1800000,
+          "progress": {
+            "scalingRecipes": 40,
+            "moe": 10
+          },
+          "unlocked": [
+            "scalingRecipes"
+          ],
+          "multipliers": {
+            "algoEfficiency": 1.25,
+            "inferenceThroughput": 1,
+            "dataQuality": 1.08,
+            "postTrainHeadroom": 0.15
+          }
+        },
+        "pendingGpuDeliveries": [],
+        "dataSources": [
+          "refinedCrawl"
+        ],
+        "finance": {
+          "current": {
+            "quarter": 1,
+            "complete": true,
+            "revenue": 414987.8,
+            "opex": 940000.0000000003,
+            "research": 600000,
+            "rent": 293330.9523809524,
+            "dataLicenses": 192000
+          }
+        },
+        "solvency": {
+          "status": "active",
+          "distressedRaises": 0
+        },
+        "decision": {
+          "policyId": "frontier-policy-v2",
+          "cadenceDays": 7,
+          "nextDecisionDay": 33,
+          "modelCounter": 2,
+          "activeProgram": "frontier",
+          "marketMemory": [
+            {
+              "day": 1,
+              "quarter": 1,
+              "marketShare": 0.21275506273335926,
+              "rank": 3,
+              "segmentShares": {
+                "developers": 0.22514204545454544,
+                "enterprise": 0.24651162790697675,
+                "massMarket": 0.18053375196232338
+              },
+              "playerShare": 0.1470123437303283,
+              "leaderActorId": "cheapmind",
+              "leaderShare": 0.22726820037844836
+            },
+            {
+              "day": 30,
+              "quarter": 1,
+              "marketShare": 0.18811835068208832,
+              "rank": 3,
+              "segmentShares": {
+                "developers": 0.17201017811704836,
+                "enterprise": 0.32738244908222275,
+                "massMarket": 0.1200264157173518
+              },
+              "playerShare": 0.0973239891431548,
+              "leaderActorId": "cheapmind",
+              "leaderShare": 0.27800255871115487
+            }
+          ],
+          "lastResponseRuleId": "core-hold",
+          "lastRationale": "FrontierMax stays on its frontier-scale course while the active training run advances.",
+          "healthyServiceDays": 30
+        },
+        "lastDayStats": {
+          "day": 30,
+          "actorId": "frontiermax",
+          "actorKind": "rival",
+          "labName": "FrontierMax",
+          "strategyId": "frontier",
+          "cash": 77889656.84761925,
+          "demandTokens": 545.7760000000001,
+          "servedTokens": 545.7760000000001,
+          "segmentDemand": {
+            "developers": 185.9,
+            "enterprise": 223.2,
+            "massMarket": 136.676
+          },
+          "segmentServed": {
+            "developers": 185.9,
+            "enterprise": 223.2,
+            "massMarket": 136.676
+          },
+          "revenueToday": 13644.4,
+          "costToday": 69066.66666666666,
+          "netToday": -55422.26666666666,
+          "models": [
+            {
+              "modelId": "frontiermax-model-1",
+              "revenue": 13644.4,
+              "cost": 1309.8624000000002
+            }
+          ],
+          "degradation": 0,
+          "ownedGpus": 220,
+          "rentedGpus": 40,
+          "reservedGpus": 41.505543563,
+          "freeGpus": 218.494456437,
+          "gpusServing": 19.647936,
+          "gpusRequested": 19.647936,
+          "trust": 57.028463138872546,
+          "trustDelta": 0.06867505995204226,
+          "sentiment": 50,
+          "momentum": 0
+        }
+      },
+      {
+        "id": "cheapmind",
+        "name": "CheapMind",
+        "strategy": "cheap",
+        "modelName": "CM-1",
+        "modelVersion": 1,
+        "capability": 28,
+        "price": 1.6,
+        "hype": 28.41804711557728,
+        "momentum": 0,
+        "lastReleaseQuarter": 0,
+        "company": {
+          "cash": 43373511.656170376,
+          "gpus": 110,
+          "rentedGpus": 16,
+          "rentals": {
+            "nimbus": 16
+          },
+          "autoRentedGpus": 0,
+          "hype": 28.41804711557728,
+          "trust": 56.209301844731016,
+          "ownershipFraction": 1,
+          "valuation": 45000000,
+          "ecosystem": 0,
+          "sentiment": 58.488946897659694,
+          "momentum": 0,
+          "autoRent": {
+            "enabled": true,
+            "maxRatePerQuarter": 15000,
+            "maxGpus": 15
+          }
+        },
+        "models": [
+          {
+            "id": "cheapmind-model-1",
+            "name": "CM-1",
+            "status": "serving",
+            "stats": {
+              "capability": 28,
+              "knowledge": 29.400000000000002,
+              "alignment": 26.599999999999998,
+              "efficiency": 50,
+              "safety": 55
+            },
+            "paramsB": 10,
+            "baseCapability": 28,
+            "investedPretrainCompute": 25.118864315095795,
+            "investedPosttrainCompute": 0,
+            "dataQuality": 1,
+            "algoEfficiency": 1,
+            "price": 1.6,
+            "demandBase": 72589.62857142858,
+            "demandMix": {
+              "developers": 0.19502786112301754,
+              "enterprise": 0.1266768924486261,
+              "massMarket": 0.6782952464283563
+            },
+            "releasedQuarter": 0,
+            "releasedDay": 0,
+            "launchPrice": 4,
+            "lifetime": {
+              "revenue": 80081.17997999999,
+              "cost": 51980.987657142854
+            }
+          },
+          {
+            "id": "model-2",
+            "name": "CM-2",
+            "status": "training",
+            "stats": {
+              "capability": 0,
+              "knowledge": 0,
+              "alignment": 0,
+              "efficiency": 50,
+              "safety": 50
+            },
+            "paramsB": 3.271085,
+            "baseCapability": 0,
+            "investedPretrainCompute": 0,
+            "investedPosttrainCompute": 0,
+            "dataQuality": 1.089,
+            "algoEfficiency": 1,
+            "price": 0,
+            "demandBase": 0,
+            "demandMix": {
+              "developers": 0.3,
+              "enterprise": 0.3,
+              "massMarket": 0.4
+            },
+            "lifetime": {
+              "revenue": 0,
+              "cost": 0
+            }
+          }
+        ],
+        "trainingRuns": [
+          {
+            "id": "run-1-1",
+            "kind": "pretrain",
+            "modelId": "model-2",
+            "reservedGpus": 0,
+            "autoReserve": true,
+            "targetGpuDays": 107,
+            "investedGpuDays": 101.47612268799998,
+            "runSequence": 1,
+            "plan": {
+              "id": "cheapmind-plan-1",
+              "architectureId": "efficient-moe",
+              "parameterCountB": 3.271085,
+              "tokenBudgetB": 0.2839785,
+              "computeBudgetGpuDays": 107,
+              "dataset": {
+                "slices": [
+                  {
+                    "corpusId": "user:opt-in-retention",
+                    "tokensB": 0.2839785
+                  }
+                ],
+                "totalTokensB": 0.2839785,
+                "syntheticShare": 0
+              },
+              "objectiveWeights": {
+                "knowledge": 0.2,
+                "reasoning": 0.2,
+                "coding": 0.25,
+                "alignment": 0.35
+              },
+              "allocationPolicyId": "weighted-idle"
+            },
+            "projection": {
+              "p10": {
+                "knowledge": 19.788590612,
+                "reasoning": 19.788590612,
+                "coding": 20.192439449,
+                "alignment": 25.2511770168
+              },
+              "p50": {
+                "knowledge": 20.6131151408,
+                "reasoning": 20.6131151408,
+                "coding": 21.033790666,
+                "alignment": 26.303309172
+              },
+              "p90": {
+                "knowledge": 21.437639669599996,
+                "reasoning": 21.437639669599996,
+                "coding": 21.875141882999998,
+                "alignment": 27.3554413272
+              },
+              "confidence": 0.8,
+              "reasons": [
+                {
+                  "code": "parameter-balance",
+                  "message": "The parameter count is near the compute-optimal range for this compute budget."
+                },
+                {
+                  "code": "token-balance",
+                  "message": "The token budget is below the compute-optimal range for this compute budget."
+                },
+                {
+                  "code": "algorithmic-efficiency",
+                  "message": "Algorithmic efficiency changes how much useful work the compute budget can do."
+                },
+                {
+                  "code": "data-quality",
+                  "message": "Data quality changes how much capability the selected training data can support."
+                },
+                {
+                  "code": "architecture-benchmark-factors",
+                  "message": "Efficient Mixture applies its benchmark factors to this projection."
+                },
+                {
+                  "code": "selected-dataset-benchmark-bias",
+                  "message": "Only the selected dataset applies benchmark bias to this projection."
+                }
+              ]
+            },
+            "datasetEvidence": {
+              "selection": {
+                "slices": [
+                  {
+                    "corpusId": "user:opt-in-retention",
+                    "tokensB": 0.2839785
+                  }
+                ],
+                "totalTokensB": 0.2839785,
+                "syntheticShare": 0
+              },
+              "dataQualityFactor": 1.089,
+              "benchmarkBias": {
+                "knowledge": 0.98,
+                "reasoning": 0.98,
+                "coding": 0.95,
+                "alignment": 1.08
+              },
+              "segmentBias": {
+                "developers": 1,
+                "enterprise": 1,
+                "massMarket": 1.2
+              }
+            },
+            "allocation": {
+              "runId": "run-1-1",
+              "sharePercent": 3.636364
+            },
+            "checkpointRecord": {
+              "key": {
+                "actorId": "cheapmind",
+                "runSequence": 1
+              },
+              "targetGpuDays": 107,
+              "initialLoss": 4,
+              "projectedFinalBenchmarks": {
+                "knowledge": 20.6131151408,
+                "reasoning": 20.6131151408,
+                "coding": 21.033790666,
+                "alignment": 26.303309172
+              },
+              "investedGpuDays": 101.476122688,
+              "complete": false,
+              "checkpoints": [
+                {
+                  "progress": 0.1,
+                  "investedGpuDays": 10.7,
+                  "loss": 2.963272883,
+                  "projectedBenchmarks": {
+                    "knowledge": 6.518439352,
+                    "reasoning": 6.518439352,
+                    "coding": 6.651468633,
+                    "alignment": 8.317836698
+                  }
+                },
+                {
+                  "progress": 0.25,
+                  "investedGpuDays": 26.75,
+                  "loss": 1.889466211,
+                  "projectedBenchmarks": {
+                    "knowledge": 10.30655757,
+                    "reasoning": 10.30655757,
+                    "coding": 10.516895333,
+                    "alignment": 13.151654586
+                  }
+                },
+                {
+                  "progress": 0.5,
+                  "investedGpuDays": 53.5,
+                  "loss": 0.892520641,
+                  "projectedBenchmarks": {
+                    "knowledge": 14.575673497,
+                    "reasoning": 14.575673497,
+                    "coding": 14.873136014,
+                    "alignment": 18.599248283
+                  }
+                },
+                {
+                  "progress": 0.75,
+                  "investedGpuDays": 80.25,
+                  "loss": 0.421596898,
+                  "projectedBenchmarks": {
+                    "knowledge": 17.851481363,
+                    "reasoning": 17.851481363,
+                    "coding": 18.215797055,
+                    "alignment": 22.779333947
+                  }
+                }
+              ]
+            },
+            "lastInvestedGpus": 3.527357028
+          }
+        ],
+        "nextTrainingRunSequence": 2,
+        "research": {
+          "focusNodeId": "quantization",
+          "queue": [
+            "speculativeDecoding",
+            "rlhfStack"
+          ],
+          "budgetPerQuarter": 1200000,
+          "progress": {
+            "quantization": 31.111111111111104
+          },
+          "unlocked": [],
+          "multipliers": {
+            "algoEfficiency": 1,
+            "inferenceThroughput": 1,
+            "dataQuality": 1.08,
+            "postTrainHeadroom": 0.15
+          }
+        },
+        "pendingGpuDeliveries": [],
+        "dataSources": [
+          "refinedCrawl"
+        ],
+        "finance": {
+          "current": {
+            "quarter": 1,
+            "complete": true,
+            "revenue": 80081.17997999999,
+            "opex": 720000,
+            "research": 373333.33333333326,
+            "rent": 113236.19047619043,
+            "dataLicenses": 0
+          }
+        },
+        "solvency": {
+          "status": "active",
+          "distressedRaises": 0
+        },
+        "decision": {
+          "policyId": "cheap-policy-v2",
+          "cadenceDays": 5,
+          "nextDecisionDay": 36,
+          "modelCounter": 2,
+          "activeProgram": "cheap",
+          "marketMemory": [
+            {
+              "day": 1,
+              "quarter": 1,
+              "marketShare": 0.22726820037844836,
+              "rank": 1,
+              "segmentShares": {
+                "developers": 0.1946022727272727,
+                "enterprise": 0.1744186046511628,
+                "massMarket": 0.2899753307916573
+              },
+              "playerShare": 0.1470123437303283,
+              "leaderActorId": "cheapmind",
+              "leaderShare": 0.22726820037844836
+            },
+            {
+              "day": 30,
+              "quarter": 1,
+              "marketShare": 0.27800255871115487,
+              "rank": 1,
+              "segmentShares": {
+                "developers": 0.1455470737913486,
+                "enterprise": 0.14986170480261507,
+                "massMarket": 0.48043585933630506
+              },
+              "playerShare": 0.0973239891431548,
+              "leaderActorId": "cheapmind",
+              "leaderShare": 0.27800255871115487
+            }
+          ],
+          "operatingResponse": {
+            "ruleId": "profitable-margin-cut",
+            "summary": "cheap lowers price by one bounded step because its settled operating margin can fund the cut.",
+            "evidence": "100% served · $2,702 revenue · -$39,165 net/day",
+            "evidenceDay": 28
+          },
+          "healthyServiceDays": 30,
+          "lastResponseRuleId": "core-hold",
+          "lastRationale": "cheap lowers price by one bounded step because its settled operating margin can fund the cut. CheapMind stays on its cost-efficient course while the active training run advances."
+        },
+        "lastDayStats": {
+          "day": 30,
+          "actorId": "cheapmind",
+          "actorKind": "rival",
+          "labName": "CheapMind",
+          "strategyId": "cheap",
+          "cash": 43373511.656170376,
+          "demandTokens": 806.5514285714285,
+          "servedTokens": 806.5514285714285,
+          "segmentDemand": {
+            "developers": 157.29999999999998,
+            "enterprise": 102.17142857142859,
+            "massMarket": 547.08
+          },
+          "segmentServed": {
+            "developers": 157.29999999999998,
+            "enterprise": 102.17142857142859,
+            "massMarket": 547.08
+          },
+          "revenueToday": 2665.7139942857143,
+          "costToday": 41866.666666666664,
+          "netToday": -39200.95267238095,
+          "models": [
+            {
+              "modelId": "cheapmind-model-1",
+              "revenue": 2665.7139942857143,
+              "cost": 1935.7234285714283
+            }
+          ],
+          "degradation": 0,
+          "ownedGpus": 110,
+          "rentedGpus": 16,
+          "reservedGpus": 3.527357028,
+          "freeGpus": 122.472642972,
+          "gpusServing": 29.035851428571423,
+          "gpusRequested": 29.035851428571423,
+          "trust": 56.209301844731016,
+          "trustDelta": 0.039562652385924935,
+          "sentiment": 58.488946897659694,
+          "momentum": 0
+        }
+      },
+      {
+        "id": "openforge",
+        "name": "OpenForge",
+        "strategy": "open",
+        "modelName": "OF-1",
+        "modelVersion": 1,
+        "capability": 35,
+        "price": 8,
+        "hype": 52.18566754853161,
+        "momentum": 0,
+        "lastReleaseQuarter": 0,
+        "company": {
+          "cash": 53284591.16031176,
+          "gpus": 140,
+          "rentedGpus": 24,
+          "rentals": {
+            "meridian": 24
+          },
+          "autoRentedGpus": 0,
+          "hype": 52.18566754853161,
+          "trust": 56.3099310020803,
+          "ownershipFraction": 1,
+          "valuation": 55000000,
+          "ecosystem": 17.5,
+          "sentiment": 55,
+          "momentum": 0,
+          "autoRent": {
+            "enabled": true,
+            "maxRatePerQuarter": 18000,
+            "maxGpus": 18
+          }
+        },
+        "models": [
+          {
+            "id": "openforge-model-1",
+            "name": "OF-1",
+            "status": "openWeights",
+            "stats": {
+              "capability": 35,
+              "knowledge": 36.75,
+              "alignment": 33.25,
+              "efficiency": 50,
+              "safety": 55
+            },
+            "paramsB": 10,
+            "baseCapability": 35,
+            "investedPretrainCompute": 56.23413251903491,
+            "investedPosttrainCompute": 0,
+            "dataQuality": 1,
+            "algoEfficiency": 1,
+            "price": 8,
+            "demandBase": 72537.84,
+            "demandMix": {
+              "developers": 0.5718532561763626,
+              "enterprise": 0.1652654669617954,
+              "massMarket": 0.2628812768618421
+            },
+            "releasedQuarter": 0,
+            "releasedDay": 0,
+            "launchPrice": 8,
+            "lifetime": {
+              "revenue": 129079.47199999998,
+              "cost": 48221.241600000016
+            },
+            "demandRamp": {
+              "remaining": -31018.895999999997,
+              "day": 0,
+              "days": 10
+            },
+            "openWeightsDay": 6
+          },
+          {
+            "id": "model-2",
+            "name": "OF-2",
+            "status": "training",
+            "stats": {
+              "capability": 0,
+              "knowledge": 0,
+              "alignment": 0,
+              "efficiency": 50,
+              "safety": 50
+            },
+            "paramsB": 13.10725,
+            "baseCapability": 0,
+            "investedPretrainCompute": 0,
+            "investedPosttrainCompute": 0,
+            "dataQuality": 1.089,
+            "algoEfficiency": 1,
+            "price": 0,
+            "demandBase": 0,
+            "demandMix": {
+              "developers": 0.3,
+              "enterprise": 0.3,
+              "massMarket": 0.4
+            },
+            "lifetime": {
+              "revenue": 0,
+              "cost": 0
+            }
+          }
+        ],
+        "trainingRuns": [
+          {
+            "id": "run-1-1",
+            "kind": "pretrain",
+            "modelId": "model-2",
+            "reservedGpus": 0,
+            "autoReserve": true,
+            "targetGpuDays": 1718,
+            "investedGpuDays": 431.12719669399996,
+            "runSequence": 1,
+            "plan": {
+              "id": "openforge-plan-1",
+              "architectureId": "developer-transformer",
+              "parameterCountB": 13.10725,
+              "tokenBudgetB": 2.759264,
+              "computeBudgetGpuDays": 1718,
+              "dataset": {
+                "slices": [
+                  {
+                    "corpusId": "user:opt-in-retention",
+                    "tokensB": 2.759264
+                  }
+                ],
+                "totalTokensB": 2.759264,
+                "syntheticShare": 0
+              },
+              "objectiveWeights": {
+                "knowledge": 0.2,
+                "reasoning": 0.3,
+                "coding": 0.4,
+                "alignment": 0.1
+              },
+              "allocationPolicyId": "weighted-idle"
+            },
+            "projection": {
+              "p10": {
+                "knowledge": 51.44145538,
+                "reasoning": 59.699162691000005,
+                "coding": 69.41971912249998,
+                "alignment": 49.7086905672
+              },
+              "p50": {
+                "knowledge": 53.58484964,
+                "reasoning": 62.186628189000004,
+                "coding": 72.31220791999998,
+                "alignment": 51.779886228
+              },
+              "p90": {
+                "knowledge": 55.7282439,
+                "reasoning": 64.674093687,
+                "coding": 75.20469671749998,
+                "alignment": 53.85108188880001
+              },
+              "confidence": 0.8,
+              "reasons": [
+                {
+                  "code": "parameter-balance",
+                  "message": "The parameter count is near the compute-optimal range for this compute budget."
+                },
+                {
+                  "code": "token-balance",
+                  "message": "The token budget is below the compute-optimal range for this compute budget."
+                },
+                {
+                  "code": "algorithmic-efficiency",
+                  "message": "Algorithmic efficiency changes how much useful work the compute budget can do."
+                },
+                {
+                  "code": "data-quality",
+                  "message": "Data quality changes how much capability the selected training data can support."
+                },
+                {
+                  "code": "architecture-benchmark-factors",
+                  "message": "Developer Transformer applies its benchmark factors to this projection."
+                },
+                {
+                  "code": "selected-dataset-benchmark-bias",
+                  "message": "Only the selected dataset applies benchmark bias to this projection."
+                }
+              ]
+            },
+            "datasetEvidence": {
+              "selection": {
+                "slices": [
+                  {
+                    "corpusId": "user:opt-in-retention",
+                    "tokensB": 2.759264
+                  }
+                ],
+                "totalTokensB": 2.759264,
+                "syntheticShare": 0
+              },
+              "dataQualityFactor": 1.089,
+              "benchmarkBias": {
+                "knowledge": 0.98,
+                "reasoning": 0.98,
+                "coding": 0.95,
+                "alignment": 1.08
+              },
+              "segmentBias": {
+                "developers": 1,
+                "enterprise": 1,
+                "massMarket": 1.2
+              }
+            },
+            "allocation": {
+              "runId": "run-1-1",
+              "sharePercent": 26.219512
+            },
+            "checkpointRecord": {
+              "key": {
+                "actorId": "openforge",
+                "runSequence": 1
+              },
+              "targetGpuDays": 1718,
+              "initialLoss": 4,
+              "projectedFinalBenchmarks": {
+                "knowledge": 53.58484964,
+                "reasoning": 62.186628189000004,
+                "coding": 72.31220791999998,
+                "alignment": 51.779886228
+              },
+              "investedGpuDays": 431.127196694,
+              "complete": false,
+              "checkpoints": [
+                {
+                  "progress": 0.1,
+                  "investedGpuDays": 171.8,
+                  "loss": 2.963272883,
+                  "projectedBenchmarks": {
+                    "knowledge": 16.945017294,
+                    "reasoning": 19.665138508,
+                    "coding": 22.867127966,
+                    "alignment": 16.374237746
+                  }
+                },
+                {
+                  "progress": 0.25,
+                  "investedGpuDays": 429.5,
+                  "loss": 1.889466211,
+                  "projectedBenchmarks": {
+                    "knowledge": 26.79242482,
+                    "reasoning": 31.093314095,
+                    "coding": 36.15610396,
+                    "alignment": 25.889943114
+                  }
+                }
+              ]
+            },
+            "lastInvestedGpus": 35.433640029
+          }
+        ],
+        "nextTrainingRunSequence": 2,
+        "research": {
+          "focusNodeId": "syntheticData",
+          "queue": [
+            "scalingRecipes",
+            "rlhfStack"
+          ],
+          "budgetPerQuarter": 1350000,
+          "progress": {
+            "syntheticData": 31.25
+          },
+          "unlocked": [],
+          "multipliers": {
+            "algoEfficiency": 1,
+            "inferenceThroughput": 1,
+            "dataQuality": 1.08,
+            "postTrainHeadroom": 0.15
+          }
+        },
+        "pendingGpuDeliveries": [],
+        "dataSources": [
+          "refinedCrawl"
+        ],
+        "finance": {
+          "current": {
+            "quarter": 1,
+            "complete": true,
+            "revenue": 129079.47199999998,
+            "opex": 780000,
+            "research": 375000,
+            "rent": 89488.31168831172,
+            "dataLicenses": 100000
+          }
+        },
+        "solvency": {
+          "status": "active",
+          "distressedRaises": 0
+        },
+        "decision": {
+          "policyId": "open-policy-v2",
+          "cadenceDays": 11,
+          "nextDecisionDay": 41,
+          "modelCounter": 2,
+          "activeProgram": "open",
+          "marketMemory": [
+            {
+              "day": 1,
+              "quarter": 1,
+              "marketShare": 0.21445939572281947,
+              "rank": 2,
+              "segmentShares": {
+                "developers": 0.21519886363636365,
+                "enterprise": 0.2116279069767442,
+                "massMarket": 0.21551917470284818
+              },
+              "playerShare": 0.1470123437303283,
+              "leaderActorId": "cheapmind",
+              "leaderShare": 0.22726820037844836
+            },
+            {
+              "day": 30,
+              "quarter": 1,
+              "marketShare": 0.2778042196969943,
+              "rank": 2,
+              "segmentShares": {
+                "developers": 0.4264631043256997,
+                "enterprise": 0.19537339703293938,
+                "massMarket": 0.18606570909691264
+              },
+              "playerShare": 0.0973239891431548,
+              "leaderActorId": "cheapmind",
+              "leaderShare": 0.27800255871115487
+            }
+          ],
+          "healthyServiceDays": 30,
+          "lastResponseRuleId": "core-hold",
+          "lastRationale": "OpenForge stays on its open-ecosystem course while the active training run advances."
+        },
+        "lastDayStats": {
+          "day": 30,
+          "actorId": "openforge",
+          "actorKind": "rival",
+          "labName": "OpenForge",
+          "strategyId": "open",
+          "cash": 53284591.16031176,
+          "demandTokens": 805.9759999999999,
+          "servedTokens": 805.9759999999999,
+          "segmentDemand": {
+            "developers": 460.9,
+            "enterprise": 133.2,
+            "massMarket": 211.876
+          },
+          "segmentServed": {
+            "developers": 460.9,
+            "enterprise": 133.2,
+            "massMarket": 211.876
+          },
+          "revenueToday": 4049.808,
+          "costToday": 48587.01298701299,
+          "netToday": -44537.20498701299,
+          "models": [
+            {
+              "modelId": "openforge-model-1",
+              "revenue": 4049.808,
+              "cost": 1934.3423999999995
+            }
+          ],
+          "degradation": 0,
+          "ownedGpus": 140,
+          "rentedGpus": 24,
+          "reservedGpus": 35.433640029,
+          "freeGpus": 128.566359971,
+          "gpusServing": 29.015135999999995,
+          "gpusRequested": 29.015135999999995,
+          "trust": 56.3099310020803,
+          "trustDelta": 0.04455081888246326,
+          "sentiment": 55,
+          "momentum": 0
+        }
+      },
+      {
+        "id": "enterpriseai",
+        "name": "EnterpriseAI",
+        "strategy": "enterprise",
+        "modelName": "EA-1",
+        "modelVersion": 1,
+        "capability": 38,
+        "price": 18,
+        "hype": 33.15438830150681,
+        "momentum": 0,
+        "lastReleaseQuarter": 0,
+        "company": {
+          "cash": 65923180.5764444,
+          "gpus": 160,
+          "rentedGpus": 24,
+          "rentals": {
+            "nimbus": 24
+          },
+          "autoRentedGpus": 0,
+          "hype": 33.15438830150681,
+          "trust": 73.32635899604182,
+          "ownershipFraction": 1,
+          "valuation": 70000000,
+          "ecosystem": 0,
+          "sentiment": 50,
+          "momentum": 0,
+          "autoRent": {
+            "enabled": true,
+            "maxRatePerQuarter": 19500,
+            "maxGpus": 12
+          }
+        },
+        "models": [
+          {
+            "id": "enterpriseai-model-1",
+            "name": "EA-1",
+            "status": "serving",
+            "stats": {
+              "capability": 38,
+              "knowledge": 39.9,
+              "alignment": 36.1,
+              "efficiency": 50,
+              "safety": 55
+            },
+            "paramsB": 10,
+            "baseCapability": 38,
+            "investedPretrainCompute": 79.43282347242814,
+            "investedPosttrainCompute": 0,
+            "dataQuality": 1,
+            "algoEfficiency": 1,
+            "price": 18,
+            "demandBase": 41451.66,
+            "demandMix": {
+              "developers": 0.3666077546713449,
+              "enterprise": 0.31786423028655547,
+              "massMarket": 0.31552801504209965
+            },
+            "releasedQuarter": 0,
+            "releasedDay": 0,
+            "launchPrice": 18,
+            "lifetime": {
+              "revenue": 266736.132,
+              "cost": 35564.81760000001
+            }
+          },
+          {
+            "id": "model-2",
+            "name": "EA-2",
+            "status": "training",
+            "stats": {
+              "capability": 0,
+              "knowledge": 0,
+              "alignment": 0,
+              "efficiency": 50,
+              "safety": 50
+            },
+            "paramsB": 5.300943,
+            "baseCapability": 0,
+            "investedPretrainCompute": 0,
+            "investedPosttrainCompute": 0,
+            "dataQuality": 1.089,
+            "algoEfficiency": 1,
+            "price": 0,
+            "demandBase": 0,
+            "demandMix": {
+              "developers": 0.3,
+              "enterprise": 0.3,
+              "massMarket": 0.4
+            },
+            "lifetime": {
+              "revenue": 0,
+              "cost": 0
+            }
+          }
+        ],
+        "trainingRuns": [
+          {
+            "id": "run-1-1",
+            "kind": "pretrain",
+            "modelId": "model-2",
+            "reservedGpus": 0,
+            "autoReserve": true,
+            "targetGpuDays": 281,
+            "investedGpuDays": 191.28167919999996,
+            "runSequence": 1,
+            "plan": {
+              "id": "enterpriseai-plan-1",
+              "architectureId": "audited-dense",
+              "parameterCountB": 5.300943,
+              "tokenBudgetB": 0.9002435,
+              "computeBudgetGpuDays": 281,
+              "dataset": {
+                "slices": [
+                  {
+                    "corpusId": "user:opt-in-retention",
+                    "tokensB": 0.9002435
+                  }
+                ],
+                "totalTokensB": 0.9002435,
+                "syntheticShare": 0
+              },
+              "objectiveWeights": {
+                "knowledge": 0.15,
+                "reasoning": 0.2,
+                "coding": 0.1,
+                "alignment": 0.55
+              },
+              "allocationPolicyId": "weighted-idle"
+            },
+            "projection": {
+              "p10": {
+                "knowledge": 30.897399183,
+                "reasoning": 32.613920388000004,
+                "coding": 26.401745810999998,
+                "alignment": 53.86776938999999
+              },
+              "p50": {
+                "knowledge": 32.184790344,
+                "reasoning": 33.972834252000006,
+                "coding": 27.501818203999996,
+                "alignment": 56.112259626
+              },
+              "p90": {
+                "knowledge": 33.472181505,
+                "reasoning": 35.331748116,
+                "coding": 28.601890597,
+                "alignment": 58.356749862
+              },
+              "confidence": 0.8,
+              "reasons": [
+                {
+                  "code": "parameter-balance",
+                  "message": "The parameter count is near the compute-optimal range for this compute budget."
+                },
+                {
+                  "code": "token-balance",
+                  "message": "The token budget is below the compute-optimal range for this compute budget."
+                },
+                {
+                  "code": "algorithmic-efficiency",
+                  "message": "Algorithmic efficiency changes how much useful work the compute budget can do."
+                },
+                {
+                  "code": "data-quality",
+                  "message": "Data quality changes how much capability the selected training data can support."
+                },
+                {
+                  "code": "architecture-benchmark-factors",
+                  "message": "Audited Dense applies its benchmark factors to this projection."
+                },
+                {
+                  "code": "selected-dataset-benchmark-bias",
+                  "message": "Only the selected dataset applies benchmark bias to this projection."
+                }
+              ]
+            },
+            "datasetEvidence": {
+              "selection": {
+                "slices": [
+                  {
+                    "corpusId": "user:opt-in-retention",
+                    "tokensB": 0.9002435
+                  }
+                ],
+                "totalTokensB": 0.9002435,
+                "syntheticShare": 0
+              },
+              "dataQualityFactor": 1.089,
+              "benchmarkBias": {
+                "knowledge": 0.98,
+                "reasoning": 0.98,
+                "coding": 0.95,
+                "alignment": 1.08
+              },
+              "segmentBias": {
+                "developers": 1,
+                "enterprise": 1,
+                "massMarket": 1.2
+              }
+            },
+            "allocation": {
+              "runId": "run-1-1",
+              "sharePercent": 5
+            },
+            "checkpointRecord": {
+              "key": {
+                "actorId": "enterpriseai",
+                "runSequence": 1
+              },
+              "targetGpuDays": 281,
+              "initialLoss": 4,
+              "projectedFinalBenchmarks": {
+                "knowledge": 32.184790344,
+                "reasoning": 33.972834252000006,
+                "coding": 27.501818203999996,
+                "alignment": 56.112259626
+              },
+              "investedGpuDays": 191.2816792,
+              "complete": false,
+              "checkpoints": [
+                {
+                  "progress": 0.1,
+                  "investedGpuDays": 28.1,
+                  "loss": 2.963272883,
+                  "projectedBenchmarks": {
+                    "knowledge": 10.17772435,
+                    "reasoning": 10.743153481,
+                    "coding": 8.696838532,
+                    "alignment": 17.744254508
+                  }
+                },
+                {
+                  "progress": 0.25,
+                  "investedGpuDays": 70.25,
+                  "loss": 1.889466211,
+                  "projectedBenchmarks": {
+                    "knowledge": 16.092395172,
+                    "reasoning": 16.986417126,
+                    "coding": 13.750909102,
+                    "alignment": 28.056129813
+                  }
+                },
+                {
+                  "progress": 0.5,
+                  "investedGpuDays": 140.5,
+                  "loss": 0.892520641,
+                  "projectedBenchmarks": {
+                    "knowledge": 22.758083503,
+                    "reasoning": 24.022421476,
+                    "coding": 19.446722147,
+                    "alignment": 39.677359289
+                  }
+                }
+              ]
+            },
+            "lastInvestedGpus": 8.3669564
+          }
+        ],
+        "nextTrainingRunSequence": 2,
+        "research": {
+          "focusNodeId": "quantization",
+          "queue": [
+            "speculativeDecoding",
+            "rlhfStack"
+          ],
+          "budgetPerQuarter": 1200000,
+          "progress": {
+            "quantization": 25.55555555555555
+          },
+          "unlocked": [],
+          "multipliers": {
+            "algoEfficiency": 1,
+            "inferenceThroughput": 1,
+            "dataQuality": 1.12,
+            "postTrainHeadroom": 0.15
+          }
+        },
+        "pendingGpuDeliveries": [],
+        "dataSources": [
+          "publisherDeal"
+        ],
+        "finance": {
+          "current": {
+            "quarter": 1,
+            "complete": true,
+            "revenue": 266736.132,
+            "opex": 820000.0000000002,
+            "research": 306666.6666666667,
+            "rent": 153000,
+            "dataLicenses": 63888.88888888893
+          }
+        },
+        "solvency": {
+          "status": "active",
+          "distressedRaises": 0
+        },
+        "decision": {
+          "policyId": "enterprise-policy-v2",
+          "cadenceDays": 9,
+          "nextDecisionDay": 35,
+          "modelCounter": 2,
+          "activeProgram": "enterprise",
+          "marketMemory": [
+            {
+              "day": 1,
+              "quarter": 1,
+              "marketShare": 0.19850499743504463,
+              "rank": 4,
+              "segmentShares": {
+                "developers": 0.20738636363636365,
+                "enterprise": 0.22093023255813954,
+                "massMarket": 0.17649697241533974
+              },
+              "playerShare": 0.1470123437303283,
+              "leaderActorId": "cheapmind",
+              "leaderShare": 0.22726820037844836
+            },
+            {
+              "day": 30,
+              "quarter": 1,
+              "marketShare": 0.1587508817666078,
+              "rank": 4,
+              "segmentShares": {
+                "developers": 0.15623409669211197,
+                "enterprise": 0.2147347246668343,
+                "massMarket": 0.1276209344560013
+              },
+              "playerShare": 0.0973239891431548,
+              "leaderActorId": "cheapmind",
+              "leaderShare": 0.27800255871115487
+            }
+          ],
+          "healthyServiceDays": 30,
+          "lastResponseRuleId": "core-hold",
+          "lastRationale": "EnterpriseAI stays on its enterprise-reliability course while the active training run advances."
+        },
+        "lastDayStats": {
+          "day": 30,
+          "actorId": "enterpriseai",
+          "actorKind": "rival",
+          "labName": "EnterpriseAI",
+          "strategyId": "enterprise",
+          "cash": 65923180.5764444,
+          "demandTokens": 460.574,
+          "servedTokens": 460.574,
+          "segmentDemand": {
+            "developers": 168.85,
+            "enterprise": 146.4,
+            "massMarket": 145.324
+          },
+          "segmentServed": {
+            "developers": 168.85,
+            "enterprise": 146.4,
+            "massMarket": 145.324
+          },
+          "revenueToday": 8290.332,
+          "costToday": 50244.444444444445,
+          "netToday": -41954.11244444444,
+          "models": [
+            {
+              "modelId": "enterpriseai-model-1",
+              "revenue": 8290.332,
+              "cost": 1105.3776
+            }
+          ],
+          "degradation": 0,
+          "ownedGpus": 160,
+          "rentedGpus": 24,
+          "reservedGpus": 8.3669564,
+          "freeGpus": 175.6330436,
+          "gpusServing": 16.580664,
+          "gpusRequested": 16.580664,
+          "trust": 73.32635899604182,
+          "trustDelta": 0.04449875207986054,
+          "sentiment": 50,
+          "momentum": 0
+        }
+      }
+    ],
+    "market": {
+      "benchmarkCeiling": 75,
+      "benchmarkGeneration": 1,
+      "tamTokens": 1025985.5680060195,
+      "tamGrowthPerQuarter": 0.08
+    },
+    "hyperscalers": [
+      {
+        "id": "stratus",
+        "name": "Stratus Cloud",
+        "flavor": "The incumbent: deepest pool, lists above the market and expects you to pay it.",
+        "fleet": 143,
+        "rentedOut": 0,
+        "baseRatePerQuarter": 15750,
+        "trailingUtilization": 0.2893292107692884,
+        "standingOrders": 0,
+        "pendingDeliveries": [],
+        "quotePerQuarter": 13387.5
+      },
+      {
+        "id": "meridian",
+        "name": "Meridian Compute",
+        "flavor": "The middle of the market, and the one everyone benchmarks against.",
+        "fleet": 121,
+        "rentedOut": 24,
+        "baseRatePerQuarter": 15000,
+        "trailingUtilization": 0.41336590436629744,
+        "standingOrders": 0,
+        "pendingDeliveries": [],
+        "quotePerQuarter": 13387.544273907912
+      },
+      {
+        "id": "nimbus",
+        "name": "Nimbus Spot",
+        "flavor": "Cheapest rack in the market, and the first one to sell out.",
+        "fleet": 80,
+        "rentedOut": 80,
+        "baseRatePerQuarter": 12750,
+        "trailingUtilization": 0.893533552399233,
+        "standingOrders": 8,
+        "pendingDeliveries": [
+          {
+            "count": 8,
+            "orderedOnDay": 1,
+            "arrivesOnDay": 37
+          }
+        ],
+        "quotePerQuarter": 25500
+      }
+    ],
+    "gpuMarket": {
+      "pricePerGpu": 52786.93298992121,
+      "availableSupply": 240,
+      "leadTimeDays": 13,
+      "rentPerQuarter": 13387.5,
+      "producer": {
+        "productionPerQuarter": 110,
+        "buildProgress": 4.666666666666667,
+        "queue": [
+          {
+            "id": "gpu-order-4",
+            "buyerId": "nimbus",
+            "buyerKind": "hyperscaler",
+            "units": 8,
+            "orderedOnDay": 27,
+            "pricePerUnit": 53190.79147719026,
+            "etaDays": 13,
+            "estimatedArrivalDay": 43
+          }
+        ],
+        "orderedByQuarter": {
+          "1": 40
+        },
+        "nextOrderId": 5
+      }
+    },
+    "pendingGpuDeliveries": [],
+    "dataSources": [],
+    "userMarket": {
+      "segmentPopulations": [
+        {
+          "segmentId": "developers",
+          "totalUsers": 16257,
+          "unallocatedUsers": 2723,
+          "initialRelationship": {
+            "loyalty": 0.25,
+            "satisfaction": 0.6,
+            "switchingFriction": 0.2
+          },
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          }
+        },
+        {
+          "segmentId": "enterprise",
+          "totalUsers": 4913,
+          "unallocatedUsers": 828,
+          "initialRelationship": {
+            "loyalty": 0.4,
+            "satisfaction": 0.68,
+            "switchingFriction": 0.4
+          },
+          "usage": {
+            "medianTokensPerActiveUser": 300000,
+            "tailShape": 0.5,
+            "maximumTokensPerUser": 3000000
+          }
+        },
+        {
+          "segmentId": "massMarket",
+          "totalUsers": 52538,
+          "unallocatedUsers": 9465,
+          "initialRelationship": {
+            "loyalty": 0.15,
+            "satisfaction": 0.52,
+            "switchingFriction": 0.12
+          },
+          "usage": {
+            "medianTokensPerActiveUser": 20000,
+            "tailShape": 1.5,
+            "maximumTokensPerUser": 300000
+          }
+        }
+      ],
+      "cohorts": [
+        {
+          "id": "cohort-developers-000001",
+          "segmentId": "developers",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000001",
+          "acquiredDay": 0,
+          "users": 1671,
+          "active7d": 1671,
+          "active30d": 1671,
+          "loyalty": 0.45031356638379155,
+          "satisfaction": 0.997,
+          "awareness": 0.2999984145267207,
+          "switchingFriction": 0.306414166677851,
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 235
+            },
+            {
+              "day": 2,
+              "users": 235
+            },
+            {
+              "day": 3,
+              "users": 249
+            },
+            {
+              "day": 4,
+              "users": 249
+            },
+            {
+              "day": 5,
+              "users": 249
+            },
+            {
+              "day": 6,
+              "users": 249
+            },
+            {
+              "day": 7,
+              "users": 249
+            },
+            {
+              "day": 8,
+              "users": 249
+            },
+            {
+              "day": 9,
+              "users": 250
+            },
+            {
+              "day": 10,
+              "users": 250
+            },
+            {
+              "day": 11,
+              "users": 250
+            },
+            {
+              "day": 12,
+              "users": 251
+            },
+            {
+              "day": 13,
+              "users": 251
+            },
+            {
+              "day": 14,
+              "users": 252
+            },
+            {
+              "day": 15,
+              "users": 252
+            },
+            {
+              "day": 16,
+              "users": 252
+            },
+            {
+              "day": 17,
+              "users": 253
+            },
+            {
+              "day": 18,
+              "users": 253
+            },
+            {
+              "day": 19,
+              "users": 254
+            },
+            {
+              "day": 20,
+              "users": 254
+            },
+            {
+              "day": 21,
+              "users": 255
+            },
+            {
+              "day": 22,
+              "users": 255
+            },
+            {
+              "day": 23,
+              "users": 256
+            },
+            {
+              "day": 24,
+              "users": 256
+            },
+            {
+              "day": 25,
+              "users": 256
+            },
+            {
+              "day": 26,
+              "users": 256
+            },
+            {
+              "day": 27,
+              "users": 256
+            },
+            {
+              "day": 28,
+              "users": 256
+            },
+            {
+              "day": 29,
+              "users": 254
+            },
+            {
+              "day": 30,
+              "users": 254
+            }
+          ]
+        },
+        {
+          "id": "cohort-developers-000002",
+          "segmentId": "developers",
+          "labId": "enterpriseai",
+          "modelId": "enterpriseai-model-1",
+          "subscriptionPlanId": "enterpriseai-subscription-000001",
+          "acquiredDay": 0,
+          "users": 2210,
+          "active7d": 2142,
+          "active30d": 2210,
+          "loyalty": 0.29595811192718513,
+          "satisfaction": 0.817567567853623,
+          "awareness": 0.348869846587831,
+          "switchingFriction": 0.22102232972662023,
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 302
+            },
+            {
+              "day": 2,
+              "users": 301
+            },
+            {
+              "day": 3,
+              "users": 300
+            },
+            {
+              "day": 4,
+              "users": 299
+            },
+            {
+              "day": 5,
+              "users": 298
+            },
+            {
+              "day": 6,
+              "users": 298
+            },
+            {
+              "day": 7,
+              "users": 297
+            },
+            {
+              "day": 8,
+              "users": 300
+            },
+            {
+              "day": 9,
+              "users": 300
+            },
+            {
+              "day": 10,
+              "users": 299
+            },
+            {
+              "day": 11,
+              "users": 299
+            },
+            {
+              "day": 12,
+              "users": 299
+            },
+            {
+              "day": 13,
+              "users": 299
+            },
+            {
+              "day": 14,
+              "users": 299
+            },
+            {
+              "day": 15,
+              "users": 299
+            },
+            {
+              "day": 16,
+              "users": 300
+            },
+            {
+              "day": 17,
+              "users": 300
+            },
+            {
+              "day": 18,
+              "users": 300
+            },
+            {
+              "day": 19,
+              "users": 301
+            },
+            {
+              "day": 20,
+              "users": 301
+            },
+            {
+              "day": 21,
+              "users": 302
+            },
+            {
+              "day": 22,
+              "users": 303
+            },
+            {
+              "day": 23,
+              "users": 303
+            },
+            {
+              "day": 24,
+              "users": 304
+            },
+            {
+              "day": 25,
+              "users": 305
+            },
+            {
+              "day": 26,
+              "users": 306
+            },
+            {
+              "day": 27,
+              "users": 306
+            },
+            {
+              "day": 28,
+              "users": 307
+            },
+            {
+              "day": 29,
+              "users": 307
+            },
+            {
+              "day": 30,
+              "users": 307
+            }
+          ]
+        },
+        {
+          "id": "cohort-developers-000003",
+          "segmentId": "developers",
+          "labId": "frontiermax",
+          "modelId": "frontiermax-model-1",
+          "subscriptionPlanId": "frontiermax-subscription-000001",
+          "acquiredDay": 0,
+          "users": 2507,
+          "active7d": 2356,
+          "active30d": 2507,
+          "loyalty": 0.288758818346806,
+          "satisfaction": 0.8252637919507156,
+          "awareness": 0.584971298235486,
+          "switchingFriction": 0.22328503347323048,
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 341
+            },
+            {
+              "day": 2,
+              "users": 340
+            },
+            {
+              "day": 3,
+              "users": 339
+            },
+            {
+              "day": 4,
+              "users": 339
+            },
+            {
+              "day": 5,
+              "users": 339
+            },
+            {
+              "day": 6,
+              "users": 338
+            },
+            {
+              "day": 7,
+              "users": 337
+            },
+            {
+              "day": 8,
+              "users": 336
+            },
+            {
+              "day": 9,
+              "users": 335
+            },
+            {
+              "day": 10,
+              "users": 335
+            },
+            {
+              "day": 11,
+              "users": 334
+            },
+            {
+              "day": 12,
+              "users": 334
+            },
+            {
+              "day": 13,
+              "users": 334
+            },
+            {
+              "day": 14,
+              "users": 333
+            },
+            {
+              "day": 15,
+              "users": 333
+            },
+            {
+              "day": 16,
+              "users": 333
+            },
+            {
+              "day": 17,
+              "users": 333
+            },
+            {
+              "day": 18,
+              "users": 333
+            },
+            {
+              "day": 19,
+              "users": 333
+            },
+            {
+              "day": 20,
+              "users": 333
+            },
+            {
+              "day": 21,
+              "users": 334
+            },
+            {
+              "day": 22,
+              "users": 334
+            },
+            {
+              "day": 23,
+              "users": 334
+            },
+            {
+              "day": 24,
+              "users": 335
+            },
+            {
+              "day": 25,
+              "users": 335
+            },
+            {
+              "day": 26,
+              "users": 336
+            },
+            {
+              "day": 27,
+              "users": 336
+            },
+            {
+              "day": 28,
+              "users": 337
+            },
+            {
+              "day": 29,
+              "users": 338
+            },
+            {
+              "day": 30,
+              "users": 339
+            }
+          ]
+        },
+        {
+          "id": "cohort-developers-000004",
+          "segmentId": "developers",
+          "labId": "openforge",
+          "modelId": "openforge-model-1",
+          "subscriptionPlanId": "openforge-subscription-000001",
+          "acquiredDay": 0,
+          "users": 2099,
+          "active7d": 2065,
+          "active30d": 2099,
+          "loyalty": 0.27344167962572435,
+          "satisfaction": 0.8677400286908726,
+          "awareness": 0.44997463805618004,
+          "switchingFriction": 0.20686799319267096,
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 311
+            },
+            {
+              "day": 2,
+              "users": 311
+            },
+            {
+              "day": 3,
+              "users": 311
+            },
+            {
+              "day": 4,
+              "users": 311
+            },
+            {
+              "day": 5,
+              "users": 311
+            },
+            {
+              "day": 6,
+              "users": 310
+            },
+            {
+              "day": 7,
+              "users": 309
+            },
+            {
+              "day": 8,
+              "users": 308
+            },
+            {
+              "day": 9,
+              "users": 306
+            },
+            {
+              "day": 10,
+              "users": 305
+            },
+            {
+              "day": 11,
+              "users": 304
+            },
+            {
+              "day": 12,
+              "users": 303
+            },
+            {
+              "day": 13,
+              "users": 302
+            },
+            {
+              "day": 14,
+              "users": 302
+            },
+            {
+              "day": 15,
+              "users": 301
+            },
+            {
+              "day": 16,
+              "users": 301
+            },
+            {
+              "day": 17,
+              "users": 301
+            },
+            {
+              "day": 18,
+              "users": 300
+            },
+            {
+              "day": 19,
+              "users": 300
+            },
+            {
+              "day": 20,
+              "users": 300
+            },
+            {
+              "day": 21,
+              "users": 300
+            },
+            {
+              "day": 22,
+              "users": 299
+            },
+            {
+              "day": 23,
+              "users": 299
+            },
+            {
+              "day": 24,
+              "users": 298
+            },
+            {
+              "day": 25,
+              "users": 297
+            },
+            {
+              "day": 26,
+              "users": 296
+            },
+            {
+              "day": 27,
+              "users": 295
+            },
+            {
+              "day": 28,
+              "users": 294
+            },
+            {
+              "day": 29,
+              "users": 293
+            },
+            {
+              "day": 30,
+              "users": 292
+            }
+          ]
+        },
+        {
+          "id": "cohort-developers-000005",
+          "segmentId": "developers",
+          "labId": "player",
+          "modelId": "nova-1",
+          "subscriptionPlanId": "player-subscription-000001",
+          "acquiredDay": 0,
+          "users": 1500,
+          "active7d": 1375,
+          "active30d": 1500,
+          "loyalty": 0.19662147923071707,
+          "satisfaction": 0.7562040397116523,
+          "awareness": 0.19935609956378325,
+          "switchingFriction": 0.16595612073511262,
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 201
+            },
+            {
+              "day": 2,
+              "users": 201
+            },
+            {
+              "day": 3,
+              "users": 201
+            },
+            {
+              "day": 4,
+              "users": 201
+            },
+            {
+              "day": 5,
+              "users": 201
+            },
+            {
+              "day": 6,
+              "users": 201
+            },
+            {
+              "day": 7,
+              "users": 201
+            },
+            {
+              "day": 8,
+              "users": 201
+            },
+            {
+              "day": 9,
+              "users": 200
+            },
+            {
+              "day": 10,
+              "users": 200
+            },
+            {
+              "day": 11,
+              "users": 199
+            },
+            {
+              "day": 12,
+              "users": 199
+            },
+            {
+              "day": 13,
+              "users": 199
+            },
+            {
+              "day": 14,
+              "users": 199
+            },
+            {
+              "day": 15,
+              "users": 199
+            },
+            {
+              "day": 16,
+              "users": 199
+            },
+            {
+              "day": 17,
+              "users": 199
+            },
+            {
+              "day": 18,
+              "users": 199
+            },
+            {
+              "day": 19,
+              "users": 199
+            },
+            {
+              "day": 20,
+              "users": 199
+            },
+            {
+              "day": 21,
+              "users": 199
+            },
+            {
+              "day": 22,
+              "users": 199
+            },
+            {
+              "day": 23,
+              "users": 198
+            },
+            {
+              "day": 24,
+              "users": 198
+            },
+            {
+              "day": 25,
+              "users": 197
+            },
+            {
+              "day": 26,
+              "users": 197
+            },
+            {
+              "day": 27,
+              "users": 196
+            },
+            {
+              "day": 28,
+              "users": 196
+            },
+            {
+              "day": 29,
+              "users": 196
+            },
+            {
+              "day": 30,
+              "users": 195
+            }
+          ]
+        },
+        {
+          "id": "cohort-developers-000016",
+          "segmentId": "developers",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000004",
+          "acquiredDay": 3,
+          "users": 24,
+          "active7d": 24,
+          "active30d": 24,
+          "loyalty": 0.40942218686803855,
+          "satisfaction": 0.997,
+          "awareness": 0.2975680012640124,
+          "switchingFriction": 0.2839134203263962,
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          },
+          "activityBuckets": [
+            {
+              "day": 3,
+              "users": 1
+            },
+            {
+              "day": 4,
+              "users": 2
+            },
+            {
+              "day": 5,
+              "users": 3
+            },
+            {
+              "day": 6,
+              "users": 4
+            },
+            {
+              "day": 7,
+              "users": 5
+            },
+            {
+              "day": 8,
+              "users": 6
+            },
+            {
+              "day": 9,
+              "users": 6
+            },
+            {
+              "day": 10,
+              "users": 6
+            },
+            {
+              "day": 11,
+              "users": 6
+            },
+            {
+              "day": 12,
+              "users": 6
+            },
+            {
+              "day": 13,
+              "users": 6
+            },
+            {
+              "day": 14,
+              "users": 6
+            },
+            {
+              "day": 15,
+              "users": 6
+            },
+            {
+              "day": 16,
+              "users": 5
+            },
+            {
+              "day": 17,
+              "users": 5
+            },
+            {
+              "day": 18,
+              "users": 5
+            },
+            {
+              "day": 19,
+              "users": 5
+            },
+            {
+              "day": 20,
+              "users": 5
+            },
+            {
+              "day": 21,
+              "users": 5
+            },
+            {
+              "day": 22,
+              "users": 5
+            },
+            {
+              "day": 23,
+              "users": 5
+            },
+            {
+              "day": 24,
+              "users": 4
+            },
+            {
+              "day": 25,
+              "users": 4
+            },
+            {
+              "day": 26,
+              "users": 4
+            },
+            {
+              "day": 27,
+              "users": 4
+            },
+            {
+              "day": 28,
+              "users": 4
+            },
+            {
+              "day": 29,
+              "users": 4
+            },
+            {
+              "day": 30,
+              "users": 4
+            }
+          ]
+        },
+        {
+          "id": "cohort-developers-000019",
+          "segmentId": "developers",
+          "labId": "openforge",
+          "modelId": "openforge-model-1",
+          "subscriptionPlanId": "openforge-subscription-000004",
+          "acquiredDay": 6,
+          "users": 3317,
+          "active7d": 3317,
+          "active30d": 3317,
+          "loyalty": 0.44700473737007923,
+          "satisfaction": 0.9953522780571508,
+          "awareness": 0.3950447904760576,
+          "switchingFriction": 0.29613319595028087,
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 394
+            },
+            {
+              "day": 2,
+              "users": 393
+            },
+            {
+              "day": 3,
+              "users": 397
+            },
+            {
+              "day": 4,
+              "users": 396
+            },
+            {
+              "day": 5,
+              "users": 397
+            },
+            {
+              "day": 6,
+              "users": 401
+            },
+            {
+              "day": 7,
+              "users": 406
+            },
+            {
+              "day": 8,
+              "users": 412
+            },
+            {
+              "day": 9,
+              "users": 418
+            },
+            {
+              "day": 10,
+              "users": 424
+            },
+            {
+              "day": 11,
+              "users": 430
+            },
+            {
+              "day": 12,
+              "users": 436
+            },
+            {
+              "day": 13,
+              "users": 442
+            },
+            {
+              "day": 14,
+              "users": 446
+            },
+            {
+              "day": 15,
+              "users": 453
+            },
+            {
+              "day": 16,
+              "users": 459
+            },
+            {
+              "day": 17,
+              "users": 464
+            },
+            {
+              "day": 18,
+              "users": 470
+            },
+            {
+              "day": 19,
+              "users": 476
+            },
+            {
+              "day": 20,
+              "users": 481
+            },
+            {
+              "day": 21,
+              "users": 487
+            },
+            {
+              "day": 22,
+              "users": 494
+            },
+            {
+              "day": 23,
+              "users": 501
+            },
+            {
+              "day": 24,
+              "users": 509
+            },
+            {
+              "day": 25,
+              "users": 517
+            },
+            {
+              "day": 26,
+              "users": 525
+            },
+            {
+              "day": 27,
+              "users": 531
+            },
+            {
+              "day": 28,
+              "users": 537
+            },
+            {
+              "day": 29,
+              "users": 545
+            },
+            {
+              "day": 30,
+              "users": 552
+            }
+          ]
+        },
+        {
+          "id": "cohort-developers-000020",
+          "segmentId": "developers",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000007",
+          "acquiredDay": 9,
+          "users": 17,
+          "active7d": 17,
+          "active30d": 17,
+          "loyalty": 0.3823834551829936,
+          "satisfaction": 0.9407215306851247,
+          "awareness": 0.29484711415344245,
+          "switchingFriction": 0.2697976738670878,
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          },
+          "activityBuckets": [
+            {
+              "day": 9,
+              "users": 1
+            },
+            {
+              "day": 10,
+              "users": 2
+            },
+            {
+              "day": 11,
+              "users": 3
+            },
+            {
+              "day": 12,
+              "users": 5
+            },
+            {
+              "day": 13,
+              "users": 5
+            },
+            {
+              "day": 14,
+              "users": 5
+            },
+            {
+              "day": 15,
+              "users": 4
+            },
+            {
+              "day": 16,
+              "users": 4
+            },
+            {
+              "day": 17,
+              "users": 4
+            },
+            {
+              "day": 18,
+              "users": 4
+            },
+            {
+              "day": 19,
+              "users": 4
+            },
+            {
+              "day": 20,
+              "users": 4
+            },
+            {
+              "day": 21,
+              "users": 4
+            },
+            {
+              "day": 22,
+              "users": 4
+            },
+            {
+              "day": 23,
+              "users": 3
+            },
+            {
+              "day": 24,
+              "users": 3
+            },
+            {
+              "day": 25,
+              "users": 3
+            },
+            {
+              "day": 26,
+              "users": 3
+            },
+            {
+              "day": 27,
+              "users": 3
+            },
+            {
+              "day": 28,
+              "users": 3
+            },
+            {
+              "day": 29,
+              "users": 3
+            },
+            {
+              "day": 30,
+              "users": 3
+            }
+          ]
+        },
+        {
+          "id": "cohort-developers-000023",
+          "segmentId": "developers",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000010",
+          "acquiredDay": 13,
+          "users": 49,
+          "active7d": 49,
+          "active30d": 49,
+          "loyalty": 0.3434429544301581,
+          "satisfaction": 0.851529199097244,
+          "awareness": 0.2921651663392766,
+          "switchingFriction": 0.24847854034300587,
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          },
+          "activityBuckets": [
+            {
+              "day": 13,
+              "users": 1
+            },
+            {
+              "day": 14,
+              "users": 3
+            },
+            {
+              "day": 15,
+              "users": 4
+            },
+            {
+              "day": 16,
+              "users": 5
+            },
+            {
+              "day": 17,
+              "users": 7
+            },
+            {
+              "day": 18,
+              "users": 8
+            },
+            {
+              "day": 19,
+              "users": 8
+            },
+            {
+              "day": 20,
+              "users": 8
+            },
+            {
+              "day": 21,
+              "users": 8
+            },
+            {
+              "day": 22,
+              "users": 8
+            },
+            {
+              "day": 23,
+              "users": 8
+            },
+            {
+              "day": 24,
+              "users": 8
+            },
+            {
+              "day": 25,
+              "users": 8
+            },
+            {
+              "day": 26,
+              "users": 8
+            },
+            {
+              "day": 27,
+              "users": 7
+            },
+            {
+              "day": 28,
+              "users": 7
+            },
+            {
+              "day": 29,
+              "users": 7
+            },
+            {
+              "day": 30,
+              "users": 7
+            }
+          ]
+        },
+        {
+          "id": "cohort-developers-000026",
+          "segmentId": "developers",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000013",
+          "acquiredDay": 19,
+          "users": 73,
+          "active7d": 73,
+          "active30d": 73,
+          "loyalty": 0.2980508612373933,
+          "satisfaction": 0.7425235255013531,
+          "awareness": 0.28876298838361997,
+          "switchingFriction": 0.22384187626527385,
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          },
+          "activityBuckets": [
+            {
+              "day": 19,
+              "users": 2
+            },
+            {
+              "day": 20,
+              "users": 3
+            },
+            {
+              "day": 21,
+              "users": 5
+            },
+            {
+              "day": 22,
+              "users": 6
+            },
+            {
+              "day": 23,
+              "users": 8
+            },
+            {
+              "day": 24,
+              "users": 10
+            },
+            {
+              "day": 25,
+              "users": 11
+            },
+            {
+              "day": 26,
+              "users": 11
+            },
+            {
+              "day": 27,
+              "users": 11
+            },
+            {
+              "day": 28,
+              "users": 11
+            },
+            {
+              "day": 29,
+              "users": 11
+            },
+            {
+              "day": 30,
+              "users": 10
+            }
+          ]
+        },
+        {
+          "id": "cohort-developers-000029",
+          "segmentId": "developers",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000016",
+          "acquiredDay": 26,
+          "users": 38,
+          "active7d": 22,
+          "active30d": 22,
+          "loyalty": 0.27298299401265597,
+          "satisfaction": 0.6674998320422139,
+          "awareness": 0.2862345654192926,
+          "switchingFriction": 0.211252326003894,
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          },
+          "activityBuckets": [
+            {
+              "day": 26,
+              "users": 2
+            },
+            {
+              "day": 27,
+              "users": 4
+            },
+            {
+              "day": 28,
+              "users": 6
+            },
+            {
+              "day": 29,
+              "users": 5
+            },
+            {
+              "day": 30,
+              "users": 5
+            }
+          ]
+        },
+        {
+          "id": "cohort-developers-000032",
+          "segmentId": "developers",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000019",
+          "acquiredDay": 29,
+          "users": 29,
+          "active7d": 6,
+          "active30d": 6,
+          "loyalty": 0.257827323880423,
+          "satisfaction": 0.6269901402484903,
+          "awareness": 0.2849513758273052,
+          "switchingFriction": 0.20335588259481654,
+          "usage": {
+            "medianTokensPerActiveUser": 100000,
+            "tailShape": 1,
+            "maximumTokensPerUser": 1000000
+          },
+          "activityBuckets": [
+            {
+              "day": 29,
+              "users": 2
+            },
+            {
+              "day": 30,
+              "users": 4
+            }
+          ]
+        },
+        {
+          "id": "cohort-enterprise-000006",
+          "segmentId": "enterprise",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000002",
+          "acquiredDay": 0,
+          "users": 536,
+          "active7d": 536,
+          "active30d": 536,
+          "loyalty": 0.5433745321644969,
+          "satisfaction": 0.9955,
+          "awareness": 0.2999985528317093,
+          "switchingFriction": 0.4665753583963621,
+          "usage": {
+            "medianTokensPerActiveUser": 300000,
+            "tailShape": 0.5,
+            "maximumTokensPerUser": 3000000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 68
+            },
+            {
+              "day": 2,
+              "users": 67
+            },
+            {
+              "day": 3,
+              "users": 75
+            },
+            {
+              "day": 4,
+              "users": 75
+            },
+            {
+              "day": 5,
+              "users": 75
+            },
+            {
+              "day": 6,
+              "users": 75
+            },
+            {
+              "day": 7,
+              "users": 75
+            },
+            {
+              "day": 8,
+              "users": 75
+            },
+            {
+              "day": 9,
+              "users": 76
+            },
+            {
+              "day": 10,
+              "users": 76
+            },
+            {
+              "day": 11,
+              "users": 76
+            },
+            {
+              "day": 12,
+              "users": 76
+            },
+            {
+              "day": 13,
+              "users": 77
+            },
+            {
+              "day": 14,
+              "users": 77
+            },
+            {
+              "day": 15,
+              "users": 77
+            },
+            {
+              "day": 16,
+              "users": 78
+            },
+            {
+              "day": 17,
+              "users": 78
+            },
+            {
+              "day": 18,
+              "users": 78
+            },
+            {
+              "day": 19,
+              "users": 79
+            },
+            {
+              "day": 20,
+              "users": 79
+            },
+            {
+              "day": 21,
+              "users": 79
+            },
+            {
+              "day": 22,
+              "users": 80
+            },
+            {
+              "day": 23,
+              "users": 80
+            },
+            {
+              "day": 24,
+              "users": 80
+            },
+            {
+              "day": 25,
+              "users": 80
+            },
+            {
+              "day": 26,
+              "users": 80
+            },
+            {
+              "day": 27,
+              "users": 81
+            },
+            {
+              "day": 28,
+              "users": 81
+            },
+            {
+              "day": 29,
+              "users": 81
+            },
+            {
+              "day": 30,
+              "users": 81
+            }
+          ]
+        },
+        {
+          "id": "cohort-enterprise-000007",
+          "segmentId": "enterprise",
+          "labId": "enterpriseai",
+          "modelId": "enterpriseai-model-1",
+          "subscriptionPlanId": "enterpriseai-subscription-000002",
+          "acquiredDay": 0,
+          "users": 867,
+          "active7d": 856,
+          "active30d": 867,
+          "loyalty": 0.39181963367068007,
+          "satisfaction": 0.8589435107818054,
+          "awareness": 0.3488849887884069,
+          "switchingFriction": 0.38153940682592213,
+          "usage": {
+            "medianTokensPerActiveUser": 300000,
+            "tailShape": 0.5,
+            "maximumTokensPerUser": 3000000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 125
+            },
+            {
+              "day": 2,
+              "users": 125
+            },
+            {
+              "day": 3,
+              "users": 124
+            },
+            {
+              "day": 4,
+              "users": 124
+            },
+            {
+              "day": 5,
+              "users": 124
+            },
+            {
+              "day": 6,
+              "users": 123
+            },
+            {
+              "day": 7,
+              "users": 123
+            },
+            {
+              "day": 8,
+              "users": 124
+            },
+            {
+              "day": 9,
+              "users": 124
+            },
+            {
+              "day": 10,
+              "users": 124
+            },
+            {
+              "day": 11,
+              "users": 124
+            },
+            {
+              "day": 12,
+              "users": 123
+            },
+            {
+              "day": 13,
+              "users": 123
+            },
+            {
+              "day": 14,
+              "users": 123
+            },
+            {
+              "day": 15,
+              "users": 123
+            },
+            {
+              "day": 16,
+              "users": 123
+            },
+            {
+              "day": 17,
+              "users": 123
+            },
+            {
+              "day": 18,
+              "users": 123
+            },
+            {
+              "day": 19,
+              "users": 123
+            },
+            {
+              "day": 20,
+              "users": 123
+            },
+            {
+              "day": 21,
+              "users": 123
+            },
+            {
+              "day": 22,
+              "users": 123
+            },
+            {
+              "day": 23,
+              "users": 123
+            },
+            {
+              "day": 24,
+              "users": 123
+            },
+            {
+              "day": 25,
+              "users": 123
+            },
+            {
+              "day": 26,
+              "users": 122
+            },
+            {
+              "day": 27,
+              "users": 122
+            },
+            {
+              "day": 28,
+              "users": 122
+            },
+            {
+              "day": 29,
+              "users": 122
+            },
+            {
+              "day": 30,
+              "users": 122
+            }
+          ]
+        },
+        {
+          "id": "cohort-enterprise-000008",
+          "segmentId": "enterprise",
+          "labId": "frontiermax",
+          "modelId": "frontiermax-model-1",
+          "subscriptionPlanId": "frontiermax-subscription-000002",
+          "acquiredDay": 0,
+          "users": 1338,
+          "active7d": 1297,
+          "active30d": 1338,
+          "loyalty": 0.40321516927816015,
+          "satisfaction": 0.8980120139355634,
+          "awareness": 0.5200309643148936,
+          "switchingFriction": 0.39287822338303596,
+          "usage": {
+            "medianTokensPerActiveUser": 300000,
+            "tailShape": 0.5,
+            "maximumTokensPerUser": 3000000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 167
+            },
+            {
+              "day": 2,
+              "users": 168
+            },
+            {
+              "day": 3,
+              "users": 169
+            },
+            {
+              "day": 4,
+              "users": 169
+            },
+            {
+              "day": 5,
+              "users": 171
+            },
+            {
+              "day": 6,
+              "users": 171
+            },
+            {
+              "day": 7,
+              "users": 172
+            },
+            {
+              "day": 8,
+              "users": 172
+            },
+            {
+              "day": 9,
+              "users": 173
+            },
+            {
+              "day": 10,
+              "users": 174
+            },
+            {
+              "day": 11,
+              "users": 175
+            },
+            {
+              "day": 12,
+              "users": 176
+            },
+            {
+              "day": 13,
+              "users": 177
+            },
+            {
+              "day": 14,
+              "users": 178
+            },
+            {
+              "day": 15,
+              "users": 179
+            },
+            {
+              "day": 16,
+              "users": 179
+            },
+            {
+              "day": 17,
+              "users": 180
+            },
+            {
+              "day": 18,
+              "users": 180
+            },
+            {
+              "day": 19,
+              "users": 181
+            },
+            {
+              "day": 20,
+              "users": 182
+            },
+            {
+              "day": 21,
+              "users": 182
+            },
+            {
+              "day": 22,
+              "users": 182
+            },
+            {
+              "day": 23,
+              "users": 183
+            },
+            {
+              "day": 24,
+              "users": 184
+            },
+            {
+              "day": 25,
+              "users": 184
+            },
+            {
+              "day": 26,
+              "users": 185
+            },
+            {
+              "day": 27,
+              "users": 186
+            },
+            {
+              "day": 28,
+              "users": 185
+            },
+            {
+              "day": 29,
+              "users": 186
+            },
+            {
+              "day": 30,
+              "users": 187
+            }
+          ]
+        },
+        {
+          "id": "cohort-enterprise-000009",
+          "segmentId": "enterprise",
+          "labId": "openforge",
+          "modelId": "openforge-model-1",
+          "subscriptionPlanId": "openforge-subscription-000002",
+          "acquiredDay": 0,
+          "users": 814,
+          "active7d": 777,
+          "active30d": 814,
+          "loyalty": 0.335887364274173,
+          "satisfaction": 0.836738707072074,
+          "awareness": 0.4583105613667768,
+          "switchingFriction": 0.35097085030879127,
+          "usage": {
+            "medianTokensPerActiveUser": 300000,
+            "tailShape": 0.5,
+            "maximumTokensPerUser": 3000000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 117
+            },
+            {
+              "day": 2,
+              "users": 116
+            },
+            {
+              "day": 3,
+              "users": 116
+            },
+            {
+              "day": 4,
+              "users": 115
+            },
+            {
+              "day": 5,
+              "users": 115
+            },
+            {
+              "day": 6,
+              "users": 114
+            },
+            {
+              "day": 7,
+              "users": 114
+            },
+            {
+              "day": 8,
+              "users": 114
+            },
+            {
+              "day": 9,
+              "users": 113
+            },
+            {
+              "day": 10,
+              "users": 113
+            },
+            {
+              "day": 11,
+              "users": 113
+            },
+            {
+              "day": 12,
+              "users": 113
+            },
+            {
+              "day": 13,
+              "users": 113
+            },
+            {
+              "day": 14,
+              "users": 112
+            },
+            {
+              "day": 15,
+              "users": 112
+            },
+            {
+              "day": 16,
+              "users": 112
+            },
+            {
+              "day": 17,
+              "users": 112
+            },
+            {
+              "day": 18,
+              "users": 112
+            },
+            {
+              "day": 19,
+              "users": 112
+            },
+            {
+              "day": 20,
+              "users": 112
+            },
+            {
+              "day": 21,
+              "users": 112
+            },
+            {
+              "day": 22,
+              "users": 112
+            },
+            {
+              "day": 23,
+              "users": 111
+            },
+            {
+              "day": 24,
+              "users": 111
+            },
+            {
+              "day": 25,
+              "users": 111
+            },
+            {
+              "day": 26,
+              "users": 111
+            },
+            {
+              "day": 27,
+              "users": 111
+            },
+            {
+              "day": 28,
+              "users": 111
+            },
+            {
+              "day": 29,
+              "users": 111
+            },
+            {
+              "day": 30,
+              "users": 111
+            }
+          ]
+        },
+        {
+          "id": "cohort-enterprise-000010",
+          "segmentId": "enterprise",
+          "labId": "player",
+          "modelId": "nova-1",
+          "subscriptionPlanId": "player-subscription-000002",
+          "acquiredDay": 0,
+          "users": 499,
+          "active7d": 453,
+          "active30d": 499,
+          "loyalty": 0.2475354198588481,
+          "satisfaction": 0.7270422186928938,
+          "awareness": 0.19910787496518403,
+          "switchingFriction": 0.30205580269094656,
+          "usage": {
+            "medianTokensPerActiveUser": 300000,
+            "tailShape": 0.5,
+            "maximumTokensPerUser": 3000000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 78
+            },
+            {
+              "day": 2,
+              "users": 77
+            },
+            {
+              "day": 3,
+              "users": 76
+            },
+            {
+              "day": 4,
+              "users": 76
+            },
+            {
+              "day": 5,
+              "users": 75
+            },
+            {
+              "day": 6,
+              "users": 74
+            },
+            {
+              "day": 7,
+              "users": 74
+            },
+            {
+              "day": 8,
+              "users": 73
+            },
+            {
+              "day": 9,
+              "users": 73
+            },
+            {
+              "day": 10,
+              "users": 72
+            },
+            {
+              "day": 11,
+              "users": 72
+            },
+            {
+              "day": 12,
+              "users": 71
+            },
+            {
+              "day": 13,
+              "users": 71
+            },
+            {
+              "day": 14,
+              "users": 70
+            },
+            {
+              "day": 15,
+              "users": 70
+            },
+            {
+              "day": 16,
+              "users": 70
+            },
+            {
+              "day": 17,
+              "users": 69
+            },
+            {
+              "day": 18,
+              "users": 69
+            },
+            {
+              "day": 19,
+              "users": 68
+            },
+            {
+              "day": 20,
+              "users": 68
+            },
+            {
+              "day": 21,
+              "users": 67
+            },
+            {
+              "day": 22,
+              "users": 67
+            },
+            {
+              "day": 23,
+              "users": 66
+            },
+            {
+              "day": 24,
+              "users": 66
+            },
+            {
+              "day": 25,
+              "users": 65
+            },
+            {
+              "day": 26,
+              "users": 65
+            },
+            {
+              "day": 27,
+              "users": 65
+            },
+            {
+              "day": 28,
+              "users": 64
+            },
+            {
+              "day": 29,
+              "users": 64
+            },
+            {
+              "day": 30,
+              "users": 64
+            }
+          ]
+        },
+        {
+          "id": "cohort-enterprise-000024",
+          "segmentId": "enterprise",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000011",
+          "acquiredDay": 13,
+          "users": 1,
+          "active7d": 0,
+          "active30d": 0,
+          "loyalty": 0.45415951120686177,
+          "satisfaction": 0.8862301640993162,
+          "awareness": 0.2920763493746707,
+          "switchingFriction": 0.4230180570728698,
+          "usage": {
+            "medianTokensPerActiveUser": 300000,
+            "tailShape": 0.5,
+            "maximumTokensPerUser": 3000000
+          },
+          "activityBuckets": [
+            {
+              "day": 30,
+              "users": 0
+            }
+          ]
+        },
+        {
+          "id": "cohort-enterprise-000027",
+          "segmentId": "enterprise",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000014",
+          "acquiredDay": 19,
+          "users": 15,
+          "active7d": 15,
+          "active30d": 15,
+          "loyalty": 0.4158920053157583,
+          "satisfaction": 0.7773556884855565,
+          "awareness": 0.28855955964468627,
+          "switchingFriction": 0.40452445937718146,
+          "usage": {
+            "medianTokensPerActiveUser": 300000,
+            "tailShape": 0.5,
+            "maximumTokensPerUser": 3000000
+          },
+          "activityBuckets": [
+            {
+              "day": 20,
+              "users": 1
+            },
+            {
+              "day": 21,
+              "users": 1
+            },
+            {
+              "day": 22,
+              "users": 1
+            },
+            {
+              "day": 23,
+              "users": 2
+            },
+            {
+              "day": 24,
+              "users": 2
+            },
+            {
+              "day": 25,
+              "users": 3
+            },
+            {
+              "day": 26,
+              "users": 3
+            },
+            {
+              "day": 27,
+              "users": 3
+            },
+            {
+              "day": 28,
+              "users": 2
+            },
+            {
+              "day": 29,
+              "users": 2
+            },
+            {
+              "day": 30,
+              "users": 2
+            }
+          ]
+        },
+        {
+          "id": "cohort-enterprise-000030",
+          "segmentId": "enterprise",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000017",
+          "acquiredDay": 26,
+          "users": 8,
+          "active7d": 5,
+          "active30d": 5,
+          "loyalty": 0.40505302868338505,
+          "satisfaction": 0.7227706839543447,
+          "awareness": 0.2862173793389386,
+          "switchingFriction": 0.4006991321216346,
+          "usage": {
+            "medianTokensPerActiveUser": 300000,
+            "tailShape": 0.5,
+            "maximumTokensPerUser": 3000000
+          },
+          "activityBuckets": [
+            {
+              "day": 26,
+              "users": 1
+            },
+            {
+              "day": 27,
+              "users": 1
+            },
+            {
+              "day": 28,
+              "users": 1
+            },
+            {
+              "day": 29,
+              "users": 1
+            },
+            {
+              "day": 30,
+              "users": 1
+            }
+          ]
+        },
+        {
+          "id": "cohort-enterprise-000033",
+          "segmentId": "enterprise",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000020",
+          "acquiredDay": 29,
+          "users": 7,
+          "active7d": 2,
+          "active30d": 2,
+          "loyalty": 0.3957731301225639,
+          "satisfaction": 0.6888258048737372,
+          "awareness": 0.28495137582730523,
+          "switchingFriction": 0.3966760159156561,
+          "usage": {
+            "medianTokensPerActiveUser": 300000,
+            "tailShape": 0.5,
+            "maximumTokensPerUser": 3000000
+          },
+          "activityBuckets": [
+            {
+              "day": 29,
+              "users": 1
+            },
+            {
+              "day": 30,
+              "users": 1
+            }
+          ]
+        },
+        {
+          "id": "cohort-massMarket-000011",
+          "segmentId": "massMarket",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000003",
+          "acquiredDay": 0,
+          "users": 7624,
+          "active7d": 7624,
+          "active30d": 7624,
+          "loyalty": 0.39370314473517687,
+          "satisfaction": 0.99775,
+          "awareness": 0.302612155571157,
+          "switchingFriction": 0.25389831691336223,
+          "usage": {
+            "medianTokensPerActiveUser": 20000,
+            "tailShape": 1.5,
+            "maximumTokensPerUser": 300000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 1180
+            },
+            {
+              "day": 2,
+              "users": 1189
+            },
+            {
+              "day": 3,
+              "users": 1120
+            },
+            {
+              "day": 4,
+              "users": 1120
+            },
+            {
+              "day": 5,
+              "users": 1121
+            },
+            {
+              "day": 6,
+              "users": 1123
+            },
+            {
+              "day": 7,
+              "users": 1124
+            },
+            {
+              "day": 8,
+              "users": 1125
+            },
+            {
+              "day": 9,
+              "users": 1126
+            },
+            {
+              "day": 10,
+              "users": 1128
+            },
+            {
+              "day": 11,
+              "users": 1130
+            },
+            {
+              "day": 12,
+              "users": 1132
+            },
+            {
+              "day": 13,
+              "users": 1134
+            },
+            {
+              "day": 14,
+              "users": 1136
+            },
+            {
+              "day": 15,
+              "users": 1138
+            },
+            {
+              "day": 16,
+              "users": 1139
+            },
+            {
+              "day": 17,
+              "users": 1141
+            },
+            {
+              "day": 18,
+              "users": 1142
+            },
+            {
+              "day": 19,
+              "users": 1145
+            },
+            {
+              "day": 20,
+              "users": 1147
+            },
+            {
+              "day": 21,
+              "users": 1150
+            },
+            {
+              "day": 22,
+              "users": 1152
+            },
+            {
+              "day": 23,
+              "users": 1155
+            },
+            {
+              "day": 24,
+              "users": 1157
+            },
+            {
+              "day": 25,
+              "users": 1160
+            },
+            {
+              "day": 26,
+              "users": 1163
+            },
+            {
+              "day": 27,
+              "users": 1165
+            },
+            {
+              "day": 28,
+              "users": 1162
+            },
+            {
+              "day": 29,
+              "users": 1159
+            },
+            {
+              "day": 30,
+              "users": 1157
+            }
+          ]
+        },
+        {
+          "id": "cohort-massMarket-000012",
+          "segmentId": "massMarket",
+          "labId": "enterpriseai",
+          "modelId": "enterpriseai-model-1",
+          "subscriptionPlanId": "enterpriseai-subscription-000003",
+          "acquiredDay": 0,
+          "users": 5820,
+          "active7d": 5397,
+          "active30d": 5820,
+          "loyalty": 0.19891453059738806,
+          "satisfaction": 0.7132658848296549,
+          "awareness": 0.34851813366710754,
+          "switchingFriction": 0.14849980122061462,
+          "usage": {
+            "medianTokensPerActiveUser": 20000,
+            "tailShape": 1.5,
+            "maximumTokensPerUser": 300000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 766
+            },
+            {
+              "day": 2,
+              "users": 764
+            },
+            {
+              "day": 3,
+              "users": 763
+            },
+            {
+              "day": 4,
+              "users": 762
+            },
+            {
+              "day": 5,
+              "users": 760
+            },
+            {
+              "day": 6,
+              "users": 758
+            },
+            {
+              "day": 7,
+              "users": 757
+            },
+            {
+              "day": 8,
+              "users": 763
+            },
+            {
+              "day": 9,
+              "users": 763
+            },
+            {
+              "day": 10,
+              "users": 763
+            },
+            {
+              "day": 11,
+              "users": 762
+            },
+            {
+              "day": 12,
+              "users": 761
+            },
+            {
+              "day": 13,
+              "users": 761
+            },
+            {
+              "day": 14,
+              "users": 761
+            },
+            {
+              "day": 15,
+              "users": 761
+            },
+            {
+              "day": 16,
+              "users": 761
+            },
+            {
+              "day": 17,
+              "users": 761
+            },
+            {
+              "day": 18,
+              "users": 762
+            },
+            {
+              "day": 19,
+              "users": 763
+            },
+            {
+              "day": 20,
+              "users": 763
+            },
+            {
+              "day": 21,
+              "users": 763
+            },
+            {
+              "day": 22,
+              "users": 764
+            },
+            {
+              "day": 23,
+              "users": 766
+            },
+            {
+              "day": 24,
+              "users": 767
+            },
+            {
+              "day": 25,
+              "users": 769
+            },
+            {
+              "day": 26,
+              "users": 770
+            },
+            {
+              "day": 27,
+              "users": 771
+            },
+            {
+              "day": 28,
+              "users": 772
+            },
+            {
+              "day": 29,
+              "users": 773
+            },
+            {
+              "day": 30,
+              "users": 775
+            }
+          ]
+        },
+        {
+          "id": "cohort-massMarket-000013",
+          "segmentId": "massMarket",
+          "labId": "frontiermax",
+          "modelId": "frontiermax-model-1",
+          "subscriptionPlanId": "frontiermax-subscription-000003",
+          "acquiredDay": 0,
+          "users": 5764,
+          "active7d": 5087,
+          "active30d": 5764,
+          "loyalty": 0.1640227307725729,
+          "satisfaction": 0.6799424338321959,
+          "awareness": 0.5974868739851755,
+          "switchingFriction": 0.1355111648726967,
+          "usage": {
+            "medianTokensPerActiveUser": 20000,
+            "tailShape": 1.5,
+            "maximumTokensPerUser": 300000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 751
+            },
+            {
+              "day": 2,
+              "users": 748
+            },
+            {
+              "day": 3,
+              "users": 746
+            },
+            {
+              "day": 4,
+              "users": 744
+            },
+            {
+              "day": 5,
+              "users": 743
+            },
+            {
+              "day": 6,
+              "users": 740
+            },
+            {
+              "day": 7,
+              "users": 739
+            },
+            {
+              "day": 8,
+              "users": 738
+            },
+            {
+              "day": 9,
+              "users": 735
+            },
+            {
+              "day": 10,
+              "users": 733
+            },
+            {
+              "day": 11,
+              "users": 732
+            },
+            {
+              "day": 12,
+              "users": 732
+            },
+            {
+              "day": 13,
+              "users": 730
+            },
+            {
+              "day": 14,
+              "users": 729
+            },
+            {
+              "day": 15,
+              "users": 728
+            },
+            {
+              "day": 16,
+              "users": 727
+            },
+            {
+              "day": 17,
+              "users": 727
+            },
+            {
+              "day": 18,
+              "users": 727
+            },
+            {
+              "day": 19,
+              "users": 726
+            },
+            {
+              "day": 20,
+              "users": 726
+            },
+            {
+              "day": 21,
+              "users": 727
+            },
+            {
+              "day": 22,
+              "users": 727
+            },
+            {
+              "day": 23,
+              "users": 727
+            },
+            {
+              "day": 24,
+              "users": 726
+            },
+            {
+              "day": 25,
+              "users": 726
+            },
+            {
+              "day": 26,
+              "users": 726
+            },
+            {
+              "day": 27,
+              "users": 727
+            },
+            {
+              "day": 28,
+              "users": 727
+            },
+            {
+              "day": 29,
+              "users": 727
+            },
+            {
+              "day": 30,
+              "users": 728
+            }
+          ]
+        },
+        {
+          "id": "cohort-massMarket-000014",
+          "segmentId": "massMarket",
+          "labId": "openforge",
+          "modelId": "openforge-model-1",
+          "subscriptionPlanId": "openforge-subscription-000003",
+          "acquiredDay": 0,
+          "users": 8001,
+          "active7d": 7819,
+          "active30d": 8001,
+          "loyalty": 0.24541582716782076,
+          "satisfaction": 0.8665549343593142,
+          "awareness": 0.4600782871001767,
+          "switchingFriction": 0.16973483148676968,
+          "usage": {
+            "medianTokensPerActiveUser": 20000,
+            "tailShape": 1.5,
+            "maximumTokensPerUser": 300000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 1033
+            },
+            {
+              "day": 2,
+              "users": 1034
+            },
+            {
+              "day": 3,
+              "users": 1035
+            },
+            {
+              "day": 4,
+              "users": 1036
+            },
+            {
+              "day": 5,
+              "users": 1038
+            },
+            {
+              "day": 6,
+              "users": 1040
+            },
+            {
+              "day": 7,
+              "users": 1041
+            },
+            {
+              "day": 8,
+              "users": 1044
+            },
+            {
+              "day": 9,
+              "users": 1046
+            },
+            {
+              "day": 10,
+              "users": 1049
+            },
+            {
+              "day": 11,
+              "users": 1052
+            },
+            {
+              "day": 12,
+              "users": 1055
+            },
+            {
+              "day": 13,
+              "users": 1056
+            },
+            {
+              "day": 14,
+              "users": 1059
+            },
+            {
+              "day": 15,
+              "users": 1063
+            },
+            {
+              "day": 16,
+              "users": 1068
+            },
+            {
+              "day": 17,
+              "users": 1072
+            },
+            {
+              "day": 18,
+              "users": 1076
+            },
+            {
+              "day": 19,
+              "users": 1079
+            },
+            {
+              "day": 20,
+              "users": 1083
+            },
+            {
+              "day": 21,
+              "users": 1088
+            },
+            {
+              "day": 22,
+              "users": 1093
+            },
+            {
+              "day": 23,
+              "users": 1098
+            },
+            {
+              "day": 24,
+              "users": 1103
+            },
+            {
+              "day": 25,
+              "users": 1106
+            },
+            {
+              "day": 26,
+              "users": 1112
+            },
+            {
+              "day": 27,
+              "users": 1117
+            },
+            {
+              "day": 28,
+              "users": 1122
+            },
+            {
+              "day": 29,
+              "users": 1127
+            },
+            {
+              "day": 30,
+              "users": 1132
+            }
+          ]
+        },
+        {
+          "id": "cohort-massMarket-000015",
+          "segmentId": "massMarket",
+          "labId": "player",
+          "modelId": "nova-1",
+          "subscriptionPlanId": "player-subscription-000003",
+          "acquiredDay": 0,
+          "users": 4111,
+          "active7d": 3630,
+          "active30d": 4111,
+          "loyalty": 0.10862035892354406,
+          "satisfaction": 0.6770666837780894,
+          "awareness": 0.1991443673113229,
+          "switchingFriction": 0.09624910787694536,
+          "usage": {
+            "medianTokensPerActiveUser": 20000,
+            "tailShape": 1.5,
+            "maximumTokensPerUser": 300000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 532
+            },
+            {
+              "day": 2,
+              "users": 532
+            },
+            {
+              "day": 3,
+              "users": 531
+            },
+            {
+              "day": 4,
+              "users": 529
+            },
+            {
+              "day": 5,
+              "users": 527
+            },
+            {
+              "day": 6,
+              "users": 526
+            },
+            {
+              "day": 7,
+              "users": 524
+            },
+            {
+              "day": 8,
+              "users": 523
+            },
+            {
+              "day": 9,
+              "users": 523
+            },
+            {
+              "day": 10,
+              "users": 522
+            },
+            {
+              "day": 11,
+              "users": 520
+            },
+            {
+              "day": 12,
+              "users": 519
+            },
+            {
+              "day": 13,
+              "users": 519
+            },
+            {
+              "day": 14,
+              "users": 518
+            },
+            {
+              "day": 15,
+              "users": 518
+            },
+            {
+              "day": 16,
+              "users": 518
+            },
+            {
+              "day": 17,
+              "users": 518
+            },
+            {
+              "day": 18,
+              "users": 518
+            },
+            {
+              "day": 19,
+              "users": 518
+            },
+            {
+              "day": 20,
+              "users": 518
+            },
+            {
+              "day": 21,
+              "users": 517
+            },
+            {
+              "day": 22,
+              "users": 517
+            },
+            {
+              "day": 23,
+              "users": 517
+            },
+            {
+              "day": 24,
+              "users": 517
+            },
+            {
+              "day": 25,
+              "users": 517
+            },
+            {
+              "day": 26,
+              "users": 518
+            },
+            {
+              "day": 27,
+              "users": 518
+            },
+            {
+              "day": 28,
+              "users": 519
+            },
+            {
+              "day": 29,
+              "users": 520
+            },
+            {
+              "day": 30,
+              "users": 521
+            }
+          ]
+        },
+        {
+          "id": "cohort-massMarket-000018",
+          "segmentId": "massMarket",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000006",
+          "acquiredDay": 3,
+          "users": 1989,
+          "active7d": 1989,
+          "active30d": 1989,
+          "loyalty": 0.38988478524530784,
+          "satisfaction": 0.99775,
+          "awareness": 0.34975294397002527,
+          "switchingFriction": 0.2497839335238178,
+          "usage": {
+            "medianTokensPerActiveUser": 20000,
+            "tailShape": 1.5,
+            "maximumTokensPerUser": 300000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 261
+            },
+            {
+              "day": 2,
+              "users": 261
+            },
+            {
+              "day": 3,
+              "users": 266
+            },
+            {
+              "day": 4,
+              "users": 279
+            },
+            {
+              "day": 5,
+              "users": 290
+            },
+            {
+              "day": 6,
+              "users": 300
+            },
+            {
+              "day": 7,
+              "users": 312
+            },
+            {
+              "day": 8,
+              "users": 325
+            },
+            {
+              "day": 9,
+              "users": 294
+            },
+            {
+              "day": 10,
+              "users": 295
+            },
+            {
+              "day": 11,
+              "users": 296
+            },
+            {
+              "day": 12,
+              "users": 296
+            },
+            {
+              "day": 13,
+              "users": 296
+            },
+            {
+              "day": 14,
+              "users": 296
+            },
+            {
+              "day": 15,
+              "users": 297
+            },
+            {
+              "day": 16,
+              "users": 297
+            },
+            {
+              "day": 17,
+              "users": 298
+            },
+            {
+              "day": 18,
+              "users": 299
+            },
+            {
+              "day": 19,
+              "users": 299
+            },
+            {
+              "day": 20,
+              "users": 300
+            },
+            {
+              "day": 21,
+              "users": 300
+            },
+            {
+              "day": 22,
+              "users": 300
+            },
+            {
+              "day": 23,
+              "users": 300
+            },
+            {
+              "day": 24,
+              "users": 300
+            },
+            {
+              "day": 25,
+              "users": 301
+            },
+            {
+              "day": 26,
+              "users": 302
+            },
+            {
+              "day": 27,
+              "users": 303
+            },
+            {
+              "day": 28,
+              "users": 303
+            },
+            {
+              "day": 29,
+              "users": 303
+            },
+            {
+              "day": 30,
+              "users": 302
+            }
+          ]
+        },
+        {
+          "id": "cohort-massMarket-000022",
+          "segmentId": "massMarket",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000009",
+          "acquiredDay": 9,
+          "users": 1462,
+          "active7d": 1462,
+          "active30d": 1462,
+          "loyalty": 0.36521659716957583,
+          "satisfaction": 0.99775,
+          "awareness": 0.34953093242458705,
+          "switchingFriction": 0.23681062470827985,
+          "usage": {
+            "medianTokensPerActiveUser": 20000,
+            "tailShape": 1.5,
+            "maximumTokensPerUser": 300000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 184
+            },
+            {
+              "day": 2,
+              "users": 185
+            },
+            {
+              "day": 3,
+              "users": 178
+            },
+            {
+              "day": 4,
+              "users": 178
+            },
+            {
+              "day": 5,
+              "users": 181
+            },
+            {
+              "day": 6,
+              "users": 182
+            },
+            {
+              "day": 7,
+              "users": 181
+            },
+            {
+              "day": 8,
+              "users": 182
+            },
+            {
+              "day": 9,
+              "users": 195
+            },
+            {
+              "day": 10,
+              "users": 209
+            },
+            {
+              "day": 11,
+              "users": 222
+            },
+            {
+              "day": 12,
+              "users": 237
+            },
+            {
+              "day": 13,
+              "users": 216
+            },
+            {
+              "day": 14,
+              "users": 216
+            },
+            {
+              "day": 15,
+              "users": 216
+            },
+            {
+              "day": 16,
+              "users": 216
+            },
+            {
+              "day": 17,
+              "users": 216
+            },
+            {
+              "day": 18,
+              "users": 216
+            },
+            {
+              "day": 19,
+              "users": 216
+            },
+            {
+              "day": 20,
+              "users": 216
+            },
+            {
+              "day": 21,
+              "users": 217
+            },
+            {
+              "day": 22,
+              "users": 217
+            },
+            {
+              "day": 23,
+              "users": 218
+            },
+            {
+              "day": 24,
+              "users": 219
+            },
+            {
+              "day": 25,
+              "users": 220
+            },
+            {
+              "day": 26,
+              "users": 221
+            },
+            {
+              "day": 27,
+              "users": 222
+            },
+            {
+              "day": 28,
+              "users": 222
+            },
+            {
+              "day": 29,
+              "users": 222
+            },
+            {
+              "day": 30,
+              "users": 222
+            }
+          ]
+        },
+        {
+          "id": "cohort-massMarket-000025",
+          "segmentId": "massMarket",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000012",
+          "acquiredDay": 13,
+          "users": 2443,
+          "active7d": 2443,
+          "active30d": 2443,
+          "loyalty": 0.3487455117915774,
+          "satisfaction": 0.9924233241650007,
+          "awareness": 0.3496242093029684,
+          "switchingFriction": 0.22688548158173863,
+          "usage": {
+            "medianTokensPerActiveUser": 20000,
+            "tailShape": 1.5,
+            "maximumTokensPerUser": 300000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 300
+            },
+            {
+              "day": 2,
+              "users": 300
+            },
+            {
+              "day": 3,
+              "users": 295
+            },
+            {
+              "day": 4,
+              "users": 297
+            },
+            {
+              "day": 5,
+              "users": 298
+            },
+            {
+              "day": 6,
+              "users": 299
+            },
+            {
+              "day": 7,
+              "users": 301
+            },
+            {
+              "day": 8,
+              "users": 302
+            },
+            {
+              "day": 9,
+              "users": 299
+            },
+            {
+              "day": 10,
+              "users": 300
+            },
+            {
+              "day": 11,
+              "users": 304
+            },
+            {
+              "day": 12,
+              "users": 305
+            },
+            {
+              "day": 13,
+              "users": 319
+            },
+            {
+              "day": 14,
+              "users": 336
+            },
+            {
+              "day": 15,
+              "users": 350
+            },
+            {
+              "day": 16,
+              "users": 365
+            },
+            {
+              "day": 17,
+              "users": 382
+            },
+            {
+              "day": 18,
+              "users": 397
+            },
+            {
+              "day": 19,
+              "users": 360
+            },
+            {
+              "day": 20,
+              "users": 361
+            },
+            {
+              "day": 21,
+              "users": 362
+            },
+            {
+              "day": 22,
+              "users": 362
+            },
+            {
+              "day": 23,
+              "users": 363
+            },
+            {
+              "day": 24,
+              "users": 363
+            },
+            {
+              "day": 25,
+              "users": 364
+            },
+            {
+              "day": 26,
+              "users": 364
+            },
+            {
+              "day": 27,
+              "users": 365
+            },
+            {
+              "day": 28,
+              "users": 366
+            },
+            {
+              "day": 29,
+              "users": 367
+            },
+            {
+              "day": 30,
+              "users": 368
+            }
+          ]
+        },
+        {
+          "id": "cohort-massMarket-000028",
+          "segmentId": "massMarket",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000015",
+          "acquiredDay": 19,
+          "users": 3251,
+          "active7d": 3251,
+          "active30d": 3251,
+          "loyalty": 0.323775424709147,
+          "satisfaction": 0.945715473174241,
+          "awareness": 0.34957228596953804,
+          "switchingFriction": 0.21255591605151464,
+          "usage": {
+            "medianTokensPerActiveUser": 20000,
+            "tailShape": 1.5,
+            "maximumTokensPerUser": 300000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 390
+            },
+            {
+              "day": 2,
+              "users": 389
+            },
+            {
+              "day": 3,
+              "users": 381
+            },
+            {
+              "day": 4,
+              "users": 381
+            },
+            {
+              "day": 5,
+              "users": 381
+            },
+            {
+              "day": 6,
+              "users": 382
+            },
+            {
+              "day": 7,
+              "users": 383
+            },
+            {
+              "day": 8,
+              "users": 387
+            },
+            {
+              "day": 9,
+              "users": 383
+            },
+            {
+              "day": 10,
+              "users": 385
+            },
+            {
+              "day": 11,
+              "users": 384
+            },
+            {
+              "day": 12,
+              "users": 384
+            },
+            {
+              "day": 13,
+              "users": 388
+            },
+            {
+              "day": 14,
+              "users": 389
+            },
+            {
+              "day": 15,
+              "users": 392
+            },
+            {
+              "day": 16,
+              "users": 394
+            },
+            {
+              "day": 17,
+              "users": 396
+            },
+            {
+              "day": 18,
+              "users": 399
+            },
+            {
+              "day": 19,
+              "users": 412
+            },
+            {
+              "day": 20,
+              "users": 433
+            },
+            {
+              "day": 21,
+              "users": 452
+            },
+            {
+              "day": 22,
+              "users": 469
+            },
+            {
+              "day": 23,
+              "users": 489
+            },
+            {
+              "day": 24,
+              "users": 508
+            },
+            {
+              "day": 25,
+              "users": 527
+            },
+            {
+              "day": 26,
+              "users": 480
+            },
+            {
+              "day": 27,
+              "users": 481
+            },
+            {
+              "day": 28,
+              "users": 482
+            },
+            {
+              "day": 29,
+              "users": 484
+            },
+            {
+              "day": 30,
+              "users": 484
+            }
+          ]
+        },
+        {
+          "id": "cohort-massMarket-000031",
+          "segmentId": "massMarket",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000018",
+          "acquiredDay": 26,
+          "users": 1533,
+          "active7d": 1509,
+          "active30d": 1533,
+          "loyalty": 0.294001243104202,
+          "satisfaction": 0.890414424487631,
+          "awareness": 0.3496403348444421,
+          "switchingFriction": 0.19747881870775086,
+          "usage": {
+            "medianTokensPerActiveUser": 20000,
+            "tailShape": 1.5,
+            "maximumTokensPerUser": 300000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 176
+            },
+            {
+              "day": 2,
+              "users": 176
+            },
+            {
+              "day": 3,
+              "users": 172
+            },
+            {
+              "day": 4,
+              "users": 172
+            },
+            {
+              "day": 5,
+              "users": 172
+            },
+            {
+              "day": 6,
+              "users": 174
+            },
+            {
+              "day": 7,
+              "users": 175
+            },
+            {
+              "day": 8,
+              "users": 176
+            },
+            {
+              "day": 9,
+              "users": 175
+            },
+            {
+              "day": 10,
+              "users": 175
+            },
+            {
+              "day": 11,
+              "users": 177
+            },
+            {
+              "day": 12,
+              "users": 178
+            },
+            {
+              "day": 13,
+              "users": 175
+            },
+            {
+              "day": 14,
+              "users": 177
+            },
+            {
+              "day": 15,
+              "users": 179
+            },
+            {
+              "day": 16,
+              "users": 179
+            },
+            {
+              "day": 17,
+              "users": 179
+            },
+            {
+              "day": 18,
+              "users": 182
+            },
+            {
+              "day": 19,
+              "users": 182
+            },
+            {
+              "day": 20,
+              "users": 182
+            },
+            {
+              "day": 21,
+              "users": 183
+            },
+            {
+              "day": 22,
+              "users": 186
+            },
+            {
+              "day": 23,
+              "users": 186
+            },
+            {
+              "day": 24,
+              "users": 188
+            },
+            {
+              "day": 25,
+              "users": 191
+            },
+            {
+              "day": 26,
+              "users": 208
+            },
+            {
+              "day": 27,
+              "users": 226
+            },
+            {
+              "day": 28,
+              "users": 247
+            },
+            {
+              "day": 29,
+              "users": 224
+            },
+            {
+              "day": 30,
+              "users": 225
+            }
+          ]
+        },
+        {
+          "id": "cohort-massMarket-000034",
+          "segmentId": "massMarket",
+          "labId": "cheapmind",
+          "modelId": "cheapmind-model-1",
+          "subscriptionPlanId": "cheapmind-subscription-000021",
+          "acquiredDay": 29,
+          "users": 1075,
+          "active7d": 977,
+          "active30d": 1075,
+          "loyalty": 0.28085551832845695,
+          "satisfaction": 0.8557528449632104,
+          "awareness": 0.34948789323767593,
+          "switchingFriction": 0.19058830813236605,
+          "usage": {
+            "medianTokensPerActiveUser": 20000,
+            "tailShape": 1.5,
+            "maximumTokensPerUser": 300000
+          },
+          "activityBuckets": [
+            {
+              "day": 1,
+              "users": 124
+            },
+            {
+              "day": 2,
+              "users": 124
+            },
+            {
+              "day": 3,
+              "users": 121
+            },
+            {
+              "day": 4,
+              "users": 121
+            },
+            {
+              "day": 5,
+              "users": 122
+            },
+            {
+              "day": 6,
+              "users": 123
+            },
+            {
+              "day": 7,
+              "users": 124
+            },
+            {
+              "day": 8,
+              "users": 124
+            },
+            {
+              "day": 9,
+              "users": 122
+            },
+            {
+              "day": 10,
+              "users": 122
+            },
+            {
+              "day": 11,
+              "users": 122
+            },
+            {
+              "day": 12,
+              "users": 124
+            },
+            {
+              "day": 13,
+              "users": 122
+            },
+            {
+              "day": 14,
+              "users": 122
+            },
+            {
+              "day": 15,
+              "users": 122
+            },
+            {
+              "day": 16,
+              "users": 125
+            },
+            {
+              "day": 17,
+              "users": 125
+            },
+            {
+              "day": 18,
+              "users": 125
+            },
+            {
+              "day": 19,
+              "users": 125
+            },
+            {
+              "day": 20,
+              "users": 126
+            },
+            {
+              "day": 21,
+              "users": 126
+            },
+            {
+              "day": 22,
+              "users": 127
+            },
+            {
+              "day": 23,
+              "users": 128
+            },
+            {
+              "day": 24,
+              "users": 130
+            },
+            {
+              "day": 25,
+              "users": 130
+            },
+            {
+              "day": 26,
+              "users": 130
+            },
+            {
+              "day": 27,
+              "users": 132
+            },
+            {
+              "day": 28,
+              "users": 132
+            },
+            {
+              "day": 29,
+              "users": 151
+            },
+            {
+              "day": 30,
+              "users": 172
+            }
+          ]
+        }
+      ],
+      "nextCohortSequence": 35,
+      "maximumCohorts": 256
+    },
+    "dataEconomy": {
+      "actors": [
+        {
+          "actorId": "cheapmind",
+          "subscriptionPlans": [
+            {
+              "id": "cheapmind-subscription-000001",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 4,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000002",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 4,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000003",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 4,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000004",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 3.4,
+              "startsDay": 3,
+              "durationDays": 9998,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000005",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 3.4,
+              "startsDay": 3,
+              "durationDays": 9998,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000006",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 3.4,
+              "startsDay": 3,
+              "durationDays": 9998,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000007",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 2.89,
+              "startsDay": 9,
+              "durationDays": 9992,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000008",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 2.89,
+              "startsDay": 9,
+              "durationDays": 9992,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000009",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 2.89,
+              "startsDay": 9,
+              "durationDays": 9992,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000010",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 2.46,
+              "startsDay": 13,
+              "durationDays": 9988,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000011",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 2.46,
+              "startsDay": 13,
+              "durationDays": 9988,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000012",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 2.46,
+              "startsDay": 13,
+              "durationDays": 9988,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000013",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 2.1,
+              "startsDay": 19,
+              "durationDays": 9982,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000014",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 2.1,
+              "startsDay": 19,
+              "durationDays": 9982,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000015",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 2.1,
+              "startsDay": 19,
+              "durationDays": 9982,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000016",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 1.79,
+              "startsDay": 26,
+              "durationDays": 9975,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000017",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 1.79,
+              "startsDay": 26,
+              "durationDays": 9975,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000018",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 1.79,
+              "startsDay": 26,
+              "durationDays": 9975,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000019",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 1.6,
+              "startsDay": 29,
+              "durationDays": 9972,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000020",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 1.6,
+              "startsDay": 29,
+              "durationDays": 9972,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            },
+            {
+              "id": "cheapmind-subscription-000021",
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 1.6,
+              "startsDay": 29,
+              "durationDays": 9972,
+              "expiresDay": 10000,
+              "dataPolicyId": "cheapmind-opt-in-retention"
+            }
+          ],
+          "subscriptionPriceChanges": [
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000001",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000004",
+              "effectiveDay": 3,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 4,
+              "currentOveragePrice": 3.4
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000002",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000005",
+              "effectiveDay": 3,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 4,
+              "currentOveragePrice": 3.4
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000003",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000006",
+              "effectiveDay": 3,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 4,
+              "currentOveragePrice": 3.4
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000004",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000007",
+              "effectiveDay": 9,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 3.4,
+              "currentOveragePrice": 2.89
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000005",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000008",
+              "effectiveDay": 9,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 3.4,
+              "currentOveragePrice": 2.89
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000006",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000009",
+              "effectiveDay": 9,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 3.4,
+              "currentOveragePrice": 2.89
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000007",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000010",
+              "effectiveDay": 13,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 2.89,
+              "currentOveragePrice": 2.46
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000008",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000011",
+              "effectiveDay": 13,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 2.89,
+              "currentOveragePrice": 2.46
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000009",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000012",
+              "effectiveDay": 13,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 2.89,
+              "currentOveragePrice": 2.46
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000010",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000013",
+              "effectiveDay": 19,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 2.46,
+              "currentOveragePrice": 2.1
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000011",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000014",
+              "effectiveDay": 19,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 2.46,
+              "currentOveragePrice": 2.1
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000012",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000015",
+              "effectiveDay": 19,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 2.46,
+              "currentOveragePrice": 2.1
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000013",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000016",
+              "effectiveDay": 26,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 2.1,
+              "currentOveragePrice": 1.79
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000014",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000017",
+              "effectiveDay": 26,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 2.1,
+              "currentOveragePrice": 1.79
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000015",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000018",
+              "effectiveDay": 26,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 2.1,
+              "currentOveragePrice": 1.79
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "developers",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000016",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000019",
+              "effectiveDay": 29,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 1.79,
+              "currentOveragePrice": 1.6
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "enterprise",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000017",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000020",
+              "effectiveDay": 29,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 1.79,
+              "currentOveragePrice": 1.6
+            },
+            {
+              "actorId": "cheapmind",
+              "modelId": "cheapmind-model-1",
+              "segmentId": "massMarket",
+              "previousSubscriptionPlanId": "cheapmind-subscription-000018",
+              "currentSubscriptionPlanId": "cheapmind-subscription-000021",
+              "effectiveDay": 29,
+              "previousPricePerMonth": 0,
+              "currentPricePerMonth": 0,
+              "absolutePriceChange": 0,
+              "fractionalPriceChange": 0,
+              "previousOveragePrice": 1.79,
+              "currentOveragePrice": 1.6
+            }
+          ],
+          "corpus": {
+            "labId": "cheapmind",
+            "policy": {
+              "id": "cheapmind-standard-retention",
+              "retention": "standard-retention"
+            },
+            "slices": [
+              {
+                "sourceId": "user:opt-in-retention",
+                "provenance": "user",
+                "domain": "interaction",
+                "tokensB": 5.414686214285715,
+                "quality": 1.1,
+                "freshness": 1,
+                "consentQuality": 0.95
+              },
+              {
+                "sourceId": "refinedCrawl",
+                "provenance": "public",
+                "domain": "general",
+                "tokensB": 20000,
+                "freshness": 0.75,
+                "consentQuality": 0.55,
+                "quality": 1.08
+              }
+            ]
+          },
+          "corpusSelection": {
+            "selectedSourceIds": [
+              "refinedCrawl",
+              "user:opt-in-retention"
+            ],
+            "curationStrength": 0.45
+          },
+          "syntheticPrograms": [],
+          "nextSubscriptionPlanSequence": 22,
+          "nextSyntheticProgramSequence": 1,
+          "latestCorpusQuality": {
+            "labId": "cheapmind",
+            "selectedSourceIds": [
+              "refinedCrawl",
+              "user:opt-in-retention"
+            ],
+            "totalTokensB": 20005.414686214284,
+            "realTokensB": 20005.414686214284,
+            "syntheticTokensB": 0,
+            "usableTokensB": 20005.414686214284,
+            "baseQuality": 1.0800054132206698,
+            "usableQuality": 0.9214181676403865,
+            "freshness": 0.7500676652583715,
+            "consentQuality": 0.5501082644133944,
+            "collapseRisk": 0,
+            "reasons": [
+              {
+                "code": "freshness",
+                "message": "Fresh slices preserve more usable information.",
+                "appliedFactor": 0.9375169163145929
+              },
+              {
+                "code": "consent-quality",
+                "message": "Clear consent preserves the corpus quality that can be used safely.",
+                "appliedFactor": 0.9100216528826789
+              },
+              {
+                "code": "curation",
+                "message": "Curation limits noise in the selected synthetic share.",
+                "appliedFactor": 1
+              },
+              {
+                "code": "synthetic-collapse-risk",
+                "message": "Fresh real data and curation limit recursive synthetic collapse.",
+                "appliedFactor": 1
+              }
+            ]
+          }
+        },
+        {
+          "actorId": "enterpriseai",
+          "subscriptionPlans": [
+            {
+              "id": "enterpriseai-subscription-000001",
+              "actorId": "enterpriseai",
+              "modelId": "enterpriseai-model-1",
+              "segmentId": "developers",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 18,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "enterpriseai-opt-in-retention"
+            },
+            {
+              "id": "enterpriseai-subscription-000002",
+              "actorId": "enterpriseai",
+              "modelId": "enterpriseai-model-1",
+              "segmentId": "enterprise",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 18,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "enterpriseai-opt-in-retention"
+            },
+            {
+              "id": "enterpriseai-subscription-000003",
+              "actorId": "enterpriseai",
+              "modelId": "enterpriseai-model-1",
+              "segmentId": "massMarket",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 18,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "enterpriseai-opt-in-retention"
+            },
+            {
+              "id": "enterpriseai-subscription-000004",
+              "actorId": "enterpriseai",
+              "modelId": "enterpriseai-model-1",
+              "segmentId": "enterprise",
+              "kind": "enterprise-contract",
+              "pricePerMonth": 1200,
+              "includedTokens": 5000000,
+              "overagePrice": 8,
+              "startsDay": 8,
+              "durationDays": 1080,
+              "expiresDay": 1087,
+              "dataPolicyId": "enterpriseai-zero-retention"
+            }
+          ],
+          "subscriptionPriceChanges": [],
+          "corpus": {
+            "labId": "enterpriseai",
+            "policy": {
+              "id": "enterpriseai-zero-retention",
+              "retention": "zero-retention"
+            },
+            "slices": [
+              {
+                "sourceId": "user:opt-in-retention",
+                "provenance": "user",
+                "domain": "interaction",
+                "tokensB": 3.7046685000000017,
+                "quality": 1.1,
+                "freshness": 1,
+                "consentQuality": 0.95
+              },
+              {
+                "sourceId": "publisherDeal",
+                "provenance": "licensed",
+                "domain": "general",
+                "tokensB": 8000,
+                "freshness": 0.9,
+                "consentQuality": 1,
+                "quality": 1.12
+              }
+            ]
+          },
+          "corpusSelection": {
+            "selectedSourceIds": [
+              "publisherDeal",
+              "user:opt-in-retention"
+            ],
+            "curationStrength": 0.85
+          },
+          "syntheticPrograms": [],
+          "nextSubscriptionPlanSequence": 5,
+          "nextSyntheticProgramSequence": 1,
+          "latestCorpusQuality": {
+            "labId": "enterpriseai",
+            "selectedSourceIds": [
+              "publisherDeal",
+              "user:opt-in-retention"
+            ],
+            "totalTokensB": 8003.7046685,
+            "realTokensB": 8003.7046685,
+            "syntheticTokensB": 0,
+            "usableTokensB": 8003.7046685,
+            "baseQuality": 1.1199907426156925,
+            "usableQuality": 1.0919988797311642,
+            "freshness": 0.9000462869215374,
+            "consentQuality": 0.9999768565392313,
+            "collapseRisk": 0,
+            "reasons": [
+              {
+                "code": "freshness",
+                "message": "Fresh slices preserve more usable information.",
+                "appliedFactor": 0.9750115717303843
+              },
+              {
+                "code": "consent-quality",
+                "message": "Clear consent preserves the corpus quality that can be used safely.",
+                "appliedFactor": 0.9999953713078462
+              },
+              {
+                "code": "curation",
+                "message": "Curation limits noise in the selected synthetic share.",
+                "appliedFactor": 1
+              },
+              {
+                "code": "synthetic-collapse-risk",
+                "message": "Fresh real data and curation limit recursive synthetic collapse.",
+                "appliedFactor": 1
+              }
+            ]
+          }
+        },
+        {
+          "actorId": "frontiermax",
+          "subscriptionPlans": [
+            {
+              "id": "frontiermax-subscription-000001",
+              "actorId": "frontiermax",
+              "modelId": "frontiermax-model-1",
+              "segmentId": "developers",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 25,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "frontiermax-opt-in-retention"
+            },
+            {
+              "id": "frontiermax-subscription-000002",
+              "actorId": "frontiermax",
+              "modelId": "frontiermax-model-1",
+              "segmentId": "enterprise",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 25,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "frontiermax-opt-in-retention"
+            },
+            {
+              "id": "frontiermax-subscription-000003",
+              "actorId": "frontiermax",
+              "modelId": "frontiermax-model-1",
+              "segmentId": "massMarket",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 25,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "frontiermax-opt-in-retention"
+            }
+          ],
+          "subscriptionPriceChanges": [],
+          "corpus": {
+            "labId": "frontiermax",
+            "policy": {
+              "id": "frontiermax-opt-in-retention",
+              "retention": "opt-in-retention"
+            },
+            "slices": [
+              {
+                "sourceId": "user:opt-in-retention",
+                "provenance": "user",
+                "domain": "interaction",
+                "tokensB": 4.149877999999999,
+                "quality": 1.1,
+                "freshness": 1,
+                "consentQuality": 0.95
+              },
+              {
+                "sourceId": "synthetic:frontiermax-synthetic-000001",
+                "provenance": "synthetic",
+                "domain": "reasoning",
+                "tokensB": 3.6179999999999994,
+                "quality": 0.6622388059701492,
+                "freshness": 1,
+                "consentQuality": 1
+              },
+              {
+                "sourceId": "refinedCrawl",
+                "provenance": "public",
+                "domain": "general",
+                "tokensB": 20000,
+                "freshness": 0.75,
+                "consentQuality": 0.55,
+                "quality": 1.08
+              }
+            ]
+          },
+          "corpusSelection": {
+            "selectedSourceIds": [
+              "refinedCrawl",
+              "synthetic:frontiermax-synthetic-000001",
+              "user:opt-in-retention"
+            ],
+            "curationStrength": 0.7
+          },
+          "syntheticPrograms": [
+            {
+              "id": "frontiermax-synthetic-000001",
+              "generatorModelId": "frontiermax-model-1",
+              "computePerDay": 16,
+              "cashPerDay": 6400,
+              "curationProgramId": "frontier-review"
+            }
+          ],
+          "nextSubscriptionPlanSequence": 4,
+          "nextSyntheticProgramSequence": 2,
+          "latestCorpusQuality": {
+            "labId": "frontiermax",
+            "selectedSourceIds": [
+              "refinedCrawl",
+              "synthetic:frontiermax-synthetic-000001",
+              "user:opt-in-retention"
+            ],
+            "totalTokensB": 20007.767878,
+            "realTokensB": 20004.149878,
+            "syntheticTokensB": 3.6179999999999994,
+            "usableTokensB": 20007.767878,
+            "baseQuality": 1.079928604607535,
+            "usableQuality": 0.9213612176362856,
+            "freshness": 0.7500970607771863,
+            "consentQuality": 0.5501643387318391,
+            "collapseRisk": 0,
+            "reasons": [
+              {
+                "code": "freshness",
+                "message": "Fresh slices preserve more usable information.",
+                "appliedFactor": 0.9375242651942965
+              },
+              {
+                "code": "consent-quality",
+                "message": "Clear consent preserves the corpus quality that can be used safely.",
+                "appliedFactor": 0.9100328677463678
+              },
+              {
+                "code": "curation",
+                "message": "Curation limits noise in the selected synthetic share.",
+                "appliedFactor": 0.9999891502139907
+              },
+              {
+                "code": "synthetic-collapse-risk",
+                "message": "Fresh real data and curation limit recursive synthetic collapse.",
+                "appliedFactor": 1
+              }
+            ]
+          }
+        },
+        {
+          "actorId": "openforge",
+          "subscriptionPlans": [
+            {
+              "id": "openforge-subscription-000001",
+              "actorId": "openforge",
+              "modelId": "openforge-model-1",
+              "segmentId": "developers",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 8,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "openforge-opt-in-retention"
+            },
+            {
+              "id": "openforge-subscription-000002",
+              "actorId": "openforge",
+              "modelId": "openforge-model-1",
+              "segmentId": "enterprise",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 8,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "openforge-opt-in-retention"
+            },
+            {
+              "id": "openforge-subscription-000003",
+              "actorId": "openforge",
+              "modelId": "openforge-model-1",
+              "segmentId": "massMarket",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 8,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "openforge-opt-in-retention"
+            },
+            {
+              "id": "openforge-subscription-000004",
+              "actorId": "openforge",
+              "modelId": "openforge-model-1",
+              "segmentId": "developers",
+              "kind": "free-tier",
+              "pricePerMonth": 0,
+              "includedTokens": 2000000,
+              "overagePrice": 0,
+              "startsDay": 6,
+              "durationDays": 1080,
+              "expiresDay": 1085,
+              "dataPolicyId": "openforge-opt-in-retention"
+            }
+          ],
+          "subscriptionPriceChanges": [],
+          "corpus": {
+            "labId": "openforge",
+            "policy": {
+              "id": "openforge-opt-in-retention",
+              "retention": "opt-in-retention"
+            },
+            "slices": [
+              {
+                "sourceId": "user:opt-in-retention",
+                "provenance": "user",
+                "domain": "interaction",
+                "tokensB": 5.023045999999999,
+                "quality": 1.1,
+                "freshness": 1,
+                "consentQuality": 0.95
+              },
+              {
+                "sourceId": "synthetic:openforge-synthetic-000001",
+                "provenance": "synthetic",
+                "domain": "reasoning",
+                "tokensB": 1.5312500000000002,
+                "quality": 0.48999999999999994,
+                "freshness": 1,
+                "consentQuality": 1
+              },
+              {
+                "sourceId": "refinedCrawl",
+                "provenance": "public",
+                "domain": "general",
+                "tokensB": 20000,
+                "freshness": 0.75,
+                "consentQuality": 0.55,
+                "quality": 1.08
+              }
+            ]
+          },
+          "corpusSelection": {
+            "selectedSourceIds": [
+              "refinedCrawl",
+              "synthetic:openforge-synthetic-000001",
+              "user:opt-in-retention"
+            ],
+            "curationStrength": 0.6
+          },
+          "syntheticPrograms": [
+            {
+              "id": "openforge-synthetic-000001",
+              "generatorModelId": "openforge-model-1",
+              "computePerDay": 10,
+              "cashPerDay": 4000,
+              "curationProgramId": "community-review"
+            }
+          ],
+          "nextSubscriptionPlanSequence": 5,
+          "nextSyntheticProgramSequence": 2,
+          "latestCorpusQuality": {
+            "labId": "openforge",
+            "selectedSourceIds": [
+              "refinedCrawl",
+              "synthetic:openforge-synthetic-000001",
+              "user:opt-in-retention"
+            ],
+            "totalTokensB": 20006.554296,
+            "realTokensB": 20005.023046,
+            "syntheticTokensB": 1.5312500000000002,
+            "usableTokensB": 20006.554296,
+            "baseQuality": 1.079959864324055,
+            "usableQuality": 0.9213825508620483,
+            "freshness": 0.7500819018595486,
+            "consentQuality": 0.5501348698461554,
+            "collapseRisk": 0,
+            "reasons": [
+              {
+                "code": "freshness",
+                "message": "Fresh slices preserve more usable information.",
+                "appliedFactor": 0.9375204754648871
+              },
+              {
+                "code": "consent-quality",
+                "message": "Clear consent preserves the corpus quality that can be used safely.",
+                "appliedFactor": 0.910026973969231
+              },
+              {
+                "code": "curation",
+                "message": "Curation limits noise in the selected synthetic share.",
+                "appliedFactor": 0.9999938770065956
+              },
+              {
+                "code": "synthetic-collapse-risk",
+                "message": "Fresh real data and curation limit recursive synthetic collapse.",
+                "appliedFactor": 1
+              }
+            ]
+          }
+        },
+        {
+          "actorId": "player",
+          "subscriptionPlans": [
+            {
+              "id": "player-subscription-000001",
+              "actorId": "player",
+              "modelId": "nova-1",
+              "segmentId": "developers",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 10,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "player-opt-in-retention"
+            },
+            {
+              "id": "player-subscription-000002",
+              "actorId": "player",
+              "modelId": "nova-1",
+              "segmentId": "enterprise",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 10,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "player-opt-in-retention"
+            },
+            {
+              "id": "player-subscription-000003",
+              "actorId": "player",
+              "modelId": "nova-1",
+              "segmentId": "massMarket",
+              "kind": "paid-api",
+              "pricePerMonth": 0,
+              "includedTokens": 0,
+              "overagePrice": 10,
+              "startsDay": 1,
+              "durationDays": 10000,
+              "expiresDay": 10000,
+              "dataPolicyId": "player-opt-in-retention"
+            }
+          ],
+          "subscriptionPriceChanges": [],
+          "corpus": {
+            "labId": "player",
+            "policy": {
+              "id": "player-opt-in-retention",
+              "retention": "opt-in-retention"
+            },
+            "slices": [
+              {
+                "sourceId": "user:opt-in-retention",
+                "provenance": "user",
+                "domain": "interaction",
+                "tokensB": 2.454349999999999,
+                "quality": 1.1,
+                "freshness": 1,
+                "consentQuality": 0.95
+              }
+            ]
+          },
+          "corpusSelection": {
+            "selectedSourceIds": [
+              "user:opt-in-retention"
+            ],
+            "curationStrength": 0
+          },
+          "syntheticPrograms": [],
+          "nextSubscriptionPlanSequence": 4,
+          "nextSyntheticProgramSequence": 1,
+          "latestCorpusQuality": {
+            "labId": "player",
+            "selectedSourceIds": [
+              "user:opt-in-retention"
+            ],
+            "totalTokensB": 2.454349999999999,
+            "realTokensB": 2.454349999999999,
+            "syntheticTokensB": 0,
+            "usableTokensB": 2.454349999999999,
+            "baseQuality": 1.1,
+            "usableQuality": 1.089,
+            "freshness": 1,
+            "consentQuality": 0.9499999999999998,
+            "collapseRisk": 0,
+            "reasons": [
+              {
+                "code": "freshness",
+                "message": "Fresh slices preserve more usable information.",
+                "appliedFactor": 1
+              },
+              {
+                "code": "consent-quality",
+                "message": "Clear consent preserves the corpus quality that can be used safely.",
+                "appliedFactor": 0.99
+              },
+              {
+                "code": "curation",
+                "message": "Curation limits noise in the selected synthetic share.",
+                "appliedFactor": 1
+              },
+              {
+                "code": "synthetic-collapse-risk",
+                "message": "Fresh real data and curation limit recursive synthetic collapse.",
+                "appliedFactor": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "eventsEnabled": false,
+    "accrual": {
+      "startValues": {
+        "cash": 25000000,
+        "hype": 20,
+        "trust": 50,
+        "ecosystem": 0,
+        "sentiment": 50,
+        "gpus": 100,
+        "valuation": 25000000,
+        "benchmarkRank": 4,
+        "model:nova-1:demandBase": 100000
+      },
+      "contributions": {
+        "cash": [
+          {
+            "source": "funding",
+            "label": "Funding round proceeds",
+            "amount": 6000000
+          },
+          {
+            "source": "research",
+            "label": "Research budget",
+            "amount": -360000
+          },
+          {
+            "source": "serving:nova-1",
+            "label": "Subscription revenue from Nova-1",
+            "amount": 98174
+          },
+          {
+            "source": "opex",
+            "label": "Operating expenses",
+            "amount": -700000.0000000001
+          }
+        ],
+        "hype": [
+          {
+            "source": "hypeDecay",
+            "label": "Daily hype decay",
+            "amount": -1.0546352562818129
+          }
+        ],
+        "trust": [
+          {
+            "source": "dataPolicy:1",
+            "label": "Published data policy trust effect",
+            "amount": 0.04322104677060423
+          },
+          {
+            "source": "dataPolicy:2",
+            "label": "Published data policy trust effect",
+            "amount": 0.04338507877664455
+          },
+          {
+            "source": "dataPolicy:3",
+            "label": "Published data policy trust effect",
+            "amount": 0.04339821763602458
+          },
+          {
+            "source": "dataPolicy:4",
+            "label": "Published data policy trust effect",
+            "amount": 0.04341168091168157
+          },
+          {
+            "source": "dataPolicy:5",
+            "label": "Published data policy trust effect",
+            "amount": 0.043462092130518215
+          },
+          {
+            "source": "dataPolicy:6",
+            "label": "Published data policy trust effect",
+            "amount": 0.043470330739296514
+          },
+          {
+            "source": "dataPolicy:7",
+            "label": "Published data policy trust effect",
+            "amount": 0.04346646942800447
+          },
+          {
+            "source": "dataPolicy:8",
+            "label": "Published data policy trust effect",
+            "amount": 0.0434940059940061
+          },
+          {
+            "source": "dataPolicy:9",
+            "label": "Published data policy trust effect",
+            "amount": 0.04349089989888455
+          },
+          {
+            "source": "dataPolicy:10",
+            "label": "Published data policy trust effect",
+            "amount": 0.04351946721311606
+          },
+          {
+            "source": "dataPolicy:11",
+            "label": "Published data policy trust effect",
+            "amount": 0.04351659751037573
+          },
+          {
+            "source": "dataPolicy:12",
+            "label": "Published data policy trust effect",
+            "amount": 0.04354626708727949
+          },
+          {
+            "source": "dataPolicy:13",
+            "label": "Published data policy trust effect",
+            "amount": 0.04354366347178029
+          },
+          {
+            "source": "dataPolicy:14",
+            "label": "Published data policy trust effect",
+            "amount": 0.04356835306781193
+          },
+          {
+            "source": "dataPolicy:15",
+            "label": "Published data policy trust effect",
+            "amount": 0.04356597600872192
+          },
+          {
+            "source": "dataPolicy:16",
+            "label": "Published data policy trust effect",
+            "amount": 0.04359151047408716
+          },
+          {
+            "source": "dataPolicy:17",
+            "label": "Published data policy trust effect",
+            "amount": 0.043617614269791716
+          },
+          {
+            "source": "dataPolicy:18",
+            "label": "Published data policy trust effect",
+            "amount": 0.04360891647855425
+          },
+          {
+            "source": "dataPolicy:19",
+            "label": "Published data policy trust effect",
+            "amount": 0.043635844748855845
+          },
+          {
+            "source": "dataPolicy:20",
+            "label": "Published data policy trust effect",
+            "amount": 0.04362009237875242
+          },
+          {
+            "source": "dataPolicy:21",
+            "label": "Published data policy trust effect",
+            "amount": 0.04364060676779502
+          },
+          {
+            "source": "dataPolicy:22",
+            "label": "Published data policy trust effect",
+            "amount": 0.04363931523022302
+          },
+          {
+            "source": "dataPolicy:23",
+            "label": "Published data policy trust effect",
+            "amount": 0.04366805721096512
+          },
+          {
+            "source": "dataPolicy:24",
+            "label": "Published data policy trust effect",
+            "amount": 0.043651990349822256
+          },
+          {
+            "source": "dataPolicy:25",
+            "label": "Published data policy trust effect",
+            "amount": 0.043681485992692615
+          },
+          {
+            "source": "dataPolicy:26",
+            "label": "Published data policy trust effect",
+            "amount": 0.04366522811343998
+          },
+          {
+            "source": "dataPolicy:27",
+            "label": "Published data policy trust effect",
+            "amount": 0.043687810945272076
+          },
+          {
+            "source": "dataPolicy:28",
+            "label": "Published data policy trust effect",
+            "amount": 0.04371069182389675
+          },
+          {
+            "source": "dataPolicy:29",
+            "label": "Published data policy trust effect",
+            "amount": 0.04369440914866374
+          },
+          {
+            "source": "dataPolicy:30",
+            "label": "Published data policy trust effect",
+            "amount": 0.04371794871794776
+          }
+        ],
+        "model:nova-1:demandBase": [
+          {
+            "source": "users:cohort-demand",
+            "label": "Cohort demand projection for Nova-1",
+            "amount": -74587.6
+          }
+        ]
+      },
+      "headlines": [],
+      "warnings": []
+    },
+    "lastRoundValuation": 40000000
+  },
+  "presentation": {
+    "activeTab": "research",
+    "releaseFixture": "v0.6.0-alpha.1"
+  }
+}

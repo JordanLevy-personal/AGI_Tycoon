@@ -118,6 +118,25 @@ differently. The next depth comes from:
    shared compute market, without turning strategies into scripted success
    paths.
 
+1. **v0.7 research programs and aggregate talent** (started 2026-08-12) —
+   replace instant research nodes for fresh current rules with bounded funded
+   programs. `TalentProvider` is the small dependency boundary;
+   `AggregateTalentProvider` ships first and a named-employee provider remains
+   substitutable later. Program cash, delivered compute, and domain talent are
+   separate visible bottlenecks. Allocation is proportional when requests
+   exceed supply. Typed completion effects apply once and retain exact traces.
+   Frozen v0.6 rules keep the old node law. Design and source study:
+   `docs/design/v0.7-research-talent-finance.md`.
+
+2. **v0.7 startup rounds and incumbent finance** (started 2026-08-12) — use
+   share-based cap tables, priced preferred rounds, normal 1x
+   non-participating preference, broad-based weighted-average anti-dilution,
+   visible board and protective terms, and objective milestone tranches.
+   Ownership and dilution derive from shares. Player and rival startups use
+   the same stage law. The incumbent uses attributed operating cash,
+   obligations, capital budgets, and delay instead of free capability. SAFEs,
+   debt, and hard normal-operation vetoes stay outside the first slice.
+
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see
   docs/design/deeper-replayable-plan.md. Cycle 0 (the instrument) is shipped:
@@ -255,24 +274,6 @@ differently. The next depth comes from:
   DATA AT SCALE as a first-class budget pool, not a research checkbox.
   Full design thinking in docs/design/agi-endgame.md (drafted 2026-07-28)
   including the reality-grounding Jordan asked for.
-- **Research programs gated by talent** (Jordan 2026-08-06) — replace
-  research-as-a-flat-upgrade with funded programs that improve data quality,
-  synthetic-data curation, token efficiency, architectures, and research
-  methods over time. Money and compute are necessary but not sufficient:
-  each program needs enough relevant talent. Ship the first version with
-  aggregate talent domains/capacity so the model-development and AGI loops do
-  not wait for the much larger individual-employee game. Individual
-  researchers, hiring, loyalty, and poaching can later implement the same
-  talent interface without rewriting research. The v0.7 architecture preflight
-  keeps `_research.ts`, `_funding.ts`, and `DailyResearchSystem` as frozen
-  legacy adapters. Fresh v0.7 rules use `AggregateTalentProvider`, proportional
-  requested-capacity allocation, a `ResearchProgramSystem`, and a typed
-  `ResearchEffectReader`. Program progress records cash, compute, and talent
-  fulfillment, names every tied bottleneck, and applies typed effects exactly
-  once with attribution traces. Schema 5 adds inert portfolios, talent, and
-  capital records to migrated v0.6 saves without changing their ruleset or
-  mechanics. Telemetry 5 adds program-day, effect, talent, funding, and cap-table
-  streams while schemas 0–4 remain sparse and unchanged.
 - **Individual employees, employee loyalty, and talent poaching** (Jordan
   2026-08-06; deliberately later) — named researchers and operators have
   domain skill, status goals, compensation, attachment to teams, and loyalty.
@@ -280,24 +281,6 @@ differently. The next depth comes from:
   prestige; retention depends on whether employees feel valued. This is a
   substantial management sub-game and should follow the aggregate talent gate,
   model-development loop, and user/data economy rather than block them.
-- **Funding lifecycle and incumbent asymmetry** (Jordan 2026-08-06) — start
-  as a startup with limited founder cash and a Series A process instead of an
-  unexplained cash pile, then support later rounds with valuation, dilution,
-  runway, investor terms, and down-round pressure. Contrast the startup with a
-  cash-flow-funded incumbent that does not need external capital; the startup's
-  route to victory is disruption, focus, and faster compounding rather than
-  matching the incumbent's opening balance sheet. The v0.7 source preflight
-  recommends a share-based cap table, priced preferred rounds, normal 1x
-  non-participating preference, broad-based weighted-average anti-dilution,
-  explicit board and protective terms, and objective milestone tranches.
-  Percent ownership, price per share, dilution, runway, and exit proceeds must
-  be derived from those records instead of stored as independent mutable
-  scalars. Keep SAFE conversion, full-ratchet protection, participating
-  preferred, and debt outside the first slice or label them as rare distress
-  terms. Use the same finance contracts for player and rival startups; model
-  the incumbent with attributed operating cash, obligations, capital budget,
-  and decision delay rather than free capability. Record the NVCA, YC, Carta,
-  SVB, and public-filing sources in the v0.7 design note before implementation.
 - **Priority pricing / queue auctions for compute** (Jordan 2026-07-28,
   playtest first-thoughts on v2: "day 1 it feels too easy to secure cheaper
   compute") — paying more buys queue position: either (a) a priority

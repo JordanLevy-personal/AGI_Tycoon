@@ -1,0 +1,249 @@
+export type AntiDilution =
+  | 'none'
+  | 'broad-based-weighted-average';
+
+/** v0.7 starts with the normal venture baseline. More aggressive terms must
+ * become an explicit future union member rather than an unlabeled number. */
+export interface LiquidationPreference {
+  readonly multiple: 1;
+  readonly participation: 'non-participating';
+}
+
+export interface CommonSecurityClass {
+  readonly id: string;
+  readonly kind: 'common';
+}
+
+export interface PreferredSecurityClass {
+  readonly id: string;
+  readonly kind: 'preferred';
+  /** The cash price paid for one preferred share. */
+  readonly originalIssuePrice: number;
+  /** Price used to calculate the current as-converted common share count. */
+  readonly conversionPrice: number;
+  readonly antiDilution: AntiDilution;
+  readonly liquidationPreference: LiquidationPreference;
+}
+
+export type SecurityClass =
+  | CommonSecurityClass
+  | PreferredSecurityClass;
+
+export interface Holding {
+  readonly holderId: string;
+  readonly securityClassId: string;
+  /** Shares are never rounded. Percent ownership is always derived. */
+  readonly shares: number;
+}
+
+export interface CapTable {
+  readonly securityClasses: readonly SecurityClass[];
+  readonly holdings: readonly Holding[];
+}
+
+export interface OwnershipPosition {
+  readonly holderId: string;
+  readonly asConvertedShares: number;
+  readonly ownershipFraction: number;
+}
+
+export interface OwnershipBreakdown {
+  readonly totalAsConvertedShares: number;
+  readonly positions: readonly OwnershipPosition[];
+}
+
+export interface PricedShareIssuance {
+  readonly holderId: string;
+  readonly preferredClassId: string;
+  readonly pricePerShare: number;
+  readonly investment: number;
+  readonly antiDilution: AntiDilution;
+  readonly liquidationPreference: LiquidationPreference;
+}
+
+export interface PricedShareIssuanceResult {
+  readonly capTable: CapTable;
+  readonly issuedShares: number;
+}
+
+export interface FundingMilestone {
+  readonly metricId: string;
+  readonly comparator: 'at-least' | 'at-most';
+  readonly threshold: number;
+  readonly deadlineDay: number;
+}
+
+export interface FundingTranche {
+  readonly id: string;
+  readonly investment: number;
+  readonly condition:
+    | { readonly kind: 'on-close' }
+    | {
+        readonly kind: 'milestone';
+        readonly milestone: FundingMilestone;
+      };
+}
+
+export interface TermSheet {
+  readonly id: string;
+  readonly investorId: string;
+  readonly preMoneyValuation: number;
+  readonly pricePerShare: number;
+  readonly preferredClassId: string;
+  readonly antiDilution: AntiDilution;
+  readonly liquidationPreference: LiquidationPreference;
+  readonly tranches: readonly FundingTranche[];
+}
+
+export interface AcceptedTermSheet {
+  readonly termSheet: TermSheet;
+  readonly fundedTrancheIds: readonly string[];
+}
+
+export interface FundingEvidence {
+  readonly day: number;
+  readonly metrics: Readonly<Record<string, number>>;
+}
+
+export type TrancheFundingRejection =
+  | 'unknown-tranche'
+  | 'already-funded'
+  | 'milestone-not-met'
+  | 'milestone-expired';
+
+export type TrancheFundingResult =
+  | {
+      readonly status: 'funded';
+      readonly capTable: CapTable;
+      readonly agreement: AcceptedTermSheet;
+      /** The integration layer must book this through the cash accrual helper. */
+      readonly cashProceeds: number;
+      readonly issuedShares: number;
+    }
+  | {
+      readonly status: 'rejected';
+      readonly reason: TrancheFundingRejection;
+    };
+
+export type ExitElection = 'preference' | 'convert';
+
+export interface ExitClassElection {
+  readonly securityClassId: string;
+  readonly election: ExitElection;
+}
+
+export interface ExitPayout {
+  readonly holderId: string;
+  readonly securityClassId: string;
+  readonly amount: number;
+}
+
+export interface ExitWaterfall {
+  readonly proceeds: number;
+  readonly elections: readonly ExitClassElection[];
+  readonly payouts: readonly ExitPayout[];
+  readonly totalPayout: number;
+}
+
+export type CompanyStage =
+  | 'founder'
+  | 'series-a'
+  | 'series-b'
+  | 'growth'
+  | 'public-incumbent';
+
+export type StartupStage = Exclude<CompanyStage, 'public-incumbent'>;
+
+/** Public facts used by startup valuation and runway projections. */
+export interface FinanceSnapshot {
+  readonly stage: CompanyStage;
+  readonly revenueRunRate: number;
+  readonly grossMargin: number;
+  readonly growth: number;
+  readonly wau: number;
+  readonly mau: number;
+  readonly retention: number;
+  readonly researchAssetValue: number;
+  readonly frontierPosition: number;
+  readonly risk: number;
+  readonly cash: number;
+  readonly recurringBurn: number;
+}
+
+export interface RunwayInput {
+  readonly cash: number;
+  readonly recurringBurn: number;
+}
+
+export interface RunwayModel {
+  runwayDays(input: RunwayInput): number | null;
+}
+
+export type ValuationContributionSource =
+  | 'revenue-run-rate'
+  | 'gross-margin'
+  | 'growth'
+  | 'weekly-active-users'
+  | 'monthly-active-users'
+  | 'retention'
+  | 'research-assets'
+  | 'frontier-position'
+  | 'cash'
+  | 'recurring-burn'
+  | 'risk'
+  | 'valuation-bound';
+
+export interface ValuationContribution {
+  readonly source: ValuationContributionSource;
+  readonly label: string;
+  readonly amount: number;
+}
+
+export interface ValuationExplanation {
+  /** The stage value before public-fact contributions. */
+  readonly before: number;
+  readonly low: number;
+  readonly base: number;
+  readonly high: number;
+  readonly contributions: readonly ValuationContribution[];
+}
+
+export interface ValuationModel {
+  value(input: FinanceSnapshot): ValuationExplanation;
+}
+
+/** All values are injected balance data. The model has no hidden globals. */
+export interface StartupValuationRules {
+  readonly stageBaseValuations: Readonly<Record<StartupStage, number>>;
+  readonly maximumGrowth: number;
+  readonly revenueRunRateMultiple: number;
+  readonly grossMarginRevenueMultiple: number;
+  readonly growthStageWeight: number;
+  readonly weeklyActiveUserValue: number;
+  readonly monthlyActiveUserValue: number;
+  readonly retentionStageWeight: number;
+  readonly researchAssetMultiple: number;
+  readonly frontierStageWeight: number;
+  readonly cashMultiple: number;
+  readonly burnPenaltyDays: number;
+  readonly riskStageWeight: number;
+  readonly lowDiscount: number;
+  readonly highPremium: number;
+  readonly minimumValuation: number;
+  readonly maximumValuation: number;
+}
+
+function freezeInPlace(value: unknown): void {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return;
+  for (const child of Object.values(value as Record<string, unknown>)) {
+    freezeInPlace(child);
+  }
+  Object.freeze(value);
+}
+
+/** Clone before freezing so a pure finance result never freezes caller data. */
+export function frozenFinanceClone<T>(value: T): T {
+  const clone = structuredClone(value);
+  freezeInPlace(clone);
+  return clone;
+}

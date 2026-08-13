@@ -1366,3 +1366,45 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
 - The technical privacy/flywheel comparison is complete. Jordan's product
   checkpoint remains pending. The next implementation milestone is v0.7
   research, aggregate talent, and startup finance.
+
+### v0.7 research, talent, and finance contract — 2026-08-12
+
+- v0.6 closed in commit `2ec2f4db0a530c46d7deadfbf5d783473f8786f3`
+  with local annotated tag `v0.6.0-alpha.1`. The experiment worktree was clean
+  at the tag. Nothing was pushed or merged to `main`.
+- The source-backed v0.7 design is now in
+  `docs/design/v0.7-research-talent-finance.md`. It records NVCA, Carta, YC,
+  SVB, WilmerHale, and Alphabet sources and names every game simplification.
+- Fresh v0.7 rules will use funded `ResearchProgram` records, an aggregate
+  `TalentProvider`, proportional overcommit allocation, typed one-time research
+  effects, share-based cap tables, priced preferred rounds, milestone tranches,
+  and attributed incumbent finance. V0.6 and older rules keep exact legacy
+  research and funding through adapters.
+- The modules have focused responsibilities and real extension points:
+  aggregate and future employee talent providers, legacy and program research
+  effect readers, legacy and startup valuation models, and investor funding
+  policies. Cap-table math, allocation, milestone evaluation, and program
+  settlement remain pure focused laws.
+- The first implementation gate now freezes a tagged v0.6 schema-four
+  research/funding checkpoint and its deterministic 30-day continuation. The
+  fixture SHA-256 is
+  `847e104d59685b1c52732d0c08e55595570a5e734fc0185cd508c121a5ef883f`.
+- The first pure Red/Green modules are also complete without central wiring.
+  Aggregate talent projects six canonical domains behind `TalentProvider`;
+  the separate allocator reports proportional assignments, idle capacity, and
+  overcommitment; the hiring system owns bounded pending hires, arrivals,
+  recruiting contributions, and salary contributions. The research-program
+  system settles injected cash, compute, and talent grants, preserves exact
+  cash/progress traces, reports deterministic bottlenecks, and emits typed
+  completion effects once. The first finance laws derive ownership from
+  shares, price fixed tranches, apply broad weighted-average anti-dilution, and
+  reconcile a 1x non-participating exit waterfall.
+- The foundation gate is Green in 60 focused tests across eleven files.
+  The immutable program catalog contains at least one versioned opportunity
+  for every talent domain. Program and legacy effect readers expose the same
+  small numeric/unlock interface. The startup valuation model returns a
+  bounded exact explanation from public traction, research, cash, burn, and
+  risk facts; the runway model excludes committed but unfunded cash. TypeScript,
+  zero-warning lint, engine-purity scans, and diff checks are Green. Central
+  v0.7 rules, schema five, canonical actions, telemetry, rivals, and UI remain
+  intentionally unwired for the next integration slice.

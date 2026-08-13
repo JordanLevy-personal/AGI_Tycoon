@@ -260,6 +260,7 @@ function schemaFiveActors(state: Record<string, unknown>): SchemaFiveActor[] {
 function requireSchemaFiveIncumbentFinance(
   actor: SchemaFiveActor,
   rules: Ruleset,
+  day: number,
 ): void {
   const path = `${actor.path}.company.incumbentFinance`;
   if (actor.company.capital !== undefined) {
@@ -295,17 +296,46 @@ function requireSchemaFiveIncumbentFinance(
     const detail = cause instanceof Error ? cause.message : String(cause);
     invalidSchemaFive(path, `public-incumbent finance state is invalid: ${detail}`);
   }
+  const incumbent = finance as unknown as IncumbentFinanceState;
+  if (incumbent.lastSettledDay >= day) {
+    invalidSchemaFive(
+      `${path}.lastSettledDay`,
+      `last settled day must be before current day ${day}`,
+    );
+  }
+  if (incumbent.capitalBudget.approvedDay > day) {
+    invalidSchemaFive(
+      `${path}.capitalBudget.approvedDay`,
+      `approval day cannot be after current day ${day}`,
+    );
+  }
+  const pending = incumbent.pendingBudgetRequest;
+  if (pending && pending.requestedDay > day) {
+    invalidSchemaFive(
+      `${path}.pendingBudgetRequest.requestedDay`,
+      `request day cannot be after current day ${day}`,
+    );
+  }
+  for (const [index, commitment] of incumbent.commitments.entries()) {
+    if (commitment.committedDay > day) {
+      invalidSchemaFive(
+        `${path}.commitments[${index}].committedDay`,
+        `commitment day cannot be after current day ${day}`,
+      );
+    }
+  }
 }
 
 function requireSchemaFiveActorFinance(
   actor: SchemaFiveActor,
   rules: Ruleset,
+  day: number,
 ): void {
   if (
     rules.finance.mode === 'startup-rounds' &&
     actor.kind === 'public-incumbent'
   ) {
-    requireSchemaFiveIncumbentFinance(actor, rules);
+    requireSchemaFiveIncumbentFinance(actor, rules, day);
     return;
   }
   if (actor.company.incumbentFinance !== undefined) {
@@ -1130,7 +1160,7 @@ export function assertValidSchemaFiveResearchTalentCapitalState(
   for (const actor of schemaFiveActors(state)) {
     requireSchemaFivePortfolio(actor, rules, day);
     requireSchemaFiveTalent(actor, rules);
-    requireSchemaFiveActorFinance(actor, rules);
+    requireSchemaFiveActorFinance(actor, rules, day);
   }
 }
 

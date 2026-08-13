@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import {
+  ComputeProtectedResearchCashAllocator,
+  type ResearchCashAllocator,
+} from '../../../src/engine/research/ResearchCashAllocator';
 import { createResearchProgramSystem } from '../../../src/engine/research/ResearchProgramSystem';
 import type {
   ResearchEffect,
@@ -179,6 +183,48 @@ describe('v0.7 ResearchProgramSystem contract', () => {
     expect(noCompute.compute.consumed).toBe(0);
     expect(noCompute.dailyWork).toBe(0);
     expect(noCompute.status).toBe('compute-limited');
+  });
+
+  it('protects cash against the compute that the program can actually use', () => {
+    const result = createResearchProgramSystem(
+      new ComputeProtectedResearchCashAllocator(),
+    ).settleDay(
+      input({
+        portfolio: {
+          programs: [program({ computeBudgetPerDay: 10 })],
+          effectFacts: [],
+          nextProgramSequence: 2,
+        },
+        resourceGrants: [
+          {
+            programId: 'player-research-000001',
+            deliveredCompute: 50,
+            assignedTalentCapacity: 10,
+            talentQuality: 1,
+          },
+        ],
+      }),
+    );
+    const row = result.settlements[0]!;
+
+    expect(row.compute).toMatchObject({
+      requested: 10,
+      available: 50,
+      consumed: 10,
+      minimum: 20,
+      ratio: 0,
+    });
+    expect(row.cash).toMatchObject({
+      requested: 100,
+      available: 0,
+      consumed: 0,
+      allocationReason: 'compute-below-minimum',
+    });
+    expect(result.cashTrace).toEqual({
+      before: 100,
+      contributions: [],
+      after: 100,
+    });
   });
 
   it('uses a stable funding, compute, talent tie order for the headline status', () => {
@@ -382,6 +428,114 @@ describe('v0.7 ResearchProgramSystem contract', () => {
       expect(() => createResearchProgramSystem().settleDay(frozen)).toThrow(
         /finite non-negative/i,
       );
+      expect(frozen).toEqual(before);
+    }
+  });
+
+  it('rejects malformed injected cash allocations atomically', () => {
+    const secondProgram = program({
+      id: 'player-research-000002',
+      definitionId: 'program-b',
+    });
+    const source = input({
+      portfolio: {
+        programs: [program(), secondProgram],
+        effectFacts: [],
+        nextProgramSequence: 3,
+      },
+      definitions: [
+        definition(),
+        definition({ id: 'program-b', name: 'Program B', effects: [] }),
+      ],
+      resourceGrants: [
+        {
+          programId: 'player-research-000001',
+          deliveredCompute: 50,
+          assignedTalentCapacity: 10,
+          talentQuality: 1,
+        },
+        {
+          programId: 'player-research-000002',
+          deliveredCompute: 50,
+          assignedTalentCapacity: 10,
+          talentQuality: 1,
+        },
+      ],
+      availableCash: 100,
+    });
+    const validRows = [
+      {
+        programId: 'player-research-000001',
+        requestedCash: 100,
+        allocatedCash: 50,
+      },
+      {
+        programId: 'player-research-000002',
+        requestedCash: 100,
+        allocatedCash: 50,
+      },
+    ] as const;
+    const allocator = (
+      allocations: readonly {
+        readonly programId: string;
+        readonly requestedCash: number;
+        readonly allocatedCash: number;
+      }[],
+      overrides: Partial<{
+        requestedCash: number;
+        availableCash: number;
+        allocatedCash: number;
+      }> = {},
+    ): ResearchCashAllocator => ({
+      allocate: () => ({
+        requestedCash: 200,
+        availableCash: 100,
+        allocatedCash: allocations.reduce(
+          (sum, allocation) => sum + allocation.allocatedCash,
+          0,
+        ),
+        allocations,
+        ...overrides,
+      }),
+    });
+    const malformed: readonly ResearchCashAllocator[] = [
+      allocator([
+        { ...validRows[0], allocatedCash: 100 },
+        { ...validRows[1], allocatedCash: 100 },
+      ]),
+      allocator([validRows[0]]),
+      allocator([validRows[0], validRows[0]]),
+      allocator([
+        validRows[0],
+        {
+          programId: 'unknown-research-program',
+          requestedCash: 100,
+          allocatedCash: 50,
+        },
+      ]),
+      allocator([
+        { ...validRows[0], requestedCash: 99 },
+        validRows[1],
+      ]),
+      allocator([
+        { ...validRows[0], allocatedCash: 101 },
+        { ...validRows[1], allocatedCash: 0 },
+      ]),
+      allocator([
+        { ...validRows[0], allocatedCash: Number.NaN },
+        validRows[1],
+      ]),
+      allocator(validRows, { requestedCash: 199 }),
+      allocator(validRows, { availableCash: 99 }),
+      allocator(validRows, { allocatedCash: 99 }),
+    ];
+
+    for (const candidate of malformed) {
+      const frozen = deepFreeze(source);
+      const before = structuredClone(frozen);
+      expect(() =>
+        createResearchProgramSystem(candidate).settleDay(frozen),
+      ).toThrow(/research cash allocation/i);
       expect(frozen).toEqual(before);
     }
   });

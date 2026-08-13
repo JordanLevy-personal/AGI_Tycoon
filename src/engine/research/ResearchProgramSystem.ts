@@ -1,6 +1,8 @@
 import { TALENT_DOMAINS, type TalentDomain } from '../talent/contracts.js';
 import {
   ConfiguredResearchCashAllocator,
+  type ResearchCashAllocation,
+  type ResearchCashAllocationResult,
   type ResearchCashAllocationReason,
   type ResearchCashAllocator,
 } from './ResearchCashAllocator.js';
@@ -432,6 +434,112 @@ function canonicalProgramsAndDefinitions(
     });
 }
 
+function validatedCashAvailability(
+  requests: readonly {
+    readonly programId: string;
+    readonly requestedCash: number;
+  }[],
+  availableCash: number,
+  result: ResearchCashAllocationResult,
+): ReadonlyMap<string, ResearchCashAllocation> {
+  requireFiniteNonnegative(
+    'research cash allocation requested total',
+    result.requestedCash,
+  );
+  requireFiniteNonnegative(
+    'research cash allocation available total',
+    result.availableCash,
+  );
+  requireFiniteNonnegative(
+    'research cash allocation allocated total',
+    result.allocatedCash,
+  );
+  const requestedCash = requests.reduce(
+    (sum, request) => sum + request.requestedCash,
+    0,
+  );
+  requireFiniteNonnegative(
+    'research cash allocation canonical requested total',
+    requestedCash,
+  );
+  if (result.requestedCash !== requestedCash) {
+    throw new Error(
+      'Research cash allocation requested total does not match its requests.',
+    );
+  }
+  if (result.availableCash !== availableCash) {
+    throw new Error(
+      'Research cash allocation available total does not match its authority.',
+    );
+  }
+  if (!Array.isArray(result.allocations)) {
+    throw new Error('Research cash allocation rows must be an array.');
+  }
+
+  const requestByProgram = new Map(
+    requests.map((request) => [request.programId, request] as const),
+  );
+  const allocationByProgram = new Map<string, ResearchCashAllocation>();
+  for (const allocation of result.allocations) {
+    if (allocationByProgram.has(allocation.programId)) {
+      throw new Error(
+        `Research cash allocation has duplicate program ${allocation.programId}.`,
+      );
+    }
+    const request = requestByProgram.get(allocation.programId);
+    if (!request) {
+      throw new Error(
+        `Research cash allocation references unknown program ${allocation.programId}.`,
+      );
+    }
+    requireFiniteNonnegative(
+      `${allocation.programId} research cash allocation request`,
+      allocation.requestedCash,
+    );
+    requireFiniteNonnegative(
+      `${allocation.programId} research cash allocation amount`,
+      allocation.allocatedCash,
+    );
+    if (allocation.requestedCash !== request.requestedCash) {
+      throw new Error(
+        `${allocation.programId} research cash allocation request does not match its program.`,
+      );
+    }
+    if (allocation.allocatedCash > request.requestedCash) {
+      throw new RangeError(
+        `${allocation.programId} research cash allocation exceeds its request.`,
+      );
+    }
+    allocationByProgram.set(allocation.programId, allocation);
+  }
+  if (allocationByProgram.size !== requestByProgram.size) {
+    throw new Error(
+      'Research cash allocation must contain exactly one row for every request.',
+    );
+  }
+
+  const allocatedCash = requests.reduce(
+    (sum, request) =>
+      sum + allocationByProgram.get(request.programId)!.allocatedCash,
+    0,
+  );
+  requireFiniteNonnegative(
+    'research cash allocation canonical allocated total',
+    allocatedCash,
+  );
+  if (result.allocatedCash !== allocatedCash) {
+    throw new Error(
+      'Research cash allocation allocated total does not match its rows.',
+    );
+  }
+  if (allocatedCash > availableCash) {
+    throw new RangeError(
+      'Research cash allocation exceeds available cash authority.',
+    );
+  }
+  return allocationByProgram;
+}
+
 function resourceSettlement(
   requested: number,
   available: number,
@@ -620,25 +728,28 @@ function settleDay(
     programIds,
     input.rules.maximumPrograms,
   );
+  const cashRequests = rows
+    .filter(
+      ({ program }) =>
+        program.active && program.completedDay === undefined,
+    )
+    .map(({ program, definition }) => ({
+      programId: program.id,
+      requestedCash: program.cashBudgetPerDay,
+      deliveredCompute: Math.min(
+        program.computeBudgetPerDay,
+        grants.get(program.id)?.deliveredCompute ?? 0,
+      ),
+      minimumCompute: definition.minimumComputePerDay,
+    }));
   const cashAllocation = cashAllocator.allocate({
     availableCash: input.availableCash,
-    requests: rows
-      .filter(
-        ({ program }) =>
-          program.active && program.completedDay === undefined,
-      )
-      .map(({ program, definition }) => ({
-        programId: program.id,
-        requestedCash: program.cashBudgetPerDay,
-        deliveredCompute: grants.get(program.id)?.deliveredCompute ?? 0,
-        minimumCompute: definition.minimumComputePerDay,
-      })),
+    requests: cashRequests,
   });
-  const cashAvailable = new Map(
-    cashAllocation.allocations.map((allocation) => [
-      allocation.programId,
-      allocation,
-    ]),
+  const cashAvailable = validatedCashAvailability(
+    cashRequests,
+    input.availableCash,
+    cashAllocation,
   );
   const allEffectFacts = canonicalExistingFacts(
     input.portfolio.effectFacts,

@@ -1,4 +1,5 @@
 import type { RivalStrategy } from '../types.js';
+import { V07_RESEARCH_PROGRAM_DEFINITIONS } from '../research/programCatalog.js';
 import {
   FounderControlOfferSelector,
   ImmediateRunwayOfferSelector,
@@ -27,6 +28,30 @@ const FUNDING_TRIGGER = Object.freeze({
   }),
 });
 
+function minimumResourceProgram(
+  definitionId: string,
+): ActorResearchTalentFinanceDoctrine['programs'][number] {
+  const definition = V07_RESEARCH_PROGRAM_DEFINITIONS.find(
+    (candidate) => candidate.id === definitionId,
+  );
+  if (!definition) {
+    throw new Error(`Unknown v0.7 doctrine program ${definitionId}.`);
+  }
+  const resourceRatio = Math.min(
+    definition.minimumCashPerDay / definition.usefulCashPerDay,
+    definition.minimumComputePerDay / definition.usefulComputePerDay,
+  );
+  return Object.freeze({
+    definitionId,
+    cashBudgetPerDay: definition.minimumCashPerDay,
+    computeBudgetPerDay: definition.minimumComputePerDay,
+    requestedTalentCapacity: Math.max(
+      definition.talent.minimumCapacity,
+      definition.talent.usefulCapacity * resourceRatio,
+    ),
+  });
+}
+
 function doctrine(
   id: V07ResourceDoctrineId,
   programs: ActorResearchTalentFinanceDoctrine['programs'],
@@ -54,30 +79,10 @@ export const V07_RESOURCE_POLICY_PROFILES: Readonly<
     doctrine: doctrine(
       'frontier',
       [
-        {
-          definitionId: 'architecture-recipes',
-          cashBudgetPerDay: 25_000,
-          computeBudgetPerDay: 4,
-          requestedTalentCapacity: 8,
-        },
-        {
-          definitionId: 'automation-research',
-          cashBudgetPerDay: 35_000,
-          computeBudgetPerDay: 5,
-          requestedTalentCapacity: 3,
-        },
-        {
-          definitionId: 'alignment-control',
-          cashBudgetPerDay: 20_000,
-          computeBudgetPerDay: 2,
-          requestedTalentCapacity: 2,
-        },
-        {
-          definitionId: 'efficiency-inference',
-          cashBudgetPerDay: 20_000,
-          computeBudgetPerDay: 3,
-          requestedTalentCapacity: 2,
-        },
+        minimumResourceProgram('architecture-recipes'),
+        minimumResourceProgram('automation-research'),
+        minimumResourceProgram('alignment-control'),
+        minimumResourceProgram('efficiency-inference'),
       ],
     ),
     offerPreference: 'founder-control',
@@ -86,24 +91,9 @@ export const V07_RESOURCE_POLICY_PROFILES: Readonly<
     doctrine: doctrine(
       'cheap',
       [
-        {
-          definitionId: 'architecture-recipes',
-          cashBudgetPerDay: 25_000,
-          computeBudgetPerDay: 4,
-          requestedTalentCapacity: 7,
-        },
-        {
-          definitionId: 'efficiency-inference',
-          cashBudgetPerDay: 20_000,
-          computeBudgetPerDay: 3,
-          requestedTalentCapacity: 2,
-        },
-        {
-          definitionId: 'automation-research',
-          cashBudgetPerDay: 35_000,
-          computeBudgetPerDay: 5,
-          requestedTalentCapacity: 3,
-        },
+        minimumResourceProgram('architecture-recipes'),
+        minimumResourceProgram('efficiency-inference'),
+        minimumResourceProgram('automation-research'),
       ],
     ),
     offerPreference: 'immediate-runway',
@@ -112,24 +102,9 @@ export const V07_RESOURCE_POLICY_PROFILES: Readonly<
     doctrine: doctrine(
       'open',
       [
-        {
-          definitionId: 'data-synthetic-curricula',
-          cashBudgetPerDay: 25_000,
-          computeBudgetPerDay: 4,
-          requestedTalentCapacity: 8,
-        },
-        {
-          definitionId: 'architecture-recipes',
-          cashBudgetPerDay: 25_000,
-          computeBudgetPerDay: 4,
-          requestedTalentCapacity: 6,
-        },
-        {
-          definitionId: 'automation-research',
-          cashBudgetPerDay: 35_000,
-          computeBudgetPerDay: 5,
-          requestedTalentCapacity: 3,
-        },
+        minimumResourceProgram('data-synthetic-curricula'),
+        minimumResourceProgram('architecture-recipes'),
+        minimumResourceProgram('automation-research'),
       ],
     ),
     offerPreference: 'founder-control',
@@ -138,30 +113,10 @@ export const V07_RESOURCE_POLICY_PROFILES: Readonly<
     doctrine: doctrine(
       'enterprise',
       [
-        {
-          definitionId: 'alignment-control',
-          cashBudgetPerDay: 20_000,
-          computeBudgetPerDay: 2,
-          requestedTalentCapacity: 7,
-        },
-        {
-          definitionId: 'architecture-recipes',
-          cashBudgetPerDay: 25_000,
-          computeBudgetPerDay: 4,
-          requestedTalentCapacity: 2,
-        },
-        {
-          definitionId: 'efficiency-inference',
-          cashBudgetPerDay: 20_000,
-          computeBudgetPerDay: 3,
-          requestedTalentCapacity: 2,
-        },
-        {
-          definitionId: 'systems-serving',
-          cashBudgetPerDay: 30_000,
-          computeBudgetPerDay: 4,
-          requestedTalentCapacity: 3,
-        },
+        minimumResourceProgram('alignment-control'),
+        minimumResourceProgram('architecture-recipes'),
+        minimumResourceProgram('efficiency-inference'),
+        minimumResourceProgram('systems-serving'),
       ],
       {
         reserveThreshold: 15_000_000,
@@ -174,24 +129,9 @@ export const V07_RESOURCE_POLICY_PROFILES: Readonly<
     doctrine: doctrine(
       'consumer-flywheel',
       [
-        {
-          definitionId: 'data-synthetic-curricula',
-          cashBudgetPerDay: 25_000,
-          computeBudgetPerDay: 4,
-          requestedTalentCapacity: 9,
-        },
-        {
-          definitionId: 'architecture-recipes',
-          cashBudgetPerDay: 25_000,
-          computeBudgetPerDay: 4,
-          requestedTalentCapacity: 6,
-        },
-        {
-          definitionId: 'automation-research',
-          cashBudgetPerDay: 35_000,
-          computeBudgetPerDay: 5,
-          requestedTalentCapacity: 3,
-        },
+        minimumResourceProgram('data-synthetic-curricula'),
+        minimumResourceProgram('architecture-recipes'),
+        minimumResourceProgram('automation-research'),
       ],
     ),
     offerPreference: 'immediate-runway',
@@ -200,18 +140,8 @@ export const V07_RESOURCE_POLICY_PROFILES: Readonly<
     doctrine: doctrine(
       'mediocre',
       [
-        {
-          definitionId: 'architecture-recipes',
-          cashBudgetPerDay: 25_000,
-          computeBudgetPerDay: 4,
-          requestedTalentCapacity: 6,
-        },
-        {
-          definitionId: 'data-synthetic-curricula',
-          cashBudgetPerDay: 25_000,
-          computeBudgetPerDay: 4,
-          requestedTalentCapacity: 2,
-        },
+        minimumResourceProgram('architecture-recipes'),
+        minimumResourceProgram('data-synthetic-curricula'),
       ],
     ),
     offerPreference: 'immediate-runway',

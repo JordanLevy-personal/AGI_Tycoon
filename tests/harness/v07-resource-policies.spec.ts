@@ -23,7 +23,7 @@ const MAINTAINED = [
 ] as const;
 
 describe('v0.7 autoplay resource policy hook', () => {
-  it('keeps every doctrine prerequisite-closed with minimum domain talent', () => {
+  it('keeps every doctrine prerequisite-closed with resource-matched talent', () => {
     const rules = resolveRuleset(V07_RULESET_ID, 'challenger');
     const definitions = new Map(
       V07_RESEARCH_PROGRAM_DEFINITIONS.map((definition) => [
@@ -55,18 +55,27 @@ describe('v0.7 autoplay resource policy hook', () => {
           cashBudgetPerDay: definition.minimumCashPerDay,
           computeBudgetPerDay: definition.minimumComputePerDay,
         });
-        expect(program.requestedTalentCapacity).toBeGreaterThanOrEqual(
+        const matchedTalentCapacity = Math.max(
           definition.talent.minimumCapacity,
+          definition.talent.usefulCapacity *
+            Math.min(
+              definition.minimumCashPerDay / definition.usefulCashPerDay,
+              definition.minimumComputePerDay /
+                definition.usefulComputePerDay,
+            ),
         );
-        expect(program.requestedTalentCapacity).toBeLessThanOrEqual(
-          definition.talent.usefulCapacity,
+        expect(program.requestedTalentCapacity).toBeCloseTo(
+          matchedTalentCapacity,
+          12,
         );
         if (programIndex === 0) {
           const openingCapacity = openingHeadcount.get(definition.domain) ?? 0;
           expect(openingCapacity).toBeGreaterThanOrEqual(
-            definition.talent.minimumCapacity,
+            matchedTalentCapacity,
           );
-          expect(program.requestedTalentCapacity).toBeGreaterThan(openingCapacity);
+          expect(program.requestedTalentCapacity).toBeLessThanOrEqual(
+            openingCapacity,
+          );
         }
         completed.add(definition.id);
       }
@@ -80,7 +89,7 @@ describe('v0.7 autoplay resource policy hook', () => {
         ({ type }) => type,
       );
       expect(types, policyId).toContain('startResearchProgram');
-      expect(types, policyId).toContain('hireAggregateTalent');
+      expect(types, policyId).not.toContain('hireAggregateTalent');
       expect(types, policyId).toContain('startFundingRound');
     }
     expect(v07AutoplayResourceActions(state, 'do-nothing')).toEqual([]);

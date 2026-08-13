@@ -37,7 +37,7 @@ describe('v0.7 autonomous rival resource policy', () => {
       const types = plan.actions.map(({ type }) => type);
 
       expect(types, rival.id).toContain('startResearchProgram');
-      expect(types, rival.id).toContain('hireAggregateTalent');
+      expect(types, rival.id).not.toContain('hireAggregateTalent');
       expect(
         types.some((type) => LEGACY_RESEARCH_ACTIONS.has(type)),
         `${rival.id} emitted a legacy research command under funded-program rules`,
@@ -128,7 +128,7 @@ describe('v0.7 autonomous rival resource policy', () => {
     for (const rival of state.rivals) {
       const actions = acceptedByActor.get(rival.id) ?? new Set<string>();
       expect(actions.has('startResearchProgram'), rival.id).toBe(true);
-      expect(actions.has('hireAggregateTalent'), rival.id).toBe(true);
+      expect(actions.has('hireAggregateTalent'), rival.id).toBe(false);
       if (rival.strategy !== 'enterprise') {
         expect(actions.has('startFundingRound'), rival.id).toBe(true);
         expect(actions.has('acceptFunding'), rival.id).toBe(true);

@@ -31,6 +31,9 @@ function doctrine(
   id: V07ResourceDoctrineId,
   programs: ActorResearchTalentFinanceDoctrine['programs'],
   talentTargets: ActorResearchTalentFinanceDoctrine['talentTargets'],
+  publicIncumbent?: NonNullable<
+    ActorResearchTalentFinanceDoctrine['funding']['publicIncumbent']
+  >,
 ): ActorResearchTalentFinanceDoctrine {
   return Object.freeze({
     id: `v0.7-${id}`,
@@ -38,7 +41,13 @@ function doctrine(
     talentTargets: Object.freeze(
       talentTargets.map((target) => Object.freeze(target)),
     ),
-    funding: FUNDING_TRIGGER,
+    funding:
+      publicIncumbent === undefined
+        ? FUNDING_TRIGGER
+        : Object.freeze({
+            ...FUNDING_TRIGGER,
+            publicIncumbent: Object.freeze(publicIncumbent),
+          }),
   });
 }
 
@@ -175,6 +184,10 @@ export const V07_RESOURCE_POLICY_PROFILES: Readonly<
         { domain: 'alignment', headcount: 7 },
         { domain: 'systems', headcount: 8 },
       ],
+      {
+        reserveThreshold: 15_000_000,
+        requestAmount: 60_000_000,
+      },
     ),
     offerPreference: 'founder-control',
   }),

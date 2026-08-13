@@ -2,6 +2,7 @@ import type {
   CompanyCapitalState,
   FundingRoundOffer,
   FundingStage,
+  IncumbentFinanceState,
   StartupStage,
 } from '../company/contracts.js';
 import type {
@@ -31,6 +32,11 @@ export interface ActorFundingDoctrine {
   readonly earliestQuarterByStage: Readonly<
     Partial<Record<Exclude<StartupStage, 'growth'>, number>>
   >;
+  /** Optional public-incumbent reserve law. Startup actors omit it. */
+  readonly publicIncumbent?: {
+    readonly reserveThreshold: number;
+    readonly requestAmount: number;
+  };
 }
 
 export interface ActorResearchTalentFinanceDoctrine {
@@ -49,6 +55,8 @@ export interface ActorResearchTalentFinanceObservation {
   readonly talent: Readonly<AggregateTalentState>;
   /** Startup actors supply a cap table. Public incumbents omit it. */
   readonly capital?: Readonly<CompanyCapitalState>;
+  /** Public incumbents supply this authority instead of a startup cap table. */
+  readonly incumbentFinance?: Readonly<IncumbentFinanceState>;
   readonly definitions: readonly ResearchProgramDefinition[];
   readonly limits: {
     readonly maximumPrograms: number;
@@ -58,6 +66,10 @@ export interface ActorResearchTalentFinanceObservation {
     readonly maximumTalentCapacity?: number;
     readonly maximumPendingHires?: number;
     readonly maximumHeadcountPerDomain: number;
+    readonly publicIncumbent?: {
+      readonly maximumCapitalBudget: number;
+      readonly maximumBudgetRequestAmount: number;
+    };
   };
 }
 
@@ -160,8 +172,43 @@ function validateInputs(
   if (!Number.isFinite(observation.cash)) {
     throw new RangeError('Actor cash must be finite.');
   }
+  if (
+    observation.capital !== undefined &&
+    observation.incumbentFinance !== undefined
+  ) {
+    throw new Error(
+      'Startup capital and public-incumbent finance are mutually exclusive.',
+    );
+  }
   if (doctrine.id.trim().length === 0) {
     throw new Error('Actor resource doctrine requires an id.');
+  }
+  const incumbentDoctrine = doctrine.funding.publicIncumbent;
+  if (incumbentDoctrine !== undefined) {
+    requireFiniteNonnegative(
+      incumbentDoctrine.reserveThreshold,
+      'Public-incumbent reserve threshold',
+    );
+    requireFiniteNonnegative(
+      incumbentDoctrine.requestAmount,
+      'Public-incumbent request amount',
+    );
+  }
+  if (observation.incumbentFinance !== undefined) {
+    const incumbentLimits = observation.limits.publicIncumbent;
+    if (incumbentLimits === undefined) {
+      throw new Error(
+        'Public-incumbent finance requires injected capital-budget limits.',
+      );
+    }
+    requireFiniteNonnegative(
+      incumbentLimits.maximumCapitalBudget,
+      'Public-incumbent capital-budget maximum',
+    );
+    requireFiniteNonnegative(
+      incumbentLimits.maximumBudgetRequestAmount,
+      'Public-incumbent budget-request maximum',
+    );
   }
   const boundedProgramInputs = [
     ['cash budget', observation.limits.maximumCashPerDay],
@@ -211,6 +258,34 @@ function fundingActions(
   doctrine: ActorResearchTalentFinanceDoctrine,
   selector: FundingOfferSelector,
 ): { readonly actions: PlayerAction[]; readonly openOfferHandled: boolean } {
+  if (observation.incumbentFinance !== undefined) {
+    const budgetDoctrine = doctrine.funding.publicIncumbent;
+    const budgetLimits = observation.limits.publicIncumbent;
+    if (
+      budgetDoctrine === undefined ||
+      budgetLimits === undefined ||
+      observation.incumbentFinance.pendingBudgetRequest !== undefined
+    ) {
+      return { actions: [], openOfferHandled: false };
+    }
+    const budget = observation.incumbentFinance.capitalBudget;
+    const available = budget.approvedAmount - budget.committedAmount;
+    if (available >= budgetDoctrine.reserveThreshold) {
+      return { actions: [], openOfferHandled: false };
+    }
+    const amount = Math.min(
+      budgetDoctrine.requestAmount,
+      budgetLimits.maximumBudgetRequestAmount,
+      budgetLimits.maximumCapitalBudget - budget.approvedAmount,
+    );
+    return {
+      actions:
+        amount > 0
+          ? [{ type: 'requestIncumbentCapitalBudget', amount }]
+          : [],
+      openOfferHandled: false,
+    };
+  }
   if (observation.capital === undefined) {
     return { actions: [], openOfferHandled: false };
   }

@@ -924,6 +924,12 @@ function v07ResourceActions(observation: RivalObservation): PlayerAction[] {
         rival.company.capital !== undefined
           ? { capital: rival.company.capital }
           : {}),
+        ...(resourceRules.finance.mode === 'startup-rounds' &&
+        rival.strategy === 'enterprise' &&
+        resourceRules.finance.publicIncumbent !== undefined &&
+        rival.company.incumbentFinance !== undefined
+          ? { incumbentFinance: rival.company.incumbentFinance }
+          : {}),
         definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
         limits: {
           ...resourceRules.research.fundedPrograms.limits,
@@ -931,6 +937,17 @@ function v07ResourceActions(observation: RivalObservation): PlayerAction[] {
             resourceRules.talent.hiring.maximumPendingHires,
           maximumHeadcountPerDomain:
             resourceRules.talent.hiring.maximumHeadcountPerDomain,
+          ...(resourceRules.finance.publicIncumbent
+            ? {
+                publicIncumbent: {
+                  maximumCapitalBudget:
+                    resourceRules.finance.publicIncumbent.maximumCapitalBudget,
+                  maximumBudgetRequestAmount:
+                    resourceRules.finance.publicIncumbent
+                      .maximumBudgetRequestAmount,
+                },
+              }
+            : {}),
         },
       },
       profile.doctrine,
@@ -1308,10 +1325,16 @@ export function planRivalDecision(
   );
   const resources = v07ResourceActions(plannedObservation);
   const resourceFundingActions = resources.filter(
-    ({ type }) => type === 'startFundingRound' || type === 'acceptFunding',
+    ({ type }) =>
+      type === 'startFundingRound' ||
+      type === 'acceptFunding' ||
+      type === 'requestIncumbentCapitalBudget',
   );
   const resourceProgramActions = resources.filter(
-    ({ type }) => type !== 'startFundingRound' && type !== 'acceptFunding',
+    ({ type }) =>
+      type !== 'startFundingRound' &&
+      type !== 'acceptFunding' &&
+      type !== 'requestIncumbentCapitalBudget',
   );
   const corePlan = getRivalPolicy(rival.strategy).plan(plannedObservation);
   const serviceDoctrine = RIVAL_SERVICE_DOCTRINES[rival.strategy];
@@ -1444,7 +1467,7 @@ export function planRivalDecision(
   const computeRationale = orderedUnits > 0 ? computePlan.rationale : '';
   const fundingRationale =
     resourceFundingActions.length > 0
-      ? `${rival.name} follows its v0.7 startup funding doctrine.`
+      ? `${rival.name} follows its v0.7 finance doctrine.`
       : rival.pendingOffer
         ? fundingPlan.rationale
         : '';

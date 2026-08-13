@@ -48,13 +48,63 @@ describe('v0.7 autonomous rival resource policy', () => {
     }
   });
 
+  it('classifies the EnterpriseAI reserve request as finance and never emits venture actions', () => {
+    const state = createInitialState(70_713, { rulesetId: V07_RULESET_ID });
+    const rules = resolveRuleset(state);
+    const enterprise = state.rivals.find(
+      ({ strategy }) => strategy === 'enterprise',
+    );
+    if (!enterprise?.company.incumbentFinance) {
+      throw new Error('Missing EnterpriseAI public-incumbent finance.');
+    }
+    enterprise.company.incumbentFinance = {
+      ...enterprise.company.incumbentFinance,
+      capitalBudget: {
+        ...enterprise.company.incumbentFinance.capitalBudget,
+        committedAmount: 1,
+      },
+    };
+
+    const plan = planRivalDecision({
+      day: 2,
+      quarter: 1,
+      playerBestCapability: Math.max(
+        ...state.models.map((model) => model.stats.capability),
+      ),
+      benchmarkCeiling: state.market.benchmarkCeiling,
+      rival: enterprise,
+      resourceRules: {
+        research: rules.research,
+        talent: rules.talent,
+        finance: rules.finance,
+      },
+    });
+    const financeAction = plan.actions.find(
+      ({ type }) => type === 'requestIncumbentCapitalBudget',
+    );
+
+    expect(financeAction).toEqual({
+      type: 'requestIncumbentCapitalBudget',
+      amount: 60_000_000,
+    });
+    expect(plan.funding).toMatchObject({
+      ruleId: 'v07-resource-doctrine',
+      acted: true,
+    });
+    expect(
+      plan.actions.some(
+        ({ type }) => type === 'startFundingRound' || type === 'acceptFunding',
+      ),
+    ).toBe(false);
+  });
+
   it('executes each startup resource program and selected offer without rejected or legacy research actions', () => {
     let state = createInitialState(70_713, { rulesetId: V07_RULESET_ID });
     const acceptedByActor = new Map<string, Set<string>>();
     const rejected: string[] = [];
     const legacy: string[] = [];
 
-    for (let day = 1; day <= 35; day += 1) {
+    for (let day = 1; day <= 40; day += 1) {
       const result = runDay(state, []);
       for (const entry of result.actorActions) {
         if (entry.origin !== 'rival') continue;
@@ -82,6 +132,12 @@ describe('v0.7 autonomous rival resource policy', () => {
       if (rival.strategy !== 'enterprise') {
         expect(actions.has('startFundingRound'), rival.id).toBe(true);
         expect(actions.has('acceptFunding'), rival.id).toBe(true);
+      } else {
+        expect(actions.has('requestIncumbentCapitalBudget'), rival.id).toBe(
+          true,
+        );
+        expect(actions.has('startFundingRound'), rival.id).toBe(false);
+        expect(actions.has('acceptFunding'), rival.id).toBe(false);
       }
     }
   });

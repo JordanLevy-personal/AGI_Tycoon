@@ -1,7 +1,6 @@
-import {
-  CURRENT_RULESET_ID,
-  type AcquiredSourceModelLabCorpusIdRules,
-  type ModelLabRules,
+import type {
+  AcquiredSourceModelLabCorpusIdRules,
+  ModelLabRules,
 } from '../core/rules';
 import { createModelDemandExplainer } from '../models/ModelDemandExplanation';
 import { createModelIdentityGenerator } from '../models/ModelIdentityGenerator';
@@ -62,9 +61,8 @@ export interface PrepareModelLabRunInput {
   readonly actorData?: ActorDataEconomyState;
   /** Versioned identity of each acquired source used by current actor data. */
   readonly acquiredSourceModelLabCorpusIds?: AcquiredSourceModelLabCorpusIdRules;
-  /** Capability gate supplied by the resolved rules. The v0.6 default keeps
-   * direct frozen-contract callers compatible. */
-  readonly actorOwnedCorpusEnabled?: boolean;
+  /** Capability gate supplied by the resolved rules. */
+  readonly actorOwnedCorpusEnabled: boolean;
   readonly algorithmicEfficiency: number;
   readonly rulesetId: string;
   readonly seed: number;
@@ -284,12 +282,10 @@ export function prepareModelLabRun(
 
   const corpusAccess = resolveModelLabCorpusAccess(
     input.acquiredCorpusIds,
-    (input.actorOwnedCorpusEnabled ??
-      input.rulesetId === CURRENT_RULESET_ID) &&
-      input.actorData?.actorId === input.actorId
+    input.actorOwnedCorpusEnabled && input.actorData?.actorId === input.actorId
       ? input.actorData
       : undefined,
-    input.actorOwnedCorpusEnabled ?? input.rulesetId === CURRENT_RULESET_ID
+    input.actorOwnedCorpusEnabled
       ? input.acquiredSourceModelLabCorpusIds
       : undefined,
   );

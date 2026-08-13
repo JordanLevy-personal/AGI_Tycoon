@@ -70,6 +70,7 @@ function completedServingModel(
     runSequence: 1,
     plan: trainingPlan,
     acquiredCorpusIds: [],
+    actorOwnedCorpusEnabled: false,
     algorithmicEfficiency: 1,
     rulesetId: 'v0.5.0',
     seed: 505_201,

@@ -40,6 +40,14 @@ type V06PrepareInput = PrepareModelLabRunInput & {
   readonly actorData?: ActorDataEconomyState;
 };
 
+type ActorOwnedCorpusCapabilityIsRequired =
+  {} extends Pick<PrepareModelLabRunInput, 'actorOwnedCorpusEnabled'>
+    ? false
+    : true;
+
+const ACTOR_OWNED_CORPUS_CAPABILITY_IS_REQUIRED: ActorOwnedCorpusCapabilityIsRequired =
+  true;
+
 type V06RivalPlannerInput = Parameters<
   typeof createRivalModelLabStartAction
 >[0] & {
@@ -216,6 +224,8 @@ function preparation(
     runSequence: 1,
     plan,
     acquiredCorpusIds: [],
+    actorOwnedCorpusEnabled:
+      CURRENT_RULES.users.enabled && CURRENT_RULES.dataEconomy.enabled,
     algorithmicEfficiency: 1,
     rulesetId: CURRENT_RULESET_ID,
     seed: 606_801,
@@ -263,6 +273,10 @@ function expectDeepFrozen(value: unknown): void {
 }
 
 describe('v0.6 selected corpora in the model laboratory', () => {
+  it('requires every direct preparation caller to state actor-corpus authority', () => {
+    expect(ACTOR_OWNED_CORPUS_CAPABILITY_IS_REQUIRED).toBe(true);
+  });
+
   it('uses exact selected acquired-source authority in v0.6 without exposing its legacy alias twice', () => {
     const acquired = actorData('player', {
       corpus: {
@@ -713,6 +727,7 @@ describe('v0.6 selected corpora in the model laboratory', () => {
       runSequence: 1,
       plan: staticPlan(),
       acquiredCorpusIds: [],
+      actorOwnedCorpusEnabled: false,
       algorithmicEfficiency: 1,
       rulesetId: LEGACY_V05_RULESET_ID,
       seed: 606_805,

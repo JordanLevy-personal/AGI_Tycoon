@@ -116,6 +116,8 @@ function prepare(
     runSequence: 1,
     plan,
     acquiredCorpusIds: [],
+    actorOwnedCorpusEnabled:
+      RULES.users.enabled && RULES.dataEconomy.enabled,
     algorithmicEfficiency: 1,
     researchEffects,
     rulesetId: V07_RULESET_ID,

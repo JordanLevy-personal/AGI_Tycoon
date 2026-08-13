@@ -128,6 +128,7 @@ function preparedCase(index: number) {
     runSequence: index + 1,
     plan: sample.plan,
     acquiredCorpusIds: [sample.acquiredSourceId],
+    actorOwnedCorpusEnabled: false,
     algorithmicEfficiency: 1,
     rulesetId: CURRENT_RULESET_ID,
     seed: 1,

@@ -114,8 +114,25 @@ export interface V07AutoplayFinanceEvidence {
 export interface V07AutoplayIntegrityEvidence {
   readonly rejectedActions: number;
   readonly traceMismatches: number;
+  /** Present only when a trace exceeds the bounded floating-point tolerance. */
+  readonly traceMismatchDetails?: readonly Readonly<
+    V07AutoplayTraceMismatchDetail
+  >[];
   readonly nonFiniteValues: number;
   readonly duplicateLifecycleEvents: number;
+}
+
+export interface V07AutoplayTraceMismatchDetail {
+  readonly day: number;
+  readonly actorId: string;
+  /** Stable collector-local identity for the failed trace. */
+  readonly traceId: string;
+  readonly metric?: string;
+  readonly before: number;
+  readonly contributionTotal: number;
+  readonly after: number;
+  readonly residual: number;
+  readonly allowed: number;
 }
 
 export interface V07AutoplayReleaseEvidence {
@@ -168,10 +185,23 @@ interface MutableTalentDomainEvidence {
 }
 
 interface NumericTrace {
+  readonly metric?: string;
   readonly before: number;
   readonly contributions: readonly { readonly amount: number }[];
   readonly after: number;
 }
+
+interface TraceContext {
+  readonly day: number;
+  readonly actorId: string;
+  readonly traceId: string;
+}
+
+const ATOMIC_TRACE_RELATIVE_TOLERANCE = Number.EPSILON * 32;
+/** Quarter traces aggregate many daily additions by source. The state applies
+ * those same additions in chronological order, so the two legal evaluation
+ * orders need a slightly wider bound than an atomic engine trace. */
+const QUARTER_TRACE_RELATIVE_TOLERANCE = Number.EPSILON * 64;
 
 function emptyActionCounts(): MutableActionTypeCounts {
   return {
@@ -270,6 +300,7 @@ class DayResultV07AutoplayEvidenceCollector
   #obligationCash = 0;
   readonly #lastClosedByActor = new Map<string, ActorQuarterFinanceStats>();
   readonly #lifecycleKeys = new Set<string>();
+  readonly #traceMismatchDetails: V07AutoplayTraceMismatchDetail[] = [];
   #traceMismatches = 0;
   #nonFiniteValues = 0;
   #duplicateLifecycleEvents = 0;
@@ -446,6 +477,13 @@ class DayResultV07AutoplayEvidenceCollector
       integrity: {
         rejectedActions: this.#actions.rejected,
         traceMismatches: this.#traceMismatches,
+        ...(this.#traceMismatchDetails.length > 0
+          ? {
+              traceMismatchDetails: this.#traceMismatchDetails.map((detail) =>
+                structuredClone(detail),
+              ),
+            }
+          : {}),
         nonFiniteValues: this.#nonFiniteValues,
         duplicateLifecycleEvents: this.#duplicateLifecycleEvents,
       },
@@ -516,14 +554,30 @@ class DayResultV07AutoplayEvidenceCollector
   #recordResearchAndFinance(result: Readonly<DayResult>): void {
     for (const row of result.researchTalentFinance ?? []) {
       if (row.research) {
-        this.#recordTrace(row.research.researchDay.cashTrace);
+        this.#recordTrace(row.research.researchDay.cashTrace, {
+          day: result.dayStats.day,
+          actorId: row.actorId,
+          traceId: 'research:cash',
+        });
         for (const settlement of row.research.researchDay.settlements) {
-          this.#recordTrace(settlement.progressTrace);
+          this.#recordTrace(settlement.progressTrace, {
+            day: result.dayStats.day,
+            actorId: row.actorId,
+            traceId: `research:progress:${settlement.programId}`,
+          });
         }
       }
       if (row.funding) {
         for (const event of row.funding.events) {
-          if (event.cashTrace) this.#recordTrace(event.cashTrace);
+          if (event.cashTrace) {
+            this.#recordTrace(event.cashTrace, {
+              day: result.dayStats.day,
+              actorId: row.actorId,
+              traceId:
+                `funding:cash:${event.kind}:${event.roundId}:` +
+                `${event.offerId ?? ''}:${event.trancheId ?? ''}`,
+            });
+          }
           const isNew = this.#recordLifecycle(
             `${row.actorId}\0funding\0${event.kind}\0` +
               `${event.roundId}\0${event.offerId ?? ''}\0${event.trancheId ?? ''}`,
@@ -547,13 +601,25 @@ class DayResultV07AutoplayEvidenceCollector
           );
           if (!isNew) continue;
           if ('operatingCashTrace' in event && event.operatingCashTrace) {
-            this.#recordTrace(event.operatingCashTrace);
+            this.#recordTrace(event.operatingCashTrace, {
+              day: result.dayStats.day,
+              actorId: row.actorId,
+              traceId: `incumbent:${event.kind}:operating-cash`,
+            });
           }
           if ('capitalBudgetTrace' in event && event.capitalBudgetTrace) {
-            this.#recordTrace(event.capitalBudgetTrace);
+            this.#recordTrace(event.capitalBudgetTrace, {
+              day: result.dayStats.day,
+              actorId: row.actorId,
+              traceId: `incumbent:${event.kind}:capital-budget`,
+            });
           }
           if ('committedCapitalTrace' in event && event.committedCapitalTrace) {
-            this.#recordTrace(event.committedCapitalTrace);
+            this.#recordTrace(event.committedCapitalTrace, {
+              day: result.dayStats.day,
+              actorId: row.actorId,
+              traceId: `incumbent:${event.kind}:committed-capital`,
+            });
           }
           switch (event.kind) {
             case 'budget-requested':
@@ -632,7 +698,17 @@ class DayResultV07AutoplayEvidenceCollector
   #recordQuarter(result: Readonly<DayResult>): void {
     const report = result.quarterReport;
     if (!report) return;
-    for (const trace of report.traces) this.#recordTrace(trace);
+    for (const trace of report.traces) {
+      this.#recordTrace(
+        trace,
+        {
+          day: result.dayStats.day,
+          actorId: 'player',
+          traceId: `quarter:${trace.metric}`,
+        },
+        QUARTER_TRACE_RELATIVE_TOLERANCE,
+      );
+    }
     for (const contribution of
       report.traces.find((trace) => trace.metric === 'cash')?.contributions ??
       []) {
@@ -645,7 +721,11 @@ class DayResultV07AutoplayEvidenceCollector
     }
   }
 
-  #recordTrace(trace: Readonly<NumericTrace>): void {
+  #recordTrace(
+    trace: Readonly<NumericTrace>,
+    context: Readonly<TraceContext>,
+    relativeTolerance = ATOMIC_TRACE_RELATIVE_TOLERANCE,
+  ): void {
     let contributionMagnitude = 0;
     const contributionTotal = trace.contributions.reduce(
       (value, contribution) => {
@@ -664,8 +744,19 @@ class DayResultV07AutoplayEvidenceCollector
       Math.abs(expected),
       Math.abs(trace.after),
     );
-    const allowed = Math.max(1e-9, Number.EPSILON * 32 * scale);
-    if (residual > allowed) this.#traceMismatches += 1;
+    const allowed = Math.max(1e-9, relativeTolerance * scale);
+    if (residual > allowed) {
+      this.#traceMismatches += 1;
+      this.#traceMismatchDetails.push({
+        ...context,
+        ...(trace.metric !== undefined ? { metric: trace.metric } : {}),
+        before: trace.before,
+        contributionTotal,
+        after: trace.after,
+        residual,
+        allowed,
+      });
+    }
   }
 
   #recordLifecycle(key: string): boolean {

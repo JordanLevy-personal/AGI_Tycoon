@@ -47,6 +47,8 @@ import {
   mapActorResearchTalentFinanceDayToTelemetry,
   type TelemetryCapitalSnapshot,
   type TelemetryFundingEvent,
+  type TelemetryIncumbentFinanceEvent,
+  type TelemetryIncumbentFinanceSnapshot,
   type TelemetryResearchEffectApplication,
   type TelemetryResearchProgramDay,
   type TelemetryTalentDomainState,
@@ -170,6 +172,8 @@ interface TelemetrySession {
   talentDomainStates: TelemetryTalentDomainState[];
   fundingEvents: TelemetryFundingEvent[];
   capitalSnapshots: TelemetryCapitalSnapshot[];
+  incumbentFinanceEvents: TelemetryIncumbentFinanceEvent[];
+  incumbentFinanceSnapshots: TelemetryIncumbentFinanceSnapshot[];
   /** Absolute remote cursor preceding this compact recovery tail. */
   recoveryBaseCursor?: TelemetryCursor;
   /** Exact durable engine state that owns this recovery tail. Presentation
@@ -313,6 +317,8 @@ function _emptyTelemetryCursor(): TelemetryCursor {
     talentDomainStates: 0,
     fundingEvents: 0,
     capitalSnapshots: 0,
+    incumbentFinanceEvents: 0,
+    incumbentFinanceSnapshots: 0,
   };
 }
 
@@ -418,13 +424,21 @@ function _appendResearchTalentFinanceTelemetry(
   telemetrySession.capitalSnapshots.push(
     ...streams.flatMap((stream) => stream.capitalSnapshots),
   );
+  telemetrySession.incumbentFinanceEvents.push(
+    ...streams.flatMap((stream) => stream.incumbentFinanceEvents),
+  );
+  telemetrySession.incumbentFinanceSnapshots.push(
+    ...streams.flatMap((stream) => stream.incumbentFinanceSnapshots),
+  );
   return streams.some(
     (stream) =>
       stream.researchProgramDays.length > 0 ||
       stream.researchEffectApplications.length > 0 ||
       stream.talentDomainStates.length > 0 ||
       stream.fundingEvents.length > 0 ||
-      stream.capitalSnapshots.length > 0,
+      stream.capitalSnapshots.length > 0 ||
+      stream.incumbentFinanceEvents.length > 0 ||
+      stream.incumbentFinanceSnapshots.length > 0,
   );
 }
 
@@ -474,6 +488,8 @@ function _latestTelemetryDay(session: Partial<TelemetrySession>): number {
   includeDatedRecords(session.talentDomainStates);
   includeDatedRecords(session.fundingEvents);
   includeDatedRecords(session.capitalSnapshots);
+  includeDatedRecords(session.incumbentFinanceEvents);
+  includeDatedRecords(session.incumbentFinanceSnapshots);
   if (Array.isArray(session.reports)) {
     for (const report of session.reports) {
       if (typeof report === 'object' && report !== null) {
@@ -785,6 +801,8 @@ export function telemetryDeltaHasRecords(payload: {
   readonly talentDomainStates?: readonly unknown[];
   readonly fundingEvents?: readonly unknown[];
   readonly capitalSnapshots?: readonly unknown[];
+  readonly incumbentFinanceEvents?: readonly unknown[];
+  readonly incumbentFinanceSnapshots?: readonly unknown[];
 }): boolean {
   return (
     payload.days.length > 0 ||
@@ -803,7 +821,9 @@ export function telemetryDeltaHasRecords(payload: {
     (payload.researchEffectApplications?.length ?? 0) > 0 ||
     (payload.talentDomainStates?.length ?? 0) > 0 ||
     (payload.fundingEvents?.length ?? 0) > 0 ||
-    (payload.capitalSnapshots?.length ?? 0) > 0
+    (payload.capitalSnapshots?.length ?? 0) > 0 ||
+    (payload.incumbentFinanceEvents?.length ?? 0) > 0 ||
+    (payload.incumbentFinanceSnapshots?.length ?? 0) > 0
   );
 }
 
@@ -1043,6 +1063,14 @@ function _loadTelemetry(state: GameState): TelemetrySession {
         : [],
       capitalSnapshots: Array.isArray(saved.capitalSnapshots)
         ? structuredClone(saved.capitalSnapshots)
+        : [],
+      incumbentFinanceEvents: Array.isArray(saved.incumbentFinanceEvents)
+        ? structuredClone(saved.incumbentFinanceEvents)
+        : [],
+      incumbentFinanceSnapshots: Array.isArray(
+        saved.incumbentFinanceSnapshots,
+      )
+        ? structuredClone(saved.incumbentFinanceSnapshots)
         : [],
       ...normalizedUserData,
       recoveryBaseCursor,

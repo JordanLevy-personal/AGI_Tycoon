@@ -773,6 +773,8 @@ describe('per-tab telemetry persistence', () => {
         talentDomainStates: 0,
         fundingEvents: 0,
         capitalSnapshots: 0,
+        incumbentFinanceEvents: 0,
+        incumbentFinanceSnapshots: 0,
       },
     });
   });
@@ -851,6 +853,8 @@ describe('per-tab telemetry persistence', () => {
         talentDomainStates: 0,
         fundingEvents: 0,
         capitalSnapshots: 0,
+        incumbentFinanceEvents: 0,
+        incumbentFinanceSnapshots: 0,
       },
     });
   });
@@ -924,6 +928,8 @@ describe('per-tab telemetry persistence', () => {
         talentDomainStates: 0,
         fundingEvents: 0,
         capitalSnapshots: 0,
+        incumbentFinanceEvents: 0,
+        incumbentFinanceSnapshots: 0,
       },
     });
 

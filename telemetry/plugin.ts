@@ -32,6 +32,8 @@ import type {
 import type {
   SequencedTelemetryCapitalSnapshot,
   SequencedTelemetryFundingEvent,
+  SequencedTelemetryIncumbentFinanceEvent,
+  SequencedTelemetryIncumbentFinanceSnapshot,
   SequencedTelemetryResearchEffectApplication,
   SequencedTelemetryResearchProgramDay,
   SequencedTelemetryTalentDomainState,
@@ -162,6 +164,10 @@ export interface TelemetrySession {
   fundingEvents?: SequencedTelemetryFundingEvent[];
   /** Sparse v0.7 cap-table snapshots. Absent on schemas 0-4. */
   capitalSnapshots?: SequencedTelemetryCapitalSnapshot[];
+  /** Public-incumbent authority transitions. Absent on schemas 0-4. */
+  incumbentFinanceEvents?: SequencedTelemetryIncumbentFinanceEvent[];
+  /** Sparse public-incumbent authority snapshots. Absent on schemas 0-4. */
+  incumbentFinanceSnapshots?: SequencedTelemetryIncumbentFinanceSnapshot[];
   reports?: Array<{
     quarter: number;
     actorFinance?: ActorQuarterFinanceStats[];
@@ -543,6 +549,36 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
       @record
     )
   `);
+  const upsertIncumbentFinanceEvent = db.prepare(`
+    INSERT OR REPLACE INTO incumbent_finance_events(
+      run_id, seq, day, actor_id, actor_kind, kind, amount,
+      request_id, program_id, reason, metric,
+      trace_before, trace_after, trace_contributions, record
+    )
+    VALUES (
+      @run_id, @seq, @day, @actor_id, @actor_kind, @kind, @amount,
+      @request_id, @program_id, @reason, @metric,
+      @trace_before, @trace_after, @trace_contributions, @record
+    )
+  `);
+  const upsertIncumbentFinanceSnapshot = db.prepare(`
+    INSERT OR REPLACE INTO incumbent_finance_snapshots(
+      run_id, seq, day, actor_id, actor_kind, stage, cash, valuation,
+      approval_decision_delay_days, approved_amount, committed_amount,
+      available_amount, approved_day, pending_request_id,
+      pending_request_amount, pending_decision_day, obligations_per_day,
+      commitment_count, capital_budget, pending_request, obligations,
+      commitments, next_budget_request_sequence, last_settled_day, record
+    )
+    VALUES (
+      @run_id, @seq, @day, @actor_id, @actor_kind, @stage, @cash, @valuation,
+      @approval_decision_delay_days, @approved_amount, @committed_amount,
+      @available_amount, @approved_day, @pending_request_id,
+      @pending_request_amount, @pending_decision_day, @obligations_per_day,
+      @commitment_count, @capital_budget, @pending_request, @obligations,
+      @commitments, @next_budget_request_sequence, @last_settled_day, @record
+    )
+  `);
   const upsertReport = db.prepare(`
     INSERT OR REPLACE INTO quarter_reports(run_id, quarter, report)
     VALUES (@run_id, @quarter, @report)
@@ -639,6 +675,12 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
   const selectCapitalSnapshots = db.prepare(
     'SELECT record FROM capital_snapshots WHERE run_id = ? ORDER BY seq',
   );
+  const selectIncumbentFinanceEvents = db.prepare(
+    'SELECT record FROM incumbent_finance_events WHERE run_id = ? ORDER BY seq',
+  );
+  const selectIncumbentFinanceSnapshots = db.prepare(
+    'SELECT record FROM incumbent_finance_snapshots WHERE run_id = ? ORDER BY seq',
+  );
   const selectReports = db.prepare(
     'SELECT report FROM quarter_reports WHERE run_id = ? ORDER BY quarter',
   );
@@ -701,6 +743,14 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
         0,
       ),
       (session.capitalSnapshots ?? []).reduce(
+        (max, snapshot) => Math.max(max, snapshot.day),
+        0,
+      ),
+      (session.incumbentFinanceEvents ?? []).reduce(
+        (max, event) => Math.max(max, event.day),
+        0,
+      ),
+      (session.incumbentFinanceSnapshots ?? []).reduce(
         (max, snapshot) => Math.max(max, snapshot.day),
         0,
       ),
@@ -1074,6 +1124,63 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
         record: JSON.stringify(snapshot),
       });
     }
+    for (const event of session.incumbentFinanceEvents ?? []) {
+      const trace =
+        event.operatingCashTrace ??
+        event.capitalBudgetTrace ??
+        event.committedCapitalTrace;
+      upsertIncumbentFinanceEvent.run({
+        run_id: session.runId,
+        seq: event.seq,
+        day: event.day,
+        actor_id: event.actorId,
+        actor_kind: event.actorKind,
+        kind: event.kind,
+        amount: event.amount,
+        request_id: event.request?.id ?? event.requestId ?? null,
+        program_id: event.programId ?? null,
+        reason: event.reason ?? null,
+        metric: trace?.metric ?? null,
+        trace_before: trace?.before ?? null,
+        trace_after: trace?.after ?? null,
+        trace_contributions: trace
+          ? JSON.stringify(trace.contributions)
+          : null,
+        record: JSON.stringify(event),
+      });
+    }
+    for (const snapshot of session.incumbentFinanceSnapshots ?? []) {
+      upsertIncumbentFinanceSnapshot.run({
+        run_id: session.runId,
+        seq: snapshot.seq,
+        day: snapshot.day,
+        actor_id: snapshot.actorId,
+        actor_kind: snapshot.actorKind,
+        stage: snapshot.stage,
+        cash: snapshot.cash,
+        valuation: snapshot.valuation,
+        approval_decision_delay_days: snapshot.approvalDecisionDelayDays,
+        approved_amount: snapshot.capitalBudget.approvedAmount,
+        committed_amount: snapshot.capitalBudget.committedAmount,
+        available_amount: snapshot.availableCapitalBudget,
+        approved_day: snapshot.capitalBudget.approvedDay,
+        pending_request_id: snapshot.pendingBudgetRequest?.id ?? null,
+        pending_request_amount: snapshot.pendingBudgetRequest?.amount ?? null,
+        pending_decision_day:
+          snapshot.pendingBudgetRequest?.decisionDay ?? null,
+        obligations_per_day: snapshot.obligationsPerDay,
+        commitment_count: snapshot.commitments.length,
+        capital_budget: JSON.stringify(snapshot.capitalBudget),
+        pending_request: snapshot.pendingBudgetRequest
+          ? JSON.stringify(snapshot.pendingBudgetRequest)
+          : null,
+        obligations: JSON.stringify(snapshot.obligations),
+        commitments: JSON.stringify(snapshot.commitments),
+        next_budget_request_sequence: snapshot.nextBudgetRequestSequence,
+        last_settled_day: snapshot.lastSettledDay,
+        record: JSON.stringify(snapshot),
+      });
+    }
     if (session.events.length > 0) {
       const sequencedCount = session.events.filter(
         ({ seq }) => seq !== undefined,
@@ -1380,6 +1487,16 @@ export function createTelemetryStore(db: TelemetryDatabase): TelemetryStore {
             capitalSnapshots:
               parsedRecords<SequencedTelemetryCapitalSnapshot>(
                 selectCapitalSnapshots,
+                runId,
+              ),
+            incumbentFinanceEvents:
+              parsedRecords<SequencedTelemetryIncumbentFinanceEvent>(
+                selectIncumbentFinanceEvents,
+                runId,
+              ),
+            incumbentFinanceSnapshots:
+              parsedRecords<SequencedTelemetryIncumbentFinanceSnapshot>(
+                selectIncumbentFinanceSnapshots,
                 runId,
               ),
           }
@@ -1825,6 +1942,52 @@ function _createSchema(db: TelemetryDatabase): void {
       governance TEXT NOT NULL,
       rounds TEXT NOT NULL,
       accepted_agreements TEXT NOT NULL,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
+    CREATE TABLE IF NOT EXISTS incumbent_finance_events(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      actor_id TEXT,
+      actor_kind TEXT,
+      kind TEXT,
+      amount REAL,
+      request_id TEXT,
+      program_id TEXT,
+      reason TEXT,
+      metric TEXT,
+      trace_before REAL,
+      trace_after REAL,
+      trace_contributions TEXT,
+      record TEXT NOT NULL,
+      PRIMARY KEY(run_id, seq)
+    );
+    CREATE TABLE IF NOT EXISTS incumbent_finance_snapshots(
+      run_id TEXT,
+      seq INTEGER,
+      day INTEGER,
+      actor_id TEXT,
+      actor_kind TEXT,
+      stage TEXT,
+      cash REAL,
+      valuation REAL,
+      approval_decision_delay_days INTEGER,
+      approved_amount REAL,
+      committed_amount REAL,
+      available_amount REAL,
+      approved_day INTEGER,
+      pending_request_id TEXT,
+      pending_request_amount REAL,
+      pending_decision_day INTEGER,
+      obligations_per_day REAL,
+      commitment_count INTEGER,
+      capital_budget TEXT NOT NULL,
+      pending_request TEXT,
+      obligations TEXT NOT NULL,
+      commitments TEXT NOT NULL,
+      next_budget_request_sequence INTEGER,
+      last_settled_day INTEGER,
       record TEXT NOT NULL,
       PRIMARY KEY(run_id, seq)
     );

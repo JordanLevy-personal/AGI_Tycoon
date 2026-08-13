@@ -1,5 +1,5 @@
 {
-  "version": 15,
+  "version": 16,
   "updatedAt": "2026-08-13",
   "purpose": "Canonical catalog of current AGI Tycoon playtest telemetry and planned records for comparing evidence-backed autonomous rival decisions, human-equivalent actions, user and data outcomes, run configuration, and emergent outcomes.",
   "reviewPolicy": {
@@ -1655,6 +1655,78 @@
           "name": "record",
           "type": "json-object",
           "source": "complete sequenced TelemetryCapitalSnapshot -> capital_snapshots.record",
+          "implemented": true,
+          "rationale": "Keeps the complete schema-five source record beside normalized analysis columns."
+        }
+      ]
+    },
+    {
+      "name": "incumbentFinanceEvents",
+      "source": "ActorIncumbentFinanceDay.events -> TelemetrySession.incumbentFinanceEvents -> telemetry/plugin.ts incumbent_finance_events table",
+      "rationale": "Stores each public-incumbent budget request, delayed approval, daily obligation settlement, and research commitment decision without mixing incumbent authority with startup funding rounds.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,kind:string}",
+          "source": "TelemetryIncumbentFinanceEvent identity -> incumbent_finance_events identity columns",
+          "implemented": true,
+          "rationale": "Joins each authority transition to its run, public incumbent, causal day, and absolute stream position."
+        },
+        {
+          "name": "authorityTransition",
+          "type": "{amount:number,request?:IncumbentCapitalBudgetRequest,requestId?:string,programId?:string,reason?:string}",
+          "source": "ActorIncumbentFinanceEvent -> incumbent_finance_events transition columns and record",
+          "implemented": true,
+          "rationale": "Makes requested and approved budgets plus accepted or rejected program commitments explicit."
+        },
+        {
+          "name": "metricTrace",
+          "type": "nullable IncumbentFinanceMetricTrace",
+          "source": "ActorIncumbentFinanceEvent exact operating-cash, approved-budget, or committed-capital trace -> incumbent_finance_events trace columns",
+          "implemented": true,
+          "rationale": "Preserves before plus named contributions equals after for every traced incumbent resource flow."
+        },
+        {
+          "name": "record",
+          "type": "json-object",
+          "source": "complete sequenced TelemetryIncumbentFinanceEvent -> incumbent_finance_events.record",
+          "implemented": true,
+          "rationale": "Keeps the complete schema-five source record beside normalized analysis columns."
+        }
+      ]
+    },
+    {
+      "name": "incumbentFinanceSnapshots",
+      "source": "opening or materially changed IncumbentFinanceState -> TelemetrySession.incumbentFinanceSnapshots -> telemetry/plugin.ts incumbent_finance_snapshots table",
+      "rationale": "Stores sparse public-incumbent authority snapshots when the budget, pending request, or program set changes, while daily settlement churn stays in the event stream.",
+      "implemented": true,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,stage:public-incumbent}",
+          "source": "TelemetryIncumbentFinanceSnapshot identity -> incumbent_finance_snapshots identity columns",
+          "implemented": true,
+          "rationale": "Joins one sparse authority state to its incumbent, run, causal day, and absolute stream position."
+        },
+        {
+          "name": "capitalBudgetAuthority",
+          "type": "{cash:number,valuation:number,approvalDecisionDelayDays:integer,capitalBudget:IncumbentCapitalBudget,availableCapitalBudget:number,pendingBudgetRequest?:IncumbentCapitalBudgetRequest,nextBudgetRequestSequence:integer}",
+          "source": "IncumbentFinanceState and actor-day compatibility facts -> incumbent_finance_snapshots budget columns and record",
+          "implemented": true,
+          "rationale": "Makes approved, committed, available, requested, delayed, and bounded capital authority directly analyzable."
+        },
+        {
+          "name": "obligationsAndCommitments",
+          "type": "{obligations:IncumbentOperatingObligation[],obligationsPerDay:number,commitments:IncumbentProgramCommitment[]}",
+          "source": "IncumbentFinanceState -> incumbent_finance_snapshots obligation and commitment columns and record",
+          "implemented": true,
+          "rationale": "Connects recurring public-company obligations to the research programs that consume approved capital."
+        },
+        {
+          "name": "record",
+          "type": "json-object",
+          "source": "complete sequenced TelemetryIncumbentFinanceSnapshot -> incumbent_finance_snapshots.record",
           "implemented": true,
           "rationale": "Keeps the complete schema-five source record beside normalized analysis columns."
         }

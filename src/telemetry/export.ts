@@ -38,6 +38,8 @@ const CURSOR_FIELDS = [
   'talentDomainStates',
   'fundingEvents',
   'capitalSnapshots',
+  'incumbentFinanceEvents',
+  'incumbentFinanceSnapshots',
 ] as const satisfies readonly (keyof TelemetryCursor)[];
 
 function hasAcknowledgedHistory(cursor?: TelemetryCursor): boolean {
@@ -131,6 +133,8 @@ function assertRemoteCoversRecoveryBase(
     talentDomainStates: remote.talentDomainStates?.length ?? 0,
     fundingEvents: remote.fundingEvents?.length ?? 0,
     capitalSnapshots: remote.capitalSnapshots?.length ?? 0,
+    incumbentFinanceEvents: remote.incumbentFinanceEvents?.length ?? 0,
+    incumbentFinanceSnapshots: remote.incumbentFinanceSnapshots?.length ?? 0,
   };
   if (CURSOR_FIELDS.some((field) => lengths[field] < (base[field] ?? 0))) {
     throw new Error(
@@ -266,6 +270,18 @@ export function mergeTelemetryExportEnvelopes(
           capitalSnapshots: mergeByKey(
             remote.payload.capitalSnapshots ?? [],
             local.payload.capitalSnapshots ?? [],
+            (record) => record.seq,
+            (left, right) => left.seq - right.seq,
+          ),
+          incumbentFinanceEvents: mergeByKey(
+            remote.payload.incumbentFinanceEvents ?? [],
+            local.payload.incumbentFinanceEvents ?? [],
+            (record) => record.seq,
+            (left, right) => left.seq - right.seq,
+          ),
+          incumbentFinanceSnapshots: mergeByKey(
+            remote.payload.incumbentFinanceSnapshots ?? [],
+            local.payload.incumbentFinanceSnapshots ?? [],
             (record) => record.seq,
             (left, right) => left.seq - right.seq,
           ),

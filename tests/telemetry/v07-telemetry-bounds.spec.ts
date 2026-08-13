@@ -27,10 +27,10 @@ import { encodeTelemetryStorage } from '../../src/telemetry/storageCodec';
 const RUN_DAYS = 1_080;
 const OFFLINE_DAYS = 90;
 const SEED = 70_713;
-// Measured Green: 15,659,587 bytes. Keep bounded headroom for small additive
+// Measured Green: 16,507,956 bytes. Keep bounded headroom for small additive
 // evidence fields without allowing a new repeated-row family to pass silently.
 const FULL_RUN_BYTE_CEILING = 18_000_000;
-// Measured Green: 39,614 bytes after the production recovery codec.
+// Measured Green: 46,026 bytes after the production recovery codec.
 const OFFLINE_RECOVERY_BYTE_CEILING = 64 * 1_024;
 
 const STREAMS = [
@@ -39,6 +39,8 @@ const STREAMS = [
   'talentDomainStates',
   'fundingEvents',
   'capitalSnapshots',
+  'incumbentFinanceEvents',
+  'incumbentFinanceSnapshots',
 ] as const satisfies readonly (keyof ResearchTalentFinanceTelemetry)[];
 
 type Stream = (typeof STREAMS)[number];
@@ -62,6 +64,8 @@ const EMPTY_CURSOR: TelemetryCursor = {
   talentDomainStates: 0,
   fundingEvents: 0,
   capitalSnapshots: 0,
+  incumbentFinanceEvents: 0,
+  incumbentFinanceSnapshots: 0,
 };
 
 function byteLength(value: string): number {
@@ -163,16 +167,23 @@ describe('v0.7 research, talent, and finance telemetry bounds', () => {
       const serializedBytes = byteLength(JSON.stringify(telemetry));
       expect(lastSettledDay).toBe(RUN_DAYS);
       expect(mappedActorDays).toBe(RUN_DAYS * actorIds.length);
-      expect(measuredCounts).toEqual({
+      expect(measuredCounts).toMatchObject({
         researchProgramDays: 5_400,
         researchEffectApplications: 10,
         talentDomainStates: 32_400,
         fundingEvents: 0,
-        capitalSnapshots: 5,
+        capitalSnapshots: 4,
       });
       expect(
+        telemetry.incumbentFinanceEvents.filter(
+          ({ kind }) => kind === 'obligations-settled',
+        ),
+      ).toHaveLength(RUN_DAYS);
+      expect(measuredCounts.incumbentFinanceEvents).toBe(1_560);
+      expect(measuredCounts.incumbentFinanceSnapshots).toBe(1);
+      expect(
         Object.values(measuredCounts).reduce((sum, count) => sum + count, 0),
-      ).toBe(37_815);
+      ).toBe(39_375);
       expect(serializedBytes).toBeLessThanOrEqual(FULL_RUN_BYTE_CEILING);
 
       const offline = firstDays(telemetry, OFFLINE_DAYS);
@@ -209,13 +220,21 @@ describe('v0.7 research, talent, and finance telemetry bounds', () => {
         encodeTelemetryStorage(recoveryEnvelope),
       );
 
-      expect(counts(offline)).toEqual({
+      const offlineCounts = counts(offline);
+      expect(offlineCounts).toMatchObject({
         researchProgramDays: 450,
         researchEffectApplications: 0,
         talentDomainStates: 2_700,
         fundingEvents: 0,
-        capitalSnapshots: 5,
+        capitalSnapshots: 4,
       });
+      expect(
+        offline.incumbentFinanceEvents.filter(
+          ({ kind }) => kind === 'obligations-settled',
+        ),
+      ).toHaveLength(OFFLINE_DAYS);
+      expect(offlineCounts.incumbentFinanceEvents).toBe(180);
+      expect(offlineCounts.incumbentFinanceSnapshots).toBe(1);
       // The plain 90-day tail crosses the store compression threshold, so
       // this codec result is the stable, timing-free offline storage path.
       expect(plainRecoveryBytes).toBeGreaterThanOrEqual(256 * 1_024);

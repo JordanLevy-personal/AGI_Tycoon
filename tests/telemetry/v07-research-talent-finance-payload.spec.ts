@@ -252,7 +252,7 @@ describe('schema-5 research, talent, and finance telemetry', () => {
       ) => V07TelemetryRecords;
     };
 
-    expect(mapper.createResearchTalentFinanceTelemetry()).toEqual(
+    expect(mapper.createResearchTalentFinanceTelemetry()).toMatchObject(
       Object.fromEntries(V07_STREAM_NAMES.map((stream) => [stream, []])),
     );
     expect(mapper.mapActorResearchTalentFinanceDayToTelemetry).toBeTypeOf(

@@ -2,7 +2,11 @@ import { ownershipBreakdown } from '../engine/company/capTable.js';
 import type {
   CompanyCapitalState,
   GovernanceTerms,
+  IncumbentCapitalBudgetRequest,
+  IncumbentFinanceMetricTrace,
+  IncumbentFinanceState,
 } from '../engine/company/contracts.js';
+import type { IncumbentProgramSpendRejection } from '../engine/company/IncumbentFinanceSystem.js';
 import type {
   ActorFundingDayResult,
   ActorFundingLifecycleEvent,
@@ -15,6 +19,10 @@ import type {
   ResearchPortfolioState,
   ResearchProgramSettlement,
 } from '../engine/research/contracts.js';
+import type {
+  ActorIncumbentFinanceDay,
+  ActorIncumbentFinanceEvent,
+} from '../engine/types.js';
 import type {
   AggregateTalentState,
   PendingAggregateHire,
@@ -103,6 +111,45 @@ export interface TelemetryCapitalSnapshot {
   readonly acceptedAgreements: CompanyCapitalState['acceptedAgreements'];
 }
 
+/** Public-incumbent authority transitions are separate from startup funding.
+ * Each row preserves the exact domain trace when the transition changes a
+ * traced metric. */
+export interface TelemetryIncumbentFinanceEvent {
+  readonly day: number;
+  readonly actorId: string;
+  readonly actorKind: TelemetryActorKind;
+  readonly kind: ActorIncumbentFinanceEvent['kind'];
+  readonly amount: number;
+  readonly request?: IncumbentCapitalBudgetRequest;
+  readonly requestId?: string;
+  readonly programId?: string;
+  readonly reason?: IncumbentProgramSpendRejection;
+  readonly operatingCashTrace?: IncumbentFinanceMetricTrace;
+  readonly capitalBudgetTrace?: IncumbentFinanceMetricTrace;
+  readonly committedCapitalTrace?: IncumbentFinanceMetricTrace;
+}
+
+/** Sparse durable authority state. Daily operating settlement stays in the
+ * event stream; this snapshot opens the series or records a structural budget,
+ * request, or program-commitment change. */
+export interface TelemetryIncumbentFinanceSnapshot {
+  readonly day: number;
+  readonly actorId: string;
+  readonly actorKind: TelemetryActorKind;
+  readonly cash: number;
+  readonly valuation: number;
+  readonly stage: IncumbentFinanceState['stage'];
+  readonly approvalDecisionDelayDays: number;
+  readonly capitalBudget: IncumbentFinanceState['capitalBudget'];
+  readonly availableCapitalBudget: number;
+  readonly pendingBudgetRequest?: IncumbentFinanceState['pendingBudgetRequest'];
+  readonly obligations: IncumbentFinanceState['obligations'];
+  readonly obligationsPerDay: number;
+  readonly commitments: IncumbentFinanceState['commitments'];
+  readonly nextBudgetRequestSequence: number;
+  readonly lastSettledDay: number;
+}
+
 export type SequencedTelemetryResearchProgramDay =
   TelemetryResearchProgramDay & { readonly seq: number };
 export type SequencedTelemetryResearchEffectApplication =
@@ -116,6 +163,10 @@ export type SequencedTelemetryFundingEvent = TelemetryFundingEvent & {
 export type SequencedTelemetryCapitalSnapshot = TelemetryCapitalSnapshot & {
   readonly seq: number;
 };
+export type SequencedTelemetryIncumbentFinanceEvent =
+  TelemetryIncumbentFinanceEvent & { readonly seq: number };
+export type SequencedTelemetryIncumbentFinanceSnapshot =
+  TelemetryIncumbentFinanceSnapshot & { readonly seq: number };
 
 export interface ResearchTalentFinanceTelemetry {
   readonly researchProgramDays: TelemetryResearchProgramDay[];
@@ -123,6 +174,8 @@ export interface ResearchTalentFinanceTelemetry {
   readonly talentDomainStates: TelemetryTalentDomainState[];
   readonly fundingEvents: TelemetryFundingEvent[];
   readonly capitalSnapshots: TelemetryCapitalSnapshot[];
+  readonly incumbentFinanceEvents: TelemetryIncumbentFinanceEvent[];
+  readonly incumbentFinanceSnapshots: TelemetryIncumbentFinanceSnapshot[];
 }
 
 export interface ActorResearchTalentFinanceTelemetryInput {
@@ -137,6 +190,7 @@ export interface ActorResearchTalentFinanceTelemetryInput {
   readonly funding?: ActorFundingDayResult;
   readonly talent?: Readonly<AggregateTalentState>;
   readonly capital?: Readonly<CompanyCapitalState>;
+  readonly incumbentFinance?: ActorIncumbentFinanceDay;
 }
 
 function compareText(left: string, right: string): number {
@@ -154,6 +208,8 @@ export function createResearchTalentFinanceTelemetry(): ResearchTalentFinanceTel
     talentDomainStates: [],
     fundingEvents: [],
     capitalSnapshots: [],
+    incumbentFinanceEvents: [],
+    incumbentFinanceSnapshots: [],
   };
 }
 
@@ -319,14 +375,130 @@ function mapCapital(
   ];
 }
 
+function mapIncumbentFinanceEvent(
+  input: ActorResearchTalentFinanceTelemetryInput,
+  event: Readonly<ActorIncumbentFinanceEvent>,
+): TelemetryIncumbentFinanceEvent {
+  const identity = {
+    day: input.day,
+    actorId: input.actorId,
+    actorKind: input.actorKind,
+    kind: event.kind,
+    amount: event.amount,
+  } as const;
+  switch (event.kind) {
+    case 'budget-requested':
+      return { ...identity, request: clone(event.request) };
+    case 'budget-approved':
+      return {
+        ...identity,
+        requestId: event.requestId,
+        capitalBudgetTrace: clone(event.capitalBudgetTrace),
+      };
+    case 'obligations-settled':
+      return {
+        ...identity,
+        operatingCashTrace: clone(event.operatingCashTrace),
+      };
+    case 'program-commitment-accepted':
+      return {
+        ...identity,
+        programId: event.programId,
+        committedCapitalTrace: clone(event.committedCapitalTrace),
+      };
+    case 'program-commitment-rejected':
+      return {
+        ...identity,
+        programId: event.programId,
+        reason: event.reason,
+      };
+  }
+}
+
+function isMaterialIncumbentSnapshot(
+  input: ActorResearchTalentFinanceTelemetryInput,
+): boolean {
+  const finance = input.incumbentFinance;
+  if (!finance) return false;
+  if (
+    input.day === 1 &&
+    finance.events.some(({ kind }) => kind === 'obligations-settled')
+  ) {
+    return true;
+  }
+  return finance.events.some((event) => {
+    if (event.kind === 'budget-requested' || event.kind === 'budget-approved') {
+      return true;
+    }
+    if (event.kind !== 'program-commitment-accepted') return false;
+    return finance.state.commitments.some(
+      (commitment) =>
+        commitment.programId === event.programId &&
+        commitment.committedDay === input.day,
+    );
+  });
+}
+
+function mapIncumbentFinance(
+  input: ActorResearchTalentFinanceTelemetryInput,
+): Pick<
+  ResearchTalentFinanceTelemetry,
+  'incumbentFinanceEvents' | 'incumbentFinanceSnapshots'
+> {
+  const finance = input.incumbentFinance;
+  if (!finance) {
+    return { incumbentFinanceEvents: [], incumbentFinanceSnapshots: [] };
+  }
+  const incumbentFinanceEvents = finance.events.map((event) =>
+    mapIncumbentFinanceEvent(input, event),
+  );
+  if (!isMaterialIncumbentSnapshot(input)) {
+    return { incumbentFinanceEvents, incumbentFinanceSnapshots: [] };
+  }
+  const state = finance.state;
+  return {
+    incumbentFinanceEvents,
+    incumbentFinanceSnapshots: [
+      {
+        day: input.day,
+        actorId: input.actorId,
+        actorKind: input.actorKind,
+        cash: input.cash,
+        valuation: input.valuation,
+        stage: state.stage,
+        approvalDecisionDelayDays: state.approvalDecisionDelayDays,
+        capitalBudget: clone(state.capitalBudget),
+        availableCapitalBudget: Math.max(
+          0,
+          state.capitalBudget.approvedAmount -
+            state.capitalBudget.committedAmount,
+        ),
+        ...(state.pendingBudgetRequest
+          ? { pendingBudgetRequest: clone(state.pendingBudgetRequest) }
+          : {}),
+        obligations: clone(state.obligations),
+        obligationsPerDay: state.obligations.reduce(
+          (sum, obligation) => sum + obligation.amountPerDay,
+          0,
+        ),
+        commitments: clone(state.commitments),
+        nextBudgetRequestSequence: state.nextBudgetRequestSequence,
+        lastSettledDay: state.lastSettledDay,
+      },
+    ],
+  };
+}
+
 export function mapActorResearchTalentFinanceDayToTelemetry(
   input: ActorResearchTalentFinanceTelemetryInput,
 ): ResearchTalentFinanceTelemetry {
   const research = mapResearch(input);
+  const incumbentFinance = mapIncumbentFinance(input);
   return {
     ...research,
     talentDomainStates: mapTalent(input),
     fundingEvents: mapFunding(input),
     capitalSnapshots: mapCapital(input),
+    ...incumbentFinance,
   };
 }

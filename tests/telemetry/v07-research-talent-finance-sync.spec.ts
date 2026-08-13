@@ -34,6 +34,8 @@ const STREAMS = [
   'talentDomainStates',
   'fundingEvents',
   'capitalSnapshots',
+  'incumbentFinanceEvents',
+  'incumbentFinanceSnapshots',
 ] as const;
 
 beforeEach(() => {
@@ -73,6 +75,8 @@ describe('schema-5 research, talent, and finance browser telemetry', () => {
       talentDomainStates: [],
       fundingEvents: [],
       capitalSnapshots: [],
+      incumbentFinanceEvents: [],
+      incumbentFinanceSnapshots: [],
     };
     payload[stream].push({ day: 9 });
 
@@ -133,11 +137,20 @@ describe('schema-5 research, talent, and finance browser telemetry', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const sent = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as {
-      payload: Record<(typeof STREAMS)[number], Array<{ day: number; seq: number }>>;
+      payload: Record<
+        (typeof STREAMS)[number],
+        Array<{ day: number; seq: number; kind?: string }>
+      >;
     };
     expect(sent.payload.researchProgramDays.length).toBeGreaterThan(0);
     expect(sent.payload.talentDomainStates).toHaveLength(30);
-    expect(sent.payload.capitalSnapshots).toHaveLength(5);
+    expect(sent.payload.capitalSnapshots).toHaveLength(4);
+    expect(
+      sent.payload.incumbentFinanceEvents.filter(
+        (record) => record.kind === 'obligations-settled',
+      ),
+    ).toHaveLength(1);
+    expect(sent.payload.incumbentFinanceSnapshots).toHaveLength(1);
     for (const stream of STREAMS) {
       expect(sent.payload[stream].map(({ seq }) => seq), stream).toEqual(
         sent.payload[stream].map((_, index) => index),

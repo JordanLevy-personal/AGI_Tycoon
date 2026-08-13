@@ -35,11 +35,15 @@ import type {
 import type {
   SequencedTelemetryCapitalSnapshot,
   SequencedTelemetryFundingEvent,
+  SequencedTelemetryIncumbentFinanceEvent,
+  SequencedTelemetryIncumbentFinanceSnapshot,
   SequencedTelemetryResearchEffectApplication,
   SequencedTelemetryResearchProgramDay,
   SequencedTelemetryTalentDomainState,
   TelemetryCapitalSnapshot,
   TelemetryFundingEvent,
+  TelemetryIncumbentFinanceEvent,
+  TelemetryIncumbentFinanceSnapshot,
   TelemetryResearchEffectApplication,
   TelemetryResearchProgramDay,
   TelemetryTalentDomainState,
@@ -73,11 +77,15 @@ export type {
 export type {
   SequencedTelemetryCapitalSnapshot,
   SequencedTelemetryFundingEvent,
+  SequencedTelemetryIncumbentFinanceEvent,
+  SequencedTelemetryIncumbentFinanceSnapshot,
   SequencedTelemetryResearchEffectApplication,
   SequencedTelemetryResearchProgramDay,
   SequencedTelemetryTalentDomainState,
   TelemetryCapitalSnapshot,
   TelemetryFundingEvent,
+  TelemetryIncumbentFinanceEvent,
+  TelemetryIncumbentFinanceSnapshot,
   TelemetryResearchEffectApplication,
   TelemetryResearchProgramDay,
   TelemetryTalentDomainState,
@@ -120,6 +128,10 @@ export interface TelemetryCursor {
   fundingEvents?: number;
   /** Optional so schema-4 checkpoints remain resumable without migration. */
   capitalSnapshots?: number;
+  /** Optional so schema-4 checkpoints remain resumable without migration. */
+  incumbentFinanceEvents?: number;
+  /** Optional so schema-4 checkpoints remain resumable without migration. */
+  incumbentFinanceSnapshots?: number;
 }
 
 export interface TelemetryCheckpoint {
@@ -237,6 +249,10 @@ export interface TelemetrySessionInput {
   fundingEvents?: TelemetryFundingEvent[];
   /** Absent on schema-4 sessions. Current sessions initialize this to `[]`. */
   capitalSnapshots?: TelemetryCapitalSnapshot[];
+  /** Absent on schema-4 sessions. Current sessions initialize this to `[]`. */
+  incumbentFinanceEvents?: TelemetryIncumbentFinanceEvent[];
+  /** Absent on schema-4 sessions. Current sessions initialize this to `[]`. */
+  incumbentFinanceSnapshots?: TelemetryIncumbentFinanceSnapshot[];
   /** Present only when the five schema-4 streams use normalized wire rows. */
   userDataEncoding?: 'normalized-v1';
   /** Lossless dimension and reason labels shared by normalized wire rows. */
@@ -337,6 +353,10 @@ export interface TelemetryDeltaPayload {
   fundingEvents?: SequencedTelemetryFundingEvent[];
   /** Absent when decoding or forwarding schema-4 telemetry. */
   capitalSnapshots?: SequencedTelemetryCapitalSnapshot[];
+  /** Absent when decoding or forwarding schema-4 telemetry. */
+  incumbentFinanceEvents?: SequencedTelemetryIncumbentFinanceEvent[];
+  /** Absent when decoding or forwarding schema-4 telemetry. */
+  incumbentFinanceSnapshots?: SequencedTelemetryIncumbentFinanceSnapshot[];
   /** Present only when the five schema-4 streams use normalized wire rows. */
   userDataEncoding?: 'normalized-v1';
   /** Lossless dimension and reason labels shared by normalized wire rows. */
@@ -388,6 +408,8 @@ function isCursor(value: unknown): value is TelemetryCursor {
     candidate.talentDomainStates,
     candidate.fundingEvents,
     candidate.capitalSnapshots,
+    candidate.incumbentFinanceEvents,
+    candidate.incumbentFinanceSnapshots,
   ];
   return (
     baseFieldsValid &&
@@ -495,7 +517,13 @@ export function telemetryCheckpointExceedsSession(
         (session.fundingEvents?.length ?? 0) ||
     (candidate.cursor.capitalSnapshots ?? 0) >
       (session.recoveryBaseCursor?.capitalSnapshots ?? 0) +
-        (session.capitalSnapshots?.length ?? 0)
+        (session.capitalSnapshots?.length ?? 0) ||
+    (candidate.cursor.incumbentFinanceEvents ?? 0) >
+      (session.recoveryBaseCursor?.incumbentFinanceEvents ?? 0) +
+        (session.incumbentFinanceEvents?.length ?? 0) ||
+    (candidate.cursor.incumbentFinanceSnapshots ?? 0) >
+      (session.recoveryBaseCursor?.incumbentFinanceSnapshots ?? 0) +
+        (session.incumbentFinanceSnapshots?.length ?? 0)
   );
 }
 
@@ -599,6 +627,20 @@ export function restoreTelemetryCursor(
       (base.capitalSnapshots ?? 0) + session.capitalSnapshots.length,
     );
   }
+  if (session.incumbentFinanceEvents !== undefined) {
+    restored.incumbentFinanceEvents = Math.min(
+      candidate.cursor.incumbentFinanceEvents ?? 0,
+      (base.incumbentFinanceEvents ?? 0) +
+        session.incumbentFinanceEvents.length,
+    );
+  }
+  if (session.incumbentFinanceSnapshots !== undefined) {
+    restored.incumbentFinanceSnapshots = Math.min(
+      candidate.cursor.incumbentFinanceSnapshots ?? 0,
+      (base.incumbentFinanceSnapshots ?? 0) +
+        session.incumbentFinanceSnapshots.length,
+    );
+  }
   return restored;
 }
 
@@ -670,6 +712,16 @@ export function buildTelemetryDelta(
       0,
       (cursor.capitalSnapshots ?? 0) - (base.capitalSnapshots ?? 0),
     ),
+    incumbentFinanceEvents: Math.max(
+      0,
+      (cursor.incumbentFinanceEvents ?? 0) -
+        (base.incumbentFinanceEvents ?? 0),
+    ),
+    incumbentFinanceSnapshots: Math.max(
+      0,
+      (cursor.incumbentFinanceSnapshots ?? 0) -
+        (base.incumbentFinanceSnapshots ?? 0),
+    ),
   };
   // A recovery copy contains only the unsynced tail. Sequence numbers stay
   // absolute even when a caller starts at an empty public cursor after reload.
@@ -710,6 +762,12 @@ export function buildTelemetryDelta(
       (base.fundingEvents ?? 0) + (localCursor.fundingEvents ?? 0),
     capitalSnapshots:
       (base.capitalSnapshots ?? 0) + (localCursor.capitalSnapshots ?? 0),
+    incumbentFinanceEvents:
+      (base.incumbentFinanceEvents ?? 0) +
+      (localCursor.incumbentFinanceEvents ?? 0),
+    incumbentFinanceSnapshots:
+      (base.incumbentFinanceSnapshots ?? 0) +
+      (localCursor.incumbentFinanceSnapshots ?? 0),
   };
   const payload: TelemetryDeltaPayload = {
     runId: session.runId,
@@ -870,6 +928,20 @@ export function buildTelemetryDelta(
       absoluteCursor.capitalSnapshots ?? 0,
     );
   }
+  if (session.incumbentFinanceEvents !== undefined) {
+    payload.incumbentFinanceEvents = appendSequenced(
+      session.incumbentFinanceEvents,
+      localCursor.incumbentFinanceEvents ?? 0,
+      absoluteCursor.incumbentFinanceEvents ?? 0,
+    );
+  }
+  if (session.incumbentFinanceSnapshots !== undefined) {
+    payload.incumbentFinanceSnapshots = appendSequenced(
+      session.incumbentFinanceSnapshots,
+      localCursor.incumbentFinanceSnapshots ?? 0,
+      absoluteCursor.incumbentFinanceSnapshots ?? 0,
+    );
+  }
 
   if (terminal.ending !== undefined) {
     payload.ending = clone(terminal.ending);
@@ -934,6 +1006,16 @@ export function buildTelemetryDelta(
   if (session.capitalSnapshots !== undefined) {
     nextCursor.capitalSnapshots =
       (base.capitalSnapshots ?? 0) + session.capitalSnapshots.length;
+  }
+  if (session.incumbentFinanceEvents !== undefined) {
+    nextCursor.incumbentFinanceEvents =
+      (base.incumbentFinanceEvents ?? 0) +
+      session.incumbentFinanceEvents.length;
+  }
+  if (session.incumbentFinanceSnapshots !== undefined) {
+    nextCursor.incumbentFinanceSnapshots =
+      (base.incumbentFinanceSnapshots ?? 0) +
+      session.incumbentFinanceSnapshots.length;
   }
 
   return {

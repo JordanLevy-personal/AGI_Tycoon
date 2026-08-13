@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DAYS_PER_QUARTER, GAME_LENGTH_QUARTERS } from '../../src/engine/constants';
 import {
   CURRENT_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
   V07_RULESET_ID,
 } from '../../src/engine/core/rules';
 import { createInitialState } from '../../src/engine/state';
@@ -266,12 +267,49 @@ describe('renderAutoplayReport', () => {
     fixtureRun('do-nothing', 1, 'marketIrrelevance'),
   ];
 
-  it('states the report ruleset exactly once', () => {
-    const report = renderAutoplayReport(runs, { runstamp: 'ruleset-header' });
+  it('reports sparse archived runs as v0.6 after the current ruleset advances', async () => {
+    vi.resetModules();
+    vi.doMock('../../src/engine/core/rules', async (importOriginal) => {
+      const actual = await importOriginal<
+        typeof import('../../src/engine/core/rules')
+      >();
+      return { ...actual, CURRENT_RULESET_ID: V07_RULESET_ID };
+    });
+
+    try {
+      const { renderAutoplayReport: renderWithAdvancedCurrent } = await import(
+        '../../src/harness/autoplay'
+      );
+      const report = renderWithAdvancedCurrent(runs, {
+        runstamp: 'ruleset-header',
+      });
+
+      expect(
+        report.split('\n').filter((line) => line.startsWith('- ruleset:')),
+      ).toEqual([`- ruleset: ${LEGACY_V06_RULESET_ID}`]);
+    } finally {
+      vi.doUnmock('../../src/engine/core/rules');
+      vi.resetModules();
+    }
+  });
+
+  it('reports an explicit v0.7 ruleset exactly', () => {
+    const v07Run = fixtureRun('frontier', 3, 'alsoRan', {
+      config: {
+        days: FULL_RUN,
+        eventsEnabled: false,
+        rulesetId: V07_RULESET_ID,
+        difficultyId: 'challenger',
+      },
+    });
+
+    const report = renderAutoplayReport([v07Run], {
+      runstamp: 'v07-ruleset-header',
+    });
 
     expect(
       report.split('\n').filter((line) => line.startsWith('- ruleset:')),
-    ).toEqual([`- ruleset: ${CURRENT_RULESET_ID}`]);
+    ).toEqual([`- ruleset: ${V07_RULESET_ID}`]);
   });
 
   it('rejects a report that mixes rulesets', () => {

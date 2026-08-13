@@ -17,6 +17,7 @@ import { DISTRESSED_RUNWAY_QUARTERS } from '../engine/ai/RivalFundingResponse';
 import {
   CURRENT_RULESET_ID,
   DEFAULT_DIFFICULTY_ID,
+  LEGACY_V06_RULESET_ID,
   resolveRuleset,
   type DifficultyId,
   type RulesetId,
@@ -1038,7 +1039,7 @@ export function renderAutoplayReport(
 ): string {
   const rulesetIds = [
     ...new Set(
-      runs.map((run) => run.config.rulesetId ?? CURRENT_RULESET_ID),
+      runs.map((run) => run.config.rulesetId ?? LEGACY_V06_RULESET_ID),
     ),
   ].sort();
   if (rulesetIds.length !== 1) {

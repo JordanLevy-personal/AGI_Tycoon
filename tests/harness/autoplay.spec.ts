@@ -23,7 +23,10 @@ function endingViaTickBatch(seed: number, days: number): {
   ending?: EndingEvaluation;
   day: number;
 } {
-  let state = { ...createInitialState(seed), eventsEnabled: false };
+  let state = {
+    ...createInitialState(seed, { rulesetId: LEGACY_V06_RULESET_ID }),
+    eventsEnabled: false,
+  };
   for (let day = 1; day <= days; day += 1) {
     const batch = advanceTickBatch(state, 1);
     state = batch.final.state;
@@ -58,11 +61,13 @@ describe('runAutoplay', { timeout: FULL_RUN_TIMEOUT_MS }, () => {
         seed: 3,
         policyId: 'frontier',
         days: FULL_RUN,
+        rulesetId: LEGACY_V06_RULESET_ID,
       });
       const second = runAutoplay({
         seed: 3,
         policyId: 'frontier',
         days: FULL_RUN,
+        rulesetId: LEGACY_V06_RULESET_ID,
       });
 
       expect(second.ending).toEqual(first.ending);
@@ -74,16 +79,27 @@ describe('runAutoplay', { timeout: FULL_RUN_TIMEOUT_MS }, () => {
   );
 
   it('records the config, seed and policy that produced the run', () => {
-    const run = runAutoplay({ seed: 11, policyId: 'cheap', days: FULL_RUN });
+    const run = runAutoplay({
+      seed: 11,
+      policyId: 'cheap',
+      days: FULL_RUN,
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
 
     expect(run.seed).toBe(11);
     expect(run.policy).toBe('cheap');
     expect(run.config.days).toBe(FULL_RUN);
     expect(run.config.eventsEnabled).toBe(false);
+    expect(run.config.rulesetId).toBe(LEGACY_V06_RULESET_ID);
   });
 
   it('samples a quarterly series with requested and served share', () => {
-    const run = runAutoplay({ seed: 5, policyId: 'frontier', days: FULL_RUN });
+    const run = runAutoplay({
+      seed: 5,
+      policyId: 'frontier',
+      days: FULL_RUN,
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
 
     expect(run.quarters.length).toBeGreaterThan(0);
     expect(run.quarters.map((sample) => sample.quarter)).toEqual(
@@ -102,7 +118,12 @@ describe('runAutoplay', { timeout: FULL_RUN_TIMEOUT_MS }, () => {
   });
 
   it('plays to the horizon and reports the terminal ending', () => {
-    const run = runAutoplay({ seed: 2, policyId: 'do-nothing', days: FULL_RUN });
+    const run = runAutoplay({
+      seed: 2,
+      policyId: 'do-nothing',
+      days: FULL_RUN,
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
 
     expect(run.endingDay).toBe(FULL_RUN);
     expect(run.ending?.primary).toBe('marketIrrelevance');
@@ -115,6 +136,7 @@ describe('runAutoplay', { timeout: FULL_RUN_TIMEOUT_MS }, () => {
       seed: 2,
       policyId: 'do-nothing',
       days: FULL_RUN + 500,
+      rulesetId: LEGACY_V06_RULESET_ID,
     });
     expect(run.endingDay).toBe(FULL_RUN);
     expect(run.final.day).toBe(FULL_RUN);
@@ -133,23 +155,27 @@ describe('event deck', () => {
       seed: 1,
       policyId: 'do-nothing',
       days: SHORT,
+      rulesetId: LEGACY_V06_RULESET_ID,
     });
     seed1WithDeck = runAutoplay({
       seed: 1,
       policyId: 'do-nothing',
       days: SHORT,
       eventsEnabled: true,
+      rulesetId: LEGACY_V06_RULESET_ID,
     });
     seed9WithoutDeck = runAutoplay({
       seed: 9,
       policyId: 'do-nothing',
       days: SHORT,
+      rulesetId: LEGACY_V06_RULESET_ID,
     });
     seed9WithDeck = runAutoplay({
       seed: 9,
       policyId: 'do-nothing',
       days: SHORT,
       eventsEnabled: true,
+      rulesetId: LEGACY_V06_RULESET_ID,
     });
   }, FULL_RUN_TIMEOUT_MS);
 
@@ -179,6 +205,7 @@ describe('headless/UI ending parity', () => {
         seed,
         policyId: 'do-nothing',
         days: FULL_RUN,
+        rulesetId: LEGACY_V06_RULESET_ID,
       });
       const ui = endingViaTickBatch(seed, FULL_RUN);
 
@@ -518,6 +545,7 @@ describe('difficulty and rival-compute instrumentation', () => {
       seed: 1,
       policyId: 'frontier',
       days: FULL_RUN,
+      rulesetId: LEGACY_V06_RULESET_ID,
     });
   }, FULL_RUN_TIMEOUT_MS);
 
@@ -560,7 +588,14 @@ describe('difficulty and rival-compute instrumentation', () => {
 
   it('renders the rival operating table so a run can be read without the JSON', () => {
     const report = renderAutoplayReport(
-      [runAutoplay({ seed: 1, policyId: 'frontier', days: DAYS_PER_QUARTER * 2 })],
+      [
+        runAutoplay({
+          seed: 1,
+          policyId: 'frontier',
+          days: DAYS_PER_QUARTER * 2,
+          rulesetId: LEGACY_V06_RULESET_ID,
+        }),
+      ],
       { runstamp: 'x' },
     );
 

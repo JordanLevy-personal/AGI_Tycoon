@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DAYS_PER_QUARTER, GAME_LENGTH_QUARTERS } from '../../src/engine/constants';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import { runAutoplay } from '../../src/harness/autoplay';
 import type { CrownEndingId } from '../../src/engine/types';
 
@@ -26,7 +27,12 @@ describe('scripted balance gate', () => {
         `${policyId} achieves ${expected} on seeds ${SEEDS.join(', ')}`,
         () => {
           for (const seed of SEEDS) {
-            const run = runAutoplay({ seed, policyId, days: FULL_RUN });
+            const run = runAutoplay({
+              seed,
+              policyId,
+              days: FULL_RUN,
+              rulesetId: LEGACY_V06_RULESET_ID,
+            });
             expect(
               run.ending?.achieved,
               `${policyId} seed ${seed}`,
@@ -46,6 +52,7 @@ describe('scripted balance gate', () => {
           seed,
           policyId: 'starve-inference',
           days: FULL_RUN,
+          rulesetId: LEGACY_V06_RULESET_ID,
         });
         expect(run.ending?.primary, `starve-inference seed ${seed}`).toBe(
           'operatingCollapse',
@@ -66,6 +73,7 @@ describe('scripted balance gate', () => {
           seed,
           policyId: 'do-nothing',
           days: FULL_RUN,
+          rulesetId: LEGACY_V06_RULESET_ID,
         });
         expect(run.endingDay, `do-nothing seed ${seed}`).toBe(FULL_RUN);
         expect(run.final.cash, `do-nothing seed ${seed}`).toBeGreaterThanOrEqual(
@@ -94,7 +102,12 @@ describe('a crowned run pays for itself', () => {
       `${policyId} finishes its final quarter solvent on seeds ${SEEDS.join(', ')}`,
       () => {
         for (const seed of SEEDS) {
-          const run = runAutoplay({ seed, policyId, days: FULL_RUN });
+          const run = runAutoplay({
+            seed,
+            policyId,
+            days: FULL_RUN,
+            rulesetId: LEGACY_V06_RULESET_ID,
+          });
           const finalQuarter = run.quarters.at(-1);
           expect(finalQuarter?.quarter, `${policyId} seed ${seed}`).toBe(
             GAME_LENGTH_QUARTERS,
@@ -122,6 +135,7 @@ describe('the mediocre policy is the failure gradient', () => {
         seed: 1,
         policyId: 'mediocre',
         days: FULL_RUN,
+        rulesetId: LEGACY_V06_RULESET_ID,
       });
 
       expect(run.endingDay).toBe(FULL_RUN);
@@ -139,11 +153,13 @@ describe('the mediocre policy is the failure gradient', () => {
         seed: 1,
         policyId: 'mediocre',
         days: FULL_RUN,
+        rulesetId: LEGACY_V06_RULESET_ID,
       });
       const nothing = runAutoplay({
         seed: 1,
         policyId: 'do-nothing',
         days: FULL_RUN,
+        rulesetId: LEGACY_V06_RULESET_ID,
       });
 
       expect(mediocre.final.marketShareServed).toBeGreaterThan(

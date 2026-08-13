@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CURRENT_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
   type DifficultyId,
 } from '../../src/engine/core/rules';
 import { DAYS_PER_QUARTER } from '../../src/engine/constants';
@@ -91,6 +92,7 @@ describe('autoplay difficulty matrix identity', () => {
           seed,
           policyId: 'frontier',
           difficultyId: 'frontier',
+          rulesetId: LEGACY_V06_RULESET_ID,
         });
         const ranks = run.quarters.map((quarter) => quarter.benchmarkRank);
         const firstLead = ranks.indexOf(1);
@@ -116,6 +118,7 @@ describe('autoplay difficulty matrix identity', () => {
     let state = createInitialState(1, {
       experimentalEvents: false,
       difficultyId: 'frontier',
+      rulesetId: LEGACY_V06_RULESET_ID,
     });
     const policy = policyById('frontier');
     const quarterRanks: Array<{ day: number; rank: number }> = [];
@@ -243,6 +246,7 @@ describe('autoplay difficulty matrix identity', () => {
     let state = createInitialState(1, {
       experimentalEvents: false,
       difficultyId: 'frontier',
+      rulesetId: LEGACY_V06_RULESET_ID,
     });
     const policy = policyById('frontier');
     let lastDay;
@@ -282,6 +286,7 @@ describe('autoplay difficulty matrix identity', () => {
       seed: 1,
       policyId: 'frontier',
       difficultyId: 'founder',
+      rulesetId: LEGACY_V06_RULESET_ID,
     });
 
     expect(
@@ -303,6 +308,7 @@ describe('autoplay difficulty matrix identity', () => {
         seed: 1,
         policyId: 'do-nothing',
         difficultyId,
+        rulesetId: LEGACY_V06_RULESET_ID,
       }),
     );
 

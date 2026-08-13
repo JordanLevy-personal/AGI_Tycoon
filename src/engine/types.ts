@@ -37,8 +37,11 @@ import type { UserEconomyDay } from './users/UserEconomySystem.js';
 import type { DataEconomyDay } from './data/DataEconomySystem.js';
 import type {
   CompanyCapitalState,
+  IncumbentCapitalBudgetRequest,
+  IncumbentFinanceMetricTrace,
   IncumbentFinanceState,
 } from './company/contracts.js';
+import type { IncumbentProgramSpendRejection } from './company/IncumbentFinanceSystem.js';
 import type { ActorFundingDayResult } from './company/ActorFundingDay.js';
 import type { ResearchPortfolioState } from './research/contracts.js';
 import type { ActorResearchTalentDayResult } from './research/ActorResearchTalentDay.js';
@@ -1007,6 +1010,7 @@ export type PlayerAction =
       type: 'startFundingRound';
       stage: 'series-a' | 'series-b' | 'growth';
     }
+  | { type: 'requestIncumbentCapitalBudget'; amount: number }
   | { type: 'setResearchBudget'; dollarsPerQuarter: number }
   | { type: 'distill'; sourceModelId: string; name: string; reservedGpus?: number; autoReserve?: boolean }
   | { type: 'acceptFunding'; offerId?: string };
@@ -1097,6 +1101,49 @@ export interface ActorResearchTalentFinanceDay {
   readonly funding?: ActorFundingDayResult;
   /** Opening or changed capital, not a repeated daily durable-state mirror. */
   readonly capital?: CompanyCapitalState;
+  /** Public-incumbent authority transitions emitted for this actor-day. */
+  readonly incumbentFinance?: ActorIncumbentFinanceDay;
+}
+
+interface ActorIncumbentFinanceEventBase {
+  readonly actorId: string;
+  readonly day: number;
+}
+
+export type ActorIncumbentFinanceEvent =
+  | (ActorIncumbentFinanceEventBase & {
+      readonly kind: 'budget-requested';
+      readonly request: IncumbentCapitalBudgetRequest;
+      readonly amount: number;
+    })
+  | (ActorIncumbentFinanceEventBase & {
+      readonly kind: 'budget-approved';
+      readonly requestId: string;
+      readonly amount: number;
+      readonly capitalBudgetTrace: IncumbentFinanceMetricTrace;
+    })
+  | (ActorIncumbentFinanceEventBase & {
+      readonly kind: 'obligations-settled';
+      readonly amount: number;
+      readonly operatingCashTrace: IncumbentFinanceMetricTrace;
+    })
+  | (ActorIncumbentFinanceEventBase & {
+      readonly kind: 'program-commitment-accepted';
+      readonly programId: string;
+      readonly amount: number;
+      /** Authorization evidence only. Research settlement owns the cash debit. */
+      readonly committedCapitalTrace: IncumbentFinanceMetricTrace;
+    })
+  | (ActorIncumbentFinanceEventBase & {
+      readonly kind: 'program-commitment-rejected';
+      readonly programId: string;
+      readonly amount: number;
+      readonly reason: IncumbentProgramSpendRejection;
+    });
+
+export interface ActorIncumbentFinanceDay {
+  readonly state: IncumbentFinanceState;
+  readonly events: readonly ActorIncumbentFinanceEvent[];
 }
 
 export interface DayResult {

@@ -166,4 +166,34 @@ describe('ruleset finance authority', () => {
 
     expect(result.state.rivals[0]!.solvency.status).toBe('active');
   });
+
+  it('winds down a cash-negative v0.7 startup after its last canonical stage', () => {
+    const state = createInitialState(70_743, {
+      rulesetId: V07_RULESET_ID,
+    });
+    const rival = state.rivals[0]!;
+    if (!rival.company.capital) throw new Error('Missing startup capital.');
+    rival.company.capital.stage = 'growth';
+    rival.company.cash = -1;
+    rival.solvency = { status: 'active', distressedRaises: 0 };
+    rival.decision.nextDecisionDay = Number.MAX_SAFE_INTEGER;
+
+    const result = runDay(state, []);
+
+    expect(result.state.rivals[0]!.solvency.status).toBe('windingDown');
+  });
+
+  it('keeps a cash-negative v0.7 startup alive while a legal stage remains', () => {
+    const state = createInitialState(70_744, {
+      rulesetId: V07_RULESET_ID,
+    });
+    const rival = state.rivals[0]!;
+    rival.company.cash = -1;
+    rival.solvency = { status: 'active', distressedRaises: 0 };
+    rival.decision.nextDecisionDay = Number.MAX_SAFE_INTEGER;
+
+    const result = runDay(state, []);
+
+    expect(result.state.rivals[0]!.solvency.status).toBe('active');
+  });
 });

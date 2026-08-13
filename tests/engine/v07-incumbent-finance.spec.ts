@@ -19,6 +19,13 @@ const RULES = {
   maximumBudgetRequestAmount: 10_000_000,
   maximumBudgetRequestSequence: 999,
   openingApprovedCapitalBudget: 4_000_000,
+  operatingCashFlows: [
+    {
+      id: 'legacy-products',
+      label: 'Legacy products operating cash',
+      amountPerDay: 2_000_000,
+    },
+  ],
   openingObligations: [
     {
       id: 'legacy-products',
@@ -51,13 +58,6 @@ describe('v0.7 public-incumbent finance system', () => {
       state: source,
       day: 1,
       cashBefore: 10_000_000,
-      operatingCashContributions: [
-        {
-          source: 'operating-cash:legacy-products',
-          label: 'Legacy products operating cash',
-          amount: 2_000_000,
-        },
-      ],
       rules: RULES,
     });
 
@@ -115,7 +115,6 @@ describe('v0.7 public-incumbent finance system', () => {
       state: requested,
       day: 3,
       cashBefore: 20_000_000,
-      operatingCashContributions: [],
       rules: RULES,
     });
     expect(beforeDecision.state.pendingBudgetRequest).toEqual(
@@ -127,7 +126,6 @@ describe('v0.7 public-incumbent finance system', () => {
       state: beforeDecision.state,
       day: 4,
       cashBefore: beforeDecision.operatingCashTrace.after,
-      operatingCashContributions: [],
       rules: RULES,
     });
     expect(decided.state.pendingBudgetRequest).toBeUndefined();
@@ -186,10 +184,8 @@ describe('v0.7 public-incumbent finance system', () => {
     expect(accepted.status).toBe('accepted');
     if (accepted.status !== 'accepted') throw new Error('Expected accepted spend.');
     expect(accepted.state).not.toHaveProperty('operatingCash');
-    expect(accepted.operatingCashTrace).toMatchObject({
-      before: 10_000_000,
-      after: 6_000_001,
-    });
+    expect(accepted).not.toHaveProperty('operatingCashTrace');
+    expect(accepted.authorizedAmount).toBe(3_999_999);
     expect(accepted.state.capitalBudget.committedAmount).toBe(3_999_999);
     expect(accepted.state.commitments).toEqual([
       {
@@ -198,7 +194,6 @@ describe('v0.7 public-incumbent finance system', () => {
         amount: 3_999_999,
       },
     ]);
-    expectExactTrace(accepted.operatingCashTrace);
     expectExactTrace(accepted.committedCapitalTrace);
 
     const duplicate = commitIncumbentProgramSpend({
@@ -206,7 +201,7 @@ describe('v0.7 public-incumbent finance system', () => {
       day: 1,
       programId: 'architecture-recipes',
       amount: 1,
-      availableOperatingCash: accepted.operatingCashTrace.after,
+      availableOperatingCash: 6_000_001,
       rules: RULES,
     });
     expect(duplicate.status).toBe('accepted');
@@ -221,19 +216,18 @@ describe('v0.7 public-incumbent finance system', () => {
     ]);
   });
 
-  it('lets obligations make an approved program unaffordable', () => {
+  it('uses Company.cash only as an authorization input without booking the debit', () => {
     const source = createIncumbentFinanceState({
       rules: RULES,
     });
     const settled = settleIncumbentFinanceDay({
       state: source,
       day: 1,
-      cashBefore: 500_000,
-      operatingCashContributions: [],
+      cashBefore: -2_000_000,
       rules: RULES,
     });
 
-    expect(settled.operatingCashTrace.after).toBe(-500_000);
+    expect(settled.operatingCashTrace.after).toBe(-1_000_000);
     const result = commitIncumbentProgramSpend({
       state: settled.state,
       day: 1,
@@ -246,5 +240,6 @@ describe('v0.7 public-incumbent finance system', () => {
       status: 'rejected',
       reason: 'operating-cash-insufficient',
     });
+    expect(result).not.toHaveProperty('operatingCashTrace');
   });
 });

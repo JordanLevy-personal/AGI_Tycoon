@@ -74,6 +74,8 @@ export function actionControlSlot(
   action: PlayerAction,
 ): string | undefined {
   switch (action.type) {
+    case 'requestIncumbentCapitalBudget':
+      return 'finance:incumbent-budget-request';
     case 'acceptFunding':
       return 'funding:accept';
     case 'startFundingRound':

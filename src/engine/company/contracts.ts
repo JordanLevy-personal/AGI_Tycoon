@@ -323,6 +323,14 @@ export interface IncumbentOperatingObligation {
   readonly amountPerDay: number;
 }
 
+/** A recurring operating source fixed by the resolved public-incumbent law.
+ * The central accrual book remains the only authority that changes cash. */
+export interface IncumbentOperatingCashFlow {
+  readonly id: string;
+  readonly label: string;
+  readonly amountPerDay: number;
+}
+
 export interface IncumbentCapitalBudget {
   readonly approvedAmount: number;
   readonly committedAmount: number;
@@ -377,6 +385,7 @@ export interface IncumbentFinanceRules {
   readonly maximumBudgetRequestAmount: number;
   readonly maximumBudgetRequestSequence: number;
   readonly openingApprovedCapitalBudget: number;
+  readonly operatingCashFlows: readonly IncumbentOperatingCashFlow[];
   readonly openingObligations: readonly IncumbentOperatingObligation[];
 }
 

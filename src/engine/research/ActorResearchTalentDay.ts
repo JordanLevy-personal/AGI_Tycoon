@@ -23,6 +23,10 @@ export interface ActorResearchTalentDayInput {
   readonly actorId: string;
   readonly day: number;
   readonly availableCash: number;
+  /** Optional actor-specific authority over program cash. Salaries remain an
+   * operating expense against `availableCash`; only program settlement uses
+   * this ceiling. Startup actors omit it. */
+  readonly maximumResearchCash?: number;
   readonly availableResearchGpus: number;
   readonly portfolio: Readonly<ResearchPortfolioState>;
   readonly talent: Readonly<AggregateTalentState>;
@@ -67,6 +71,15 @@ function requireInput(input: ActorResearchTalentDayInput): void {
   }
   if (!Number.isFinite(input.availableCash) || input.availableCash < 0) {
     throw new RangeError('Actor research available cash must be finite non-negative.');
+  }
+  if (
+    input.maximumResearchCash !== undefined &&
+    (!Number.isFinite(input.maximumResearchCash) ||
+      input.maximumResearchCash < 0)
+  ) {
+    throw new RangeError(
+      'Actor maximum research cash must be finite non-negative.',
+    );
   }
 }
 
@@ -151,6 +164,10 @@ export function settleActorResearchTalentDay(
     0,
     input.availableCash + talentDay.salaryCashContribution,
   );
+  const availableResearchCash = Math.min(
+    availableCashAfterSalary,
+    input.maximumResearchCash ?? availableCashAfterSalary,
+  );
   const researchEfficiency = new ProgramResearchEffectReader(
     input.portfolio,
   ).read('automation.research-efficiency', 1).after;
@@ -158,7 +175,7 @@ export function settleActorResearchTalentDay(
     day: input.day,
     portfolio: input.portfolio,
     definitions: input.definitions,
-    availableCash: availableCashAfterSalary,
+    availableCash: availableResearchCash,
     resourceGrants,
     rules: {
       ...input.rules.research,

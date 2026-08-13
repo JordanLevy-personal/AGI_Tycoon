@@ -303,6 +303,11 @@ function freezeRuleset(rules: Ruleset): Ruleset {
         ? {
             publicIncumbent: Object.freeze({
               ...rules.finance.publicIncumbent,
+              operatingCashFlows: Object.freeze(
+                rules.finance.publicIncumbent.operatingCashFlows.map((flow) =>
+                  Object.freeze({ ...flow }),
+                ),
+              ),
               openingObligations: Object.freeze(
                 rules.finance.publicIncumbent.openingObligations.map(
                   (obligation) => Object.freeze({ ...obligation }),
@@ -1010,6 +1015,13 @@ const V07_PUBLIC_INCUMBENT_RULES = {
   maximumBudgetRequestAmount: 100_000_000,
   maximumBudgetRequestSequence: 9_999,
   openingApprovedCapitalBudget: 15_000_000,
+  operatingCashFlows: [
+    {
+      id: 'legacy-products',
+      label: 'Legacy products operating cash',
+      amountPerDay: 250_000,
+    },
+  ],
   openingObligations: [
     {
       id: 'legacy-products',

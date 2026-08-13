@@ -250,6 +250,39 @@ describe('rival action composer', () => {
     ]);
   });
 
+  it('arbitrates one public-incumbent capital-budget request', () => {
+    const result = composeRivalActions([
+      {
+        source: 'program',
+        actions: [
+          v07Action({
+            type: 'requestIncumbentCapitalBudget',
+            amount: 5_000_000,
+          }),
+        ],
+      },
+      {
+        source: 'funding',
+        actions: [
+          v07Action({
+            type: 'requestIncumbentCapitalBudget',
+            amount: 10_000_000,
+          }),
+        ],
+      },
+    ]);
+
+    expect(result).toEqual([
+      {
+        type: 'requestIncumbentCapitalBudget',
+        amount: 10_000_000,
+      },
+    ]);
+    expect(actionControlSlot(result[0]!)).toBe(
+      'finance:incumbent-budget-request',
+    );
+  });
+
   it('arbitrates duplicate funded-program starts and aggregate hires by durable identity', () => {
     const result = composeRivalActions([
       {

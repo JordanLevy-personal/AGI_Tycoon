@@ -95,6 +95,7 @@ import {
   recordRivalMarketEvidence,
 } from './ai/RivalMarketMemory';
 import { planRivalDecision } from './ai/RivalPolicy';
+import { nextStartupFundingStage } from './strategy/ActorResearchTalentFinancePolicy.js';
 import type { MarketPriceOffer } from './ai/RivalPricing';
 import { SERVICE_OUTAGE_THRESHOLD } from './ai/RivalServiceResponse';
 import type { RivalUserDataObservation } from './ai/RivalUserDataPolicy';
@@ -176,6 +177,11 @@ import { createFundingRoundSystem } from './company/FundingRoundSystem.js';
 import { createFundingPolicy } from './company/FundingPolicy.js';
 import type { FinanceSnapshot } from './company/contracts.js';
 import {
+  commitIncumbentProgramSpend,
+  requestIncumbentCapitalBudget,
+  settleIncumbentFinanceDay,
+} from './company/IncumbentFinanceSystem.js';
+import {
   acceptedFundingOfferResult,
   settleActorFundingDay,
   type ActorFundingDayResult,
@@ -220,6 +226,7 @@ import type {
   ActorActionOutcome,
   ActorDataEconomyState,
   ActorDayStats,
+  ActorIncumbentFinanceEvent,
   ActorQuarterFinanceStats,
   ActorResearchTalentFinanceDay,
   AutoRentSettings,
@@ -1252,6 +1259,32 @@ function _instantCapitalEvidence(
   });
 }
 
+function _instantIncumbentFinanceEvidence(
+  state: Readonly<GameState>,
+  actorId: string,
+  origin: ActorActionOutcome['origin'],
+  event: Readonly<ActorIncumbentFinanceEvent>,
+): ActorResearchTalentFinanceDay {
+  const incumbentFinance = state.company.incumbentFinance;
+  if (!incumbentFinance) {
+    throw new Error(
+      `Cannot emit public-incumbent evidence for actor ${actorId} without incumbent finance state.`,
+    );
+  }
+  return structuredClone({
+    day: currentDay(state),
+    actorId,
+    actorKind: origin,
+    cash: state.company.cash,
+    valuation: state.company.valuation,
+    ownershipFraction: state.company.ownershipFraction,
+    incumbentFinance: {
+      state: incumbentFinance,
+      events: [event],
+    },
+  });
+}
+
 function _applyActions(
   state: GameState,
   actions: PlayerAction[],
@@ -1660,6 +1693,54 @@ function _applyActions(
           state.company.capital = capital;
           researchTalentFinance.push(
             _instantCapitalEvidence(state, actorId, origin),
+          );
+        }
+        break;
+      }
+
+      case 'requestIncumbentCapitalBudget': {
+        const rules = _rulesForState(state);
+        const incumbentFinance = _applyDomainAction(
+          state,
+          action.type,
+          () => {
+            if (
+              rules.finance.mode !== 'startup-rounds' ||
+              !rules.finance.publicIncumbent
+            ) {
+              throw new Error(
+                'public-incumbent capital budgets are unavailable under these finance rules',
+              );
+            }
+            if (!state.company.incumbentFinance || state.company.capital) {
+              throw new Error(
+                'actor is not governed by public-incumbent finance',
+              );
+            }
+            return requestIncumbentCapitalBudget({
+              state: state.company.incumbentFinance,
+              day: currentDay(state),
+              amount: action.amount,
+              rules: rules.finance.publicIncumbent,
+            });
+          },
+        );
+        if (incumbentFinance) {
+          state.company.incumbentFinance = incumbentFinance;
+          const request = incumbentFinance.pendingBudgetRequest;
+          if (!request) {
+            throw new Error(
+              'Accepted incumbent budget request produced no pending request.',
+            );
+          }
+          researchTalentFinance.push(
+            _instantIncumbentFinanceEvidence(state, actorId, origin, {
+              kind: 'budget-requested',
+              actorId,
+              day: currentDay(state),
+              request,
+              amount: request.amount,
+            }),
           );
         }
         break;
@@ -2877,14 +2958,26 @@ function _isDistressRaise(ruleId: string): boolean {
 function _isTerminallyInsolvent(
   rival: Rival,
   solvency: RivalSolvencyState,
-  financeMode: Ruleset['finance']['mode'],
+  financeRules: Ruleset['finance'],
 ): boolean {
-  const hasFundingPath =
-    financeMode === 'legacy-offer'
-      ? rival.pendingOffer !== undefined
-      : rival.company.capital?.activeRoundId !== undefined;
+  if (rival.company.cash >= 0) return false;
+  if (financeRules.mode === 'startup-rounds') {
+    const capital = rival.company.capital;
+    const legacyPatienceExhausted = investorsAreDone(
+      solvency.distressedRaises,
+      rival.finance.lastClosed?.netBurn ?? 0,
+    );
+    const hasStartupFundingPath =
+      capital !== undefined &&
+      (capital.activeRoundId !== undefined ||
+        (!legacyPatienceExhausted &&
+          nextStartupFundingStage(capital.stage) !== undefined &&
+          capital.rounds.length <
+            financeRules.startupRounds.lifecycle.maximumRounds));
+    return !hasStartupFundingPath;
+  }
+  const hasFundingPath = rival.pendingOffer !== undefined;
   return (
-    rival.company.cash < 0 &&
     !hasFundingPath &&
     investorsAreDone(
       solvency.distressedRaises,
@@ -2908,7 +3001,7 @@ function _advanceRivalLifecycle(
   state: GameState,
   day: number,
   events: GameEvent[],
-  financeMode: Ruleset['finance']['mode'],
+  financeRules: Ruleset['finance'],
 ): RivalSolvencyState {
   const solvency: RivalSolvencyState = { ...rival.solvency };
   if (solvency.status === 'exited') {
@@ -2916,7 +3009,7 @@ function _advanceRivalLifecycle(
   }
 
   if (solvency.status === 'active') {
-    if (!_isTerminallyInsolvent(rival, solvency, financeMode)) {
+    if (!_isTerminallyInsolvent(rival, solvency, financeRules)) {
       return solvency;
     }
     solvency.status = 'windingDown';
@@ -3127,7 +3220,7 @@ function _advanceRivalAgents(
       state,
       day,
       events,
-      rules.finance.mode,
+      rules.finance,
     );
     let decision = { ...rival.decision };
     let todayActions: ActorActionOutcome[] = [];
@@ -3456,6 +3549,18 @@ function _settleRivalDay(
     }
     const rivalRequest =
       contest.rivalRequests.get(operatingRival.id) ?? _emptyRivalRequest();
+    const incumbentOperating = _settleDailyIncumbentFinance(
+      shell,
+      operatingRival.id,
+      day,
+      rules,
+    );
+    const incumbentFinanceEvents: ActorIncumbentFinanceEvent[] = [
+      ...actionResearchTalentFinance.flatMap(
+        ({ incumbentFinance }) => incumbentFinance?.events ?? [],
+      ),
+      ...(incumbentOperating?.events ?? []),
+    ];
     let settledOperatingRival = operatingRival;
     let settledResearchSpend = researchSpend;
     let settledTalentSpend = talentSpend;
@@ -3487,11 +3592,19 @@ function _settleRivalDay(
           ),
         ),
         rules,
+        shell.company.incumbentFinance
+          ? Math.max(
+              0,
+              shell.company.incumbentFinance.capitalBudget.approvedAmount -
+                shell.company.incumbentFinance.capitalBudget.committedAmount,
+            )
+          : undefined,
       );
       settledResearchSpend = funded.researchSpend;
       settledTalentSpend = funded.talentSpend;
       settledResearchComputeGpus = funded.assignedResearchGpus;
       settledResearch = funded.evidence;
+      incumbentFinanceEvents.push(...funded.incumbentFinanceEvents);
       settledOperatingRival = _syncRivalResources(
         operatingRival,
         shell,
@@ -3560,15 +3673,15 @@ function _settleRivalDay(
       actionResearchTalentFinance,
       undefined,
     );
-    const opex = _bookOpex(shell);
+    const opex =
+      _bookOpex(shell) + (incumbentOperating?.operatingCost ?? 0);
     const rent = _bookRent(shell);
     const dataLicenses = _bookDataLicenses(shell);
     const costToday =
       opex + rent + settledResearchSpend + settledTalentSpend + dataLicenses;
-    const revenueToday = serving.models.reduce(
-      (sum, model) => sum + model.revenue,
-      0,
-    );
+    const revenueToday =
+      serving.models.reduce((sum, model) => sum + model.revenue, 0) +
+      (incumbentOperating?.operatingRevenue ?? 0);
 
     let rival = _syncRivalResources(settledOperatingRival, shell, {
       ...decision,
@@ -3636,6 +3749,14 @@ function _settleRivalDay(
         ...(researchBefore ? { researchBefore } : {}),
         ...(actionFundingEvidence && actionFundingEvidence.events.length > 0
           ? { funding: actionFundingEvidence }
+          : {}),
+        ...(shell.company.incumbentFinance
+          ? {
+              incumbentFinance: {
+                state: structuredClone(shell.company.incumbentFinance),
+                events: structuredClone(incumbentFinanceEvents),
+              },
+            }
           : {}),
         ...(_shouldSnapshotCapital(
           day,
@@ -4673,6 +4794,79 @@ interface FundedResearchSettlement {
   readonly talentSpend: number;
   readonly assignedResearchGpus: number;
   readonly evidence: ActorResearchTalentDayResult;
+  readonly incumbentFinanceEvents: readonly ActorIncumbentFinanceEvent[];
+}
+
+interface IncumbentOperatingSettlement {
+  readonly operatingRevenue: number;
+  readonly operatingCost: number;
+  readonly events: readonly ActorIncumbentFinanceEvent[];
+}
+
+function _settleDailyIncumbentFinance(
+  state: GameState,
+  actorId: string,
+  day: number,
+  rules: Ruleset,
+): IncumbentOperatingSettlement | undefined {
+  const incumbentFinance = state.company.incumbentFinance;
+  if (!incumbentFinance) return undefined;
+  const incumbentRules = rules.finance.publicIncumbent;
+  if (
+    rules.finance.mode !== 'startup-rounds' ||
+    !incumbentRules ||
+    state.company.capital
+  ) {
+    throw new Error(
+      `${actorId} public-incumbent state conflicts with resolved finance rules.`,
+    );
+  }
+  const settled = settleIncumbentFinanceDay({
+    state: incumbentFinance,
+    day,
+    cashBefore: state.company.cash,
+    rules: incumbentRules,
+  });
+  let operatingRevenue = 0;
+  let operatingCost = 0;
+  for (const contribution of settled.operatingCashTrace.contributions) {
+    _mutateCash(
+      state,
+      contribution.source,
+      contribution.label,
+      contribution.amount,
+    );
+    if (contribution.amount >= 0) operatingRevenue += contribution.amount;
+    else operatingCost += -contribution.amount;
+  }
+  if (state.company.cash !== settled.operatingCashTrace.after) {
+    throw new Error(
+      `${actorId} public-incumbent operating cash trace did not reconcile.`,
+    );
+  }
+  state.company.incumbentFinance = structuredClone(settled.state);
+  const events: ActorIncumbentFinanceEvent[] = [
+    {
+      kind: 'obligations-settled',
+      actorId,
+      day,
+      amount: operatingCost,
+      operatingCashTrace: settled.operatingCashTrace,
+    },
+  ];
+  if (settled.capitalBudgetTrace && settled.approvedRequestId) {
+    events.push({
+      kind: 'budget-approved',
+      actorId,
+      day,
+      requestId: settled.approvedRequestId,
+      amount:
+        settled.capitalBudgetTrace.after -
+        settled.capitalBudgetTrace.before,
+      capitalBudgetTrace: settled.capitalBudgetTrace,
+    });
+  }
+  return { operatingRevenue, operatingCost, events };
 }
 
 function _runDailyFundedResearch(
@@ -4681,6 +4875,7 @@ function _runDailyFundedResearch(
   day: number,
   availableResearchGpus: number,
   rules: Ruleset,
+  maximumResearchCash?: number,
 ): FundedResearchSettlement {
   const portfolio = state.research.portfolio;
   const talent = state.company.talent;
@@ -4693,6 +4888,7 @@ function _runDailyFundedResearch(
     actorId,
     day,
     availableCash: Math.max(0, state.company.cash),
+    ...(maximumResearchCash !== undefined ? { maximumResearchCash } : {}),
     availableResearchGpus,
     portfolio,
     talent,
@@ -4703,6 +4899,7 @@ function _runDailyFundedResearch(
     },
   });
 
+  const incumbentFinanceEvents: ActorIncumbentFinanceEvent[] = [];
   state.company.talent = structuredClone(evidence.talent);
   if (evidence.salaryCashContribution !== 0) {
     _mutateCash(
@@ -4713,6 +4910,45 @@ function _runDailyFundedResearch(
     );
   }
   for (const contribution of evidence.researchDay.cashTrace.contributions) {
+    if (state.company.incumbentFinance) {
+      const incumbentRules = rules.finance.publicIncumbent;
+      if (!incumbentRules) {
+        throw new Error(
+          `${actorId} has public-incumbent state without resolved incumbent rules.`,
+        );
+      }
+      const programId = contribution.source.startsWith('research:')
+        ? contribution.source.slice('research:'.length)
+        : '';
+      const amount = -contribution.amount;
+      const authorization = commitIncumbentProgramSpend({
+        state: state.company.incumbentFinance,
+        day,
+        programId,
+        amount,
+        availableOperatingCash: state.company.cash,
+        rules: incumbentRules,
+      });
+      if (authorization.status !== 'accepted') {
+        throw new Error(
+          `${actorId} research settlement exceeded its public-incumbent authority: ${authorization.reason}.`,
+        );
+      }
+      if (authorization.authorizedAmount !== amount) {
+        throw new Error(
+          `${actorId} public-incumbent authorization changed the settled research amount.`,
+        );
+      }
+      state.company.incumbentFinance = authorization.state;
+      incumbentFinanceEvents.push({
+        kind: 'program-commitment-accepted',
+        actorId,
+        day,
+        programId,
+        amount,
+        committedCapitalTrace: authorization.committedCapitalTrace,
+      });
+    }
     _mutateCash(
       state,
       contribution.source,
@@ -4728,6 +4964,7 @@ function _runDailyFundedResearch(
     talentSpend: -evidence.salaryCashContribution,
     assignedResearchGpus: evidence.computeAllocation.assignedCompute,
     evidence,
+    incumbentFinanceEvents,
   };
 }
 
@@ -6791,6 +7028,9 @@ function _cloneCompany(company: GameState['company']): GameState['company'] {
     autoRent: company.autoRent ? { ...company.autoRent } : undefined,
     ...(company.talent ? { talent: structuredClone(company.talent) } : {}),
     ...(company.capital ? { capital: structuredClone(company.capital) } : {}),
+    ...(company.incumbentFinance
+      ? { incumbentFinance: structuredClone(company.incumbentFinance) }
+      : {}),
   };
 }
 

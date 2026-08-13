@@ -93,6 +93,13 @@ describe('v0.7 versioned research, talent, and finance laws', () => {
       maximumBudgetRequestAmount: 100_000_000,
       maximumBudgetRequestSequence: 9_999,
       openingApprovedCapitalBudget: 15_000_000,
+      operatingCashFlows: [
+        {
+          id: 'legacy-products',
+          label: 'Legacy products operating cash',
+          amountPerDay: 250_000,
+        },
+      ],
       openingObligations: [
         {
           id: 'legacy-products',

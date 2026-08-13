@@ -50,7 +50,8 @@ type ParityOwner =
   | 'v06-acquired-data-corpus'
   | 'v06-commercial-price-authority'
   | 'v06-user-data-actions'
-  | 'v07-canonical-actions';
+  | 'v07-canonical-actions'
+  | 'v07-incumbent-finance-integration';
 
 type V07ActionType =
   | 'startResearchProgram'
@@ -58,7 +59,8 @@ type V07ActionType =
   | 'setResearchTalentAllocation'
   | 'setResearchProgramActive'
   | 'hireAggregateTalent'
-  | 'startFundingRound';
+  | 'startFundingRound'
+  | 'requestIncumbentCapitalBudget';
 
 const ACTION_PARITY_OWNERS = {
   startPretrain: 'model-laboratory-integration',
@@ -92,6 +94,7 @@ const ACTION_PARITY_OWNERS = {
   setResearchProgramActive: 'v07-canonical-actions',
   hireAggregateTalent: 'v07-canonical-actions',
   startFundingRound: 'v07-canonical-actions',
+  requestIncumbentCapitalBudget: 'v07-incumbent-finance-integration',
 } as const satisfies Record<PlayerAction['type'] | V07ActionType, ParityOwner>;
 
 function declaredPlayerActionTypes(): string[] {

@@ -130,6 +130,27 @@ describe('ActorResearchTalentDay', () => {
     expectDeepFrozen(result);
   });
 
+  it('caps program cash separately from the actor cash that pays salaries', () => {
+    const result = settleActorResearchTalentDay({
+      actorId: 'enterpriseai',
+      day: 10,
+      availableCash: 1_000_000,
+      maximumResearchCash: 25_000,
+      availableResearchGpus: 16,
+      portfolio: portfolio('enterpriseai'),
+      talent: talent(),
+      definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      rules: {
+        research: RULES.research.fundedPrograms.settlement,
+        hiring: RULES.talent.hiring,
+      },
+    });
+
+    expect(result.researchDay.cashTrace.before).toBe(25_000);
+    expect(result.researchCashContribution).toBe(-25_000);
+    expect(result.salaryCashContribution).toBeLessThan(0);
+  });
+
   it('is actor-substitutable and leaves a paused program resource-inert', () => {
     const player = settle('player');
     const rival = settle('frontiermax');

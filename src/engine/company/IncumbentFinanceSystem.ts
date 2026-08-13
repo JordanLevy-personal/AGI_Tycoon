@@ -21,7 +21,6 @@ export interface SettleIncumbentFinanceDayInput {
   readonly day: number;
   /** Canonical `Company.cash` before this adapter's contributions are booked. */
   readonly cashBefore: number;
-  readonly operatingCashContributions: readonly IncumbentFinanceContribution[];
   readonly rules: IncumbentFinanceRules;
 }
 
@@ -50,8 +49,9 @@ export type CommitIncumbentProgramSpendResult =
   | {
       readonly status: 'accepted';
       readonly state: IncumbentFinanceState;
-      readonly operatingCashTrace: IncumbentFinanceMetricTrace;
       readonly committedCapitalTrace: IncumbentFinanceMetricTrace;
+      /** The central accrual adapter must book this exact research cash debit. */
+      readonly authorizedAmount: number;
     }
   | {
       readonly status: 'rejected';
@@ -144,6 +144,20 @@ function requireRules(rules: IncumbentFinanceRules): void {
   }
   if (rules.openingObligations.length > rules.maximumObligations) {
     throw new RangeError('Incumbent opening obligations exceed their maximum.');
+  }
+  const operatingCashFlowIds = new Set<string>();
+  for (const flow of rules.operatingCashFlows) {
+    if (flow.id.trim() === '' || flow.label.trim() === '') {
+      throw new Error('Incumbent operating cash-flow ID and label must be non-empty.');
+    }
+    if (operatingCashFlowIds.has(flow.id)) {
+      throw new Error(`Duplicate incumbent operating cash flow ID: ${flow.id}`);
+    }
+    operatingCashFlowIds.add(flow.id);
+    requireFiniteNonnegative(
+      `${flow.id} incumbent operating cash flow`,
+      flow.amountPerDay,
+    );
   }
   const ids = new Set<string>();
   for (const obligation of rules.openingObligations) {
@@ -316,7 +330,11 @@ export function settleIncumbentFinanceDay(
     throw new RangeError('Incumbent finance day must advance monotonically.');
   }
   const cashContributions: IncumbentFinanceContribution[] = [
-    ...input.operatingCashContributions.map((contribution) => ({ ...contribution })),
+    ...input.rules.operatingCashFlows.map((flow) => ({
+      source: `operating-cash:${flow.id}`,
+      label: flow.label,
+      amount: flow.amountPerDay,
+    })),
     ...input.state.obligations.map((obligation) => ({
       source: `obligation:${obligation.id}`,
       label: obligation.label,
@@ -392,13 +410,6 @@ export function commitIncumbentProgramSpend(
   if (input.amount > Math.max(0, input.availableOperatingCash)) {
     return reject('operating-cash-insufficient');
   }
-  const operatingCashTrace = trace('operating-cash', input.availableOperatingCash, [
-    {
-      source: `capital-program:${input.programId}`,
-      label: `${input.programId} capital commitment`,
-      amount: -input.amount,
-    },
-  ]);
   const committedCapitalTrace = trace(
     'committed-capital',
     input.state.capitalBudget.committedAmount,
@@ -438,7 +449,7 @@ export function commitIncumbentProgramSpend(
   return deepFreeze({
     status: 'accepted',
     state,
-    operatingCashTrace,
     committedCapitalTrace,
+    authorizedAmount: input.amount,
   });
 }

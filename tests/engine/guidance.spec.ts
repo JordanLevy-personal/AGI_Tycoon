@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   ECOSYSTEM_WIN_THRESHOLD,
   REFERENCE_PARAMS_B,
@@ -756,5 +757,35 @@ describe('v0.7 accepted action receipts contract', () => {
       title: 'Funding accepted',
       detail: '$10.0M added for 20% equity.',
     });
+  });
+
+  it('explicitly omits a player receipt for incumbent-only budget requests', () => {
+    const state = v07Initial();
+    const action = {
+      type: 'requestIncumbentCapitalBudget',
+      amount: 10_000_000,
+    } as unknown as PlayerAction;
+
+    expect(
+      buildActionReceipt({
+        before: state,
+        after: state,
+        outcome: {
+          actorId: 'player',
+          origin: 'player',
+          action,
+          outcome: 'accepted',
+          warnings: [],
+        },
+      }),
+    ).toBeUndefined();
+
+    const source = readFileSync(
+      new URL('../../src/engine/guidance/actionReceipt.ts', import.meta.url),
+      'utf8',
+    );
+    expect(source).toMatch(
+      /case 'requestIncumbentCapitalBudget':\s*return undefined;/,
+    );
   });
 });

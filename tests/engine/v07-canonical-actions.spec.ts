@@ -65,6 +65,7 @@ type V07CanonicalAction =
       type: 'startFundingRound';
       stage: 'series-a' | 'series-b' | 'growth';
     }
+  | { type: 'requestIncumbentCapitalBudget'; amount: number }
   | { type: 'acceptFunding'; offerId?: string };
 
 /**
@@ -102,6 +103,7 @@ const TYPED_V07_ACTIONS: PlayerAction[] = [
   },
   { type: 'hireAggregateTalent', domain: 'architectures', headcount: 2 },
   { type: 'startFundingRound', stage: 'series-a' },
+  { type: 'requestIncumbentCapitalBudget', amount: 10_000_000 },
   { type: 'acceptFunding' },
   { type: 'acceptFunding', offerId: 'alpha-offer' },
 ];
@@ -113,6 +115,7 @@ const V07_ACTION_TYPES = [
   'setResearchProgramActive',
   'hireAggregateTalent',
   'startFundingRound',
+  'requestIncumbentCapitalBudget',
 ] as const;
 
 function playerActionDeclaration(): string {
@@ -311,6 +314,7 @@ describe('v0.7 canonical action vocabulary', () => {
       setResearchProgramActive: ['type', 'programId', 'active'],
       hireAggregateTalent: ['type', 'domain', 'headcount'],
       startFundingRound: ['type', 'stage'],
+      requestIncumbentCapitalBudget: ['type', 'amount'],
       acceptFunding: ['type', 'offerId'],
     } as const;
 
@@ -337,6 +341,7 @@ describe('v0.7 canonical action vocabulary', () => {
       'setResearchProgramActive',
       'hireAggregateTalent',
       'startFundingRound',
+      'requestIncumbentCapitalBudget',
       'acceptFunding',
       'acceptFunding',
     ]);

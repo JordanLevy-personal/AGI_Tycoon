@@ -83,6 +83,8 @@ export function buildActionReceipt(
   };
 
   switch (action.type) {
+    case 'requestIncumbentCapitalBudget':
+      return undefined;
     case 'buyGpus': {
       // Compute market v2: an order joins the producer's queue rather than
       // going straight into transit, so the receipt reads the queue and quotes

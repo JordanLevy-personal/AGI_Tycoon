@@ -1,6 +1,6 @@
 import { resolveEndingForDayResult } from '../engine/endings.js';
 import {
-  CURRENT_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
   type DifficultyId,
   type RulesetId,
 } from '../engine/core/rules.js';
@@ -232,7 +232,7 @@ export function measureV06Performance(
   const policy = policyById(options.policyId);
   const daily = decidesDaily(options.policyId);
   let state: GameState = createInitialState(options.seed, {
-    rulesetId: CURRENT_RULESET_ID,
+    rulesetId: LEGACY_V06_RULESET_ID,
     difficultyId: options.difficultyId,
     experimentalEvents: false,
   });

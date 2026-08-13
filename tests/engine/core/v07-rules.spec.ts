@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CURRENT_RULESET_ID,
+  DIFFICULTY_PRESETS,
+  LEGACY_V06_RULESET,
   LEGACY_V06_RULESET_ID,
   resolveRuleset,
   V07_RULESET_ID,
@@ -26,6 +28,16 @@ describe('v0.7 versioned research, talent, and finance laws', () => {
     expect(legacy.talent.mode).toBe('inert');
     expect(legacy.finance.mode).toBe('legacy-offer');
     expectDeepFrozen(legacy);
+  });
+
+  it('resolves explicit v0.6 identity from the frozen v0.6 base', () => {
+    const legacy = resolveRuleset(LEGACY_V06_RULESET_ID, 'frontier');
+    const expected = DIFFICULTY_PRESETS.frontier.apply(LEGACY_V06_RULESET);
+
+    expect(legacy).toEqual(expected);
+    expect(resolveRuleset.toString()).toMatch(
+      /resolvedPreset\(LEGACY_V06_RULESET,\s*difficultyId\)/,
+    );
   });
 
   it('resolves an explicit deeply frozen v0.7 rules record without changing difficulty overlays', () => {

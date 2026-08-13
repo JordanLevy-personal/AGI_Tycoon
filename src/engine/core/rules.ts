@@ -1369,7 +1369,7 @@ export function resolveRuleset(
     return resolvedPreset(LEGACY_V05_RULESET, difficultyId);
   }
   if (rulesetId === LEGACY_V06_RULESET_ID) {
-    return resolvedPreset(CURRENT_BASE_RULESET, difficultyId);
+    return resolvedPreset(LEGACY_V06_RULESET, difficultyId);
   }
   if (rulesetId === V07_RULESET_ID) {
     return resolvedPreset(V07_BASE_RULESET, difficultyId);

@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { CURRENT_RULESET_ID } from '../../src/engine/core/rules';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import { applyActions, runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type { DayStats, GameState } from '../../src/engine/types';
 import { decidesDaily, policyById } from '../../src/harness/policies';
+import { measureV06Performance } from '../../src/performance/v06Performance';
 
 const DAYS = 1_080;
 const SEED = 60_602;
@@ -29,6 +30,12 @@ function playerRetention(state: GameState): string {
 }
 
 describe('v0.6 rival-shell semantic parity', () => {
+  it('pins the named v0.6 performance path to the frozen v0.6 identity', () => {
+    expect(measureV06Performance.toString()).toMatch(
+      /rulesetId:\s*[^,\n]*LEGACY_V06_RULESET_ID/,
+    );
+  });
+
   it(
     'keeps every 1,080-day DayResult and state byte-exact with the full-registry reference',
     { timeout: 45_000 },
@@ -37,7 +44,7 @@ describe('v0.6 rival-shell semantic parity', () => {
       const daily = decidesDaily(POLICY_ID);
       const dayResultsDigest = createHash('sha256');
       let state = createInitialState(SEED, {
-        rulesetId: CURRENT_RULESET_ID,
+        rulesetId: LEGACY_V06_RULESET_ID,
         difficultyId: 'challenger',
         experimentalEvents: false,
       });

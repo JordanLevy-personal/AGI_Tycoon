@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  boundResearchEffectTrace,
   LegacyResearchEffectReader,
   ProgramResearchEffectReader,
 } from '../../../src/engine/research/ResearchEffectReader';
@@ -128,6 +129,27 @@ function expectExactTrace(
 }
 
 describe('v0.7 ResearchEffectReader contract', () => {
+  it('reconciles a consumer bound without hiding the configured effect source', () => {
+    const trace = new ProgramResearchEffectReader(numericPortfolio()).read(
+      'training.algorithmic-efficiency',
+      2,
+    );
+    const bounded = boundResearchEffectTrace(trace, 0, 5);
+
+    expect(bounded.after).toBe(5);
+    expect(bounded.contributions.map((row) => row.source)).toEqual(
+      trace.contributions.map((row) => row.source),
+    );
+    expect(bounded.contributions.at(-1)).toMatchObject({
+      before: 4.5,
+      configuredValue: 1.5,
+      amount: 0.5,
+      after: 5,
+    });
+    expectExactTrace(bounded);
+    expectDeepFrozen(bounded);
+  });
+
   it('canonically folds mixed numeric program effects with exact explanation rows', () => {
     const reader: ResearchEffectReader = new ProgramResearchEffectReader(
       numericPortfolio(),
@@ -211,6 +233,17 @@ describe('v0.7 ResearchEffectReader contract', () => {
     const reader = new ProgramResearchEffectReader(portfolio);
 
     expect(reader.isUnlocked('feature.distillation')).toBe(true);
+    expect(reader.readUnlock('feature.distillation')).toEqual({
+      effectId: 'feature.distillation',
+      unlocked: true,
+      contributions: [
+        {
+          source: 'research:distillation-program',
+          label: 'feature.distillation from distillation-program',
+          completedDay: 12,
+        },
+      ],
+    });
     expect(reader.isUnlocked('training.algorithmic-efficiency')).toBe(false);
     expect(reader.read('feature.distillation', 7)).toEqual({
       effectId: 'feature.distillation',
@@ -301,6 +334,17 @@ describe('v0.7 ResearchEffectReader contract', () => {
       0.25,
     );
     expect(reader.isUnlocked('feature.distillation')).toBe(true);
+    expect(reader.readUnlock('feature.distillation')).toEqual({
+      effectId: 'feature.distillation',
+      unlocked: true,
+      contributions: [
+        {
+          source: 'legacy:distillation',
+          label: 'feature.distillation from distillation',
+          completedDay: 0,
+        },
+      ],
+    });
     expect(reader.read('automation.research-efficiency', 3)).toEqual({
       effectId: 'automation.research-efficiency',
       before: 3,

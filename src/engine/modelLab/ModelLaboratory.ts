@@ -33,6 +33,11 @@ import type {
   TrainingPlan,
 } from '../training/contracts';
 import type { ActorDataEconomyState } from '../types';
+import type {
+  ResearchEffectReadResult,
+  ResearchEffectReader,
+} from '../research/contracts.js';
+import { boundResearchEffectTrace } from '../research/ResearchEffectReader.js';
 import {
   createModelLabArchitectureCatalog,
   MODEL_LAB_ARCHITECTURE_DEFINITIONS,
@@ -57,11 +62,16 @@ export interface PrepareModelLabRunInput {
   readonly actorData?: ActorDataEconomyState;
   /** Versioned identity of each acquired source used by current actor data. */
   readonly acquiredSourceModelLabCorpusIds?: AcquiredSourceModelLabCorpusIdRules;
+  /** Capability gate supplied by the resolved rules. The v0.6 default keeps
+   * direct frozen-contract callers compatible. */
+  readonly actorOwnedCorpusEnabled?: boolean;
   readonly algorithmicEfficiency: number;
   readonly rulesetId: string;
   readonly seed: number;
   readonly rules: ModelLabRules;
   readonly compatibilityScalingLaw: CompatibilityScalingLaw;
+  /** Completed funded-program effects for this actor, when available. */
+  readonly researchEffects?: ResearchEffectReader;
 }
 
 export interface PreparedModelLabRun {
@@ -211,12 +221,27 @@ function applySelectedProjectionFactors(
   range: CapabilityRange,
   architecture: ArchitectureDefinition,
   dataset: DatasetIdentityEvidence,
+  architectureQuality: number,
+  evaluationQuality: ResearchEffectReadResult | undefined,
+  researchEffectTraces: readonly ResearchEffectReadResult[],
 ): CapabilityRange {
+  const scale = (vector: BenchmarkVector): BenchmarkVector =>
+    freezeVector(
+      Object.fromEntries(
+        BENCHMARKS.map((benchmark) => [
+          benchmark,
+          vector[benchmark] * architectureQuality,
+        ]),
+      ) as Record<BenchmarkId, number>,
+    );
+  const p10 = scale(scaleVector(range.p10, architecture, dataset));
+  const p50 = scale(scaleVector(range.p50, architecture, dataset));
+  const p90 = scale(scaleVector(range.p90, architecture, dataset));
   return Object.freeze({
-    p10: scaleVector(range.p10, architecture, dataset),
-    p50: scaleVector(range.p50, architecture, dataset),
-    p90: scaleVector(range.p90, architecture, dataset),
-    confidence: range.confidence,
+    p10,
+    p50,
+    p90,
+    confidence: Math.min(1, evaluationQuality?.after ?? range.confidence),
     reasons: Object.freeze([
       ...range.reasons.map((reason) => Object.freeze({ ...reason })),
       projectionReason(
@@ -227,7 +252,26 @@ function applySelectedProjectionFactors(
         'selected-dataset-benchmark-bias',
         'Only the selected dataset applies benchmark bias to this projection.',
       ),
+      ...(architectureQuality === 1
+        ? []
+        : [
+            projectionReason(
+              'research-architecture-quality',
+              `Completed architecture research multiplies every projected benchmark by ${architectureQuality}.`,
+            ),
+          ]),
+      ...(evaluationQuality?.contributions.length
+        ? [
+            projectionReason(
+              'research-evaluation-quality',
+              `Completed evaluation research changes projection confidence from ${evaluationQuality.before} to ${evaluationQuality.after}.`,
+            ),
+          ]
+        : []),
     ]),
+    ...(researchEffectTraces.length > 0
+      ? { researchEffectTraces: Object.freeze([...researchEffectTraces]) }
+      : {}),
   });
 }
 
@@ -240,11 +284,12 @@ export function prepareModelLabRun(
 
   const corpusAccess = resolveModelLabCorpusAccess(
     input.acquiredCorpusIds,
-    input.rulesetId === CURRENT_RULESET_ID &&
+    (input.actorOwnedCorpusEnabled ??
+      input.rulesetId === CURRENT_RULESET_ID) &&
       input.actorData?.actorId === input.actorId
       ? input.actorData
       : undefined,
-    input.rulesetId === CURRENT_RULESET_ID
+    input.actorOwnedCorpusEnabled ?? input.rulesetId === CURRENT_RULESET_ID
       ? input.acquiredSourceModelLabCorpusIds
       : undefined,
   );
@@ -282,17 +327,49 @@ export function prepareModelLabRun(
     resolution.resolved.benchmarkBias,
     resolution.resolved.segmentBias,
   );
+  const tokenEfficiency = input.researchEffects?.read(
+    'training.token-efficiency',
+    1,
+  );
+  const corpusQuality = input.researchEffects?.read(
+    'data.corpus-quality',
+    selectedDataset.dataQualityFactor,
+  );
+  const architectureQuality = input.researchEffects?.read(
+    'models.architecture-quality',
+    1,
+  );
   const estimated = createCapabilityEstimator(
     input.rules.estimator,
     input.compatibilityScalingLaw,
   ).estimate(input.plan, {
     algorithmicEfficiency: input.algorithmicEfficiency,
-    dataQuality: selectedDataset.dataQualityFactor,
+    dataQuality: corpusQuality?.after ?? selectedDataset.dataQualityFactor,
+    tokenEfficiency: tokenEfficiency?.after ?? 1,
   });
+  const rawEvaluationQuality = input.researchEffects?.read(
+    'evaluation.quality',
+    estimated.confidence,
+  );
+  const evaluationQuality = rawEvaluationQuality
+    ? boundResearchEffectTrace(rawEvaluationQuality, 0, 1)
+    : undefined;
+  const researchEffectTraces = [
+    tokenEfficiency,
+    corpusQuality,
+    architectureQuality,
+    evaluationQuality,
+  ].filter(
+    (trace): trace is ResearchEffectReadResult =>
+      trace !== undefined && trace.contributions.length > 0,
+  );
   const projection = applySelectedProjectionFactors(
     estimated,
     architecture,
     selectedDataset,
+    architectureQuality?.after ?? 1,
+    evaluationQuality,
+    researchEffectTraces,
   );
   const key: TrainingRunKey = Object.freeze({
     actorId: input.actorId,

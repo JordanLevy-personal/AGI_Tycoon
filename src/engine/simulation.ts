@@ -1177,6 +1177,22 @@ function _fundedResearchContext(
   };
 }
 
+function _fundedResearchEffects(
+  state: Readonly<GameState>,
+  rules: Readonly<Ruleset>,
+): ProgramResearchEffectReader | undefined {
+  return _portfolioResearchEffects(state.research.portfolio, rules);
+}
+
+function _portfolioResearchEffects(
+  portfolio: Readonly<ResearchPortfolioState> | undefined,
+  rules: Readonly<Ruleset>,
+): ProgramResearchEffectReader | undefined {
+  return rules.research.mode === 'funded-programs' && portfolio
+    ? new ProgramResearchEffectReader(portfolio)
+    : undefined;
+}
+
 function _requireProgramResource(
   label: string,
   value: number,
@@ -2008,11 +2024,14 @@ function _applyActions(
                 : undefined,
             acquiredSourceModelLabCorpusIds:
               rules.dataEconomy.acquiredSourceModelLabCorpusIds,
+            actorOwnedCorpusEnabled:
+              rules.users.enabled && rules.dataEconomy.enabled,
             algorithmicEfficiency: state.research.multipliers.algoEfficiency,
             rulesetId: state.rulesetId,
             seed: state.seed,
             rules: rules.modelLab,
             compatibilityScalingLaw: _compatibilityScalingLaw(rules),
+            researchEffects: _fundedResearchEffects(state, rules),
           });
           if (!prepared.ok) {
             for (const message of prepared.messages) {
@@ -2199,6 +2218,10 @@ function _applyActions(
           action.rentGpusForRun,
           action.type,
         );
+        const alignmentControl = _fundedResearchEffects(
+          state,
+          _rulesForState(state),
+        )?.read('alignment.control-confidence', 1);
         state.trainingRuns.push({
           id: _nextRunId(state),
           kind: 'posttrain',
@@ -2212,6 +2235,9 @@ function _applyActions(
           rentedForRun,
           targetGpuDays: action.targetGpuDays,
           investedGpuDays: 0,
+          ...(alignmentControl?.contributions.length
+            ? { researchEffectTraces: [alignmentControl] }
+            : {}),
         });
         break;
       }
@@ -2220,11 +2246,19 @@ function _applyActions(
         // The parked-mechanic gate, ahead of the unlock check: the player and
         // every rival execute this same case, so one line is the whole parity
         // story. See constants.ts DISTILLATION_ENABLED for why.
-        if (!isDistillationEnabled()) {
+        const distillationUnlock = _fundedResearchEffects(
+          state,
+          _rulesForState(state),
+        )?.readUnlock('feature.distillation');
+        const fundedDistillation = distillationUnlock?.unlocked === true;
+        if (!isDistillationEnabled() && !fundedDistillation) {
           _warn(state, `distill rejected: ${DISTILLATION_DISABLED_REASON}`);
           break;
         }
-        if (!state.research.unlocked.includes('distillation')) {
+        if (
+          !fundedDistillation &&
+          !state.research.unlocked.includes('distillation')
+        ) {
           _warn(
             state,
             'distill rejected: distillation research is not unlocked',
@@ -2272,6 +2306,9 @@ function _applyActions(
             DISTILL_CAPABILITY_FACTOR * source.stats.capability,
           distillKnowledge: DISTILL_CAPABILITY_FACTOR * source.stats.knowledge,
           distillAlignment: DISTILL_CAPABILITY_FACTOR * source.stats.alignment,
+          ...(distillationUnlock?.unlocked
+            ? { researchUnlockTraces: [distillationUnlock] }
+            : {}),
         });
         break;
       }
@@ -3150,6 +3187,11 @@ function _advanceRivalAgents(
           acquiredSourceModelLabCorpusIds:
             rules.dataEconomy.acquiredSourceModelLabCorpusIds,
           rivalRules: rules.rivals,
+          resourceRules: {
+            research: rules.research,
+            talent: rules.talent,
+            finance: rules.finance,
+          },
           commercialLimits: rules.dataEconomy.limits,
           userData:
             rules.users.enabled && rules.dataEconomy.enabled
@@ -4385,8 +4427,12 @@ function _advanceTraining(
       const gains = posttrainBenchGains(
         model.stats.capability - previousCapability,
       );
+      const alignmentControl = advanced.researchEffectTraces?.find(
+        (trace) => trace.effectId === 'alignment.control-confidence',
+      );
       model.stats.knowledge += gains.knowledge;
-      model.stats.alignment += gains.alignment;
+      model.stats.alignment +=
+        gains.alignment * (alignmentControl?.after ?? 1);
       model.stats.capability =
         (model.stats.knowledge + model.stats.alignment) / 2;
       model.investedPosttrainCompute += advanced.investedGpuDays;
@@ -4495,6 +4541,10 @@ function _chainPosttrain(
     return;
   }
 
+  const alignmentControl = _fundedResearchEffects(
+    state,
+    _rulesForState(state),
+  )?.read('alignment.control-confidence', 1);
   remaining.push({
     id: _nextRunId(state, remaining),
     kind: 'posttrain',
@@ -4511,6 +4561,9 @@ function _chainPosttrain(
     autoReserve: completedPretrain.autoReserve,
     targetGpuDays: budget,
     investedGpuDays: 0,
+    ...(alignmentControl?.contributions.length
+      ? { researchEffectTraces: [alignmentControl] }
+      : {}),
   });
   state.accrual.headlines.push(`${model.name} moved to post-training`);
 }
@@ -4961,6 +5014,7 @@ function _dataEconomyResources(
   playerFreeGpus: number,
   playerServingGpus: number,
 ): DataEconomyActorResources[] {
+  const rules = _rulesForState(state);
   const generators = (models: readonly ModelEntity[]) =>
     models.map((model) => ({
       modelId: model.id,
@@ -4977,6 +5031,10 @@ function _dataEconomyResources(
       idleCompute: Math.max(0, playerFreeGpus - playerServingGpus),
       availableCash: Math.max(0, state.company.cash),
       generators: generators(state.models),
+      researchEffects: _portfolioResearchEffects(
+        state.research.portfolio,
+        rules,
+      ),
     },
   ];
   for (const rival of state.rivals) {
@@ -4991,6 +5049,10 @@ function _dataEconomyResources(
       // the same pre-opex cash point to the synthetic-data law.
       availableCash: Math.max(0, rival.company.cash + stats.costToday),
       generators: generators(rival.models),
+      researchEffects: _portfolioResearchEffects(
+        rival.research.portfolio,
+        rules,
+      ),
     });
   }
   return resources;
@@ -6709,6 +6771,12 @@ function _cloneTrainingRun(run: TrainingRun): TrainingRun {
     allocation: run.allocation ? { ...run.allocation } : undefined,
     checkpointRecord: run.checkpointRecord
       ? structuredClone(run.checkpointRecord)
+      : undefined,
+    researchEffectTraces: run.researchEffectTraces
+      ? structuredClone(run.researchEffectTraces)
+      : undefined,
+    researchUnlockTraces: run.researchUnlockTraces
+      ? structuredClone(run.researchUnlockTraces)
       : undefined,
   };
 }

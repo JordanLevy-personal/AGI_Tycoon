@@ -13,12 +13,21 @@ import {
   CURRENT_BASE_RULESET,
   type AcquiredSourceModelLabCorpusIdRules,
   type DataEconomyFeatureRules,
+  type FinanceRules,
   type ModelLabRules,
+  type ResearchRules,
   type RivalRules,
+  type TalentRules,
   type TrainingRules,
 } from '../core/rules';
 import { isTechNodeEnabled } from '../data/techTree';
 import { isDistillationEnabled } from '../featureFlags';
+import { V07_RESEARCH_PROGRAM_DEFINITIONS } from '../research/programCatalog';
+import { planV07ResearchTalentFinance } from '../strategy/ActorResearchTalentFinancePolicy';
+import {
+  createV07FundingOfferSelector,
+  v07ResourceProfileForRival,
+} from '../strategy/V07ResourceDoctrines';
 import type {
   ActorDataEconomyState,
   ModelEntity,
@@ -110,6 +119,12 @@ export interface RivalObservation {
     DataEconomyFeatureRules['limits'],
     'maximumSubscriptionPlans' | 'maximumSubscriptionPriceChanges'
   >;
+  /** Explicit v0.7 resource laws. Their absence preserves legacy policy output. */
+  resourceRules?: {
+    readonly research: ResearchRules;
+    readonly talent: TalentRules;
+    readonly finance: FinanceRules;
+  };
 }
 
 /** A deterministic batch of canonical commands plus its player-facing intent. */
@@ -800,6 +815,7 @@ function sameIds(left: readonly string[], right: readonly string[]): boolean {
 function programActions(
   observation: RivalObservation,
   program: RivalProgram,
+  legacyResearchEnabled = true,
 ): PlayerAction[] {
   const { quarter, rival } = observation;
   const actions: PlayerAction[] = [];
@@ -810,10 +826,11 @@ function programActions(
       !rival.research.unlocked.includes(nodeId) && isTechNodeEnabled(nodeId),
   );
 
-  const desiredFocus = researchRemaining.find(
+  const desiredFocus = legacyResearchEnabled ? researchRemaining.find(
     (nodeId) => canFocus(nodeId, rival.research.unlocked).ok,
-  );
+  ) : undefined;
   if (
+    legacyResearchEnabled &&
     desiredFocus &&
     rival.research.focusNodeId !== desiredFocus &&
     !program.researchRoadmap.includes(rival.research.focusNodeId ?? '')
@@ -822,6 +839,7 @@ function programActions(
   }
 
   if (
+    legacyResearchEnabled &&
     researchRemaining.length > 0 &&
     rival.research.budgetPerQuarter !== program.researchBudget
   ) {
@@ -830,6 +848,7 @@ function programActions(
       dollarsPerQuarter: program.researchBudget,
     });
   } else if (
+    legacyResearchEnabled &&
     researchRemaining.length === 0 &&
     rival.research.budgetPerQuarter !== 0
   ) {
@@ -842,6 +861,7 @@ function programActions(
       (desiredFocus ?? rival.research.focusNodeId),
   );
   if (
+    legacyResearchEnabled &&
     researchRemaining.length > 0 &&
     !sameIds(rival.research.queue, desiredQueue)
   ) {
@@ -878,15 +898,62 @@ function programActions(
   return actions;
 }
 
+function v07ResourceActions(observation: RivalObservation): PlayerAction[] {
+  const resourceRules = observation.resourceRules;
+  const { rival } = observation;
+  if (
+    resourceRules?.research.mode !== 'funded-programs' ||
+    resourceRules.talent.mode !== 'aggregate' ||
+    rival.research.portfolio === undefined ||
+    rival.company.talent === undefined
+  ) {
+    return [];
+  }
+  const profile = v07ResourceProfileForRival(rival.strategy);
+  return [
+    ...planV07ResearchTalentFinance(
+      {
+        actorId: rival.id,
+        day: observation.day,
+        quarter: observation.quarter,
+        cash: rival.company.cash,
+        portfolio: rival.research.portfolio,
+        talent: rival.company.talent,
+        ...(resourceRules.finance.mode === 'startup-rounds' &&
+        rival.strategy !== 'enterprise' &&
+        rival.company.capital !== undefined
+          ? { capital: rival.company.capital }
+          : {}),
+        definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+        limits: {
+          ...resourceRules.research.fundedPrograms.limits,
+          maximumPendingHires:
+            resourceRules.talent.hiring.maximumPendingHires,
+          maximumHeadcountPerDomain:
+            resourceRules.talent.hiring.maximumHeadcountPerDomain,
+        },
+      },
+      profile.doctrine,
+      createV07FundingOfferSelector(profile),
+    ),
+  ];
+}
+
 function programNote(program: readonly PlayerAction[]): string {
   const programStreams = new Set<string>();
   for (const action of program) {
     if (
       action.type === 'setResearchBudget' ||
       action.type === 'setResearchQueue' ||
-      action.type === 'setResearchFocus'
+      action.type === 'setResearchFocus' ||
+      action.type === 'startResearchProgram' ||
+      action.type === 'setResearchProgramBudgets' ||
+      action.type === 'setResearchTalentAllocation' ||
+      action.type === 'setResearchProgramActive'
     ) {
       programStreams.add('research roadmap');
+    } else if (action.type === 'hireAggregateTalent') {
+      programStreams.add('talent plan');
     } else if (action.type === 'acquireDataSource') {
       programStreams.add('data portfolio');
     } else if (
@@ -1232,9 +1299,19 @@ export function planRivalDecision(
       observation.trainingRules ?? CURRENT_BASE_RULESET.training,
     rivalRules: effectiveRivalRules,
   };
+  const fundedResearch =
+    plannedObservation.resourceRules?.research.mode === 'funded-programs';
   const program = programActions(
     plannedObservation,
     activeProgram(plannedObservation),
+    !fundedResearch,
+  );
+  const resources = v07ResourceActions(plannedObservation);
+  const resourceFundingActions = resources.filter(
+    ({ type }) => type === 'startFundingRound' || type === 'acceptFunding',
+  );
+  const resourceProgramActions = resources.filter(
+    ({ type }) => type !== 'startFundingRound' && type !== 'acceptFunding',
   );
   const corePlan = getRivalPolicy(rival.strategy).plan(plannedObservation);
   const serviceDoctrine = RIVAL_SERVICE_DOCTRINES[rival.strategy];
@@ -1275,7 +1352,7 @@ export function planRivalDecision(
       programChanged: changedProgram,
       trainingRuns: rival.trainingRuns,
       eligibleResearchNodeIds:
-        serviceDoctrine.inferenceResearchPriority.filter(
+        (fundedResearch ? [] : serviceDoctrine.inferenceResearchPriority).filter(
           (nodeId) => canFocus(nodeId, rival.research.unlocked).ok,
         ),
       currentResearchFocusNodeId: rival.research.focusNodeId,
@@ -1329,7 +1406,13 @@ export function planRivalDecision(
   });
   const actions = retainCommerciallyBoundedPrices(
     composeRivalActions([
-      { source: 'funding', actions: fundingPlan.actions },
+      {
+        source: 'funding',
+        actions:
+          plannedObservation.resourceRules?.finance.mode === 'startup-rounds'
+            ? resourceFundingActions
+            : fundingPlan.actions,
+      },
       {
         source: 'service',
         actions: [...ladderPriceActions, ...servicePlan.actions],
@@ -1338,7 +1421,11 @@ export function planRivalDecision(
       { source: 'core', actions: corePlan.actions },
       {
         source: 'program',
-        actions: [...userDataPlan.actions, ...program],
+        actions: [
+          ...userDataPlan.actions,
+          ...resourceProgramActions,
+          ...program,
+        ],
       },
     ]),
     observation,
@@ -1356,7 +1443,11 @@ export function planRivalDecision(
   );
   const computeRationale = orderedUnits > 0 ? computePlan.rationale : '';
   const fundingRationale =
-    rival.pendingOffer ? fundingPlan.rationale : '';
+    resourceFundingActions.length > 0
+      ? `${rival.name} follows its v0.7 startup funding doctrine.`
+      : rival.pendingOffer
+        ? fundingPlan.rationale
+        : '';
 
   return {
     actions,
@@ -1368,6 +1459,7 @@ export function planRivalDecision(
       corePlan.rationale,
       userDataPlan.rationale,
       programNote(program),
+      programNote(resourceProgramActions),
     ]
       .filter(Boolean)
       .join(' '),
@@ -1395,8 +1487,14 @@ export function planRivalDecision(
       rationale: servicePlan.rationale,
     },
     funding: {
-      ruleId: fundingPlan.ruleId,
-      acted: fundingPlan.actions.length > 0,
+      ruleId:
+        plannedObservation.resourceRules?.finance.mode === 'startup-rounds'
+          ? 'v07-resource-doctrine'
+          : fundingPlan.ruleId,
+      acted:
+        plannedObservation.resourceRules?.finance.mode === 'startup-rounds'
+          ? resourceFundingActions.length > 0
+          : fundingPlan.actions.length > 0,
       ...(fundingPlan.evidenceDay !== undefined
         ? { evidenceDay: fundingPlan.evidenceDay }
         : {}),

@@ -146,7 +146,7 @@ function estimateRange(
     guidance.recommendedParameterCountB,
   );
   const tokenBalance = balanceFactor(
-    plan.tokenBudgetB,
+    plan.tokenBudgetB * positiveOr(lab.tokenEfficiency ?? 1, 1),
     guidance.recommendedTokenBudgetB,
   );
   const usefulComputeFraction = Math.sqrt(

@@ -8,6 +8,8 @@ import type {
   ResearchEffectId,
   ResearchEffectReadResult,
   ResearchEffectReader,
+  ResearchUnlockContribution,
+  ResearchUnlockReadResult,
   ResearchNumericEffectOperation,
   ResearchPortfolioState,
   ResearchProgram,
@@ -126,7 +128,10 @@ function canonicalProgramEffects(
   portfolio: Readonly<ResearchPortfolioState>,
 ): {
   readonly numeric: readonly CanonicalNumericEffect[];
-  readonly unlocked: ReadonlySet<ResearchEffectId>;
+  readonly unlocks: ReadonlyMap<
+    ResearchEffectId,
+    readonly ResearchUnlockContribution[]
+  >;
 } {
   const programs = new Map<string, Readonly<ResearchProgram>>();
   for (const program of portfolio.programs) {
@@ -138,7 +143,7 @@ function canonicalProgramEffects(
   }
 
   const numeric: CanonicalNumericEffect[] = [];
-  const unlocked = new Set<ResearchEffectId>();
+  const unlocks = new Map<ResearchEffectId, ResearchUnlockContribution[]>();
   const sourceEffects = new Set<string>();
   const facts = [...portfolio.effectFacts].sort(compareProgramFacts);
   for (const [index, fact] of facts.entries()) {
@@ -169,7 +174,15 @@ function canonicalProgramEffects(
     sourceEffects.add(sourceEffectKey);
 
     if (fact.effect.operation === 'unlock') {
-      unlocked.add(fact.effect.id);
+      const contribution = {
+        source: `research:${fact.sourceProgramId}`,
+        label: `${fact.effect.id} from ${fact.sourceProgramId}`,
+        completedDay: fact.completedDay,
+      };
+      unlocks.set(fact.effect.id, [
+        ...(unlocks.get(fact.effect.id) ?? []),
+        contribution,
+      ]);
       continue;
     }
     numeric.push({
@@ -185,8 +198,20 @@ function canonicalProgramEffects(
 
   return {
     numeric: deepFreeze(numeric),
-    unlocked,
+    unlocks,
   };
+}
+
+function unlockResult(
+  effectId: ResearchEffectId,
+  contributions: readonly ResearchUnlockContribution[],
+): ResearchUnlockReadResult {
+  requireEffectId(effectId);
+  return deepFreeze({
+    effectId,
+    unlocked: contributions.length > 0,
+    contributions: contributions.map((contribution) => ({ ...contribution })),
+  });
 }
 
 function exactContribution(
@@ -243,15 +268,58 @@ function readNumericEffects(
   });
 }
 
+/** Replays an effect explanation against a consumer-owned numeric bound.
+ * The effect source and configured value stay visible, while every applied
+ * amount reconciles to the value that the downstream rule can accept. */
+export function boundResearchEffectTrace(
+  trace: Readonly<ResearchEffectReadResult>,
+  minimum: number,
+  maximum: number,
+): ResearchEffectReadResult {
+  requireFiniteNonnegative(`${trace.effectId} minimum`, minimum);
+  requireFiniteNonnegative(`${trace.effectId} maximum`, maximum);
+  if (maximum < minimum) {
+    throw new RangeError(
+      `${trace.effectId} maximum must be greater than or equal to minimum.`,
+    );
+  }
+  let current = Math.min(maximum, Math.max(minimum, trace.before));
+  const contributions = trace.contributions.map((contribution) => {
+    const unbounded =
+      contribution.operation === 'multiply'
+        ? current * contribution.configuredValue
+        : current + contribution.configuredValue;
+    const target = Math.min(maximum, Math.max(minimum, unbounded));
+    const reconciled = exactContribution(current, target);
+    const bounded = {
+      ...contribution,
+      before: current,
+      amount: reconciled.amount,
+      after: reconciled.after,
+    };
+    current = reconciled.after;
+    return bounded;
+  });
+  return deepFreeze({
+    effectId: trace.effectId,
+    before: Math.min(maximum, Math.max(minimum, trace.before)),
+    contributions,
+    after: current,
+  });
+}
+
 /** Reads only effect facts that reconcile to completed funded programs. */
 export class ProgramResearchEffectReader implements ResearchEffectReader {
   readonly #numeric: readonly CanonicalNumericEffect[];
-  readonly #unlocked: ReadonlySet<ResearchEffectId>;
+  readonly #unlocks: ReadonlyMap<
+    ResearchEffectId,
+    readonly ResearchUnlockContribution[]
+  >;
 
   constructor(portfolio: Readonly<ResearchPortfolioState>) {
     const canonical = canonicalProgramEffects(portfolio);
     this.#numeric = canonical.numeric;
-    this.#unlocked = canonical.unlocked;
+    this.#unlocks = canonical.unlocks;
     Object.freeze(this);
   }
 
@@ -260,8 +328,11 @@ export class ProgramResearchEffectReader implements ResearchEffectReader {
   }
 
   isUnlocked(effectId: ResearchEffectId): boolean {
-    requireEffectId(effectId);
-    return this.#unlocked.has(effectId);
+    return this.readUnlock(effectId).unlocked;
+  }
+
+  readUnlock(effectId: ResearchEffectId): ResearchUnlockReadResult {
+    return unlockResult(effectId, this.#unlocks.get(effectId) ?? []);
   }
 }
 
@@ -321,7 +392,10 @@ function compareCanonicalEffects(
  * semantic mapping. It creates no program or completion records. */
 export class LegacyResearchEffectReader implements ResearchEffectReader {
   readonly #numeric: readonly CanonicalNumericEffect[];
-  readonly #unlocked: ReadonlySet<ResearchEffectId>;
+  readonly #unlocks: ReadonlyMap<
+    ResearchEffectId,
+    readonly ResearchUnlockContribution[]
+  >;
 
   constructor(
     snapshot: Readonly<LegacyResearchStateSnapshot>,
@@ -344,7 +418,10 @@ export class LegacyResearchEffectReader implements ResearchEffectReader {
       boundEffects.add(binding.effectId);
       return validateLegacyBinding(binding, snapshot);
     });
-    const unlocked = new Set<ResearchEffectId>();
+    const unlocks = new Map<
+      ResearchEffectId,
+      readonly ResearchUnlockContribution[]
+    >();
     for (const binding of bindings.unlocks) {
       requireEffectId(binding.effectId);
       if (binding.effectId !== UNLOCK_EFFECT_ID) {
@@ -356,12 +433,18 @@ export class LegacyResearchEffectReader implements ResearchEffectReader {
       }
       boundEffects.add(binding.effectId);
       if (unlockedNodes.has(binding.nodeId)) {
-        unlocked.add(binding.effectId);
+        unlocks.set(binding.effectId, [
+          {
+            source: `legacy:${binding.nodeId}`,
+            label: `${binding.effectId} from ${binding.nodeId}`,
+            completedDay: 0,
+          },
+        ]);
       }
     }
 
     this.#numeric = deepFreeze(numeric.sort(compareCanonicalEffects));
-    this.#unlocked = unlocked;
+    this.#unlocks = unlocks;
     Object.freeze(this);
   }
 
@@ -370,7 +453,10 @@ export class LegacyResearchEffectReader implements ResearchEffectReader {
   }
 
   isUnlocked(effectId: ResearchEffectId): boolean {
-    requireEffectId(effectId);
-    return this.#unlocked.has(effectId);
+    return this.readUnlock(effectId).unlocked;
+  }
+
+  readUnlock(effectId: ResearchEffectId): ResearchUnlockReadResult {
+    return unlockResult(effectId, this.#unlocks.get(effectId) ?? []);
   }
 }

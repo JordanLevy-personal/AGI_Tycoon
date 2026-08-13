@@ -386,6 +386,52 @@ describe('v0.7 actor-neutral research, talent, and finance policy', () => {
     ]);
   });
 
+  it('respects injected program and pending-hire limits before issuing commands', () => {
+    const sourceTalent = talent();
+    sourceTalent.pendingHires.push({
+      id: 'player-hire-0001',
+      domain: 'data',
+      headcount: 1,
+      arrivesDay: 31,
+      recruitingCost: 10,
+    });
+    const limits = {
+      maximumPrograms: 8,
+      maximumActivePrograms: 4,
+      maximumCashPerDay: 100,
+      maximumComputePerDay: 10,
+      maximumTalentCapacity: 10,
+      maximumPendingHires: 1,
+      maximumHeadcountPerDomain: 100,
+    } as ActorResearchTalentFinanceObservation['limits'];
+
+    expect(
+      planV07ResearchTalentFinance(
+        observation({ talent: sourceTalent, limits }),
+        { ...DOCTRINE, programs: [], funding: { earliestQuarterByStage: {} } },
+        new FounderControlOfferSelector(),
+      ),
+    ).toEqual([]);
+    expect(() =>
+      planV07ResearchTalentFinance(
+        observation({ limits }),
+        {
+          ...DOCTRINE,
+          programs: [
+            {
+              definitionId: 'architecture-recipes',
+              cashBudgetPerDay: 101,
+              computeBudgetPerDay: 4,
+              requestedTalentCapacity: 4,
+            },
+          ],
+          funding: { earliestQuarterByStage: {} },
+        },
+        new FounderControlOfferSelector(),
+      ),
+    ).toThrow(/cash budget.*maximum/i);
+  });
+
   it('opens later rounds only when the doctrine trigger fires and stops at growth', () => {
     expect(
       planV07ResearchTalentFinance(

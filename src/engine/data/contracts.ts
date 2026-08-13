@@ -1,3 +1,8 @@
+import type {
+  ResearchEffectReadResult,
+  ResearchEffectReader,
+} from '../research/contracts.js';
+
 export type DataProvenance =
   | 'licensed'
   | 'public'
@@ -113,6 +118,8 @@ export interface SyntheticDataInput {
   readonly availableCash: number;
   readonly curationStrength: number;
   readonly rules: SyntheticDataRules;
+  /** Optional funded-program reader supplied by the actor adapter. */
+  readonly researchEffects?: ResearchEffectReader;
 }
 
 export type SyntheticDataReasonCode =
@@ -137,6 +144,7 @@ export interface SyntheticDataOutcome {
   readonly outputTokensB: number;
   readonly outputQuality: number;
   readonly reasons: readonly SyntheticDataReason[];
+  readonly researchEffectTraces?: readonly ResearchEffectReadResult[];
 }
 
 export interface SyntheticDataModel {

@@ -11,6 +11,10 @@ import type {
   CapabilityRange,
   TrainingPlan,
 } from './training/contracts.js';
+import type {
+  ResearchEffectReadResult,
+  ResearchUnlockReadResult,
+} from './research/contracts.js';
 import type { DatasetIdentityEvidence } from './models/contracts.js';
 import type {
   TrainingAllocation,
@@ -148,6 +152,9 @@ export interface TrainingRun {
   datasetEvidence?: DatasetIdentityEvidence;
   allocation?: TrainingAllocation;
   checkpointRecord?: TrainingCheckpointRecord;
+  /** Action-time funded-research evidence. It stays fixed for this run. */
+  researchEffectTraces?: ResearchEffectReadResult[];
+  researchUnlockTraces?: ResearchUnlockReadResult[];
 }
 
 /** Daily multiplicative demand forces on one model; 1 = neutral. The UI

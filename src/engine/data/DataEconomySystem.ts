@@ -15,6 +15,7 @@ import type {
   DataRetention,
   SyntheticDataOutcome,
 } from './contracts.js';
+import type { ResearchEffectReader } from '../research/contracts.js';
 
 interface DataPolicyRecordBase {
   readonly day: number;
@@ -112,6 +113,7 @@ export interface DataEconomyActorResources {
     readonly available: boolean;
     readonly quality: number;
   }[];
+  readonly researchEffects?: ResearchEffectReader;
 }
 
 export interface SettleDataEconomyInput {
@@ -407,6 +409,7 @@ function settleSyntheticPrograms(
         availableCash: remainingCash,
         curationStrength,
         rules: input.rules.synthetic,
+        researchEffects: resources.researchEffects,
       });
       const sourceId = `synthetic:${program.id}`;
       const cashContribution: Contribution = {

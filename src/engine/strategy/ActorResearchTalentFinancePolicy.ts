@@ -47,11 +47,16 @@ export interface ActorResearchTalentFinanceObservation {
   readonly cash: number;
   readonly portfolio: Readonly<ResearchPortfolioState>;
   readonly talent: Readonly<AggregateTalentState>;
-  readonly capital: Readonly<CompanyCapitalState>;
+  /** Startup actors supply a cap table. Public incumbents omit it. */
+  readonly capital?: Readonly<CompanyCapitalState>;
   readonly definitions: readonly ResearchProgramDefinition[];
   readonly limits: {
     readonly maximumPrograms: number;
     readonly maximumActivePrograms: number;
+    readonly maximumCashPerDay?: number;
+    readonly maximumComputePerDay?: number;
+    readonly maximumTalentCapacity?: number;
+    readonly maximumPendingHires?: number;
     readonly maximumHeadcountPerDomain: number;
   };
 }
@@ -156,6 +161,11 @@ function validateInputs(
   if (doctrine.id.trim().length === 0) {
     throw new Error('Actor resource doctrine requires an id.');
   }
+  const boundedProgramInputs = [
+    ['cash budget', observation.limits.maximumCashPerDay],
+    ['compute budget', observation.limits.maximumComputePerDay],
+    ['talent request', observation.limits.maximumTalentCapacity],
+  ] as const;
   for (const program of doctrine.programs) {
     requireFiniteNonnegative(program.cashBudgetPerDay, 'Program cash budget');
     requireFiniteNonnegative(
@@ -166,9 +176,23 @@ function validateInputs(
       program.requestedTalentCapacity,
       'Program talent request',
     );
+    const programValues = [
+      program.cashBudgetPerDay,
+      program.computeBudgetPerDay,
+      program.requestedTalentCapacity,
+    ] as const;
+    boundedProgramInputs.forEach(([label, maximum], index) => {
+      if (maximum !== undefined && programValues[index]! > maximum) {
+        throw new RangeError(`Program ${label} exceeds its injected maximum.`);
+      }
+    });
   }
   for (const target of doctrine.talentTargets) {
-    requireFiniteNonnegative(target.headcount, 'Talent target');
+    if (!Number.isSafeInteger(target.headcount) || target.headcount < 0) {
+      throw new RangeError(
+        'Talent target must be a non-negative safe integer.',
+      );
+    }
   }
 }
 
@@ -185,6 +209,9 @@ function fundingActions(
   doctrine: ActorResearchTalentFinanceDoctrine,
   selector: FundingOfferSelector,
 ): { readonly actions: PlayerAction[]; readonly openOfferHandled: boolean } {
+  if (observation.capital === undefined) {
+    return { actions: [], openOfferHandled: false };
+  }
   const round = activeRound(observation.capital);
   if (round?.status === 'open') {
     const offerId = selector.select({ offers: round.offers });
@@ -302,6 +329,13 @@ function talentActions(
   observation: ActorResearchTalentFinanceObservation,
   doctrine: ActorResearchTalentFinanceDoctrine,
 ): PlayerAction[] {
+  if (
+    observation.limits.maximumPendingHires !== undefined &&
+    observation.talent.pendingHires.length >=
+      observation.limits.maximumPendingHires
+  ) {
+    return [];
+  }
   for (const target of doctrine.talentTargets) {
     const arrived =
       observation.talent.domains.find(({ domain }) => domain === target.domain)

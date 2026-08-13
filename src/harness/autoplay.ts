@@ -17,11 +17,18 @@ import { DISTRESSED_RUNWAY_QUARTERS } from '../engine/ai/RivalFundingResponse';
 import {
   CURRENT_RULESET_ID,
   DEFAULT_DIFFICULTY_ID,
+  resolveRuleset,
   type DifficultyId,
   type RulesetId,
 } from '../engine/core/rules';
+import { V07_RESEARCH_PROGRAM_DEFINITIONS } from '../engine/research/programCatalog';
 import { runDay } from '../engine/simulation';
-import { createInitialState } from '../engine/state';
+import { createInitialState, currentDay } from '../engine/state';
+import { planV07ResearchTalentFinance } from '../engine/strategy/ActorResearchTalentFinancePolicy';
+import {
+  createV07FundingOfferSelector,
+  v07ResourceProfileForHarnessPolicy,
+} from '../engine/strategy/V07ResourceDoctrines';
 import type { DataRetention } from '../engine/data/contracts';
 import type {
   DayResult,
@@ -33,6 +40,7 @@ import type {
   QuarterReport,
   RivalLifecycleStatus,
   RivalStrategy,
+  PlayerAction,
   Segment,
 } from '../engine/types';
 import {
@@ -130,6 +138,65 @@ export interface AutoplayFinalSummary {
    * contested again is a different game from one re-won every quarter. */
   quartersAtRank1: number;
   rivals: AutoplayRivalSummary[];
+}
+
+/**
+ * Daily v0.7 resource decisions are separate from the legacy quarterly
+ * identity clock. This lets a lab accept a published offer before it expires
+ * without changing any v0.6 policy cadence.
+ */
+export function v07AutoplayResourceActions(
+  state: Readonly<GameState>,
+  policyId: string,
+): readonly PlayerAction[] {
+  const profile = v07ResourceProfileForHarnessPolicy(policyId);
+  if (profile === undefined) return [];
+  const rules = resolveRuleset(state);
+  if (
+    rules.research.mode !== 'funded-programs' ||
+    rules.talent.mode !== 'aggregate' ||
+    rules.finance.mode !== 'startup-rounds' ||
+    state.research.portfolio === undefined ||
+    state.company.talent === undefined ||
+    state.company.capital === undefined
+  ) {
+    return [];
+  }
+  return planV07ResearchTalentFinance(
+    {
+      actorId: 'player',
+      day: currentDay(state),
+      quarter: state.quarter,
+      cash: state.company.cash,
+      portfolio: state.research.portfolio,
+      talent: state.company.talent,
+      capital: state.company.capital,
+      definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      limits: {
+        ...rules.research.fundedPrograms.limits,
+        maximumPendingHires: rules.talent.hiring.maximumPendingHires,
+        maximumHeadcountPerDomain:
+          rules.talent.hiring.maximumHeadcountPerDomain,
+      },
+    },
+    profile.doctrine,
+    createV07FundingOfferSelector(profile),
+  );
+}
+
+function policyActionsForRules(
+  state: Readonly<GameState>,
+  actions: readonly PlayerAction[],
+): PlayerAction[] {
+  if (resolveRuleset(state).research.mode !== 'funded-programs') {
+    return [...actions];
+  }
+  return actions.filter(
+    ({ type }) =>
+      type !== 'setResearchBudget' &&
+      type !== 'setResearchFocus' &&
+      type !== 'setResearchQueue',
+  );
 }
 
 /** What the one shared compute market did over the run. The shape of the
@@ -367,10 +434,14 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
   for (let day = 1; day <= days; day += 1) {
     // Scripted identities decide once per quarter, exactly like the balance
     // suite. Probes may ask for a daily clock; see `decidesDaily`.
-    const actions =
+    const scriptedActions =
       daily || state.dayOfQuarter === 1
         ? policy(state, state.quarter, last?.dayStats)
         : [];
+    const actions = [
+      ...policyActionsForRules(state, scriptedActions),
+      ...v07AutoplayResourceActions(state, options.policyId),
+    ];
     const result = runDay(state, actions);
     anomalies.push(
       ...scanDayForAnomalies({

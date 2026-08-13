@@ -4,6 +4,7 @@ import type {
   SyntheticDataOutcome,
   SyntheticDataReason,
 } from './contracts.js';
+import { boundResearchEffectTrace } from '../research/ResearchEffectReader.js';
 
 export type { SyntheticDataOutcome } from './contracts.js';
 
@@ -78,8 +79,19 @@ function settle(input: SyntheticDataInput): SyntheticDataOutcome {
     ? clamp(input.generator?.quality ?? 0, 0, maximumGeneratorQuality)
     : 0;
   const generatorFactor = generatorQuality / maximumGeneratorQuality;
+  const rawResearchEffectTrace = input.researchEffects?.read(
+    'data.synthetic-curation',
+    clamp(input.curationStrength, 0, maximumCurationStrength),
+  );
+  const researchEffectTrace = rawResearchEffectTrace
+    ? boundResearchEffectTrace(
+        rawResearchEffectTrace,
+        0,
+        maximumCurationStrength,
+      )
+    : undefined;
   const curationStrength = clamp(
-    input.curationStrength,
+    researchEffectTrace?.after ?? input.curationStrength,
     0,
     maximumCurationStrength,
   );
@@ -119,6 +131,9 @@ function settle(input: SyntheticDataInput): SyntheticDataOutcome {
     outputTokensB,
     outputQuality,
     reasons,
+    ...(researchEffectTrace?.contributions.length
+      ? { researchEffectTraces: Object.freeze([researchEffectTrace]) }
+      : {}),
   });
 }
 

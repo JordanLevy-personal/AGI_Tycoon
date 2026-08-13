@@ -60,11 +60,24 @@ export interface ResearchEffectReadResult {
   readonly after: number;
 }
 
+export interface ResearchUnlockContribution {
+  readonly source: string;
+  readonly label: string;
+  readonly completedDay: number;
+}
+
+export interface ResearchUnlockReadResult {
+  readonly effectId: ResearchEffectId;
+  readonly unlocked: boolean;
+  readonly contributions: readonly ResearchUnlockContribution[];
+}
+
 /** Consumers need one numeric projection and one feature query, independent of
  * whether legacy nodes or funded programs supplied the research. */
 export interface ResearchEffectReader {
   read(effectId: ResearchEffectId, base: number): ResearchEffectReadResult;
   isUnlocked(effectId: ResearchEffectId): boolean;
+  readUnlock(effectId: ResearchEffectId): ResearchUnlockReadResult;
 }
 
 /** Narrow structural view of the existing ResearchState. This avoids a

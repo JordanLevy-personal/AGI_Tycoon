@@ -31,6 +31,7 @@ export interface RivalFundingResponseInput {
 }
 
 export type RivalFundingResponseRule =
+  | 'v07-resource-doctrine'
   | 'no-pending-offer'
   | 'no-causal-quarter-evidence'
   | 'invalid-quarter-evidence'

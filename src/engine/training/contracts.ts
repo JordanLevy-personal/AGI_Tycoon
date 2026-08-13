@@ -1,3 +1,5 @@
+import type { ResearchEffectReadResult } from '../research/contracts.js';
+
 export type BenchmarkId =
   | 'knowledge'
   | 'reasoning'
@@ -40,11 +42,15 @@ export interface CapabilityRange {
   readonly p90: BenchmarkVector;
   readonly confidence: number;
   readonly reasons: readonly ProjectionReason[];
+  /** Exact completed-program inputs used by this projection. */
+  readonly researchEffectTraces?: readonly ResearchEffectReadResult[];
 }
 
 export interface LabCapabilities {
   readonly algorithmicEfficiency: number;
   readonly dataQuality: number;
+  /** Effective training tokens per selected token. Neutral when absent. */
+  readonly tokenEfficiency?: number;
 }
 
 export interface ComputeOptimalRules {

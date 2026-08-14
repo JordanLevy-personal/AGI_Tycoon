@@ -360,6 +360,57 @@ differently. The next depth comes from:
    findings before the next balance pass.
 
 ## Queued
+- **Readable charts as a core game language** (Jordan 2026-08-14; future UI
+  iterations, do not interrupt the active v0.7 matrix) — every system that
+  changes over time should expose the trend or comparison that helps the
+  player make a decision. The first missing view is the v0.6 user lifecycle:
+  chart users added, switched in/out, churned, active today, WAU, and MAU over
+  time, with segment and product filters. Follow with paid-API versus
+  subscription customers, served tokens, revenue, and margin; research
+  progress and bottlenecks; runway/burn/valuation/ownership; compute
+  price/supply/utilization; and useful rival comparisons. Use bounded,
+  canonical presentation history or telemetry, never React-side simulation
+  math. Architecture: a small `ChartSeriesSource<TContext>` interface returns
+  immutable `ChartSeries`, `ChartPoint { day, value }`, and `ChartAnnotation`
+  records; domain sources such as `UserLifecycleSeriesSource` and
+  `FinanceSeriesSource` own mapping only. One reusable accessible chart surface
+  renders those records with a table/text fallback, shared event markers,
+  useful empty states, and responsive geometry. This keeps each source single-
+  purpose, makes sources substitutable, and lets the UI depend on a small
+  chart DTO instead of engine internals. Add a chart to a vertical slice when
+  historical context materially improves the decision; otherwise record why
+  it is deferred.
+- **Spectator mode** (Jordan 2026-08-14; future iteration) — allow a player to
+  start a seeded game and only observe: play/pause, single-day step, speed
+  controls, follow any lab, filter the event spine, open charts and lab
+  profiles, and save/reload or replay the same deterministic run. Spectating
+  must not create a second simulation path. Model it as
+  `PlayerControlMode = 'interactive' | 'spectator'`; a
+  `SpectatorSessionController` owns clock and selected view only, while a
+  substitutable `ActorDecisionPolicy` supplies the observed player seat's
+  canonical actions and `runDay` remains the sole state transition. A readonly
+  `SpectatorViewState` projects public actor facts, events, and chart series.
+  Save and telemetry identity include control mode, seed, and policy. The UI
+  hides mutation controls in spectator mode but never hides explanations.
+- **Distinct API access and multi-model subscription bundles** (Jordan
+  2026-08-14; future monetization iteration) — v0.6 already has immutable
+  `paid-api` and `enterprise-contract` plan kinds, but both live in one
+  single-model subscription-plan record. Split the product concepts without
+  breaking saved terms. Use a discriminated `CommercialProduct` union with
+  `MeteredApiProduct` (model-specific usage price and rate limit) and
+  `SubscriptionBundle` (recurring fee, term, data policy, and
+  `SubscriptionModelQuota[]`). Each quota names one model and its token
+  allowance, overage rule, and optional rate cap, so one subscription can
+  bundle several models. Keep customer/account enrollment separate from the
+  product definition so API-paying customers and subscription customers are
+  counted and charted separately. A small injected `ServingCostEstimator`
+  returns immutable per-model and total estimates for tokens, GPU demand,
+  serving cost, capacity risk, and expected margin. Plan creation must show
+  every model quota plus the estimated total cost of serving all included
+  tokens before the canonical publish action is enabled. Metered and recurring
+  billing implementations stay substitutable behind a focused billing
+  contract; allocation, billing, and UI projection do not duplicate one
+  another's laws.
 - **~~Balance pass 2 evidence (Jordan playtest 2026-07-28)~~ — ADDRESSED
   2026-07-29.** All six observations answered in one cycle; full before/after
   in docs/design/deeper-replayable-plan.md, "Balance pass 2". Headlines:
@@ -611,7 +662,6 @@ differently. The next depth comes from:
   the main flow, and simulation controls remain sticky while scrolling.
   Revisit the broader tab layout / information architecture after another
   full-run review.
-- **Subscription plans + rate limits** — post-MVP monetization layer.
 - **TAM eras via events** — paused with event cards; revisit after the core
   simulation can produce legible booms and winters through player and rival
   behavior rather than using them as the primary source of run variance.

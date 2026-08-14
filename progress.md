@@ -1,5 +1,23 @@
 Original prompt: Turn AGI Tycoon into a deeper, more legible, and more replayable management game. First verify the current repo and existing telemetry. Playtest systematically, identify the biggest simulation, balance, UX, pacing, and strategy problems, then complete repeated improvement cycles. Each cycle must implement a coherent change, add or update tests, run automated validation, conduct a browser playtest, and compare the result against the previous version. Continue until the game has several viable strategies, meaningful failure states, good onboarding, and a polished full run. You may push to a separate worktree that is your own experimental branch, but do not push to main without asking me, i will want to test it myself. I would also like us to focus on making the other company AIs in the game function as autonomous agents, meaning they can take all the same actions as a human can but as an AI, and they should be more competitive than they currently are. and ignore any skills about agent kanban, we will not be using that for now
 
+### Product-direction queue expansion — 2026-08-14
+
+- Jordan made readable charts a core product principle for the remaining game,
+  not optional polish. The persistent goal and its checked-in source now
+  require decision-useful time-series or comparison charts, pure canonical
+  chart projections, accessible fallbacks, and responsive browser evidence.
+  The first named gap is the v0.6 user lifecycle: acquisition, switching,
+  churn, active users, WAU, MAU, and customer/product mix over time.
+- `docs/ideas.md` now queues spectator mode and a richer commercial product
+  model. Spectator mode reuses the deterministic engine and canonical policy
+  actions. Commercial products separate metered API customers from recurring
+  subscription customers, allow one subscription to carry per-model token
+  quotas, and require a per-model plus total serving-cost estimate during plan
+  creation.
+- This is a direction-only update. No engine, UI, schema, balance, or test
+  source changed, and the active v0.7 evidence work continues on its existing
+  course.
+
 ## Workstream
 
 - Experimental branch: `codex/agi-autonomous-rivals`

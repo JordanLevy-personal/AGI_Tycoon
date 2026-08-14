@@ -27,6 +27,14 @@ resulting lab to enter or resist an intelligence takeoff. Rivals must use the
 same core systems. Safe AGI, unsafe AGI, rival AGI, durable company success,
 and financial failure must all be possible and explained.
 
+Readable charts are a core game language, not a late polish task. When a
+mechanic changes through time, give the player a clear trend or comparison
+chart backed by canonical state or telemetry. The user system must show user
+acquisition, churn, active users, WAU/MAU, and customer/product mix over time;
+later mechanics need the charts that make their decisions legible. Use pure
+view projections, shared event markers, accessible text or table equivalents,
+and responsive layouts. React must not reimplement simulation or billing law.
+
 Prioritize aggregate talent. Define a small `TalentProvider` contract and ship
 an aggregate implementation before the named-employee game. Named employees,
 employee loyalty, and poaching are a later substitutable provider. Implement
@@ -42,6 +50,10 @@ Preserve these non-negotiable constraints:
 - Use only the seeded random generator for simulation variance.
 - Preserve the attribution invariant for every traced metric:
   `before + sum(contributions) = after`.
+- Treat charts as part of acceptance, not optional decoration. Each
+  player-visible slice must identify the history or comparison that the player
+  needs, chart it when a time series materially improves a decision, and test
+  its data mapping, empty state, accessibility, and responsive rendering.
 - Route player and rival decisions through canonical actions. Do not let a
   policy mutate state or receive hidden capability, money, users, compute, or
   research progress.
@@ -83,7 +95,9 @@ For every vertical slice:
 1. Read and update `docs/ideas.md`.
 2. Write acceptance examples and the domain contract.
 3. Add the failing tests and confirm the intended failure.
-4. Implement the smallest complete player-visible slice.
+4. Implement the smallest complete player-visible slice. When the mechanic
+   changes over time, include its readable chart or record a scoped reason to
+   defer it.
 5. Add attribution, telemetry, save migration, and rival behavior as required.
 6. Run focused tests and the complete suite.
 7. Run build, lint, telemetry-catalog parse, and diff checks.
@@ -119,9 +133,9 @@ Do not mark this goal complete until all feature-complete conditions in
 `docs/design/finish-game-program.md` are true. In particular, the complete
 twelve-quarter game, all required systems, all ending families, all difficulty
 presets, save migrations, telemetry, seeded balance matrix, full automated
-gates, browser paths, accessibility checks, performance checks, and current
-documentation must pass. Near-completion, a low budget, or one successful run
-is not completion.
+gates, browser paths, readable major-domain charts, accessibility checks,
+performance checks, and current documentation must pass. Near-completion, a
+low budget, or one successful run is not completion.
 
 Start with v0.3.1. Verify the experimental worktree is clean and based on
 `v0.3.0`. Write the save/ruleset/kernel contracts and their Red tests before
@@ -141,4 +155,3 @@ When the goal is genuinely complete, provide:
 - a list of any stretch items left for v1.0;
 - the exact proposed merge range into `main`;
 - an explicit request for Jordan's approval before merge or push.
-

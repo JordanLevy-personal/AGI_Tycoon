@@ -11,6 +11,7 @@ import { createInitialState } from '../../src/engine/state';
 import {
   CURRENT_RULESET_ID,
   DEFAULT_DIFFICULTY_ID,
+  LEGACY_V06_RULESET_ID,
 } from '../../src/engine/core/rules';
 import legacyV05TelemetryFixture from '../fixtures/telemetry/v0.5.0-alpha.1.json';
 import { V06_STREAM_NAMES } from './user-data-fixtures';
@@ -225,13 +226,17 @@ describe('telemetry schema boundary', () => {
   });
 
   it('archives a different-game session and starts a current run', async () => {
+    const legacyV06Payload = {
+      ...payload,
+      rulesetId: LEGACY_V06_RULESET_ID,
+    };
     const mismatched = {
       schemaVersion: TELEMETRY_SCHEMA_VERSION,
-      gameVersion: '0.3.0',
+      gameVersion: '0.6.0-alpha.1',
       runId: payload.runId,
-      rulesetId: payload.rulesetId,
+      rulesetId: LEGACY_V06_RULESET_ID,
       difficultyId: payload.difficultyId,
-      payload,
+      payload: legacyV06Payload,
     };
     installGameAndTelemetry(mismatched);
 

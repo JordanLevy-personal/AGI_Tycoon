@@ -46,7 +46,7 @@
           "type": "string",
           "source": "GameState.rulesetId -> TelemetrySession.rulesetId -> runs.ruleset_id",
           "implemented": true,
-          "rationale": "Identifies the immutable economic-law registry used by the run so analysis never mixes legacy v0.3.1 through v0.5 behavior with current v0.6 behavior."
+          "rationale": "Identifies the immutable economic-law registry used by the run so analysis never mixes legacy v0.3.1 through v0.6 behavior with current v0.7 behavior."
         },
         {
           "name": "difficultyId",

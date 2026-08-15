@@ -1854,3 +1854,39 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   quota check. No save, telemetry, balance, or UI implementation changed during
   the matrix. Catalog version 16 now records planned, unimplemented
   `storageWriteEvents` so the later workstream has an exact raw-data contract.
+
+### v0.7 current-rules and public-version switch — 2026-08-14
+
+- Red-first identity contracts required game `0.7.0-alpha.1`, current ruleset
+  `v0.7.0`, the v0.7 base-law alias, a fresh v0.7 game, matching package and
+  lockfile versions, and default autoplay with daily v0.7 resource evidence.
+  The first focused run recorded four intended failures: current game/rules
+  identity was still v0.6 in the core, fresh save, and autoplay paths. Explicit
+  v0.6 compatibility was Green before the switch.
+- `CURRENT_RULESET_ID` and `CURRENT_BASE_RULESET` now select the deeply frozen
+  v0.7 record. `GAME_VERSION`, `package.json`, and both lockfile identities are
+  `0.7.0-alpha.1`; save and telemetry schemas remain 5. Explicit v0.6
+  resolution still uses `LEGACY_V06_RULESET` directly, so future current aliases
+  cannot alter archived replay. Fresh state, UI `newGame`, telemetry, autoplay,
+  and CLI omission now resolve v0.7. Sparse archived autoplay reports remain
+  hard-pinned to v0.6.
+- The small quarter-only `playGame` strategy harness is now explicitly frozen
+  to v0.6 because all of its callers are historical Cycle 2/4 regressions and
+  it has no daily resource-policy identity. Current v0.7 certification uses
+  `runAutoplay`, which composes the shared daily research, talent, finance, and
+  compute-resource actions. A contract protects that boundary rather than
+  silently running an incomplete v0.7 path.
+- Legacy schema fixtures that previously borrowed the default fresh-state
+  builder now request v0.6 explicitly before removing or corrupting historical
+  fields. Telemetry contracts require current v0.7 identity, preserve the
+  frozen v0.6 schema-five rollover, and prove that an older game session is
+  archived instead of resumed under the new build. The stale user/data
+  rejection text now describes the actual capability gate rather than claiming
+  the actions require exactly v0.6.
+- Focused Green is 21 files and 150 tests across current/legacy core identity,
+  state initialization, CLI defaults, save migrations, schema-five native and
+  legacy replay, telemetry version/plugin/sync identity, and UI presentation
+  persistence. The direct switch set is 6 files/28 tests Green; telemetry
+  identity is 3 files/26 tests Green; TypeScript, JSON parsing, and whitespace
+  checks are Green. The full serial suite, v0.7 performance gate, bundled
+  browser pass, tracked release evidence, and annotated tag remain required.

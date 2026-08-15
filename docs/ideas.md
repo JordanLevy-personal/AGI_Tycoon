@@ -128,10 +128,10 @@ differently. The next depth comes from:
    Frozen v0.6 rules keep the old node law. Design and source study:
    `docs/design/v0.7-research-talent-finance.md`. The pure provider,
    allocation, hiring, program-command, daily-settlement, compute-allocation,
-   and effect-reader seams are Green. Selectable v0.7 rules and detached
-   player/rival opening state are integrated without changing the v0.6
-   default. Schema-five migration and native nonempty lifecycle validation are
-   Green. The shared player/rival executor now owns program controls, aggregate
+   and effect-reader seams are Green. V0.7 is now the current new-game
+   default; explicit v0.6 rules and detached legacy replay remain frozen.
+   Schema-five migration and native nonempty lifecycle validation are Green.
+   The shared player/rival executor now owns program controls, aggregate
    hiring, and startup-round actions with exact cash traces and legacy-mode
    rejection. The actor-neutral daily adapter now matures hires, books salary,
    allocates only compute left after training and serving protection, assigns

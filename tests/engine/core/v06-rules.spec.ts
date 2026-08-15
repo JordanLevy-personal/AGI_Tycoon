@@ -1,17 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CURRENT_BASE_RULESET,
-  CURRENT_RULESET_ID,
   DIFFICULTY_PRESETS,
   LEGACY_V05_RULESET_ID,
+  LEGACY_V06_RULESET,
+  LEGACY_V06_RULESET_ID,
   resolveRuleset,
   type DifficultyId,
 } from '../../../src/engine/core/rules';
-import {
-  GAME_VERSION,
-  SAVE_SCHEMA_VERSION,
-  TELEMETRY_SCHEMA_VERSION,
-} from '../../../src/version';
 
 const DIFFICULTIES = [
   'founder',
@@ -28,18 +23,16 @@ function expectDeepFrozen(value: unknown): void {
 }
 
 describe('v0.6 release and rules identity', () => {
-  it('keeps the v0.6 gameplay identity while save migration advances independently', () => {
-    expect(GAME_VERSION).toBe('0.6.0-alpha.1');
-    expect(SAVE_SCHEMA_VERSION).toBe(5);
-    expect(TELEMETRY_SCHEMA_VERSION).toBe(5);
-    expect(CURRENT_RULESET_ID).toBe('v0.6.0');
+  it('keeps the frozen v0.6 gameplay identity explicitly resolvable', () => {
+    expect(LEGACY_V06_RULESET_ID).toBe('v0.6.0');
+    expect(LEGACY_V06_RULESET.id).toBe(LEGACY_V06_RULESET_ID);
   });
 
   it.each(DIFFICULTIES)(
     'enables deeply frozen user and data-economy rules for %s',
     (difficultyId) => {
       const rules = resolveRuleset({
-        rulesetId: CURRENT_RULESET_ID,
+        rulesetId: LEGACY_V06_RULESET_ID,
         difficultyId,
       });
 
@@ -72,14 +65,14 @@ describe('v0.6 release and rules identity', () => {
     expectDeepFrozen(legacy);
   });
 
-  it('resolves all difficulty overlays without mutating the current base or another overlay', () => {
-    const baseBefore = structuredClone(CURRENT_BASE_RULESET);
+  it('resolves all difficulty overlays without mutating the frozen v0.6 base or another overlay', () => {
+    const baseBefore = structuredClone(LEGACY_V06_RULESET);
     const resolved = DIFFICULTIES.map((difficultyId) =>
-      resolveRuleset({ rulesetId: CURRENT_RULESET_ID, difficultyId }),
+      resolveRuleset({ rulesetId: LEGACY_V06_RULESET_ID, difficultyId }),
     );
     const snapshots = resolved.map((rules) => structuredClone(rules));
 
-    expect(CURRENT_BASE_RULESET).toEqual(baseBefore);
+    expect(LEGACY_V06_RULESET).toEqual(baseBefore);
     expect(new Set(resolved).size).toBe(DIFFICULTIES.length);
     for (const [index, rules] of resolved.entries()) {
       expect(rules).toEqual(snapshots[index]);

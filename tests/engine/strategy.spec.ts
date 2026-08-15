@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OPERATING_COLLAPSE_TRUST_THRESHOLD } from '../../src/engine/constants';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import { evaluateEnding } from '../../src/engine/endings';
 import {
   cheapPolicy,
@@ -36,6 +37,12 @@ function report(name: string, run: ReturnType<typeof playGame>) {
   }
   console.log('ending:', JSON.stringify(endingFor(run)));
 }
+
+it('keeps this historical strategy regression harness on explicit v0.6 laws', () => {
+  expect(playGame(doNothingPolicy, 0).state.rulesetId).toBe(
+    LEGACY_V06_RULESET_ID,
+  );
+});
 
 describe('all four strategies are viable', {
   timeout: FULL_GAME_TIMEOUT_MS,

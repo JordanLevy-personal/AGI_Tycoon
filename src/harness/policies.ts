@@ -2,7 +2,11 @@ import {
   GAME_LENGTH_QUARTERS,
   RESEARCH_DOLLARS_PER_POINT,
 } from '../engine/constants';
-import { V07_RULESET_ID, resolveRuleset } from '../engine/core/rules';
+import {
+  LEGACY_V06_RULESET_ID,
+  V07_RULESET_ID,
+  resolveRuleset,
+} from '../engine/core/rules';
 
 import { runDay } from '../engine/simulation';
 import { createInitialState, currentDay } from '../engine/state';
@@ -45,7 +49,12 @@ export function playGame(
   policy: Policy,
   quarters = GAME_LENGTH_QUARTERS,
 ): { state: GameState; log: PlaythroughQuarter[] } {
-  let state = createInitialState(7);
+  // This small quarter-driven harness freezes the historical v0.6 strategy
+  // regression. Current v0.7 certification uses runAutoplay, whose daily
+  // resource hook composes research, talent, and finance actions.
+  let state = createInitialState(7, {
+    rulesetId: LEGACY_V06_RULESET_ID,
+  });
   state = { ...state, eventsEnabled: false }; // deterministic balance check
   const log: PlaythroughQuarter[] = [];
   let lastDay: DayStats | undefined;

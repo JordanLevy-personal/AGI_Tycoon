@@ -57,7 +57,7 @@ export const LEGACY_V04_RULESET_ID: RulesetId = 'v0.4.0';
 export const LEGACY_V05_RULESET_ID: RulesetId = 'v0.5.0';
 export const LEGACY_V06_RULESET_ID: RulesetId = 'v0.6.0';
 export const V07_RULESET_ID: RulesetId = 'v0.7.0';
-export const CURRENT_RULESET_ID: RulesetId = 'v0.6.0';
+export const CURRENT_RULESET_ID: RulesetId = V07_RULESET_ID;
 export const DEFAULT_DIFFICULTY_ID: DifficultyId = 'challenger';
 
 export interface MarketRules {
@@ -1198,7 +1198,7 @@ export const LEGACY_V06_RULESET: Ruleset = freezeRuleset({
   dataEconomy: { ...DATA_ECONOMY_RULES, enabled: true },
 });
 
-/** Selectable v0.7 laws. They are not the default until central wiring is Green. */
+/** Current v0.7 research, talent, and finance laws. */
 export const V07_BASE_RULESET: Ruleset = freezeRuleset({
   ...LEGACY_V06_RULESET,
   id: V07_RULESET_ID,
@@ -1219,8 +1219,8 @@ export const V07_BASE_RULESET: Ruleset = freezeRuleset({
   },
 });
 
-/** Compatibility name retained while v0.6 remains the new-game default. */
-export const CURRENT_BASE_RULESET = LEGACY_V06_RULESET;
+/** Base laws used by new games and rule-defaulted pure helpers. */
+export const CURRENT_BASE_RULESET = V07_BASE_RULESET;
 
 export const LEGACY_V031_RULESET = BASE_RULESET;
 

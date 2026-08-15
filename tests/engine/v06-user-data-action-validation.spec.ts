@@ -247,7 +247,7 @@ describe('v0.6 shared user and data action validation', () => {
 
     for (const action of actions) {
       const result = applyActions(legacy, [action]);
-      const warning = `${action.type} rejected: v0.6 user and data actions require ruleset v0.6.0`;
+      const warning = `${action.type} rejected: user and data actions require an enabled user and data economy`;
       expect(result.warnings).toEqual([warning]);
       expect(result.actorActions[0]).toEqual({
         actorId: 'player',

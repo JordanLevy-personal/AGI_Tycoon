@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import {
+  LEGACY_V06_RULESET_ID,
+  V07_RULESET_ID,
+} from '../../src/engine/core/rules';
 import { applyActions, runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type { PlayerAction } from '../../src/engine/types';
@@ -51,12 +55,12 @@ function advance(state: ReturnType<typeof createInitialState>, days: number) {
 }
 
 describe('current save schema model-laboratory state', () => {
-  it('publishes v0.6 with schema 5 and initializes durable actor sequences', () => {
+  it('publishes v0.7 with schema 5 and initializes durable actor sequences', () => {
     const state = createInitialState(53_001);
 
-    expect(GAME_VERSION).toBe('0.6.0-alpha.1');
+    expect(GAME_VERSION).toBe('0.7.0-alpha.1');
     expect(SAVE_SCHEMA_VERSION).toBe(5);
-    expect(state.rulesetId).toBe('v0.6.0');
+    expect(state.rulesetId).toBe(V07_RULESET_ID);
     expect(state.nextTrainingRunSequence).toBe(1);
     expect(state.rivals.every((rival) => rival.nextTrainingRunSequence === 1)).toBe(
       true,
@@ -112,8 +116,10 @@ describe('current save schema model-laboratory state', () => {
     );
   });
 
-  it('rejects a current schema state without durable actor sequences', () => {
-    const state = createInitialState(53_004);
+  it('rejects a legacy schema state without durable actor sequences', () => {
+    const state = createInitialState(53_004, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     delete (state as Partial<typeof state>).nextTrainingRunSequence;
 
     expect(() =>

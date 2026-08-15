@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CURRENT_BASE_RULESET,
   CURRENT_RULESET_ID,
   DIFFICULTY_PRESETS,
   LEGACY_V06_RULESET,
   LEGACY_V06_RULESET_ID,
   resolveRuleset,
+  V07_BASE_RULESET,
   V07_RULESET_ID,
 } from '../../../src/engine/core/rules';
 import { TALENT_DOMAINS } from '../../../src/engine/talent/contracts';
@@ -18,8 +20,9 @@ function expectDeepFrozen(value: unknown): void {
 }
 
 describe('v0.7 versioned research, talent, and finance laws', () => {
-  it('keeps v0.6 as the default until the full vertical slice is integrated', () => {
-    expect(CURRENT_RULESET_ID).toBe('v0.6.0');
+  it('makes the fully integrated v0.7 laws the current default', () => {
+    expect(CURRENT_RULESET_ID).toBe(V07_RULESET_ID);
+    expect(CURRENT_BASE_RULESET).toBe(V07_BASE_RULESET);
     expect(LEGACY_V06_RULESET_ID).toBe('v0.6.0');
 
     const legacy = resolveRuleset(LEGACY_V06_RULESET_ID, 'challenger');

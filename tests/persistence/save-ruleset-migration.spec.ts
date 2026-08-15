@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   LEGACY_V031_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
 } from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
@@ -12,7 +13,9 @@ import { GAME_VERSION, SAVE_SCHEMA_VERSION } from '../../src/version';
 import legacyV030Fixture from '../fixtures/saves/v0.3.0.json';
 
 function v031State(seed: number) {
-  const state = createInitialState(seed);
+  const state = createInitialState(seed, {
+    rulesetId: LEGACY_V06_RULESET_ID,
+  });
   delete (state as Partial<typeof state>).rulesetId;
   delete (state as Partial<typeof state>).difficultyId;
   return state;
@@ -116,8 +119,10 @@ describe('current save schema ruleset identity', () => {
     expect(restored.state.difficultyId).toBe('frontier');
   });
 
-  it('rejects a current schema save whose state omits its identity', () => {
-    const state = createInitialState(4_041);
+  it('rejects a legacy schema save whose state omits its identity', () => {
+    const state = createInitialState(4_041, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     delete (state as Partial<typeof state>).rulesetId;
     delete (state as Partial<typeof state>).difficultyId;
 
@@ -129,8 +134,10 @@ describe('current save schema ruleset identity', () => {
   it.each([
     ['ruleset', { rulesetId: 'unknown-ruleset', difficultyId: 'challenger' }],
     ['difficulty', { rulesetId: 'v0.4.0', difficultyId: 'impossible' }],
-  ])('rejects an invalid current %s identity', (_label, identity) => {
-    const state = createInitialState(4_042);
+  ])('rejects an invalid legacy-schema %s identity', (_label, identity) => {
+    const state = createInitialState(4_042, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     Object.assign(state, identity);
 
     expect(() => migrateSave(schemaTwoSave(state))).toThrow(

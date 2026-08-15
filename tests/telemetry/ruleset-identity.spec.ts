@@ -7,6 +7,7 @@ import {
 } from '../../telemetry/plugin';
 import {
   LEGACY_V031_RULESET_ID,
+  V07_RULESET_ID,
   type DifficultyId,
 } from '../../src/engine/core/rules';
 import {
@@ -138,12 +139,12 @@ describe('telemetry ruleset identity across schemas', () => {
     );
 
     expect(exported.schemaVersion).toBe(TELEMETRY_SCHEMA_VERSION);
-    expect(exported.payload.rulesetId).toEqual(expect.any(String));
+    expect(exported.payload.rulesetId).toBe(V07_RULESET_ID);
     expect(exported.payload.difficultyId).toBe('frontier');
     expect(exported.rulesetId).toBe(exported.payload.rulesetId);
     expect(exported.difficultyId).toBe('frontier');
     expect(stored.payload).toMatchObject({
-      rulesetId: exported.payload.rulesetId,
+      rulesetId: V07_RULESET_ID,
       difficultyId: 'frontier',
     });
   });

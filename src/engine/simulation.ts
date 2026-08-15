@@ -892,7 +892,7 @@ function _requireUserDataActions(
   if (rules.users.enabled && rules.dataEconomy.enabled) return true;
   _warn(
     state,
-    `${actionType} rejected: v0.6 user and data actions require ruleset v0.6.0`,
+    `${actionType} rejected: user and data actions require an enabled user and data economy`,
   );
   return false;
 }

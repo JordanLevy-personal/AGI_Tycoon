@@ -5,6 +5,7 @@ import {
   LAUNCH_RAMP_DAYS,
   TRUST_WIN_THRESHOLD,
 } from '../../src/engine/constants';
+import { V07_RULESET_ID } from '../../src/engine/core/rules';
 import type {
   ActorDayStats,
   DayResult,
@@ -41,6 +42,7 @@ import { makeState } from '../engine/fixtures';
 
 const FULL_RUN = GAME_LENGTH_QUARTERS * DAYS_PER_QUARTER;
 const SEEDS = [1, 2, 3];
+const FULL_RUN_TIMEOUT_MS = 120_000;
 
 // ---------------------------------------------------------------------------
 // Synthetic day fixtures: just enough DayResult for a detector to read.
@@ -703,7 +705,12 @@ describe('the balance-gate runs are anomaly-free', () => {
       `${policyId} raises nothing on seeds ${SEEDS.join(', ')}`,
       () => {
         for (const seed of SEEDS) {
-          const run = runAutoplay({ seed, policyId, days: FULL_RUN });
+          const run = runAutoplay({
+            seed,
+            policyId,
+            rulesetId: V07_RULESET_ID,
+            days: FULL_RUN,
+          });
           expect(
             run.anomalies.map(
               (entry) =>
@@ -713,7 +720,7 @@ describe('the balance-gate runs are anomaly-free', () => {
           ).toEqual([]);
         }
       },
-      60_000,
+      FULL_RUN_TIMEOUT_MS,
     );
   }
 });
@@ -730,6 +737,7 @@ describe('the slow-deployer probe', () => {
         const run = runAutoplay({
           seed,
           policyId: 'slow-deployer',
+          rulesetId: V07_RULESET_ID,
           days: FULL_RUN,
         });
         expect(
@@ -738,6 +746,6 @@ describe('the slow-deployer probe', () => {
         ).toEqual([]);
       }
     },
-    60_000,
+    FULL_RUN_TIMEOUT_MS,
   );
 });

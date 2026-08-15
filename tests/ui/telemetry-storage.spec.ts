@@ -255,6 +255,7 @@ describe('per-tab telemetry persistence', () => {
 
     const localOnly = new MemoryStorage();
     vi.unstubAllGlobals();
+    vi.stubGlobal('sessionStorage', undefined);
     vi.stubGlobal('localStorage', localOnly);
     vi.resetModules();
     const localBacked = await import('../../src/ui/store');
@@ -263,6 +264,8 @@ describe('per-tab telemetry persistence', () => {
     expect(localOnly.getItem(TELEMETRY_KEY)).not.toBeNull();
 
     vi.unstubAllGlobals();
+    vi.stubGlobal('sessionStorage', undefined);
+    vi.stubGlobal('localStorage', undefined);
     vi.resetModules();
     const volatile = await import('../../src/ui/store');
     const initial = JSON.parse(

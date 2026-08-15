@@ -1796,3 +1796,61 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   run all four five-seed shards plus the exact 540-artifact audit. The three
   failed matrix roots remain immutable and are not reused. No current-rules
   switch, version change, prerelease tag, or release claim occurs first.
+
+### v0.7 fourth frozen matrix and queued playtest findings — 2026-08-14
+
+- The fourth immutable matrix is retained at
+  `/Users/jordanlevy/Documents/Codex/2026-08-14/agi-tycoon-v07-final-matrix-a04`
+  from exact commit `82c0c24cfb58532c02163649c268ed50b1a46906`, tree
+  `d45cd3018a95520764372916486171d1d024c117`, and package-lock SHA-256
+  `216cfed686243ff4c504a9bda6e4a551405d6d2aa770b9eb831f72166ccf2d90`.
+  Its read-only checkout contains 536 tracked files and retains identical
+  before/after source manifests at
+  `040ba7ac869c6e63ae9962dc6c855ac764a2b03feda3d90981f135daf4371d1e`.
+  Node 22.11.0 ABI 127 and npm 10.9.0 ran TypeScript plus the five-file,
+  68-test matrix/resource/evidence preflight Green before any shard.
+- All four serial shards generated the exact 135-cell Cartesian set and pass
+  135/135 strict artifact validation plus byte-identical canonical report
+  checks. Their generation times are 1,849.3, 1,818.2, 1,861.7, and 1,931.9
+  seconds. Artifact-list manifest hashes are
+  `c480b80550827601a93eeee3ac1e567d0f7a03bacbabdbca59089d4e540202aa`,
+  `fa22ea2fe6f8b58e43db89b00d5edbd0111fdf2530ec2b009a742a533e805f8b`,
+  `7a8d6ece0fa0f5d7bbfb7adc62b21ffecc9bf66d8f6bb764f5ffe0aca5055caa`,
+  and `4e15b534e72691d287d477053011089ae39926e13458a9c0783df0053dd3efa3`.
+- The combined exact audit is Green for all 540 cells: all 420 maintained
+  policies reach D1080 with positive cash, all 120 controls keep their required
+  ending families and difficulty timing, and every integrity counter is zero.
+  Target-crown membership is Frontier 59/60, Cheap 60/60, Open 59/60,
+  Enterprise 60/60, and Privacy Enterprise 60/60. Mediocre is surviving and
+  crownless in 60/60 cells; Consumer Flywheel survives in 60/60; all 60
+  matched privacy/flywheel pairs keep the required data-versus-trust direction.
+  The combined artifact identity is
+  `847ccb2f1e90f999d7ce5e115c789094f620752f390e25c7b0be30abfc9278a5`;
+  the retained audit JSON SHA-256 is
+  `7147f6720fc781d63706fcf58c9cd93e9e3c699ba21cd7e90014de9760f7d9ba`.
+- Jordan's latest playtest ideas are queued without changing this matrix or
+  gameplay: readable user/customer/resource/model charts, spectator mode,
+  distinct paid API products and multi-model subscription bundles, a longer
+  campaign/continue mode, and late-polish onboarding. A second playtest note
+  queues a telemetry-first lab GPU-utilization review and CheapMind generation
+  review. Source confirms the shared opening rival model is 10B while
+  CheapMind's later doctrine is 2B-8B and about 2.75B at opening fleet size.
+  Current telemetry partially records actor GPU stocks, research compute, and
+  later rich training runs, but it cannot reconcile daily serving/training/
+  research/idle compute, preserve idle reasons or rival compute rationale, or
+  emit an equivalent opening-model lifecycle snapshot. Telemetry-review
+  outcome is `add telemetry`. Catalog version 16 now records the planned,
+  unimplemented actor-day utilization and rival-rationale fields plus
+  `trainingRunDailyAllocations` and `modelLifecycleSnapshots`; the logging
+  implementation remains deferred to that future workstream.
+- Jordan also reported the exact autosave notice around Q2. Read-only audit
+  confirms safe rollback exists but preventive quota management does not. The
+  shared `localStorage` design can retain up to 13 uncompressed full envelopes;
+  prior D1080 evidence measured one current save near 2.8 MB. Existing tests
+  inject failure but do not enforce an aggregate byte quota, and the notice
+  loses the error kind and encoded sizes. The queued Red/Green seam is a
+  byte-limited storage adapter, atomic autosave rotator, backward-compatible
+  save codec, structured storage-write evidence, and a real-browser long-run
+  quota check. No save, telemetry, balance, or UI implementation changed during
+  the matrix. Catalog version 16 now records planned, unimplemented
+  `storageWriteEvents` so the later workstream has an exact raw-data contract.

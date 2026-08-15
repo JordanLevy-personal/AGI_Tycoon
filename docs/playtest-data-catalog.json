@@ -212,11 +212,81 @@
           "rationale": "Compute actually used for inference."
         },
         {
+          "name": "gpusRequested",
+          "type": "number",
+          "source": "planned ActorDayStats.gpusRequested -> actor_days.gpus_requested",
+          "implemented": false,
+          "rationale": "Preserves the canonical settled serving request instead of reconstructing demand from degradation."
+        },
+        {
+          "name": "operatedFleetGpus",
+          "type": "number",
+          "source": "planned actor-day compute reconciliation -> actor_days.operated_fleet_gpus",
+          "implemented": false,
+          "rationale": "Defines the exact owned-plus-rented capacity available at the same boundary as every allocation component."
+        },
+        {
+          "name": "autoRentedGpus",
+          "type": "number",
+          "source": "planned Company.autoRentedGpus actor-day projection -> actor_days.auto_rented_gpus",
+          "implemented": false,
+          "rationale": "Separates rentals held by the automatic serving policy from manually requested capacity."
+        },
+        {
+          "name": "inTransitGpus",
+          "type": "number",
+          "source": "planned pending delivery actor-day projection -> actor_days.in_transit_gpus",
+          "implemented": false,
+          "rationale": "Shows capacity already purchased but not yet operable so it is not mislabeled as idle or missing."
+        },
+        {
+          "name": "openOrderGpus",
+          "type": "number",
+          "source": "planned compute order-book actor projection -> actor_days.open_order_gpus",
+          "implemented": false,
+          "rationale": "Shows unfulfilled requested capacity separately from delivered in-transit capacity."
+        },
+        {
+          "name": "trainingGpusConsumed",
+          "type": "number",
+          "source": "planned daily training-run allocation reconciliation -> actor_days.training_gpus_consumed",
+          "implemented": false,
+          "rationale": "Measures compute actually invested across all training runs on the recorded day."
+        },
+        {
+          "name": "researchGpusConsumed",
+          "type": "number",
+          "source": "planned aggregate of researchProgramDays.compute.consumed -> actor_days.research_gpus_consumed",
+          "implemented": false,
+          "rationale": "Reconciles funded-program compute with the lab's whole-fleet utilization."
+        },
+        {
+          "name": "syntheticGpusConsumed",
+          "type": "number",
+          "source": "planned aggregate of synthetic settlement compute -> actor_days.synthetic_gpus_consumed",
+          "implemented": false,
+          "rationale": "Separates synthetic-data generation from training, research, serving, and idle compute."
+        },
+        {
+          "name": "idleGpus",
+          "type": "number",
+          "source": "planned exact operated-fleet reconciliation -> actor_days.idle_gpus",
+          "implemented": false,
+          "rationale": "Records genuinely unassigned operable capacity after serving, training, research, and synthetic workloads."
+        },
+        {
+          "name": "idleReasonCodes",
+          "type": "array<string>",
+          "source": "planned actor compute allocator evidence -> actor_days.idle_reason_codes",
+          "implemented": false,
+          "rationale": "Explains whether idle capacity came from policy limits, no eligible work, cash protection, serving reserve, or another stable cause."
+        },
+        {
           "name": "freeGpus",
           "type": "number",
           "source": "ActorDayStats.freeGpus -> actor_days.free_gpus",
           "implemented": true,
-          "rationale": "Owned and rented compute available to serving after training reservations."
+          "rationale": "Residual compute at the actor-day boundary after training reservations, serving, and funded-research allocation; it is not a complete idle-capacity measure."
         },
         {
           "name": "reservedGpus",
@@ -506,6 +576,27 @@
           "source": "RivalDecisionTelemetry.fundingRationale -> rival_decisions.funding_rationale",
           "implemented": true,
           "rationale": "Explains the factual funding classification independently of market and operating responses, without assigning a success score or required strategy."
+        },
+        {
+          "name": "computeRuleId",
+          "type": "nullable-string",
+          "source": "planned RivalDecisionTelemetry.computeRuleId -> rival_decisions.compute_rule_id",
+          "implemented": false,
+          "rationale": "Persists the existing stable classification for a rival's compute purchase, rental, or hold decision."
+        },
+        {
+          "name": "computeOrderedUnits",
+          "type": "nullable-number",
+          "source": "planned RivalDecisionTelemetry.computeOrderedUnits -> rival_decisions.compute_ordered_units",
+          "implemented": false,
+          "rationale": "Records the capacity requested by the compute doctrine at this decision boundary."
+        },
+        {
+          "name": "computeRationale",
+          "type": "nullable-string",
+          "source": "planned RivalDecisionTelemetry.computeRationale -> rival_decisions.compute_rationale",
+          "implemented": false,
+          "rationale": "Preserves the already-generated rent-versus-buy or hold explanation instead of dropping it at the telemetry wire."
         },
         {
           "name": "rationale",
@@ -1729,6 +1820,93 @@
           "source": "complete sequenced TelemetryIncumbentFinanceSnapshot -> incumbent_finance_snapshots.record",
           "implemented": true,
           "rationale": "Keeps the complete schema-five source record beside normalized analysis columns."
+        }
+      ]
+    },
+    {
+      "name": "trainingRunDailyAllocations",
+      "source": "planned actor-neutral training allocation evidence -> telemetry session -> training_run_daily_allocations table",
+      "rationale": "Reconciles each active training run's requested, reserved, and realized daily compute so idle fleets and slow model generations can be diagnosed without reconstructing allocation from final state.",
+      "implemented": false,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,trainingRunId:string,modelId:string}",
+          "source": "planned training allocator result",
+          "implemented": false,
+          "rationale": "Joins one daily allocation to its actor, model, run, and simulation day."
+        },
+        {
+          "name": "allocation",
+          "type": "{requestedGpus:number,reservedGpus:number,effectiveGpus:number,investedGpuDays:number,remainingGpuDays:number}",
+          "source": "planned training allocator result",
+          "implemented": false,
+          "rationale": "Shows the exact request-to-use funnel that determines model completion time."
+        },
+        {
+          "name": "policy",
+          "type": "{mode:auto|manual,allocationPolicy:string,reasonCodes:string[]}",
+          "source": "planned canonical allocation action and allocator evidence",
+          "implemented": false,
+          "rationale": "Explains why the run received its allocation and whether the player or an autonomous policy selected it."
+        }
+      ]
+    },
+    {
+      "name": "modelLifecycleSnapshots",
+      "source": "planned opening-model initialization and canonical deploy/status transitions -> telemetry session -> model_lifecycle_snapshots table",
+      "rationale": "Creates one comparable ordered release history for opening and trained models so parameter, capability, price, adoption, and retirement regressions are visible for every lab.",
+      "implemented": false,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId:string,sequence:integer,day:integer,actorId:string,actorKind:player|rival,modelId:string,kind:opening|deployed|status-changed|retired}",
+          "source": "planned model lifecycle event",
+          "implemented": false,
+          "rationale": "Places every opening and later model transition on one actor-attributed timeline."
+        },
+        {
+          "name": "modelIdentity",
+          "type": "{sourceTrainingRunId?:string,paramsB:number,capability:number,benchmarks:json,dataQuality:number,algorithmicEfficiency:number,price:number,status:string}",
+          "source": "planned detached canonical model snapshot",
+          "implemented": false,
+          "rationale": "Allows a later release to be compared directly with the actor's opening and prior models."
+        },
+        {
+          "name": "adoption",
+          "type": "{activeUsers:number,requestedTokens:number,servedTokens:number,servedShare:number}",
+          "source": "planned lifecycle-bound public cohort and serving projection",
+          "implemented": false,
+          "rationale": "Shows whether a technically stronger or weaker release actually replaced prior serving demand."
+        }
+      ]
+    },
+    {
+      "name": "storageWriteEvents",
+      "source": "planned SaveStorage and telemetry-recovery storage adapters -> telemetry session -> storage_write_events table",
+      "rationale": "Diagnoses save and recovery growth, quota exhaustion, and last-known-good preservation without relying on a generic UI notice.",
+      "implemented": false,
+      "fields": [
+        {
+          "name": "identity",
+          "type": "{runId?:string,sequence:integer,day?:integer,quarter?:integer,operation:string,keyClass:current|autosave|quicksave|manual|telemetry-recovery}",
+          "source": "planned storage write attempt",
+          "implemented": false,
+          "rationale": "Identifies the exact write class and simulation boundary that encountered storage pressure."
+        },
+        {
+          "name": "sizeEvidence",
+          "type": "{encodedBytes:number,aggregateBytesBefore:number,codec:string}",
+          "source": "planned SaveCodec and SaveStorage measurement",
+          "implemented": false,
+          "rationale": "Measures both the attempted payload and existing storage pressure before a write."
+        },
+        {
+          "name": "outcome",
+          "type": "{status:success|failure,errorName?:string,lastKnownGoodPreserved:boolean}",
+          "source": "planned verified storage transaction result",
+          "implemented": false,
+          "rationale": "Distinguishes quota exhaustion from unavailable storage and proves whether the prior durable save survived."
         }
       ]
     }

@@ -180,9 +180,15 @@ differently. The next depth comes from:
    validator correctly rejected them. The rival commercial preflight now
    omits only that unsafe v0.7 action, preserves the exact 30-day boundary and
    frozen v0.6 output, and the exact failed Founder/Open/seed-11 replay is
-   Green with unchanged game state and zero integrity failures. A new clean
-   `a04` four-shard remeasurement remains in flight; failed `a01`, `a02`, and
-   `a03` roots stay immutable.
+   Green with unchanged game state and zero integrity failures. The new clean
+   immutable `a04` remeasurement is now Green at exact commit `82c0c24`: all
+   540 cells pass the strict artifact and combined provenance audit, all 420
+   maintained-policy cells survive to D1080 with positive cash, every crown
+   floor passes, all 120 controls follow their required ending families, and
+   rejected actions, trace mismatches, non-finite values, duplicate lifecycle
+   events, and anomalous runs are all zero. Failed `a01`, `a02`, and `a03`
+   roots stay immutable. The current-rules switch and release gates are next;
+   no prerelease claim is implied by the balance matrix alone.
 
 2. **v0.7 startup rounds and incumbent finance** (started 2026-08-12) — use
    share-based cap tables, priced preferred rounds, normal 1x
@@ -395,8 +401,13 @@ differently. The next depth comes from:
   chart users added, switched in/out, churned, active today, WAU, and MAU over
   time, with segment and product filters. Follow with paid-API versus
   subscription customers, served tokens, revenue, and margin; research
-  progress and bottlenecks; runway/burn/valuation/ownership; compute
-  price/supply/utilization; and useful rival comparisons. Use bounded,
+  progress and bottlenecks; runway/burn/valuation/ownership; and useful rival
+  comparisons. Compute needs a readable per-lab stacked allocation chart for
+  owned, rented, in-transit, serving, training, research, reserved, and idle
+  GPUs, with annotations that explain why capacity was idle. Model-development
+  charts should put every release on one timeline with parameter count,
+  capability, training allocation, serving adoption, and retirement so a
+  weaker successor is immediately visible. Use bounded,
   canonical presentation history or telemetry, never React-side simulation
   math. Architecture: a small `ChartSeriesSource<TContext>` interface returns
   immutable `ChartSeries`, `ChartPoint { day, value }`, and `ChartAnnotation`
@@ -439,6 +450,74 @@ differently. The next depth comes from:
   billing implementations stay substitutable behind a focused billing
   contract; allocation, billing, and UI projection do not duplicate one
   another's laws.
+- **Lab GPU utilization and autonomous allocation review** (Jordan playtest
+  2026-08-14; future balance iteration, do not interrupt the active v0.7
+  matrix) — Jordan observed large idle fleets across labs while rivals trained
+  on only a fraction of their available GPUs. First verify this from exact
+  actor-day telemetry instead of assuming every idle GPU is waste: distinguish
+  serving protection, active training allocation, research allocation,
+  reserved capacity, unavailable/in-transit capacity, auto-rental holdings,
+  and genuinely unassigned capacity. Then let rival doctrines adjust through
+  the same canonical allocation and auto-rent actions available to the player;
+  do not give them a hidden allocator or free compute. The player-facing result
+  should be the stacked allocation chart above plus an explicit idle reason.
+  Balance evidence must compare utilization, model completion time, serving
+  quality, cash, and rejected actions before changing doctrine values. A
+  read-only telemetry audit found partial daily owned/rented/reserved/free/
+  serving stocks and exact funded-research compute, but no durable daily
+  training assignment, auto-rented or in-transit stock, reconciled idle value,
+  idle reason, or persisted rival compute rationale. Add those raw fields and
+  an exact operated-fleet reconciliation before using this as a balance gate.
+- **CheapMind opening-model and successor progression** (Jordan playtest
+  2026-08-14; future balance iteration) — the observed day-one CheapMind model
+  was about 10B parameters and remained better than the next several releases,
+  which appeared near 3.5B. Audit the exact opening fixture, training doctrine,
+  realized capability, parameter size, release day, price, and serving share.
+  Choose from evidence whether the opening model should be smaller/weaker or
+  later models should improve more reliably. Preserve CheapMind's small-model
+  efficiency identity; do not force every successor to be larger. Add a model
+  release/progression telemetry view and chart before retuning so regressions
+  are visible across seeds and difficulties. The read-only source audit
+  confirms every opening rival model currently uses the shared 10B reference,
+  while CheapMind's later doctrine uses a 2B-8B band and produces about 2.75B
+  at its opening fleet size. Later rich runs have plan/checkpoint/completion
+  records, but opening models emit no equivalent lifecycle snapshot, so the
+  current telemetry cannot make the comparison without reading source code.
+- **Longer campaigns and continue-after-three-years mode** (Jordan playtest
+  2026-08-14; future ruleset iteration) — support play beyond the current
+  12-quarter/D1080 horizon. Prefer an explicit campaign-horizon rule plus a
+  continue mode over silently changing frozen release laws. Ending evaluation,
+  policy planning horizons, research projections, contract terms, finance
+  cadence, saves, telemetry identity, autoplay evidence, and charts must all
+  use the injected horizon. A completed ending may remain a recorded milestone
+  while the player continues operating and observing the market.
+- **Guided onboarding and first-run tutorial** (Jordan playtest 2026-08-14;
+  late polish, after the core systems stabilize) — do not thrust a new player
+  into every control without context. Build a dismissible, replayable,
+  accessible guided run that teaches the day loop, model creation, compute
+  allocation, deployment and serving, users and churn, data, research/talent,
+  and funding through real canonical actions. Use contextual explanations and
+  readable charts rather than a separate fake simulation. Keep advanced
+  controls available, record tutorial progress independently of game state,
+  and provide a concise reference after the guided steps end.
+- **Autosave browser-storage quota resilience** (Jordan playtest 2026-08-14;
+  reliability investigation queued without interrupting the active matrix) —
+  Jordan saw autosave fail around Q2 with a browser-storage-full message. Audit
+  save-slot, autosave, telemetry-recovery, and export growth separately; record
+  the attempted key, encoded byte size, quota error kind, and whether the last
+  known-good save remains loadable. Bound and rotate recoverable telemetry,
+  avoid duplicating large state in browser storage, make failed writes atomic,
+  and give the player a useful recovery/export message. Add a deterministic
+  low-quota Red contract and a real-browser long-session check before calling
+  this fixed; never delete a player's prior valid save to make room silently.
+  The first read-only audit confirms that rollback preserves prior autosaves,
+  but prevention is not implemented: one current save, three autosaves, one
+  quicksave, and eight manual slots can hold 13 full uncompressed envelopes in
+  shared `localStorage`, and one recorded D1080 current save was about 2.8 MB.
+  The existing tests inject write failure but do not enforce a real aggregate
+  byte quota. Autosave failures also lose the error kind and byte counts, so
+  add structured storage-write evidence rather than treating the UI notice as
+  sufficient diagnosis.
 - **~~Balance pass 2 evidence (Jordan playtest 2026-07-28)~~ — ADDRESSED
   2026-07-29.** All six observations answered in one cycle; full before/after
   in docs/design/deeper-replayable-plan.md, "Balance pass 2". Headlines:

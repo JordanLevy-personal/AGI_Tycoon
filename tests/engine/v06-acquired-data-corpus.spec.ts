@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CURRENT_RULESET_ID,
   LEGACY_V05_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
   resolveRuleset,
 } from '../../src/engine/core/rules';
 import {
@@ -119,8 +119,8 @@ function richPlan(sourceId: string): PlayerAction {
 }
 
 describe('v0.6 acquired data sources become provenance-aware corpus assets', () => {
-  it('injects the five deeply frozen current-ruleset source profiles into the pure adapter', () => {
-    const rules = resolveRuleset(CURRENT_RULESET_ID);
+  it('injects the five deeply frozen v0.6 source profiles into the pure adapter', () => {
+    const rules = resolveRuleset(LEGACY_V06_RULESET_ID);
     const profiles = rules.dataEconomy.acquiredSourceProfiles;
 
     expect(profiles).toEqual(EXPECTED_PROFILE_RULES);
@@ -139,7 +139,9 @@ describe('v0.6 acquired data sources become provenance-aware corpus assets', () 
         consentQuality: 0.73,
       },
     };
-    const state = createInitialState(606_900);
+    const state = createInitialState(606_900, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const result = reconcileAcquiredDataSourceCorpus(
       actorData(state, 'player').corpus,
       ['codeArchive'],
@@ -156,7 +158,9 @@ describe('v0.6 acquired data sources become provenance-aware corpus assets', () 
   });
 
   it('purely maps every durable legacy source ID to one canonical domain slice', () => {
-    const state = createInitialState(606_901);
+    const state = createInitialState(606_901, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const source = {
       ...structuredClone(actorData(state, 'player').corpus),
       slices: [
@@ -194,7 +198,7 @@ describe('v0.6 acquired data sources become provenance-aware corpus assets', () 
     const result = reconcileAcquiredDataSourceCorpus(
       source,
       SOURCE_PROFILES.map(([sourceId]) => sourceId).reverse(),
-      resolveRuleset(CURRENT_RULESET_ID).dataEconomy.acquiredSourceProfiles,
+      resolveRuleset(LEGACY_V06_RULESET_ID).dataEconomy.acquiredSourceProfiles,
     );
 
     expect(source).toEqual(before);
@@ -223,7 +227,9 @@ describe('v0.6 acquired data sources become provenance-aware corpus assets', () 
   });
 
   it('hydrates pre-owned sources without charging or applying acquisition effects twice', () => {
-    const state = createInitialState(606_902);
+    const state = createInitialState(606_902, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     state.dataSources = ['codeArchive'];
     const snapshot = structuredClone(state);
     const before = {
@@ -257,7 +263,9 @@ describe('v0.6 acquired data sources become provenance-aware corpus assets', () 
   });
 
   it('uses one canonical acquisition path for player and rival, then survives save and reload', () => {
-    const state = createInitialState(606_903);
+    const state = createInitialState(606_903, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const snapshot = structuredClone(state);
     const rival = state.rivals[0]!;
     const action: PlayerAction = {
@@ -299,7 +307,9 @@ describe('v0.6 acquired data sources become provenance-aware corpus assets', () 
   });
 
   it('lets the selected acquired source change the next v0.6 training run', () => {
-    const state = createInitialState(606_904);
+    const state = createInitialState(606_904, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const acquired = runDay(state, [
       { type: 'acquireDataSource', sourceId: 'codeArchive' },
       {
@@ -332,7 +342,9 @@ describe('v0.6 acquired data sources become provenance-aware corpus assets', () 
   });
 
   it('keeps the exact v0.5 acquisition path free of v0.6 corpus effects', () => {
-    const state = createInitialState(606_905);
+    const state = createInitialState(606_905, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     state.rulesetId = LEGACY_V05_RULESET_ID;
     const beforeActor = structuredClone(actorData(state, 'player'));
     const source = findDataSource('codeArchive');

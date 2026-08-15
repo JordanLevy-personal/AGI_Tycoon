@@ -6,6 +6,7 @@ import {
   type UserQualityValuationInput,
 } from '../../src/engine/_funding';
 import { DAYS_PER_QUARTER } from '../../src/engine/constants';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 
@@ -114,19 +115,21 @@ describe('v0.6 user-quality valuation law', () => {
     ).toBe(expected);
   });
 
-  it('feeds current cohort quality into the live v0.6 mark only', () => {
-    const current = createInitialState(60_660);
-    current.company.hype = 40;
+  it('feeds v0.6 cohort quality into the live v0.6 mark only', () => {
+    const v06 = createInitialState(60_660, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
+    v06.company.hype = 40;
     const legacy = createInitialState(60_660, { rulesetId: 'v0.5.0' });
     legacy.company.hype = 40;
-    const currentResult = runDay(current, []);
+    const v06Result = runDay(v06, []);
     const legacyResult = runDay(legacy, []);
 
-    expect(currentResult.userEconomy).toBeDefined();
-    expect(currentResult.dayStats.valuation).toBeGreaterThan(
+    expect(v06Result.userEconomy).toBeDefined();
+    expect(v06Result.dayStats.valuation).toBeGreaterThan(
       computeValuation(
-        currentResult.dayStats.revenueQuarterToDate,
-        currentResult.dayStats.hype,
+        v06Result.dayStats.revenueQuarterToDate,
+        v06Result.dayStats.hype,
       ),
     );
     expect(legacyResult.dayStats.valuation).toBe(

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LEGACY_V031_RULESET_ID } from '../../src/engine/core/rules';
 import { createInitialState } from '../../src/engine/state';
 import type { GameState } from '../../src/engine/types';
 
@@ -46,7 +47,9 @@ const SAVE_KEY = 'agi-tycoon-save-v3';
 /** A save exactly as Cycle 3 wrote it: a shelf and a lead-time quote, rentals
  * with no idea which pool they came from, no producer, no pools. */
 function legacySave(): string {
-  const state = createInitialState(11) as GameState & { hyperscalers?: unknown };
+  const state = createInitialState(11, {
+    rulesetId: LEGACY_V031_RULESET_ID,
+  }) as GameState & { hyperscalers?: unknown };
   state.company.gpus = 240;
   state.company.rentedGpus = 90;
   state.company.rentals = undefined;

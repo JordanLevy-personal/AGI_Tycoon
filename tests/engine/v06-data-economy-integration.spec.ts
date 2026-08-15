@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   LEGACY_V05_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
   resolveRuleset,
 } from '../../src/engine/core/rules';
 import {
@@ -222,7 +223,9 @@ function policyLoyaltySignals(result: DayResult, actorId = 'player'): number[] {
 }
 
 function policyScenario(retention: DataRetention): DayResult {
-  const state = createInitialState(60_630);
+  const state = createInitialState(60_630, {
+    rulesetId: LEGACY_V06_RULESET_ID,
+  });
   configureRetention(state, 'player', retention);
   return runDay(state, []);
 }
@@ -356,7 +359,9 @@ describe('v0.6 live consent-bound corpus integration', () => {
   });
 
   it('never turns requested but unserved tokens into user data', () => {
-    const state = createInitialState(60_631);
+    const state = createInitialState(60_631, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     configureRetention(state, 'player', 'standard-retention');
     state.company.gpus = 0;
     state.company.rentedGpus = 0;
@@ -377,7 +382,9 @@ describe('v0.6 live consent-bound corpus integration', () => {
   });
 
   it('merges cohort usage into bounded durable policy buckets', () => {
-    let state = createInitialState(60_636);
+    let state = createInitialState(60_636, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     configureRetention(state, 'player', 'standard-retention');
 
     for (let elapsed = 0; elapsed < 120; elapsed += 1) {
@@ -399,7 +406,9 @@ describe('v0.6 live consent-bound corpus integration', () => {
 
 describe('v0.6 live synthetic-data and corpus-quality integration', () => {
   it('settles real idle compute and cash through the shared pure law and attribution', () => {
-    const source = createInitialState(60_632);
+    const source = createInitialState(60_632, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     configureRetention(source, 'player', 'zero-retention');
     const actor = actorData(source, 'player');
     actor.corpus = {
@@ -532,7 +541,9 @@ describe('v0.6 live synthetic-data and corpus-quality integration', () => {
   });
 
   it('records selected and unselected corpus inventory while storing only the selected aggregate', () => {
-    const state = createInitialState(60_633);
+    const state = createInitialState(60_633, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     configureRetention(state, 'player', 'zero-retention');
     const actor = actorData(state, 'player');
     actor.corpus = {
@@ -617,7 +628,9 @@ describe('v0.6 live synthetic-data and corpus-quality integration', () => {
   });
 
   it('keeps durable synthetic corpus buckets bounded across daily settlements', () => {
-    let state = createInitialState(60_635);
+    let state = createInitialState(60_635, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     state.company.cash = 100_000_000;
     configureRetention(state, 'player', 'zero-retention');
     const value = program('player', state.models[0].id, {
@@ -644,7 +657,9 @@ describe('v0.6 live synthetic-data and corpus-quality integration', () => {
   });
 
   it('attributes same-named daily corpus additions to the owning actor only', () => {
-    const state = createInitialState(60_638);
+    const state = createInitialState(60_638, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     configureRetention(state, 'player', 'opt-in-retention');
     configureRetention(state, state.rivals[0]!.id, 'opt-in-retention');
     const before = new Map(
@@ -693,7 +708,9 @@ describe('v0.6 live synthetic-data and corpus-quality integration', () => {
   });
 
   it('gives equivalent player and rival programs the same resource law', () => {
-    const source = createInitialState(60_634);
+    const source = createInitialState(60_634, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const rival = source.rivals[0];
     const playerModel = source.models[0];
     const rivalModel = rival.models[0];

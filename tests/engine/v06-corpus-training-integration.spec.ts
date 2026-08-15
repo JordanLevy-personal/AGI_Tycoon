@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { capabilityFromCompute } from '../../src/engine/_scaling';
 import { createRivalModelLabStartAction } from '../../src/engine/ai/RivalModelLabPlanner';
 import {
-  CURRENT_RULESET_ID,
   LEGACY_V05_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
   resolveRuleset,
 } from '../../src/engine/core/rules';
 import {
@@ -54,8 +54,8 @@ type V06RivalPlannerInput = Parameters<
   readonly actorData?: ActorDataEconomyState;
 };
 
-const CURRENT_RULES = resolveRuleset({
-  rulesetId: CURRENT_RULESET_ID,
+const V06_RULES = resolveRuleset({
+  rulesetId: LEGACY_V06_RULESET_ID,
   difficultyId: 'challenger',
 });
 const LEGACY_RULES = resolveRuleset({
@@ -193,7 +193,7 @@ function staticPlan(): TrainingPlan {
 }
 
 function compatibilityScalingLaw(
-  rules = CURRENT_RULES,
+  rules = V06_RULES,
 ): PrepareModelLabRunInput['compatibilityScalingLaw'] {
   return {
     estimate(input) {
@@ -225,13 +225,13 @@ function preparation(
     plan,
     acquiredCorpusIds: [],
     actorOwnedCorpusEnabled:
-      CURRENT_RULES.users.enabled && CURRENT_RULES.dataEconomy.enabled,
+      V06_RULES.users.enabled && V06_RULES.dataEconomy.enabled,
     algorithmicEfficiency: 1,
-    rulesetId: CURRENT_RULESET_ID,
+    rulesetId: LEGACY_V06_RULESET_ID,
     seed: 606_801,
-    rules: CURRENT_RULES.modelLab,
+    rules: V06_RULES.modelLab,
     acquiredSourceModelLabCorpusIds:
-      CURRENT_RULES.dataEconomy.acquiredSourceModelLabCorpusIds,
+      V06_RULES.dataEconomy.acquiredSourceModelLabCorpusIds,
     compatibilityScalingLaw: compatibilityScalingLaw(),
     actorData: data,
     ...overrides,
@@ -414,9 +414,9 @@ describe('v0.6 selected corpora in the model laboratory', () => {
     'preserves $sourceId exact benchmark and segment identity from its versioned profile',
     ({ sourceId, canonicalCorpusId }) => {
       const profile =
-        CURRENT_RULES.dataEconomy.acquiredSourceProfiles[sourceId];
+        V06_RULES.dataEconomy.acquiredSourceProfiles[sourceId];
       const identityRules =
-        CURRENT_RULES.dataEconomy.acquiredSourceModelLabCorpusIds;
+        V06_RULES.dataEconomy.acquiredSourceModelLabCorpusIds;
       const source = actorData('player', {
         corpus: {
           labId: 'player',
@@ -515,15 +515,15 @@ describe('v0.6 selected corpora in the model laboratory', () => {
     const record = recordModelLabProgress(
       prepared.checkpointRecord,
       plan.computeBudgetGpuDays,
-      CURRENT_RULES.modelLab,
+      V06_RULES.modelLab,
     );
     const identity = completeModelLabRun({
       record,
       seed: 606_802,
       plan: prepared.plan,
       datasetEvidence: prepared.datasetEvidence,
-      rulesetId: CURRENT_RULESET_ID,
-      rules: CURRENT_RULES.modelLab,
+      rulesetId: LEGACY_V06_RULESET_ID,
+      rules: V06_RULES.modelLab,
     }).identity;
     expect(identity.provenance.dataset.slices).toEqual([
       { corpusId: 'fresh-user-feedback', tokensB: 20 },
@@ -648,7 +648,9 @@ describe('v0.6 selected corpora in the model laboratory', () => {
   });
 
   it('uses one substitutable law for player and rival without mutating either input', () => {
-    const state = createInitialState(606_803);
+    const state = createInitialState(606_803, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const rival = state.rivals[0]!;
     state.company = structuredClone(rival.company);
     state.models = structuredClone(rival.models);
@@ -688,7 +690,9 @@ describe('v0.6 selected corpora in the model laboratory', () => {
   });
 
   it('lets the autonomous rich-plan adapter choose selected actor corpus evidence', () => {
-    const state = createInitialState(606_804);
+    const state = createInitialState(606_804, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const rival = state.rivals[0]!;
     const rules = resolveRuleset(state);
     const data = actorData(rival.id);

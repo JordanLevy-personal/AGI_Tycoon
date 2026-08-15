@@ -4,6 +4,7 @@ import {
   GAME_LENGTH_QUARTERS,
   RIVAL_PRICE_REPAIR_CEILING,
 } from '../../src/engine/constants';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type {
@@ -36,7 +37,9 @@ type FullRun = {
 
 function runPassive(): FullRun {
   let state = {
-    ...createInitialState(RUN_SEED),
+    ...createInitialState(RUN_SEED, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    }),
     eventsEnabled: false,
   };
   let finalDay: DayResult | undefined;
@@ -161,7 +164,9 @@ describe('Cycle 10: autonomous rival service recovery', () => {
     // the ceiling from above is the machinery working, and the old assertion
     // could not tell it apart from a repair drifting up through the ceiling.
     const priceBefore = new Map<string, number>();
-    for (const rival of createInitialState(RUN_SEED).rivals) {
+    for (const rival of createInitialState(RUN_SEED, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    }).rivals) {
       for (const model of rival.models ?? []) {
         priceBefore.set(model.id, model.price);
       }

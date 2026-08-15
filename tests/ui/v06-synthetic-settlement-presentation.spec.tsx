@@ -4,6 +4,7 @@ import type {
   DataEconomyDay,
   SyntheticSettlementRecord,
 } from '../../src/engine/data/DataEconomySystem';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import { createInitialState } from '../../src/engine/state';
 import type { GameState } from '../../src/engine/types';
 import { SyntheticProgramForm } from '../../src/ui/components/SyntheticProgramForm';
@@ -89,7 +90,9 @@ function settlement(
 }
 
 function presentationFixture(): PresentationFixture {
-  const state = createInitialState(606_910);
+  const state = createInitialState(606_910, {
+    rulesetId: LEGACY_V06_RULESET_ID,
+  });
   const actor = state.dataEconomy.actors.find(
     (candidate) => candidate.actorId === 'player',
   );

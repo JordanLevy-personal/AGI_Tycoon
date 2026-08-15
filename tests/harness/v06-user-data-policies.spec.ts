@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   LEGACY_V05_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
 } from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState, currentDay } from '../../src/engine/state';
@@ -34,7 +35,10 @@ function playerData(state: GameState) {
 
 function simulateOpening(policyId: string, days = 30) {
   const policy = policyById(policyId);
-  let state = createInitialState(60_680, { experimentalEvents: false });
+  let state = createInitialState(60_680, {
+    experimentalEvents: false,
+    rulesetId: LEGACY_V06_RULESET_ID,
+  });
   const attempted: PlayerAction[] = [];
   const accepted: PlayerAction[] = [];
   const outcomes: ActorActionOutcome[] = [];
@@ -58,7 +62,9 @@ function simulateOpening(policyId: string, days = 30) {
 
 describe('v0.6 maintained user and data comparison policies', () => {
   it('configures a privacy-first enterprise offer through canonical actions', () => {
-    const source = createInitialState(60_681);
+    const source = createInitialState(60_681, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const snapshot = structuredClone(source);
     const actions = policyById('privacy-enterprise')(source, 1);
     const inheritedNonPriceActions = policyById('enterprise')(source, 1).filter(

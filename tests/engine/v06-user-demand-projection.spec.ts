@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { DAYS_PER_QUARTER } from '../../src/engine/constants';
-import { LEGACY_V05_RULESET_ID } from '../../src/engine/core/rules';
+import {
+  LEGACY_V05_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
+} from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type { GameState, ModelEntity, Segment } from '../../src/engine/types';
@@ -18,7 +21,12 @@ function actorModels(state: GameState, actorId: string): ModelEntity[] {
 
 describe('v0.6 cohort demand compatibility projection', () => {
   it('projects exact cohort requests into player and rival model demandBase', () => {
-    const result = runDay(createInitialState(606_901), []);
+    const result = runDay(
+      createInitialState(606_901, {
+        rulesetId: LEGACY_V06_RULESET_ID,
+      }),
+      [],
+    );
     const rows = result.userEconomy?.cohorts ?? [];
     const actors = ['player', ...result.state.rivals.map((rival) => rival.id)];
 

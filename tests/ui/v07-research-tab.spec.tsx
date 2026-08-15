@@ -5,8 +5,12 @@ import {
   type ReactNode,
 } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { resolveRuleset, V07_RULESET_ID } from '../../src/engine/core/rules';
+import { describe, expect, it } from 'vitest';
+import {
+  LEGACY_V06_RULESET_ID,
+  resolveRuleset,
+  V07_RULESET_ID,
+} from '../../src/engine/core/rules';
 import { settleActorResearchTalentDay } from '../../src/engine/research/ActorResearchTalentDay';
 import { V07_RESEARCH_PROGRAM_DEFINITIONS } from '../../src/engine/research/programCatalog';
 import type { ResearchPortfolioState } from '../../src/engine/research/contracts';
@@ -18,12 +22,10 @@ import type {
 } from '../../src/engine/types';
 import {
   FundedResearchProgramCard,
-  ResearchTab,
   ResearchTabContent,
   ResearchTalentPanel,
   TalentHireForm,
 } from '../../src/ui/tabs/ResearchTab';
-import { useGame } from '../../src/ui/store';
 import { buildResearchPortfolioView } from '../../src/ui/researchPortfolioView';
 
 type ElementProps = Record<string, unknown> & {
@@ -141,16 +143,14 @@ function settledResearchFixture(): {
   };
 }
 
-beforeEach(() => {
-  useGame.setState({
-    state: createInitialState(707_100),
-    lastResearchTalentFinance: undefined,
-  });
-});
-
 describe('v0.7 Research tab', () => {
   it('keeps the legacy v0.3-v0.6 research screen unchanged', () => {
-    const html = renderToStaticMarkup(<ResearchTab />);
+    const state = createInitialState(707_100, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
+    const html = renderToStaticMarkup(
+      <ResearchTabContent state={state} act={() => []} />,
+    );
 
     expect(html).toContain('R&amp;D BUDGET');
     expect(html).toContain('QUEUE');

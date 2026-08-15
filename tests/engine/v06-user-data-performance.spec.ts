@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import {
   applyActions,
   applyRivalActions,
@@ -66,7 +67,9 @@ function actorData(
 
 describe('v0.6 user/data hot-path cloning', () => {
   it('normalizes each rival once at the day boundary before building its isolated shell', () => {
-    const source = createInitialState(606_970);
+    const source = createInitialState(606_970, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const rival = source.rivals[0];
     const model = rival?.models[0];
     if (!rival || !model) throw new Error('Missing rival model fixture');
@@ -104,7 +107,9 @@ describe('v0.6 user/data hot-path cloning', () => {
   });
 
   it('shares the input user ledger read-only until the detached final settlement', () => {
-    const source = createInitialState(606_971);
+    const source = createInitialState(606_971, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const sourceSnapshot = structuredClone(source);
     const nativeStructuredClone = globalThis.structuredClone;
     let userMarketClones = 0;
@@ -127,7 +132,9 @@ describe('v0.6 user/data hot-path cloning', () => {
   });
 
   it('clones the global data registry only at the day boundary and final settlement', () => {
-    const source = createInitialState(606_972);
+    const source = createInitialState(606_972, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const sourceSnapshot = structuredClone(source);
     const nativeStructuredClone = globalThis.structuredClone;
     let dataEconomyClones = 0;
@@ -153,7 +160,9 @@ describe('v0.6 user/data hot-path cloning', () => {
   });
 
   it('keeps canonical data-policy actions actor-neutral and every output actor detached', () => {
-    const source = createInitialState(606_973);
+    const source = createInitialState(606_973, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const sourceSnapshot = structuredClone(source);
     const rivalId = source.rivals[0]?.id;
     if (!rivalId) throw new Error('Missing rival fixture');
@@ -196,7 +205,9 @@ describe('v0.6 user/data hot-path cloning', () => {
   });
 
   it('transfers a detached rival actor without cloning it again and keeps canonical actor order', () => {
-    const source = createInitialState(606_974);
+    const source = createInitialState(606_974, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     source.dataEconomy.actors.reverse();
     const sourceSnapshot = structuredClone(source);
     const rivalId = source.rivals[0]?.id;
@@ -231,7 +242,9 @@ describe('v0.6 user/data hot-path cloning', () => {
   });
 
   it('keeps one isolated actor observation on a decision day without shell or copyback clones', () => {
-    const source = createInitialState(606_973);
+    const source = createInitialState(606_973, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const sourceSnapshot = structuredClone(source);
     expect(
       source.rivals.filter((rival) => rival.decision.nextDecisionDay === 1)

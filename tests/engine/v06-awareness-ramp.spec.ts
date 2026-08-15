@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LAUNCH_RAMP_DAYS } from '../../src/engine/constants';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type { DayResult, ModelEntity } from '../../src/engine/types';
@@ -32,7 +33,9 @@ function awareness(
 
 describe('v0.6 launch awareness ramp', () => {
   it('grows a new model from bounded launch exposure to the mature lab audience', () => {
-    const state = createInitialState(60_650);
+    const state = createInitialState(60_650, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     state.company.hype = 80;
     const opening = state.models[0]!;
     const newcomer: ModelEntity = {

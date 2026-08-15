@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import { createInitialState } from '../../src/engine/state';
 import { runDay } from '../../src/engine/simulation';
 import { emptyDailyMarketSeries } from '../../src/ui/dailyMarketSeries';
@@ -214,11 +215,15 @@ describe('v0.6 real Users/Data store action boundary', () => {
     vi.stubGlobal('sessionStorage', new MemoryStorage());
     const fetchMock = vi.fn(async () => new Response(undefined, { status: 204 }));
     vi.stubGlobal('fetch', fetchMock);
-    const state = createInitialState(60_602);
+    const state = createInitialState(60_602, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     state.quarter = 11;
     state.dayOfQuarter = 1;
     const lateDay = runDay(state, []);
-    const quarterState = createInitialState(60_602);
+    const quarterState = createInitialState(60_602, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     quarterState.quarter = 10;
     quarterState.dayOfQuarter = 90;
     const quarterClose = runDay(quarterState, []);

@@ -46,6 +46,7 @@ afterEach(() => {
 describe('current save envelope', () => {
   it('records the schema, build, clock supplied by persistence, state, and presentation', () => {
     const state = createInitialState(3_031);
+    const source = structuredClone(state);
     const presentation = { reports: [], activeTab: 'models' };
     const envelope = createSaveEnvelope(
       state,
@@ -61,7 +62,15 @@ describe('current save envelope', () => {
       presentation,
     });
     expect(envelope.state).not.toBe(state);
-    expect(state.research.portfolio).toBeUndefined();
+    expect(state).toEqual(source);
+    expect(state.research.portfolio).toEqual({
+      programs: [],
+      effectFacts: [],
+      nextProgramSequence: 1,
+    });
+    expect(envelope.state.research.portfolio).not.toBe(
+      state.research.portfolio,
+    );
     expect(envelope.state.research.portfolio).toEqual({
       programs: [],
       effectFacts: [],

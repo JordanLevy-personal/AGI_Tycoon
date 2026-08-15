@@ -1,6 +1,7 @@
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import { createInitialState } from '../../src/engine/state';
 import type { ActorDataEconomyState, PlayerAction } from '../../src/engine/types';
 import { createSubscriptionPriceChangeFact } from '../../src/engine/users/SubscriptionPlanValidator';
@@ -52,7 +53,9 @@ const REPLACEMENT_DRAFT = {
 
 describe('v0.6 reprice candidates', () => {
   it('preserves immutable offer history but renders only active, non-superseded plans as reprice candidates', () => {
-    const state = createInitialState(606_904);
+    const state = createInitialState(606_904, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const actor = playerData(state);
     const source = actor.subscriptionPlans[0];
     if (!source) throw new Error('Missing initial player subscription plan.');

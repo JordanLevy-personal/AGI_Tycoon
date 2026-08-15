@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   LEGACY_V05_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
   resolveRuleset,
 } from '../../src/engine/core/rules';
 import {
@@ -115,7 +116,9 @@ function currentPlans(
 
 describe('v0.6 commercial price authority', () => {
   it('uses immutable subscription terms as the only user-market price input', () => {
-    const source = createInitialState(606_951);
+    const source = createInitialState(606_951, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const sourceSnapshot = structuredClone(source);
     const rules = resolveRuleset(source);
     const prepare = (playerListPrice: number) =>
@@ -151,7 +154,9 @@ describe('v0.6 commercial price authority', () => {
   });
 
   it('publishes grandfathered successor terms when either actor changes a model list price', () => {
-    const source = createInitialState(606_952);
+    const source = createInitialState(606_952, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const sourceSnapshot = structuredClone(source);
     const rivalId = source.rivals[0]!.id;
 
@@ -242,7 +247,9 @@ describe('v0.6 commercial price authority', () => {
   });
 
   it('uses a model list-price increase as effective-day loyalty evidence for grandfathered cohorts', () => {
-    const source = createInitialState(606_954);
+    const source = createInitialState(606_954, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     for (const rival of source.rivals) {
       rival.decision.nextDecisionDay = Number.MAX_SAFE_INTEGER;
     }

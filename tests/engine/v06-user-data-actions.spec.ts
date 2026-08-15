@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import { buildActionReceipt } from '../../src/engine/guidance/actionReceipt';
 import {
   applyActions,
@@ -91,7 +92,9 @@ function pad(sequence: number): string {
 }
 
 function v06State(): GameState {
-  const state = createInitialState(60_621);
+  const state = createInitialState(60_621, {
+    rulesetId: LEGACY_V06_RULESET_ID,
+  });
   for (const actor of state.dataEconomy.actors) {
     actor.corpus = {
       ...actor.corpus,

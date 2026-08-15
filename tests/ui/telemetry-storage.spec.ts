@@ -4,7 +4,10 @@ import {
   createTelemetryStore,
   type TelemetryDatabase,
 } from '../../telemetry/plugin';
-import { V07_RULESET_ID } from '../../src/engine/core/rules';
+import {
+  LEGACY_V06_RULESET_ID,
+  V07_RULESET_ID,
+} from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState, currentDay } from '../../src/engine/state';
 import type { DayStats } from '../../src/engine/types';
@@ -243,10 +246,47 @@ afterEach(() => {
 });
 
 describe('per-tab telemetry persistence', () => {
+  it('prefers session storage, falls back to local storage, then stays usable without browser storage', async () => {
+    const sessionBacked = await import('../../src/ui/store');
+    sessionBacked.useGame.getState().setGuidanceFocus('enterprise');
+
+    expect(telemetryStorage.getItem(TELEMETRY_KEY)).not.toBeNull();
+    expect(saveStorage.getItem(TELEMETRY_KEY)).toBeNull();
+
+    const localOnly = new MemoryStorage();
+    vi.unstubAllGlobals();
+    vi.stubGlobal('localStorage', localOnly);
+    vi.resetModules();
+    const localBacked = await import('../../src/ui/store');
+    localBacked.useGame.getState().setGuidanceFocus('open');
+
+    expect(localOnly.getItem(TELEMETRY_KEY)).not.toBeNull();
+
+    vi.unstubAllGlobals();
+    vi.resetModules();
+    const volatile = await import('../../src/ui/store');
+    const initial = JSON.parse(
+      await volatile.useGame.getState().exportTelemetry(),
+    ) as { runId: string };
+
+    expect(() =>
+      volatile.useGame.getState().setGuidanceFocus('frontier'),
+    ).not.toThrow();
+    expect(
+      JSON.parse(await volatile.useGame.getState().exportTelemetry()),
+    ).toMatchObject({
+      runId: initial.runId,
+      payload: {
+        guidanceFocusHistory: [{ day: 1, focus: 'frontier' }],
+      },
+    });
+  });
+
   it('keeps two schema-4 recovery checkpoints and the prior archive inside a 5 MiB tab quota', async () => {
     vi.useFakeTimers();
     telemetryStorage.byteLimit = 5 * 1024 * 1024;
     const { useGame } = await import('../../src/ui/store');
+    useGame.getState().newGame({ rulesetId: LEGACY_V06_RULESET_ID });
     const runId = JSON.parse(await useGame.getState().exportTelemetry()).runId;
 
     for (let tick = 0; tick < 400 && !useGame.getState().ending; tick += 1) {
@@ -288,7 +328,7 @@ describe('per-tab telemetry persistence', () => {
       ),
     ).toBe(false);
 
-    useGame.getState().newGame();
+    useGame.getState().newGame({ rulesetId: LEGACY_V06_RULESET_ID });
     const secondRunId = JSON.parse(
       await useGame.getState().exportTelemetry(),
     ).runId as string;

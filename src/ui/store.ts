@@ -329,10 +329,35 @@ let telemetrySyncQueue: Promise<void> = Promise.resolve();
  * A game save is intentionally shared across tabs, but an active telemetry run
  * belongs to the tab that is playing it. sessionStorage survives reloads while
  * preventing two open simulations from overwriting one another's run/cursor.
- * The fallback keeps non-browser test environments working.
+ * localStorage preserves the previous non-tab-aware fallback. A volatile store
+ * keeps environments without either browser API usable for the module lifetime.
  */
+const _volatileTelemetryValues = new Map<string, string>();
+const _volatileTelemetryStorage: Storage = {
+  get length() {
+    return _volatileTelemetryValues.size;
+  },
+  clear() {
+    _volatileTelemetryValues.clear();
+  },
+  getItem(key) {
+    return _volatileTelemetryValues.get(key) ?? null;
+  },
+  key(index) {
+    return [..._volatileTelemetryValues.keys()][index] ?? null;
+  },
+  removeItem(key) {
+    _volatileTelemetryValues.delete(key);
+  },
+  setItem(key, value) {
+    _volatileTelemetryValues.set(key, value);
+  },
+};
+
 function _telemetryStorage(): Storage {
-  return typeof sessionStorage === 'undefined' ? localStorage : sessionStorage;
+  if (typeof sessionStorage !== 'undefined') return sessionStorage;
+  if (typeof localStorage !== 'undefined') return localStorage;
+  return _volatileTelemetryStorage;
 }
 
 function _createTelemetrySession(

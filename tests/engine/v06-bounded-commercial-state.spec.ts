@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveRuleset } from '../../src/engine/core/rules';
+import {
+  LEGACY_V06_RULESET_ID,
+  resolveRuleset,
+} from '../../src/engine/core/rules';
 import { applyActions, applyRivalActions } from '../../src/engine/simulation';
 import { createInitialState, currentDay } from '../../src/engine/state';
 import type { ActorDataEconomyState, GameState, PlayerAction } from '../../src/engine/types';
@@ -57,7 +60,9 @@ function currentPaidPlan(
 
 describe('v0.6 bounded commercial and synthetic state', () => {
   it('rejects a second same-day slot reprice with player/rival parity', () => {
-    const source = createInitialState(606_991);
+    const source = createInitialState(606_991, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const sourceSnapshot = structuredClone(source);
     const rivalId = source.rivals[0]!.id;
 
@@ -99,7 +104,9 @@ describe('v0.6 bounded commercial and synthetic state', () => {
   });
 
   it('caps active synthetic programs under the resolved rules for both actors', () => {
-    const source = createInitialState(606_992);
+    const source = createInitialState(606_992, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const rivalId = source.rivals[0]!.id;
     const limit = resolveRuleset(source).dataEconomy.limits
       .maximumActiveSyntheticPrograms;
@@ -138,7 +145,9 @@ describe('v0.6 bounded commercial and synthetic state', () => {
   });
 
   it('rejects exhausted commercial sequences atomically for player and rival', () => {
-    const source = createInitialState(606_993);
+    const source = createInitialState(606_993, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const rivalId = source.rivals[0]!.id;
 
     for (const actorId of ['player', rivalId]) {
@@ -190,7 +199,9 @@ describe('v0.6 bounded commercial and synthetic state', () => {
   });
 
   it('rejects an exhausted synthetic-program sequence atomically for both actors', () => {
-    const source = createInitialState(606_994);
+    const source = createInitialState(606_994, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const rivalId = source.rivals[0]!.id;
 
     for (const actorId of ['player', rivalId]) {

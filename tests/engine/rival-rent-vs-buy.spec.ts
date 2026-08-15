@@ -3,6 +3,7 @@ import {
   GPU_OPEX_PER_QUARTER,
   GPU_RENT_PER_QUARTER,
 } from '../../src/engine/constants';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import {
   RIVAL_COMPUTE_DOCTRINES,
   selectRivalComputePlan,
@@ -280,7 +281,12 @@ describe('rivals stand in the producer queue and rent through the same switch', 
   const RUN_DAYS = 1_080;
 
   function passiveRun(seed: number) {
-    let state = { ...createInitialState(seed), eventsEnabled: false };
+    let state = {
+      ...createInitialState(seed, {
+        rulesetId: LEGACY_V06_RULESET_ID,
+      }),
+      eventsEnabled: false,
+    };
     const orders: { lab: string; units: number; day: number }[] = [];
     let peakAutoRented = 0;
     let daysAutoRenting = 0;

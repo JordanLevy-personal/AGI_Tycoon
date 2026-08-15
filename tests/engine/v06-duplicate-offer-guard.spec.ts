@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveRuleset } from '../../src/engine/core/rules';
+import {
+  LEGACY_V06_RULESET_ID,
+  resolveRuleset,
+} from '../../src/engine/core/rules';
 import {
   applyActions,
   applyRivalActions,
@@ -136,7 +139,9 @@ function runActorAction(
 
 describe('v0.6 duplicate subscription-offer guard', () => {
   it('gives one and many economically identical offers the same actor acquisition for player and rival', () => {
-    const source = createInitialState(606_901);
+    const source = createInitialState(606_901, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const rivalId = source.rivals[0]!.id;
 
     for (const actorId of ['player', rivalId]) {
@@ -178,7 +183,9 @@ describe('v0.6 duplicate subscription-offer guard', () => {
   });
 
   it('does not multiply one lab acquisition when it publishes the same product through another model ID', () => {
-    const source = createInitialState(606_904);
+    const source = createInitialState(606_904, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const baseline = prepare(source);
     const duplicated = structuredClone(source);
     const model = duplicated.models.find((candidate) => candidate.id === 'nova-1');
@@ -220,7 +227,9 @@ describe('v0.6 duplicate subscription-offer guard', () => {
   });
 
   it('rejects a second active actor-model-segment-kind publication with immutable player/rival parity', () => {
-    const source = createInitialState(606_902);
+    const source = createInitialState(606_902, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const snapshot = structuredClone(source);
     const rivalId = source.rivals[0]!.id;
     const results = ['player', rivalId].map((actorId) => {
@@ -261,7 +270,9 @@ describe('v0.6 duplicate subscription-offer guard', () => {
   });
 
   it('rejects a second reprice of one immutable predecessor with player/rival parity', () => {
-    const source = createInitialState(606_903);
+    const source = createInitialState(606_903, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const snapshot = structuredClone(source);
     const rivalId = source.rivals[0]!.id;
     const warnings = ['player', rivalId].map((actorId) => {

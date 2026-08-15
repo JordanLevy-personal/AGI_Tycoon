@@ -10,8 +10,10 @@ import { createFundingRoundSystem } from '../../src/engine/company/FundingRoundS
 import type {
   CompanyCapitalState,
   FundingRoundOffer,
+  FundingRoundPublication,
 } from '../../src/engine/company/contracts';
 import {
+  LEGACY_V06_RULESET_ID,
   resolveRuleset,
   V07_RULESET_ID,
 } from '../../src/engine/core/rules';
@@ -133,6 +135,39 @@ function v07FundingOffer(
   };
 }
 
+function v07FundingPublication(): FundingRoundPublication {
+  return {
+    publishedDay: 1,
+    snapshot: {
+      stage: 'founder',
+      revenueRunRate: 2_000_000,
+      grossMargin: 0.6,
+      growth: 0.5,
+      wau: 80_000,
+      mau: 200_000,
+      retention: 0.55,
+      researchAssetValue: 5_000_000,
+      frontierPosition: 0.75,
+      risk: 0.2,
+      cash: 25_000_000,
+      recurringBurn: 100_000,
+    },
+    valuation: {
+      before: 10_000_000,
+      low: 30_000_000,
+      base: 40_000_000,
+      high: 50_000_000,
+      contributions: [
+        {
+          source: 'revenue-run-rate',
+          label: 'Revenue run rate',
+          amount: 30_000_000,
+        },
+      ],
+    },
+  };
+}
+
 function v07OpenFundingState(): GameState {
   const state = v07Initial();
   const system = createFundingRoundSystem(
@@ -143,10 +178,26 @@ function v07OpenFundingState(): GameState {
     closesDay: 31,
   });
   const roundId = preparing.activeRoundId!;
-  state.company.capital = system.publishFundingOffers(preparing, [
-    v07FundingOffer(preparing, roundId, 'alpha-offer', 'alpha-capital', 4_000_000),
-    v07FundingOffer(preparing, roundId, 'zeta-offer', 'zeta-capital', 5_000_000),
-  ]);
+  state.company.capital = system.publishFundingOffers(
+    preparing,
+    [
+      v07FundingOffer(
+        preparing,
+        roundId,
+        'alpha-offer',
+        'alpha-capital',
+        4_000_000,
+      ),
+      v07FundingOffer(
+        preparing,
+        roundId,
+        'zeta-offer',
+        'zeta-capital',
+        5_000_000,
+      ),
+    ],
+    v07FundingPublication(),
+  );
   return state;
 }
 
@@ -424,7 +475,8 @@ describe('Cycle 3 advisory focus guide contract', () => {
 });
 
 describe('Cycle 3 accepted action receipts contract', () => {
-  const initial = () => createInitialState(73);
+  const initial = () =>
+    createInitialState(73, { rulesetId: LEGACY_V06_RULESET_ID });
 
   const cases: ReadonlyArray<{
     name: string;
@@ -739,7 +791,9 @@ describe('v0.7 accepted action receipts contract', () => {
   });
 
   it('preserves the exact legacy funding receipt', () => {
-    const before = createInitialState(73);
+    const before = createInitialState(73, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     before.pendingOffer = {
       amount: 10_000_000,
       equityFraction: 0.2,

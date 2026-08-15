@@ -3,7 +3,10 @@ import {
   planRivalDecision,
   type RivalObservation,
 } from '../../src/engine/ai/RivalPolicy';
-import { resolveRuleset } from '../../src/engine/core/rules';
+import {
+  LEGACY_V06_RULESET_ID,
+  resolveRuleset,
+} from '../../src/engine/core/rules';
 import { applyRivalActions, runDay } from '../../src/engine/simulation';
 import { createInitialState, currentDay } from '../../src/engine/state';
 import { MINIMUM_ENTERPRISE_TERM_DAYS } from '../../src/engine/users/SubscriptionPlanValidator';
@@ -265,33 +268,35 @@ function applyAccepted(
 
 describe('v0.6 rival user and data policy parity', () => {
   it('uses canonical opening offers and data policies only under v0.6', () => {
-    let current = createInitialState(606_701);
+    let v06 = createInitialState(606_701, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     let legacy = createInitialState(606_701, { rulesetId: 'v0.5.0' });
-    const currentOutcomes: ActorActionOutcome[] = [];
+    const v06Outcomes: ActorActionOutcome[] = [];
     const legacyOutcomes: ActorActionOutcome[] = [];
 
-    // The current opening schedule gives every doctrine one decision without
+    // The v0.6 opening schedule gives every doctrine one decision without
     // pinning a new v0.6 policy to an exact day or repeated cadence.
     for (let elapsedDays = 0; elapsedDays < 12; elapsedDays += 1) {
-      const currentDayResult = runDay(current, []);
+      const v06DayResult = runDay(v06, []);
       const legacyDayResult = runDay(legacy, []);
-      currentOutcomes.push(...userDataOutcomes(currentDayResult.actorActions));
+      v06Outcomes.push(...userDataOutcomes(v06DayResult.actorActions));
       legacyOutcomes.push(...userDataOutcomes(legacyDayResult.actorActions));
-      current = currentDayResult.state;
+      v06 = v06DayResult.state;
       legacy = legacyDayResult.state;
     }
 
     expect(legacyOutcomes).toEqual([]);
-    expect(currentOutcomes.length).toBeGreaterThan(0);
-    expect(currentOutcomes.every((outcome) => outcome.outcome === 'accepted'))
+    expect(v06Outcomes.length).toBeGreaterThan(0);
+    expect(v06Outcomes.every((outcome) => outcome.outcome === 'accepted'))
       .toBe(true);
 
-    const enterprisePolicy = currentOutcomes.find(
+    const enterprisePolicy = v06Outcomes.find(
       (outcome) =>
         outcome.actorId === 'enterpriseai' &&
         outcome.action.type === 'setDataPolicy',
     );
-    const enterpriseOffer = currentOutcomes.find(
+    const enterpriseOffer = v06Outcomes.find(
       (outcome) =>
         outcome.actorId === 'enterpriseai' &&
         outcome.action.type === 'publishSubscriptionOffer' &&
@@ -316,7 +321,9 @@ describe('v0.6 rival user and data policy parity', () => {
   });
 
   it('reprices a plainly uncompetitive mass-market offer through the shared executor', () => {
-    const state = createInitialState(606_702);
+    const state = createInitialState(606_702, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const actorId = 'cheapmind';
     const actor = actorData(state, actorId);
     const existingIndex = actor.subscriptionPlans.findIndex(
@@ -364,7 +371,9 @@ describe('v0.6 rival user and data policy parity', () => {
   });
 
   it('selects an owned corpus when useful sources are available but unselected', () => {
-    const state = createInitialState(606_703);
+    const state = createInitialState(606_703, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const actorId = 'openforge';
     const actor = actorData(state, actorId);
     actor.corpus = {
@@ -421,7 +430,9 @@ describe('v0.6 rival user and data policy parity', () => {
   });
 
   it('starts a bounded synthetic program when cash, a generator, and idle compute are visible', () => {
-    const state = createInitialState(606_704);
+    const state = createInitialState(606_704, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const actorId = 'frontiermax';
     const rival = state.rivals.find((candidate) => candidate.id === actorId)!;
     const idleComputeGpus = 40;
@@ -452,7 +463,9 @@ describe('v0.6 rival user and data policy parity', () => {
   });
 
   it('adjusts an undersized viable synthetic program instead of starting a duplicate', () => {
-    const state = createInitialState(606_705);
+    const state = createInitialState(606_705, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const actorId = 'frontiermax';
     const rival = state.rivals.find((candidate) => candidate.id === actorId)!;
     const generatorModelId = rival.models[0]!.id;
@@ -502,7 +515,9 @@ describe('v0.6 rival user and data policy parity', () => {
   });
 
   it('stops a synthetic program whose generator is no longer available', () => {
-    const state = createInitialState(606_706);
+    const state = createInitialState(606_706, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const actorId = 'frontiermax';
     const actor = actorData(state, actorId);
     const programId = `${actorId}-synthetic-000001`;
@@ -534,7 +549,12 @@ describe('v0.6 rival user and data policy parity', () => {
   });
 
   it('keeps autonomous prices inside exact commercial plan and fact headroom', () => {
-    const firstDay = runDay(createInitialState(606_707), []);
+    const firstDay = runDay(
+      createInitialState(606_707, {
+        rulesetId: LEGACY_V06_RULESET_ID,
+      }),
+      [],
+    );
     const state = firstDay.state;
     const actorId = 'frontiermax';
     const input = observation(state, actorId);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   LEGACY_V05_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
   resolveRuleset,
 } from '../../src/engine/core/rules';
 import {
@@ -91,7 +92,9 @@ function isolateSubject(
     readonly kind?: SubscriptionPlan['kind'];
   } = {},
 ): SubjectFixture {
-  const state = createInitialState(options.seed ?? 606_801);
+  const state = createInitialState(options.seed ?? 606_801, {
+    rulesetId: LEGACY_V06_RULESET_ID,
+  });
   disableAutonomousDecisions(state);
   setOnlyServingActor(state, actorId);
 

@@ -7,7 +7,11 @@ import {
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { createFundingRoundSystem } from '../../src/engine/company/FundingRoundSystem';
-import { resolveRuleset, V07_RULESET_ID } from '../../src/engine/core/rules';
+import {
+  LEGACY_V06_RULESET_ID,
+  resolveRuleset,
+  V07_RULESET_ID,
+} from '../../src/engine/core/rules';
 import { applyActions, runDay } from '../../src/engine/simulation';
 import { createInitialState, currentDay } from '../../src/engine/state';
 import type { PlayerAction } from '../../src/engine/types';
@@ -107,7 +111,9 @@ function renderFinance(state: ReturnType<typeof createInitialState>): string {
 
 describe('v0.7 Finance tab', () => {
   it('keeps the v0.3-v0.6 finance screen and legacy acceptance path unchanged', () => {
-    const state = createInitialState(707_202);
+    const state = createInitialState(707_202, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     state.pendingOffer = {
       amount: 6_000_000,
       equityFraction: 0.12,

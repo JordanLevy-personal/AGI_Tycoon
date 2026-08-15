@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveRuleset } from '../../src/engine/core/rules';
+import {
+  LEGACY_V06_RULESET_ID,
+  resolveRuleset,
+} from '../../src/engine/core/rules';
 import {
   settleDataEconomy,
   type SettledDataEconomy,
@@ -333,7 +336,9 @@ describe('v0.6 segment-specific privacy and data-policy contracts', () => {
   ])(
     'emits applied consequences that equal actual accrual and relationship changes: $label',
     ({ retention, trust, satisfaction, removeService }) => {
-      const state = createInitialState(60_646);
+      const state = createInitialState(60_646, {
+        rulesetId: LEGACY_V06_RULESET_ID,
+      });
       configureRetention(state, 'player', retention);
       state.company.trust = trust;
       state.userMarket.cohorts = state.userMarket.cohorts.map((cohort) =>

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { LEGACY_V05_RULESET_ID } from '../../src/engine/core/rules';
+import {
+  LEGACY_V05_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
+} from '../../src/engine/core/rules';
 import { buildActionReceipt } from '../../src/engine/guidance/actionReceipt';
 import {
   applyActions,
@@ -13,7 +16,9 @@ function canonical(action: object): PlayerAction {
 }
 
 function withCorpus(): GameState {
-  const state = createInitialState(60_622);
+  const state = createInitialState(60_622, {
+    rulesetId: LEGACY_V06_RULESET_ID,
+  });
   for (const actor of state.dataEconomy.actors) {
     actor.corpus = {
       ...actor.corpus,

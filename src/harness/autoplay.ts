@@ -151,9 +151,111 @@ export interface AutoplayFinalSummary {
  * identity clock. This lets a lab accept a published offer before it expires
  * without changing any v0.6 policy cadence.
  */
+export interface V07AutoplayResourceActionContext {
+  readonly lastDay?: Readonly<DayStats>;
+  readonly plannedActions?: readonly PlayerAction[];
+}
+
+function startsTrainingWork(action: PlayerAction): boolean {
+  return (
+    action.type === 'startPretrain' ||
+    action.type === 'startPosttrain' ||
+    action.type === 'distill'
+  );
+}
+
+function settledPlayerRequestedGpus(lastDay: Readonly<DayStats>): number {
+  const player = lastDay.actorStats.find(
+    (actor) => actor.actorId === 'player',
+  );
+  if (
+    player?.gpusRequested !== undefined &&
+    Number.isFinite(player.gpusRequested)
+  ) {
+    return Math.max(0, player.gpusRequested);
+  }
+  const degradation = Math.min(
+    1,
+    Math.max(0, player?.degradation ?? lastDay.degradation),
+  );
+  const gpusServing = Math.max(
+    0,
+    player?.gpusServing ?? lastDay.gpusServing,
+  );
+  return Math.ceil(gpusServing / Math.max(0.05, 1 - degradation));
+}
+
+function projectedRentedGpus(
+  state: Readonly<GameState>,
+  plannedActions: readonly PlayerAction[] | undefined,
+): number {
+  return (plannedActions ?? []).reduce(
+    (projected, action) =>
+      action.type === 'setRentedGpus' &&
+      Number.isInteger(action.count) &&
+      action.count >= 0
+        ? action.count
+        : projected,
+    state.company.rentedGpus,
+  );
+}
+
+/**
+ * Add research capacity only after the policy's serving and training work.
+ * Training keeps its canonical priority; the harness uses later no-training
+ * windows instead of silently slowing a model run to force a completion.
+ */
+function v07ResearchComputeRentalAction(
+  state: Readonly<GameState>,
+  context: V07AutoplayResourceActionContext,
+  resourceActions: readonly PlayerAction[],
+): PlayerAction | undefined {
+  const portfolio = state.research.portfolio;
+  const lastDay = context.lastDay;
+  if (
+    portfolio === undefined ||
+    lastDay === undefined ||
+    state.trainingRuns.length > 0 ||
+    context.plannedActions?.some(startsTrainingWork)
+  ) {
+    return undefined;
+  }
+  const activeCompute = portfolio.programs
+    .filter((program) => program.active && program.completedDay === undefined)
+    .reduce((sum, program) => sum + program.computeBudgetPerDay, 0);
+  const startingCompute = resourceActions.reduce(
+    (sum, action) =>
+      action.type === 'startResearchProgram'
+        ? sum + action.computeBudgetPerDay
+        : sum,
+    0,
+  );
+  const requestedResearchCompute = activeCompute + startingCompute;
+  if (requestedResearchCompute <= 0) return undefined;
+
+  const servingRequired = settledPlayerRequestedGpus(lastDay);
+  const desiredRentedGpus = Math.max(
+    state.company.autoRentedGpus ?? 0,
+    Math.ceil(
+      Math.max(
+        0,
+        servingRequired + requestedResearchCompute - state.company.gpus,
+      ),
+    ),
+  );
+  const projectedRentals = projectedRentedGpus(
+    state,
+    context.plannedActions,
+  );
+  return desiredRentedGpus > projectedRentals
+    ? { type: 'setRentedGpus', count: desiredRentedGpus }
+    : undefined;
+}
+
 export function v07AutoplayResourceActions(
   state: Readonly<GameState>,
   policyId: string,
+  context: V07AutoplayResourceActionContext = {},
 ): readonly PlayerAction[] {
   const profile = v07ResourceProfileForHarnessPolicy(policyId);
   if (profile === undefined) return [];
@@ -168,7 +270,7 @@ export function v07AutoplayResourceActions(
   ) {
     return [];
   }
-  return planV07ResearchTalentFinance(
+  const resourceActions = planV07ResearchTalentFinance(
     {
       actorId: 'player',
       day: currentDay(state),
@@ -198,6 +300,14 @@ export function v07AutoplayResourceActions(
     profile.doctrine,
     createV07FundingOfferSelector(profile),
   );
+  const researchComputeRental = v07ResearchComputeRentalAction(
+    state,
+    context,
+    resourceActions,
+  );
+  return researchComputeRental === undefined
+    ? resourceActions
+    : [...resourceActions, researchComputeRental];
 }
 
 function policyActionsForRules(
@@ -460,9 +570,16 @@ export function runAutoplay(options: AutoplayOptions): AutoplayRun {
       daily || state.dayOfQuarter === 1
         ? policy(state, state.quarter, last?.dayStats)
         : [];
+    const canonicalScriptedActions = policyActionsForRules(
+      state,
+      scriptedActions,
+    );
     const actions = [
-      ...policyActionsForRules(state, scriptedActions),
-      ...v07AutoplayResourceActions(state, options.policyId),
+      ...canonicalScriptedActions,
+      ...v07AutoplayResourceActions(state, options.policyId, {
+        ...(last ? { lastDay: last.dayStats } : {}),
+        plannedActions: canonicalScriptedActions,
+      }),
     ];
     const result = runDay(state, actions);
     releaseEvidenceCollector?.recordDay(result);

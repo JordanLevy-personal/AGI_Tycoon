@@ -1707,3 +1707,47 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   audit. The failed `a01` remains available as before-evidence. No current
   ruleset, version, prerelease tag, or release claim changes before `a02` is
   complete and Green.
+
+### v0.7 second frozen shard and research-compute correction — 2026-08-14
+
+- The second immutable seed-1-to-5 attempt is retained at
+  `/Users/jordanlevy/Documents/Codex/2026-08-14/agi-tycoon-v07-final-matrix-a02`.
+  Its clean snapshot was exact commit `7b1ef44`; all 135 JSON artifacts and the
+  canonical report are read-only. The artifact manifest is
+  `93e9c89e7c0198af7f2ac69a6e3cdccda8dadeaf85bc812156baee9929804b74`
+  and the report is
+  `65ae1e9367d08a95acc532d0f13c33abcc99304be68168d9bf356c3dbd7d056b`.
+  The exact cell validator passes 133 artifacts and rejects only Frontier
+  difficulty / Frontier policy seeds 1 and 4. Both cells retain positive cash,
+  the `frontierLab` crown, zero anomalies, and zero rejected actions, but their
+  first funded program reaches only 258 or 269 productive days and never
+  completes. The failed `a02` evidence will not be resumed or overwritten.
+- The defect is harness resource planning, not research cost or engine
+  priority. `architecture-recipes` needs 381 days at its minimum resource
+  ratios. The two cells need another 123 and 112 productive days. Titan and
+  Titan-2 still keep their intentional serving-protected training allocation,
+  while the two guaranteed no-training windows provide 540 days. The daily
+  v0.7 resource hook now reads the exact settled player GPU request and rents
+  only the shortfall needed for active programs when no training is active or
+  starting. It emits the existing canonical `setRentedGpus` action, respects
+  auto-rented capacity and same-day scripted rental changes, and does not
+  change engine allocation order or any v0.6 policy cadence.
+- The stronger served book exposed one additional honest Red: Frontier seed 1
+  tried to buy another six GPUs while its prior producer order was still open.
+  The capacity planner now emits no top-up until the existing player order is
+  fulfilled. The exact full-run contract first failed with one rejected
+  `buyGpus` action, then passed for both seeds after this guard.
+- Fresh corrected artifacts pass the complete single-cell validator. Seed 1
+  finishes D1080 with `$19,439,927.678043175`, one completed program, two
+  effects, and JSON SHA-256
+  `bfab80f13fe0dcf1563a84fe5cb9b6f607c2d583670e1a9ad9d38666bbe1c4b1`.
+  Seed 4 finishes with `$20,450,315.724264417` and SHA-256
+  `81bc8ade5d54b676aae9632423d00aa079f7363d87cf62e6b782f3a4b5604d33`.
+  Both retain `frontierLab`, positive cash, zero anomalies, zero rejected
+  actions, and zero trace, non-finite, or duplicate-lifecycle defects. The
+  focused contract is 12/12 Green, the adjacent resource/evidence/pipeline
+  gate is 19/19 Green, and the complete autoplay compatibility file is 29/29
+  Green. TypeScript, scoped zero-warning lint, and whitespace checks are Green.
+- The next matrix attempt must use a new clean immutable `a03` snapshot. No
+  current-rules switch, version change, prerelease tag, or release claim occurs
+  until all four new shards and the exact 540-artifact audit are Green.

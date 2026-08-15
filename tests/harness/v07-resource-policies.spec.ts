@@ -11,6 +11,7 @@ import { createInitialState } from '../../src/engine/state';
 import { V07_RESOURCE_POLICY_PROFILES } from '../../src/engine/strategy/V07ResourceDoctrines';
 import type { GameState } from '../../src/engine/types';
 import {
+  runAutoplay,
   v07AutoplayResourceActions,
 } from '../../src/harness/autoplay';
 
@@ -195,6 +196,145 @@ describe('v0.7 autoplay resource policy hook', () => {
     }
   });
 
+  it('rents only the settled serving shortfall needed to protect an active program', () => {
+    const opening = createInitialState(70_713, {
+      rulesetId: V07_RULESET_ID,
+      difficultyId: 'frontier',
+    });
+    const firstDay = runDay(
+      opening,
+      [...v07AutoplayResourceActions(opening, 'frontier')],
+    );
+    const state = structuredClone(firstDay.state);
+    state.company.gpus = 70;
+    state.company.rentedGpus = 0;
+    state.company.autoRentedGpus = 0;
+    state.trainingRuns = [];
+    const lastDay = {
+      ...firstDay.dayStats,
+      gpusServing: 0,
+      degradation: 1,
+      actorStats: firstDay.dayStats.actorStats.map((actor) =>
+        actor.actorId === 'player'
+          ? {
+              ...actor,
+              gpusRequested: 70,
+              gpusServing: 0,
+              degradation: 1,
+            }
+          : actor,
+      ),
+    };
+
+    expect(
+      v07AutoplayResourceActions(state, 'frontier', {
+        lastDay,
+        plannedActions: [],
+      }),
+    ).toContainEqual({ type: 'setRentedGpus', count: 4 });
+  });
+
+  it('does not compete with active or newly planned training for compute', () => {
+    const opening = createInitialState(70_713, {
+      rulesetId: V07_RULESET_ID,
+      difficultyId: 'frontier',
+    });
+    const firstDay = runDay(
+      opening,
+      [...v07AutoplayResourceActions(opening, 'frontier')],
+    );
+    const state = structuredClone(firstDay.state);
+    state.trainingRuns = [
+      {
+        id: 'training-run-1',
+        kind: 'pretrain',
+        modelId: 'nova-1',
+        reservedGpus: 10,
+        targetGpuDays: 100,
+        investedGpuDays: 10,
+      },
+    ];
+
+    expect(
+      v07AutoplayResourceActions(state, 'frontier', {
+        lastDay: firstDay.dayStats,
+        plannedActions: [],
+      }).some(({ type }) => type === 'setRentedGpus'),
+    ).toBe(false);
+    state.trainingRuns = [];
+    expect(
+      v07AutoplayResourceActions(state, 'frontier', {
+        lastDay: firstDay.dayStats,
+        plannedActions: [
+          {
+            type: 'startPretrain',
+            name: 'Next',
+            targetGpuDays: 100,
+            reservedGpus: 10,
+          },
+        ],
+      }).some(({ type }) => type === 'setRentedGpus'),
+    ).toBe(false);
+    expect(
+      v07AutoplayResourceActions(state, 'frontier', {
+        lastDay: firstDay.dayStats,
+        plannedActions: [
+          {
+            type: 'startPosttrain',
+            modelId: 'nova-1',
+            reservedGpus: 10,
+            targetGpuDays: 100,
+          },
+        ],
+      }).some(({ type }) => type === 'setRentedGpus'),
+    ).toBe(false);
+  });
+
+  it('treats auto rentals as part of the total and restores a planned release', () => {
+    const opening = createInitialState(70_713, {
+      rulesetId: V07_RULESET_ID,
+      difficultyId: 'frontier',
+    });
+    const firstDay = runDay(
+      opening,
+      [...v07AutoplayResourceActions(opening, 'frontier')],
+    );
+    const state = structuredClone(firstDay.state);
+    state.company.gpus = 70;
+    state.company.rentedGpus = 2;
+    state.company.autoRentedGpus = 2;
+    state.trainingRuns = [];
+    const lastDay = {
+      ...firstDay.dayStats,
+      actorStats: firstDay.dayStats.actorStats.map((actor) =>
+        actor.actorId === 'player'
+          ? { ...actor, gpusRequested: 70 }
+          : actor,
+      ),
+    };
+
+    expect(
+      v07AutoplayResourceActions(state, 'frontier', {
+        lastDay,
+        plannedActions: [],
+      }),
+    ).toContainEqual({ type: 'setRentedGpus', count: 4 });
+
+    state.company.rentedGpus = 4;
+    expect(
+      v07AutoplayResourceActions(state, 'frontier', {
+        lastDay,
+        plannedActions: [],
+      }).filter(({ type }) => type === 'setRentedGpus'),
+    ).toEqual([]);
+    expect(
+      v07AutoplayResourceActions(state, 'frontier', {
+        lastDay,
+        plannedActions: [{ type: 'setRentedGpus', count: 0 }],
+      }),
+    ).toContainEqual({ type: 'setRentedGpus', count: 4 });
+  });
+
   it('keeps comparison identities funded without buying a research crown', () => {
     const state = createInitialState(70_713, { rulesetId: V07_RULESET_ID });
     for (const policyId of FUNDING_ONLY_COMPARISONS) {
@@ -247,8 +387,47 @@ describe('v0.7 autoplay resource policy hook', () => {
     const legacy = createInitialState(70_713, {
       rulesetId: LEGACY_V06_RULESET_ID,
     });
+    const settled = runDay(legacy, []);
     for (const policyId of [...MAINTAINED, 'do-nothing', 'starve-inference']) {
       expect(v07AutoplayResourceActions(legacy, policyId), policyId).toEqual([]);
+      expect(
+        v07AutoplayResourceActions(settled.state, policyId, {
+          lastDay: settled.dayStats,
+          plannedActions: [{ type: 'setRentedGpus', count: 0 }],
+        }),
+        policyId,
+      ).toEqual([]);
     }
   });
+
+  it.each([1, 4])(
+    'completes Frontier research without changing the crown for seed %i',
+    (seed) => {
+      const run = runAutoplay({
+        seed,
+        policyId: 'frontier',
+        difficultyId: 'frontier',
+        rulesetId: V07_RULESET_ID,
+        days: 1_080,
+      });
+
+      expect(run.endingDay).toBe(1_080);
+      expect(run.ending?.achieved).toContain('frontierLab');
+      expect(run.final.cash).toBeGreaterThan(0);
+      expect(run.anomalies).toEqual([]);
+      expect(run.releaseEvidence?.research).toMatchObject({
+        programsStarted: 1,
+        programsCompleted: 1,
+        completionEffects: 2,
+      });
+      expect(run.releaseEvidence?.actions.rejected).toBe(0);
+      expect(run.releaseEvidence?.integrity).toMatchObject({
+        rejectedActions: 0,
+        traceMismatches: 0,
+        nonFiniteValues: 0,
+        duplicateLifecycleEvents: 0,
+      });
+    },
+    90_000,
+  );
 });

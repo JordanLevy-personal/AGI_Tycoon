@@ -164,8 +164,17 @@ differently. The next depth comes from:
    `ResearchCashAllocator` contract. The actor-neutral finance planner now
    starts a later round early only from the latest causal closed-quarter burn
    book, with conservative player/rival cash-receipt lead times. Both changes
-   are focused-Green and retain exact v0.6 behavior. Long seeded
-   remeasurement remains in flight.
+   are focused-Green and retain exact v0.6 behavior. The second immutable
+   five-seed shard then passed 133 of 135 exact cells and isolated two
+   Frontier-difficulty research misses: serving and intentional rich-model
+   training left fewer than the 381 minimum-resource days needed by the first
+   program. The harness now rents only the settled no-training compute
+   shortfall through canonical actions, without taking compute from training.
+   Exact seeds 1 and 4 now complete the program, apply both effects, retain the
+   Frontier crown and positive cash, and pass all action/trace/lifecycle
+   integrity checks. A related producer-order guard prevents duplicate player
+   top-ups. A new clean `a03` four-shard remeasurement remains in flight; the
+   failed `a01` and `a02` roots stay immutable.
 
 2. **v0.7 startup rounds and incumbent finance** (started 2026-08-12) — use
    share-based cap tables, priced preferred rounds, normal 1x

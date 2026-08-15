@@ -150,6 +150,14 @@ function _ownCapacityTopUp(
   if (!lastDay) {
     return [];
   }
+  if (
+    resolveRuleset(state).finance.mode === 'startup-rounds' &&
+    state.gpuMarket.producer.queue.some(
+      (order) => order.buyerId === 'player',
+    )
+  ) {
+    return [];
+  }
   const busyGpus = lastDay.gpusServing / Math.max(0.05, 1 - lastDay.degradation);
   // Compute market v2: capacity you have already committed to is now in two
   // places — shipped and on the road, or still standing in the producer's

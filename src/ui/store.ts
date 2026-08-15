@@ -145,6 +145,12 @@ export interface SaveSlotMeta {
   cash: number;
 }
 
+/** UI new-game input. A seed is optional for normal browser play and explicit
+ * for deterministic adapters such as release performance certification. */
+export interface NewGameOptions extends InitialGameOptions {
+  seed?: number;
+}
+
 interface TelemetrySession {
   runId: string;
   startedAt: string;
@@ -239,7 +245,7 @@ export interface GameStore {
   setSpeed: (s: 0 | 1 | 2 | 4) => void;
   setCheckinOpen: (open: boolean) => void;
   setGuidanceFocus: (focus: GuidanceFocus) => void;
-  newGame: (options?: InitialGameOptions) => void;
+  newGame: (options?: NewGameOptions) => void;
   saveSlot: (name: string) => void;
   quickSave: () => void;
   loadSlot: (id: string) => void;
@@ -1146,7 +1152,7 @@ function _preview(state: GameState): DayStats | undefined {
 }
 
 function _freshGame(
-  options: InitialGameOptions = {},
+  options: NewGameOptions = {},
 ): Pick<
   GameStore,
   | 'state'
@@ -1170,7 +1176,8 @@ function _freshGame(
   | 'attention'
 > {
   rememberedSpeed = 1;
-  const state = createInitialState(Date.now() % 100_000, options);
+  const { seed = Date.now() % 100_000, ...initialOptions } = options;
+  const state = createInitialState(seed, initialOptions);
   telemetrySession = _createTelemetrySession(state);
   telemetryCursor = _emptyTelemetryCursor();
   telemetryPersistedDay = 0;

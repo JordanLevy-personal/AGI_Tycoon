@@ -7,6 +7,7 @@
     "autoplay": "tsx scripts/autoplay.ts",
     "dev": "vite",
     "performance:v06": "tsx scripts/v06-performance.ts",
+    "performance:v07": "tsx scripts/v07-performance.ts",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",

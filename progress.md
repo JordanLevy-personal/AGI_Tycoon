@@ -1751,3 +1751,48 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
 - The next matrix attempt must use a new clean immutable `a03` snapshot. No
   current-rules switch, version change, prerelease tag, or release claim occurs
   until all four new shards and the exact 540-artifact audit are Green.
+
+### v0.7 third frozen matrix attempt and late-contract correction — 2026-08-14
+
+- The third immutable attempt is retained at
+  `/Users/jordanlevy/Documents/Codex/2026-08-14/agi-tycoon-v07-final-matrix-a03`
+  from exact commit `cb10724`. Its read-only checkout contains 536 tracked
+  files, tree `de14530335fe3192da00fff1eb2c1969829a8468`, package-lock SHA-256
+  `216cfed686243ff4c504a9bda6e4a551405d6d2aa770b9eb831f72166ccf2d90`,
+  and identical before/after source manifests at
+  `46c8340cbfe77834721fec64411dce6d4303db3298de13ac57ec623277c3e394`.
+  Shards 1 and 2 pass 135/135 strict artifact validation, exact Cartesian
+  identity, and canonical report checks. Their artifact-list manifest hashes
+  are `2c6b7c817edcc19620cd01b39b73cf718a5b80a506c28fe744334d15759a60fc`
+  and `f94afec525467bc8f4eb58fe2bb668b7a50b4ca1226b06c019febf48d8b935a1`.
+- Shard 3 generated all 135 cells and retained a canonical report, but strict
+  validation is 134 Green / 1 failed. The sole artifact is
+  Founder/Open/seed 11, SHA-256
+  `92fb1a036f20d801f4c338ae69a769664747a61d815ce7699b96d2309cb30054`.
+  EnterpriseAI proposed `setPrice` for its first model on D1065 and D1075.
+  Its D8 enterprise offer expires D1087, so the replacement terms would be 23
+  and 13 days, below the canonical 30-day minimum. Both were correctly
+  rejected as `inconsistent-enterprise-contract`. All other integrity counters
+  are zero, an in-memory removal of the two attempts passes every remaining
+  artifact contract, and no other artifact among the 405 completed a03 cells
+  has this rejection. Shard 4 was not started.
+- The defect was the autonomous planner preflight, not execution or validation.
+  The existing bounded-commercial filter checked append-only capacity but not
+  whether every active plan could be validly replaced. It now uses the
+  validator's exported `MINIMUM_ENTERPRISE_TERM_DAYS` and, only for the v0.7
+  startup-round rules, omits a model-price action when a live non-superseded
+  enterprise contract has less than that term remaining. It retains the action
+  at exactly 30 days and preserves the full v0.6 action array.
+- Red was one focused failure: the 29-day v0.7 fixture still emitted
+  `setPrice`. Green is 19/19 focused tests, 36/36 adjacent rival-service and
+  frozen-v0.6 tests, TypeScript, zero-warning scoped lint, and whitespace
+  checks. The exact failed cell replay passes the full artifact validator at
+  D1080 with `$33,624,006.10085343`, the same complete final game state and
+  achieved outcomes, zero rejected actions, and zero trace, non-finite, or
+  duplicate-lifecycle failures. Only the two rejected action records and their
+  aggregate counters differ. Its retained JSON SHA-256 is
+  `1b30e6954986ee09266c8f08b5d7cc5fda063a8feb5d724a2de98ae42eff56e2`.
+- The next release evidence must use a new clean immutable `a04` snapshot and
+  run all four five-seed shards plus the exact 540-artifact audit. The three
+  failed matrix roots remain immutable and are not reused. No current-rules
+  switch, version change, prerelease tag, or release claim occurs first.

@@ -99,7 +99,8 @@ const PLAN_KINDS = new Set<string>([
   'paid-api',
   'enterprise-contract',
 ]);
-const MINIMUM_ENTERPRISE_TERM_DAYS = 30;
+/** Canonical minimum term for every new enterprise-contract plan version. */
+export const MINIMUM_ENTERPRISE_TERM_DAYS = 30;
 
 function issue(
   code: SubscriptionPlanValidationIssueCode,

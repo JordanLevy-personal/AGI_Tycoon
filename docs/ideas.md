@@ -173,8 +173,16 @@ differently. The next depth comes from:
    Exact seeds 1 and 4 now complete the program, apply both effects, retain the
    Frontier crown and positive cash, and pass all action/trace/lifecycle
    integrity checks. A related producer-order guard prevents duplicate player
-   top-ups. A new clean `a03` four-shard remeasurement remains in flight; the
-   failed `a01` and `a02` roots stay immutable.
+   top-ups. The clean `a03` attempt passed its first two five-seed shards, then
+   stopped after shard 3 found one invalid artifact out of 135: EnterpriseAI
+   proposed two late `setPrice` actions that would leave its enterprise plan
+   with 23 and 13 days, below the canonical 30-day minimum. The executor and
+   validator correctly rejected them. The rival commercial preflight now
+   omits only that unsafe v0.7 action, preserves the exact 30-day boundary and
+   frozen v0.6 output, and the exact failed Founder/Open/seed-11 replay is
+   Green with unchanged game state and zero integrity failures. A new clean
+   `a04` four-shard remeasurement remains in flight; failed `a01`, `a02`, and
+   `a03` roots stay immutable.
 
 2. **v0.7 startup rounds and incumbent finance** (started 2026-08-12) — use
    share-based cap tables, priced preferred rounds, normal 1x

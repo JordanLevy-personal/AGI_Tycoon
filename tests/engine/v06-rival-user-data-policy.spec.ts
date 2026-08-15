@@ -6,6 +6,7 @@ import {
 import { resolveRuleset } from '../../src/engine/core/rules';
 import { applyRivalActions, runDay } from '../../src/engine/simulation';
 import { createInitialState, currentDay } from '../../src/engine/state';
+import { MINIMUM_ENTERPRISE_TERM_DAYS } from '../../src/engine/users/SubscriptionPlanValidator';
 import type {
   ActorDataEconomyState,
   ActorActionOutcome,
@@ -121,6 +122,92 @@ function observation(
     rivalRules: rules.rivals,
     userData: userDataEvidence(state, actorId, idleComputeGpus),
   };
+}
+
+function commercialPriceReviewObservation(
+  rulesetId: 'v0.6.0' | 'v0.7.0',
+): V06RivalObservation {
+  const state = createInitialState(606_708, { rulesetId });
+  state.dayOfQuarter = 2;
+  const input = observation(state, 'frontiermax');
+  const rules = resolveRuleset(state);
+  const model = input.rival.models.find(
+    (candidate) => candidate.status === 'serving',
+  );
+  if (!model) throw new Error('Missing FrontierMax serving model');
+  input.rival.lastDayStats = {
+    day: input.day - 1,
+    actorId: input.rival.id,
+    actorKind: 'rival',
+    labName: input.rival.name,
+    strategyId: input.rival.strategy,
+    cash: input.rival.company.cash,
+    demandTokens: 1,
+    servedTokens: 1,
+    segmentDemand: segmentRecord(),
+    segmentServed: segmentRecord(),
+    revenueToday: 1,
+    costToday: 0,
+    netToday: 1,
+    models: [{ modelId: model.id, revenue: 1, cost: 0 }],
+    degradation: 0,
+    ownedGpus: input.rival.company.gpus,
+    rentedGpus: input.rival.company.rentedGpus,
+    reservedGpus: 0,
+    freeGpus: input.rival.company.gpus,
+    gpusServing: 0,
+    trust: input.rival.company.trust,
+    trustDelta: 0,
+    sentiment: input.rival.company.sentiment,
+    momentum: input.rival.company.momentum,
+  };
+  input.marketOffers = [
+    {
+      actorId: input.rival.id,
+      capability: model.stats.capability,
+      price: model.price,
+    },
+    {
+      actorId: 'player',
+      capability: model.stats.capability + 1,
+      price: model.price / 2,
+    },
+  ];
+  input.resourceRules = {
+    research: rules.research,
+    talent: rules.talent,
+    finance: rules.finance,
+  };
+  input.commercialLimits = rules.dataEconomy.limits;
+  return input;
+}
+
+function setEnterpriseTermRemaining(
+  input: V06RivalObservation,
+  remainingDays: number,
+): void {
+  const model = input.rival.models.find(
+    (candidate) => candidate.status === 'serving',
+  );
+  if (!model) throw new Error('Missing FrontierMax serving model');
+  const planIndex = input.userData.actorData.subscriptionPlans.findIndex(
+    (plan) =>
+      plan.modelId === model.id && plan.segmentId === 'enterprise',
+  );
+  if (planIndex < 0) throw new Error('Missing enterprise subscription slot');
+  const previous = input.userData.actorData.subscriptionPlans[planIndex]!;
+  const expiresDay = input.day + remainingDays - 1;
+  input.userData.actorData.subscriptionPlans[planIndex] = {
+    ...previous,
+    kind: 'enterprise-contract',
+    startsDay: 1,
+    durationDays: expiresDay,
+    expiresDay,
+  };
+}
+
+function setPriceActions(actions: readonly PlayerAction[]): PlayerAction[] {
+  return actions.filter((action) => action.type === 'setPrice');
 }
 
 function userDataActions(actions: readonly PlayerAction[]): UserDataAction[] {
@@ -556,5 +643,58 @@ describe('v0.6 rival user and data policy parity', () => {
       }),
     ]);
     expect(applied.warnings).toEqual([]);
+  });
+});
+
+describe('v0.7 autonomous enterprise-contract price guard', () => {
+  it('drops a list-price change when any live contract has too little term left', () => {
+    const input = commercialPriceReviewObservation('v0.7.0');
+    setEnterpriseTermRemaining(
+      input,
+      MINIMUM_ENTERPRISE_TERM_DAYS - 1,
+    );
+    const superseded = new Set(
+      input.userData.actorData.subscriptionPriceChanges.map(
+        (fact) => fact.previousSubscriptionPlanId,
+      ),
+    );
+    const active = input.userData.actorData.subscriptionPlans.filter(
+      (plan) =>
+        plan.modelId === input.rival.models[0]!.id &&
+        plan.startsDay <= input.day &&
+        plan.expiresDay >= input.day &&
+        !superseded.has(plan.id),
+    );
+
+    expect(active).toHaveLength(3);
+    expect(active.filter((plan) => plan.kind === 'enterprise-contract'))
+      .toHaveLength(1);
+    expect(
+      active.find((plan) => plan.kind === 'enterprise-contract')!.expiresDay -
+        input.day +
+        1,
+    ).toBe(MINIMUM_ENTERPRISE_TERM_DAYS - 1);
+    expect(setPriceActions(planRivalDecision(input).actions)).toEqual([]);
+  });
+
+  it('retains the same price change at the exact minimum remaining term', () => {
+    const input = commercialPriceReviewObservation('v0.7.0');
+    setEnterpriseTermRemaining(input, MINIMUM_ENTERPRISE_TERM_DAYS);
+
+    expect(setPriceActions(planRivalDecision(input).actions)).toHaveLength(1);
+  });
+
+  it('keeps the frozen v0.6 action array exact', () => {
+    const baseline = commercialPriceReviewObservation('v0.6.0');
+    const lateContract = commercialPriceReviewObservation('v0.6.0');
+    setEnterpriseTermRemaining(
+      lateContract,
+      MINIMUM_ENTERPRISE_TERM_DAYS - 1,
+    );
+    const baselineActions = planRivalDecision(baseline).actions;
+    const lateContractActions = planRivalDecision(lateContract).actions;
+
+    expect(lateContractActions).toEqual(baselineActions);
+    expect(setPriceActions(lateContractActions)).toHaveLength(1);
   });
 });

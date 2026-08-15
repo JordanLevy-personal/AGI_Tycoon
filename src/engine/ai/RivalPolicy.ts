@@ -29,6 +29,7 @@ import {
   createV07FundingOfferSelector,
   v07ResourceProfileForRival,
 } from '../strategy/V07ResourceDoctrines';
+import { MINIMUM_ENTERPRISE_TERM_DAYS } from '../users/SubscriptionPlanValidator';
 import type {
   ActorDataEconomyState,
   ModelEntity,
@@ -453,11 +454,11 @@ function newestServingModel(rival: Rival): ModelEntity | undefined {
   }, undefined);
 }
 
-function activeBillablePlanCount(
+function activeNonSupersededPlans(
   actor: ActorDataEconomyState,
   modelId: string,
   day: number,
-): number {
+) {
   const superseded = new Set(
     actor.subscriptionPriceChanges.map(
       (fact) => fact.previousSubscriptionPlanId,
@@ -466,11 +467,32 @@ function activeBillablePlanCount(
   return actor.subscriptionPlans.filter(
     (plan) =>
       plan.modelId === modelId &&
-      plan.kind !== 'free-tier' &&
       plan.startsDay <= day &&
       plan.expiresDay >= day &&
       !superseded.has(plan.id),
+  );
+}
+
+function activeBillablePlanCount(
+  actor: ActorDataEconomyState,
+  modelId: string,
+  day: number,
+): number {
+  return activeNonSupersededPlans(actor, modelId, day).filter(
+    (plan) => plan.kind !== 'free-tier',
   ).length;
+}
+
+function hasEnterpriseContractBelowMinimumRemainingTerm(
+  actor: ActorDataEconomyState,
+  modelId: string,
+  day: number,
+): boolean {
+  return activeNonSupersededPlans(actor, modelId, day).some(
+    (plan) =>
+      plan.kind === 'enterprise-contract' &&
+      plan.expiresDay - day + 1 < MINIMUM_ENTERPRISE_TERM_DAYS,
+  );
 }
 
 /**
@@ -509,6 +531,16 @@ function retainCommerciallyBoundedPrices(
   for (const action of actions) {
     if (action.type !== 'setPrice') {
       retained.push(action);
+      continue;
+    }
+    if (
+      observation.resourceRules?.finance.mode === 'startup-rounds' &&
+      hasEnterpriseContractBelowMinimumRemainingTerm(
+        actor,
+        action.modelId,
+        observation.day,
+      )
+    ) {
       continue;
     }
     const appendCount = activeBillablePlanCount(

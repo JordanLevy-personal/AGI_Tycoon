@@ -1,8 +1,8 @@
 # AGI Tycoon finish-game program
 
-Status: active implementation program. v0.3.1 through v0.6 are validated and
-tagged on the experiment branch; v0.7 research, aggregate talent, and startup
-finance is next.
+Status: active implementation program. v0.3.1 through v0.7 are validated and
+tagged on the experiment branch. v0.8 operations and company strategy are the
+next implementation slice.
 
 Branch: `codex/finish-game-experiment`.
 
@@ -839,6 +839,21 @@ Exit gates:
 
 Jordan checkpoint: play the Series A opening and compare at least two term
 sheets. Decide whether named employees enter v0.8 or stay a post-v0.9 stretch.
+
+Release-candidate checkpoint: complete. The explicit v0.7 balance matrix
+passed all 540 cells at pre-public-build commit `82c0c24`. Exact candidate
+commit `0d3d808` then passed 272 files and 2,151 tests, Node 26 performance,
+production build, zero-warning lint, catalog, purity, CLI, and the bundled
+browser. The browser covered the public research, aggregate-hiring, Series A,
+incumbent-capital, save/reload, schema-five export, responsive, and
+accessibility paths. It also reproduced Jordan's Q2 storage-full state and
+proved that compact atomic autosaves recover it without removing protected
+saves. The reported autosave defect is fixed, while GPU use, CheapMind model
+progression, a longer horizon, and onboarding remain queued for later slices.
+Jordan's product checkpoint remains open: compare at least two Series A term
+sheets and decide whether named employees enter v0.8 or remain a post-v0.9
+stretch. The local experimental tag records the engineering checkpoint; it
+does not claim product approval.
 
 ### v0.8.0 — operations, company strategy, and competitive depth
 

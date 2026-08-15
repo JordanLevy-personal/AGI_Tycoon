@@ -1890,3 +1890,38 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   identity is 3 files/26 tests Green; TypeScript, JSON parsing, and whitespace
   checks are Green. The full serial suite, v0.7 performance gate, bundled
   browser pass, tracked release evidence, and annotated tag remain required.
+
+### v0.7 exact release-candidate evidence and documentation — 2026-08-15
+
+- Exact candidate commit `0d3d80865cc3cbc560231894cde7602e1fd5b0ea`, tree
+  `97d29a1d1b237306f00609aec5757c53298a8ea5`, passed the final release
+  gates. Its 546-file source-manifest SHA-256 is
+  `266be582fe40f4b0b7678f994ce56a9d334ee632deacf57ae44f7c0c32eda1fa`.
+  The external candidate-evidence manifest SHA-256 is
+  `ed7aa94411a2034b67dd8888da0070e41327f4717ba5d062b53b66d70bf61ed3`.
+- Node 26.4.0 passed 272 files and 2,151 tests in 1,165.52 seconds. Production
+  build, zero-warning lint, engine-purity, catalog, diff, and CLI gates passed.
+  Performance passed at 6.984 ms mean, 12.409 ms p95, and 7.619 seconds total,
+  with 78 cohorts at high-water and one accepted D1,080 UI-store research
+  action in 40.880 ms.
+- The bundled IAB reproduced the real retained-origin Q2 storage-full state.
+  Compact atomic autosaves then preserved the older Q2 save, wrote and loaded
+  Q3, survived reload, and retained the completed research and accepted Series
+  A state. A separate clean origin passed research, aggregate hiring, Series A,
+  public-incumbent finance, Q2/Q3 autosaves, a complete D180 schema-five export,
+  keyboard focus, accessibility, 320/768/1280/1920 containment, and clean
+  console/network checks.
+- Tracked evidence now records the a04 matrix boundary, exact Node 26
+  performance, and exact browser run. The a04 matrix was explicit v0.7 at
+  pre-public-build commit `82c0c24`; it passed all 540 strict cells but is not
+  claimed as a run of the final public package identity.
+- `docs/versions.md`, the v0.7 design ledger, the finish-game checkpoint, and
+  `docs/ideas.md` now state release-candidate status. The future queue remains:
+  readable charts, spectator mode, distinct API and subscription products,
+  multi-model quotas and cost estimates, GPU autonomy and telemetry, CheapMind
+  progression, longer campaigns, onboarding, and structured storage-write
+  telemetry. Catalog-planned telemetry remains unimplemented.
+- The local annotated `v0.7.0-alpha.1` tag identifies this documentation-only
+  descendant of exact tested candidate `0d3d808`; no runtime or test file
+  changed after that candidate. Do not merge or push to `main` without
+  Jordan's approval. Continue the finish-game program with v0.8.

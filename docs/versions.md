@@ -194,6 +194,77 @@ Validation at the tag:
 This tag is for `codex/finish-game-experiment`. It is not approval to merge or
 push to `main`.
 
+## v0.7.0-alpha.1 — research, talent, and startup finance
+
+This experimental release candidate replaces instant current-rules research
+with funded programs. Cash, delivered compute, and aggregate domain talent are
+separate visible limits. Program effects apply once and flow to named model,
+data, evaluation, post-training, and distillation consumers. The player and
+rivals hire talent and start programs through the same canonical actions.
+
+Startup finance now uses share-based cap tables, priced preferred rounds,
+distinct term sheets, objective milestone tranches, stage order, dilution,
+option-pool top-ups, and deterministic exit-waterfall projections. The public
+incumbent has operating cash, obligations, capital budgets, and decision delay
+instead of free capability. The Research and Finance tabs show the same public
+facts used by the engine.
+
+Game `0.7.0-alpha.1` uses ruleset `v0.7.0`, save schema 5, telemetry schema 5,
+and telemetry catalog 16. Explicit v0.6 runs remain frozen. Schema-five export
+includes research-program days, effect applications, talent-domain states,
+funding events, capital snapshots, and incumbent-finance evidence.
+
+The candidate also repairs the browser-storage-full autosave defect reported
+around Q2. Compact gzip autosaves remain compatible with old plain JSON. Quota
+retries can remove only older autosaves, and the write path provides rollback
+and read-back verification. It does not remove the primary save, a quicksave,
+or a manual save. Structured `storageWriteEvents` telemetry remains planned;
+it is not implemented in this release candidate.
+
+Exact final candidate:
+
+- commit `0d3d80865cc3cbc560231894cde7602e1fd5b0ea`;
+- tree `97d29a1d1b237306f00609aec5757c53298a8ea5`;
+- 546 tracked files;
+- source-manifest SHA-256
+  `266be582fe40f4b0b7678f994ce56a9d334ee632deacf57ae44f7c0c32eda1fa`;
+- package-lock SHA-256
+  `f35e1dac46c2a6c0cbf614eeb170878cb5bd535df268f6ef0495a0b7e9c9129b`;
+- external candidate-evidence manifest SHA-256
+  `ed7aa94411a2034b67dd8888da0070e41327f4717ba5d062b53b66d70bf61ed3`.
+
+Release-candidate validation:
+
+- Six focused files and 52 tests passed under Node 26.4.0. The complete suite
+  passed 272 files and 2,151 tests in 1,165.52 seconds.
+- Production build, zero-warning lint, catalog parse, engine-purity, diff, and
+  CLI-help checks passed.
+- The Node 26 performance gate completed D1,080 at 6.984 ms mean per day,
+  12.409 ms p95, and 7.619 seconds total. Cohort high-water was 78. A real
+  D1,080 UI-store research action was accepted in 40.880 ms. The raw result
+  SHA-256 is
+  `1d71c65c7465d51c1201e6d1d2a8568f708accdc1af7e4e9df9906ca4a2a9984`.
+- The explicit v0.7 a04 matrix passed 540 strict cells at pre-public-build
+  commit `82c0c24`. All 420 maintained cells reached D1,080 with positive cash,
+  all 120 controls kept their required ending families, and all integrity
+  counters were zero. This proves the explicit v0.7 laws at that commit. It
+  does not claim that the matrix ran with the final public package identity.
+- The bundled-browser gate passed a clean research, hiring, Series A, and
+  public-incumbent flow. It also recovered the retained Q2 quota-failure origin
+  through Q3, preserved old valid saves, loaded the new compact autosave, and
+  exported a complete 180-day schema-five run. Keyboard focus, 320/768/1280/
+  1920 containment, console, and network checks passed. The export SHA-256 is
+  `9eae6d18702ea9e6f9fd3bda31a763bbd8c1b5725cac69a30e4aa64a044aa21a`.
+- Tracked evidence:
+  `docs/testing/evidence/v0.7.0-alpha.1-autoplay.md`,
+  `docs/testing/evidence/v0.7.0-alpha.1-performance.md`, and
+  `docs/testing/v0.7-browser-smoke.md`.
+
+The local annotated `v0.7.0-alpha.1` tag identifies the documentation-only
+descendant of exact tested candidate `0d3d808`. No runtime or test file changed
+after that candidate. This tag is for `codex/finish-game-experiment`. It is not
+approval to merge or push to `main`.
+
 ## Compare or run an older version
 
 Compare two releases:

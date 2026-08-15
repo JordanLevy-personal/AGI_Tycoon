@@ -94,8 +94,14 @@ differently. The next depth comes from:
    initial-focus, Tab-cycle, Escape-close, and focus-restoration contract in
    both focused tests and the rendered app. The bounded architecture,
    acceptance examples, and validation ledger are in
-   `docs/design/v0.6-users-loyalty-data.md`. The next finish-game slice is v0.7
-   research, aggregate talent, and startup finance.
+   `docs/design/v0.6-users-loyalty-data.md`. **The v0.7 release candidate is
+   now validated at exact commit `0d3d808` and locally tagged.** Research
+   programs, aggregate talent, startup rounds, incumbent
+   finance, schema-five evidence, and the Q2 autosave quota repair pass their
+   release gates. The next finish-game slice is v0.8 operations and company
+   strategy. Future charts, spectator mode, commercial-product depth,
+   utilization telemetry, balance audits, longer campaigns, onboarding, and
+   structured storage-write telemetry remain queued below.
 
 0. **Adaptive rival agency** (Jordan 2026-07-07; Codex worktree
    `codex/agi-autonomous-rivals`, 2026-07-26) — competitors become autonomous
@@ -117,197 +123,6 @@ differently. The next depth comes from:
    agency work is longer-horizon rent-versus-buy planning and a genuinely
    shared compute market, without turning strategies into scripted success
    paths.
-
-1. **v0.7 research programs and aggregate talent** (started 2026-08-12) —
-   replace instant research nodes for fresh current rules with bounded funded
-   programs. `TalentProvider` is the small dependency boundary;
-   `AggregateTalentProvider` ships first and a named-employee provider remains
-   substitutable later. Program cash, delivered compute, and domain talent are
-   separate visible bottlenecks. Allocation is proportional when requests
-   exceed supply. Typed completion effects apply once and retain exact traces.
-   Frozen v0.6 rules keep the old node law. Design and source study:
-   `docs/design/v0.7-research-talent-finance.md`. The pure provider,
-   allocation, hiring, program-command, daily-settlement, compute-allocation,
-   and effect-reader seams are Green. V0.7 is now the current new-game
-   default; explicit v0.6 rules and detached legacy replay remain frozen.
-   Schema-five migration and native nonempty lifecycle validation are Green.
-   The shared player/rival executor now owns program controls, aggregate
-   hiring, and startup-round actions with exact cash traces and legacy-mode
-   rejection. The actor-neutral daily adapter now matures hires, books salary,
-   allocates only compute left after training and serving protection, assigns
-   domain talent proportionally, settles program cash/progress, and projects
-   the complete typed effect-fact set without replay compounding. Every v0.7
-   catalog effect now reaches a named downstream model, data, evaluation,
-   post-training, or distillation consumer with bounded exact evidence.
-   Player and
-   rival substitution, pause inertness, completion, save/reload, recurring
-   quarter costs, and frozen v0.6 behavior are focused-Green. Versioned
-   schema-five telemetry now preserves research-program, completion-effect,
-   talent, funding-event, and capital-snapshot evidence through payload,
-   SQLite, sync, recovery, and export paths while schema-four sessions remain
-   sparse. The player-visible research/talent flow is Green: the mode-gated
-   Research tab consumes the pure portfolio view, shows exact resource and
-   bottleneck evidence, routes canonical program and hiring actions, and keeps
-   the frozen legacy node UI unchanged. One actor-neutral doctrine planner now
-   chooses funded programs, bounded aggregate hires, and selected startup
-   offers for both autonomous rivals and the daily v0.7 harness hook. The
-   canonical executor remains the only mutation authority, while explicit
-   v0.6 runs keep their exact quarterly policy clock and legacy research law.
-   Seeded balance and full-milestone validation remain in flight. The first
-   balance diagnosis found two independent policy defects after the initial
-   resource-doctrine correction. A Frontier/seed-7 Challenger run spent
-   $5.95M on compute-blocked research and still waited until its fixed Q8
-   Growth date even though the Q4 book showed that cash would expire first.
-   The shared actor-day adapter now assigns zero cash below a program's exact
-   compute minimum and records `compute-below-minimum`; the direct configured
-   program-system law remains available behind the small
-   `ResearchCashAllocator` contract. The actor-neutral finance planner now
-   starts a later round early only from the latest causal closed-quarter burn
-   book, with conservative player/rival cash-receipt lead times. Both changes
-   are focused-Green and retain exact v0.6 behavior. The second immutable
-   five-seed shard then passed 133 of 135 exact cells and isolated two
-   Frontier-difficulty research misses: serving and intentional rich-model
-   training left fewer than the 381 minimum-resource days needed by the first
-   program. The harness now rents only the settled no-training compute
-   shortfall through canonical actions, without taking compute from training.
-   Exact seeds 1 and 4 now complete the program, apply both effects, retain the
-   Frontier crown and positive cash, and pass all action/trace/lifecycle
-   integrity checks. A related producer-order guard prevents duplicate player
-   top-ups. The clean `a03` attempt passed its first two five-seed shards, then
-   stopped after shard 3 found one invalid artifact out of 135: EnterpriseAI
-   proposed two late `setPrice` actions that would leave its enterprise plan
-   with 23 and 13 days, below the canonical 30-day minimum. The executor and
-   validator correctly rejected them. The rival commercial preflight now
-   omits only that unsafe v0.7 action, preserves the exact 30-day boundary and
-   frozen v0.6 output, and the exact failed Founder/Open/seed-11 replay is
-   Green with unchanged game state and zero integrity failures. The new clean
-   immutable `a04` remeasurement is now Green at exact commit `82c0c24`: all
-   540 cells pass the strict artifact and combined provenance audit, all 420
-   maintained-policy cells survive to D1080 with positive cash, every crown
-   floor passes, all 120 controls follow their required ending families, and
-   rejected actions, trace mismatches, non-finite values, duplicate lifecycle
-   events, and anomalous runs are all zero. Failed `a01`, `a02`, and `a03`
-   roots stay immutable. The current-rules switch and release gates are next;
-   no prerelease claim is implied by the balance matrix alone.
-
-2. **v0.7 startup rounds and incumbent finance** (started 2026-08-12) — use
-   share-based cap tables, priced preferred rounds, normal 1x
-   non-participating preference, broad-based weighted-average anti-dilution,
-   visible board and protective terms, and objective milestone tranches.
-   Ownership and dilution derive from shares. Player and rival startups use
-   the same stage law. The incumbent uses attributed operating cash,
-   obligations, capital budgets, and delay instead of free capability. SAFEs,
-   debt, and hard normal-operation vetoes stay outside the first slice. Pure
-   cap-table, tranche, exit, runway, valuation, and rule-injected funding-round
-   lifecycle modules are Green. Round starts and selected-offer acceptance now
-   use the shared canonical executor, book proceeds through the accrual trace,
-   and preserve the legacy offer path. One focused daily adapter now expires
-   open rounds and funds or cancels accepted milestone tranches from public
-   actor evidence, returning proceeds for central attribution. Player/rival
-   parity, one-time settlement, missed deadlines, and frozen v0.6 behavior are
-   focused-Green. The pure `FundingPolicy` dependency is now Green: it creates
-   two distinct, seeded, stage-valid offers from the same public snapshot and
-   exact valuation explanation for player and rival startups. The round system
-   validates every generated legal term; no policy can add cash or shares.
-   Daily publication now uses one durable public snapshot, settles older
-   obligations before pricing a later round, and evaluates objective
-   milestones from the closed actor book. Offer acceptance and later tranche
-   proceeds retain exact event-level cash traces in schema-five telemetry. The
-   mode-gated Finance tab is Green for preparing, open, accepted, and failed
-   startup rounds through pure projection and canonical actions, while the
-   frozen legacy finance UI remains unchanged. Autonomous startup selection,
-   the employee option-pool top-up and pro forma dilution, several preferred
-   classes, exact stage-history validation, and deterministic exit-waterfall
-   projection are Green. Public-incumbent authority, autonomy, UI facts, save
-   chronology, and dedicated schema-five telemetry are now integrated. Funding
-   state now rejects skipped active-round stages, missing durable publication,
-   contracted-governance drift, and future publication history.
-   The first real v0.7 balance matrix is also Red: all 16 maintained Challenger
-   cells go bankrupt before day 380 because research and aggregate talent
-   create most of the daily deficit. The next correction belongs in the
-   actor-neutral resource doctrine before any global cost or funding retune.
-   That first correction is Green: policies select one reachable program, use
-   resource-matched catalog cash, compute, and talent, hire only its bounded
-   domain shortfall, and do not spend program cash before minimum talent can
-   make progress. A second fixed-cost audit found that all fresh actors still
-   pay 21 specialists ($25.1K/day) while the serial opening doctrine assigns
-   only 2-2.5 capacity. A narrow fresh-v0.7 opening-bench correction is now in
-   flight; it keeps all six domain records, salary and hiring laws, saved
-   states, player/rival parity, and v0.6 unchanged. Seeded remeasurement and
-   any later resource ramp remain in flight. The first combined seed-7
-   remeasurement was Green for survival but Red for crown economics: Frontier,
-   Cheap, Open, and Enterprise all reached D1080 with positive cash, zero
-   anomalies, and zero rejected canonical actions, but all four first finished
-   `alsoRan` because their Q12 books remained negative. Frontier completed
-   architecture on D836 and then started automation too late; Cheap started
-   efficiency on D666; Open started automation on D1012; Enterprise started
-   efficiency on D862. The pure horizon-aware start projection is now Green:
-   policies do not recruit or spend on a new program that cannot complete even
-   under its configured best-case resources by D1080, and the executor and
-   projection share one resource-ratio and daily-work law. On seed 7 this makes
-   Frontier an exact `frontierLab` with Q12 net +$1.866M and Cheap an exact
-   `efficientUtility` with Q12 net +$324K. Open and Enterprise remain solvent
-   but miss crowns with Q12 net -$781K and -$453K respectively, isolating the
-   remaining fixed-payroll/revenue seam. The next bounded commercial pass is
-   now Green without changing demand appeal: v0.7 Cheap sells a larger prepaid
-   utility commitment at the same effective token price, Open sells a larger
-   managed-support commitment at the same $11/M, and Enterprise sells a larger
-   reliability commitment at the same effective rate. Exact v0.6 terms remain
-   frozen. Across Challenger seeds 1, 2, 3, and 7, target membership is
-   Frontier 4/4 `frontierLab`, Cheap 4/4 `efficientUtility`, Open 4/4
-   `openEcosystem`, and Enterprise 4/4 `trustedEnterprise`; every sampled run
-   reaches D1080 with positive cash, zero anomalies, and zero rejected
-   canonical actions. The
-   thinnest Q12 margins are +$63K for Enterprise, +$194K for Open, and +$205K
-   for Cheap. Extending the same Challenger diagnostic through seeds 4, 5, 6,
-   and 8 gives Frontier 8/8, Cheap 8/8, Enterprise 8/8, and Open 7/8 target
-   membership. Open seed 5 is a clean, solvent D1080 `alsoRan` whose Q12 book
-   misses by $51K; keeping that outcome preserves variance while the 87.5%
-   sample rate stays above the planned 80% matrix floor. All 32 cells remain
-   anomaly-free and rejection-free. The remaining comparison-policy smoke is
-   now Red for an identity-specific reason, not a global economy defect.
-   Challenger seed 1 `mediocre` goes bankrupt on D981 after spending $24.525M
-   on two funded programs, and `consumer-flywheel` goes bankrupt on D1035 after
-   spending $15.75M on a synthetic-data research program even though its
-   product identity already pays for a separate canonical synthetic-data loop.
-   Both runs have zero anomalies and zero rejected actions. A bounded doctrine
-   correction is focused-Green: retain canonical startup funding, but do not give
-   these two comparison policies a helpful funded-research schedule unless the
-   schedule is part of the identity being tested. Across Challenger seeds 1-8,
-   every corrected `mediocre` run now reaches D1080 as a crownless `alsoRan`,
-   with minimum terminal cash $18.61M, all 24 offered rounds accepted, and zero
-   anomalies or rejected actions. All eight corrected `consumer-flywheel`
-   runs also reach D1080 as crownless `alsoRan` outcomes, retain one canonical
-   synthetic-data program per run, accept all 24 offered rounds, keep at least
-   $14.29M cash, and report zero anomalies or rejected actions. The
-   `do-nothing` control also
-   now reaches an honest v0.7 bankruptcy on D772 from the visible lean-bench
-   payroll; this is not the frozen v0.6 market-irrelevance contract and must be
-   specified separately in the v0.7 matrix audit. The first exact seed-1
-   preset sweep is coherent: `starve-inference` reaches `operatingCollapse` on
-   D540 under Founder, Challenger, and Frontier; `do-nothing` reaches
-   `bankrupt` on D912, D772, and D659 respectively. All six runs have zero
-   anomalies and zero rejected actions. The matrix must require the collapse
-   family and monotone difficulty timing, then use all 20 seeds to set any
-   tighter per-preset timing bounds. The read-only final-matrix auditor is now
-   Green before the expensive sweep. It requires the exact 540-cell Cartesian
-   set, complete research/talent/funding/incumbent evidence, exact controls,
-   target-crown floors, matched privacy/flywheel direction, zero integrity
-   failures, canonical shard reports, and SHA-256 identity for every artifact
-   and the combined manifest. One real Challenger/Frontier D1080 artifact
-   passes the same single-artifact contract. The first immutable five-seed
-   shard at commit `6026ebb` is retained as failed evidence, not reused. It
-   exposed 25 quarter-cash trace false positives caused by floating-point
-   reassociation at the old 32-epsilon aggregate bound, plus a real Founder
-   difficulty inversion: the extra opening fleet cost made otherwise-valid
-   Open, Enterprise, and Privacy Enterprise books negative. Quarter-only
-   reconciliation now uses a 64-epsilon sub-micro-dollar bound while atomic
-   traces keep 32 epsilon. V0.7 Open and Enterprise contract scale then rose
-   at unchanged effective token prices; v0.6 terms remain exact. One corrected
-   Challenger/Cheap cell and nine corrected Founder Open/Enterprise/Privacy
-   cells all reach D1080, pass the complete single-artifact validator, and
-   report zero integrity failures. A new immutable 540-cell sweep from the
-   corrected source is still required before release.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see
@@ -395,7 +210,7 @@ differently. The next depth comes from:
 
 ## Queued
 - **Readable charts as a core game language** (Jordan 2026-08-14; future UI
-  iterations, do not interrupt the active v0.7 matrix) — every system that
+  iterations) — every system that
   changes over time should expose the trend or comparison that helps the
   player make a decision. The first missing view is the v0.6 user lifecycle:
   chart users added, switched in/out, churned, active today, WAU, and MAU over
@@ -451,8 +266,8 @@ differently. The next depth comes from:
   contract; allocation, billing, and UI projection do not duplicate one
   another's laws.
 - **Lab GPU utilization and autonomous allocation review** (Jordan playtest
-  2026-08-14; future balance iteration, do not interrupt the active v0.7
-  matrix) — Jordan observed large idle fleets across labs while rivals trained
+  2026-08-14; future balance iteration) — Jordan observed large idle fleets
+  across labs while rivals trained
   on only a fraction of their available GPUs. First verify this from exact
   actor-day telemetry instead of assuming every idle GPU is waste: distinguish
   serving protection, active training allocation, research allocation,
@@ -500,24 +315,17 @@ differently. The next depth comes from:
   readable charts rather than a separate fake simulation. Keep advanced
   controls available, record tutorial progress independently of game state,
   and provide a concise reference after the guided steps end.
-- **Autosave browser-storage quota resilience** (Jordan playtest 2026-08-14;
-  reliability investigation queued without interrupting the active matrix) —
-  Jordan saw autosave fail around Q2 with a browser-storage-full message. Audit
-  save-slot, autosave, telemetry-recovery, and export growth separately; record
-  the attempted key, encoded byte size, quota error kind, and whether the last
-  known-good save remains loadable. Bound and rotate recoverable telemetry,
-  avoid duplicating large state in browser storage, make failed writes atomic,
-  and give the player a useful recovery/export message. Add a deterministic
-  low-quota Red contract and a real-browser long-session check before calling
-  this fixed; never delete a player's prior valid save to make room silently.
-  The first read-only audit confirms that rollback preserves prior autosaves,
-  but prevention is not implemented: one current save, three autosaves, one
-  quicksave, and eight manual slots can hold 13 full uncompressed envelopes in
-  shared `localStorage`, and one recorded D1080 current save was about 2.8 MB.
-  The existing tests inject write failure but do not enforce a real aggregate
-  byte quota. Autosave failures also lose the error kind and byte counts, so
-  add structured storage-write evidence rather than treating the UI notice as
-  sufficient diagnosis.
+- **Structured storage-write telemetry and recovery-storage revision**
+  (Jordan playtest 2026-08-14; future telemetry iteration) — the v0.7 candidate
+  fixes the reported Q2 autosave failure with backward-compatible gzip
+  autosaves, atomic rollback and read-back, and quota-only rotation of older
+  autosaves. A real retained-origin browser run proved recovery through Q3 and
+  preserved the prior valid saves. The remaining work is measurement, not the
+  save repair: implement planned `storageWriteEvents` with attempted key,
+  encoded byte size, codec, quota error kind, evictions, and the status of the
+  last known-good save. Audit telemetry-recovery and export growth separately.
+  Bound or revise recoverable telemetry storage only from measured evidence;
+  do not expose recovery-only compression data in public exports.
 - **~~Balance pass 2 evidence (Jordan playtest 2026-07-28)~~ — ADDRESSED
   2026-07-29.** All six observations answered in one cycle; full before/after
   in docs/design/deeper-replayable-plan.md, "Balance pass 2". Headlines:

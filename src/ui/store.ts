@@ -71,7 +71,12 @@ import {
   canonicalStateHash,
   createSaveEnvelope,
   migrateSave,
+  SaveMigrationError,
 } from '../persistence/saveEnvelope';
+import {
+  decodeSaveStorage,
+  encodeSaveStorage,
+} from '../persistence/saveStorageCodec';
 import type {
   ActorActionOutcome,
   ActorResearchTalentFinanceDay,
@@ -293,6 +298,8 @@ const SAVE_SLOT_FAILURE_MESSAGE =
   'Save failed — browser storage is full or unavailable.';
 const AUTO_SAVE_FAILURE_MESSAGE =
   'Autosave failed — browser storage is full or unavailable.';
+const AUTO_SAVE_HISTORY_REDUCED_MESSAGE =
+  'Autosave saved; older recovery history was reduced to fit browser storage.';
 const TELEMETRY_STORAGE_FAILURE_MESSAGE =
   'Telemetry storage write failed; the in-memory run continues and reload will resume from the last saved telemetry checkpoint.';
 const TELEMETRY_COMPRESSION_THRESHOLD = 256 * 1024;
@@ -1212,16 +1219,70 @@ function _freshGame(
 function _load(): ReturnType<typeof _freshGame> {
   const fresh = _freshGame();
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return fresh;
-    const envelope = migrateSave(JSON.parse(raw));
+    const stored = [
+      { key: SAVE_KEY, raw: localStorage.getItem(SAVE_KEY) },
+      {
+        key: _slotKey(AUTO_SAVE_IDS[0]),
+        raw: localStorage.getItem(_slotKey(AUTO_SAVE_IDS[0])),
+      },
+    ];
+    const candidates: Array<{
+      readonly key: string;
+      readonly envelope: ReturnType<typeof migrateSave>;
+    }> = [];
+    const errors: unknown[] = [];
+    for (const candidate of stored) {
+      if (!candidate.raw) continue;
+      try {
+        const envelope = migrateSave(decodeSaveStorage(candidate.raw));
+        _validateSaveState(envelope.state);
+        _migrateSave(envelope.state);
+        candidates.push({ key: candidate.key, envelope });
+      } catch (error) {
+        if (
+          candidate.key === SAVE_KEY &&
+          error instanceof SaveMigrationError &&
+          error.fromSchemaVersion > error.toSchemaVersion
+        ) {
+          throw error;
+        }
+        errors.push(error);
+      }
+    }
+    if (candidates.length === 0) {
+      if (errors.length === 0) return fresh;
+      throw errors[0];
+    }
+    const selected = candidates.reduce((newest, candidate) => {
+      const parsedNewestTime = Date.parse(newest.envelope.createdAtIso);
+      const parsedCandidateTime = Date.parse(candidate.envelope.createdAtIso);
+      if (
+        !Number.isFinite(parsedNewestTime) ||
+        !Number.isFinite(parsedCandidateTime)
+      ) {
+        return newest.key === SAVE_KEY ? newest : candidate;
+      }
+      if (parsedCandidateTime > parsedNewestTime) {
+        return candidate;
+      }
+      return newest;
+    });
+    const envelope = selected.envelope;
     const saved = envelope.presentation as Partial<ReturnType<typeof _freshGame>> & {
       /** Compatibility with Cycle 3 experimental saves. */
       runIntent?: GuidanceFocus;
     };
     const state = envelope.state;
-    _validateSaveState(state);
-    _migrateSave(state);
+    const primary = candidates.find((candidate) => candidate.key === SAVE_KEY);
+    const recoveredNewerAutosave =
+      selected.key !== SAVE_KEY &&
+      (!primary || currentDay(state) > currentDay(primary.envelope.state));
+    const notices = [
+      ...(saved.notices ?? []),
+      ...(recoveredNewerAutosave
+        ? ['Recovered the latest autosave after the current save fell behind.']
+        : []),
+    ].slice(-NOTICE_CAP);
     return {
       ...fresh,
       ...saved,
@@ -1237,7 +1298,7 @@ function _load(): ReturnType<typeof _freshGame> {
       dailySeries: saved.dailySeries?.slice(-DAILY_SERIES_CAP) ?? [],
       marketSeries: _restoreMarketSeries(saved.marketSeries),
       labEvents: saved.labEvents?.slice(-LAB_EVENT_CAP) ?? [],
-      notices: saved.notices?.slice(-NOTICE_CAP) ?? [],
+      notices,
       feed: saved.feed?.slice(-FEED_CAP) ?? [],
       attention: reconcileModelReadyAttention(state, saved.attention),
     };
@@ -1436,10 +1497,111 @@ function _removeVerifiedStorage(key: string): void {
   }
 }
 
+function _isStorageQuotaError(error: unknown): boolean {
+  if (!(error instanceof DOMException)) return false;
+  return (
+    error.name === 'QuotaExceededError' ||
+    error.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    error.code === 22 ||
+    error.code === 1014
+  );
+}
+
+interface AutosaveStorageAttempt {
+  readonly saved: boolean;
+  readonly quotaExceeded: boolean;
+  readonly baselineRestored: boolean;
+}
+
+/**
+ * Restore the exact pre-write autosave boundary. Slot keys are cleared first,
+ * so the known-good values can fit even when a larger attempted replacement
+ * exhausted the quota.
+ */
+function _restoreAutosaveStorage(
+  slotKeys: readonly string[],
+  transactionKeys: readonly string[],
+  previous: ReadonlyMap<string, string | null>,
+): boolean {
+  try {
+    if (
+      transactionKeys.every(
+        (key) => localStorage.getItem(key) === (previous.get(key) ?? null),
+      )
+    ) {
+      return true;
+    }
+  } catch {
+    // A readback failure must not escape the tick. Rebuild the captured
+    // boundary below, then verify it once more.
+  }
+  for (const key of slotKeys) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Verify the complete boundary below.
+    }
+  }
+  for (const key of transactionKeys) {
+    _restoreStorageValue(key, previous.get(key) ?? null);
+  }
+  try {
+    return transactionKeys.every(
+      (key) => localStorage.getItem(key) === (previous.get(key) ?? null),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Write one complete autosave/index boundary. The compact newest point lands
+ * first, before older copies are added or removed. Manual slots, quicksave,
+ * and the primary current save are never candidates.
+ */
+function _tryAutosaveStorage(
+  slotKeys: readonly string[],
+  transactionKeys: readonly string[],
+  previous: ReadonlyMap<string, string | null>,
+  desired: readonly (string | null)[],
+  slots: SaveSlotMeta[],
+): AutosaveStorageAttempt {
+  try {
+    for (let index = 0; index < slotKeys.length; index += 1) {
+      const value = desired[index] ?? null;
+      if (value === null) {
+        _removeVerifiedStorage(slotKeys[index]);
+      } else {
+        _writeVerifiedStorage(slotKeys[index], value);
+      }
+    }
+    _writeVerifiedStorage(SLOT_INDEX_KEY, _slotIndexPayload(slots));
+    return {
+      saved: true,
+      quotaExceeded: false,
+      baselineRestored: true,
+    };
+  } catch (error) {
+    return {
+      saved: false,
+      quotaExceeded: _isStorageQuotaError(error),
+      baselineRestored: _restoreAutosaveStorage(
+        slotKeys,
+        transactionKeys,
+        previous,
+      ),
+    };
+  }
+}
+
 function _writeQuarterAutosave(
   store: PersistedGame,
   slots: SaveSlotMeta[],
-): { readonly slots: SaveSlotMeta[]; readonly saved: boolean } {
+): {
+  readonly slots: SaveSlotMeta[];
+  readonly saved: boolean;
+  readonly historyReduced: boolean;
+} {
   const savedAt = new Date().toISOString();
   const newestMeta: SaveSlotMeta = {
     id: AUTO_SAVE_IDS[0],
@@ -1448,29 +1610,6 @@ function _writeQuarterAutosave(
     quarter: store.state.quarter,
     cash: store.state.company.cash,
   };
-  const metaById = new Map(slots.map((slot) => [slot.id, slot]));
-  for (let index = AUTO_SAVE_IDS.length - 1; index > 0; index -= 1) {
-    const previous = metaById.get(AUTO_SAVE_IDS[index - 1]);
-    if (previous) {
-      metaById.set(AUTO_SAVE_IDS[index], { ...previous, id: AUTO_SAVE_IDS[index] });
-    } else {
-      metaById.delete(AUTO_SAVE_IDS[index]);
-    }
-  }
-  metaById.set(AUTO_SAVE_IDS[0], newestMeta);
-  const orderedAutos = AUTO_SAVE_IDS.flatMap((id) => {
-    const meta = metaById.get(id);
-    return meta ? [meta] : [];
-  });
-  const nextSlots = [
-    ...orderedAutos,
-    ...slots.filter(
-      (slot) =>
-        !AUTO_SAVE_IDS.includes(
-          slot.id as (typeof AUTO_SAVE_IDS)[number],
-        ),
-    ),
-  ];
   const slotKeys = AUTO_SAVE_IDS.map(_slotKey);
   const transactionKeys = [...slotKeys, SLOT_INDEX_KEY];
   const previous = new Map<string, string | null>();
@@ -1479,29 +1618,68 @@ function _writeQuarterAutosave(
     for (const key of transactionKeys) {
       previous.set(key, localStorage.getItem(key));
     }
-    const desired = new Map<string, string | null>([
-      [slotKeys[0], _serializedSave(store, savedAt)],
-      [slotKeys[1], previous.get(slotKeys[0]) ?? null],
-      [slotKeys[2], previous.get(slotKeys[1]) ?? null],
-    ]);
-    for (const key of slotKeys) {
-      const value = desired.get(key) ?? null;
-      if (value === null) {
-        _removeVerifiedStorage(key);
-      } else {
-        _writeVerifiedStorage(key, value);
-      }
-    }
-    _writeVerifiedStorage(SLOT_INDEX_KEY, _slotIndexPayload(nextSlots));
-    return { slots: nextSlots, saved: true };
   } catch {
-    for (const key of transactionKeys) {
-      if (previous.has(key)) {
-        _restoreStorageValue(key, previous.get(key) ?? null);
-      }
-    }
-    return { slots, saved: false };
+    return { slots, saved: false, historyReduced: false };
   }
+
+  let newestRaw: string;
+  try {
+    newestRaw = encodeSaveStorage(_serializedSave(store, savedAt));
+  } catch {
+    return { slots, saved: false, historyReduced: false };
+  }
+  const metaById = new Map(slots.map((slot) => [slot.id, slot]));
+  const recoveryPoints: Array<{
+    readonly meta: SaveSlotMeta;
+    readonly raw: string;
+  }> = [
+    {
+      meta: newestMeta,
+      raw: newestRaw,
+    },
+  ];
+  for (let index = 1; index < AUTO_SAVE_IDS.length; index += 1) {
+    const sourceId = AUTO_SAVE_IDS[index - 1];
+    const sourceMeta = metaById.get(sourceId);
+    const sourceRaw = previous.get(slotKeys[index - 1]);
+    if (sourceMeta && sourceRaw) {
+      recoveryPoints.push({
+        meta: { ...sourceMeta, id: AUTO_SAVE_IDS[index] },
+        raw: sourceRaw,
+      });
+    }
+  }
+  const nonAutos = slots.filter(
+    (slot) =>
+      !AUTO_SAVE_IDS.includes(
+        slot.id as (typeof AUTO_SAVE_IDS)[number],
+      ),
+  );
+
+  for (
+    let retainedCount = recoveryPoints.length;
+    retainedCount >= 1;
+    retainedCount -= 1
+  ) {
+    const retained = recoveryPoints.slice(0, retainedCount);
+    const nextSlots = [...retained.map((point) => point.meta), ...nonAutos];
+    const attempt = _tryAutosaveStorage(
+      slotKeys,
+      transactionKeys,
+      previous,
+      retained.map((point) => point.raw),
+      nextSlots,
+    );
+    if (attempt.saved) {
+      return {
+        slots: nextSlots,
+        saved: true,
+        historyReduced: retainedCount < recoveryPoints.length,
+      };
+    }
+    if (!attempt.quotaExceeded || !attempt.baselineRestored) break;
+  }
+  return { slots, saved: false, historyReduced: false };
 }
 
 function _slotFallbackName(state: GameState): string {
@@ -1785,7 +1963,16 @@ function _tick(get: () => GameStore): void {
     if (result.quarterReport) {
       const autosave = _writeQuarterAutosave(next, store.slots);
       if (autosave.saved) {
-        useGame.setState({ slots: autosave.slots });
+        if (autosave.historyReduced) {
+          const notices = [
+            ...next.notices,
+            AUTO_SAVE_HISTORY_REDUCED_MESSAGE,
+          ].slice(-NOTICE_CAP);
+          useGame.setState({ slots: autosave.slots, notices });
+          _persist({ ...next, notices });
+        } else {
+          useGame.setState({ slots: autosave.slots });
+        }
       } else {
         const notices = [
           ...next.notices,
@@ -2061,7 +2248,7 @@ export const useGame = create<GameStore>((set, get) => ({
       if (!raw) {
         throw new Error('slot is empty');
       }
-      const envelope = migrateSave(JSON.parse(raw));
+      const envelope = migrateSave(decodeSaveStorage(raw));
       _validateSaveState(envelope.state);
       _migrateSave(envelope.state);
       saved = {

@@ -150,6 +150,41 @@ describe('current save envelope', () => {
     expect(local.getItem('agi-tycoon-save-v3')).toBe(future);
   });
 
+  it('does not downgrade a protected future primary through an older valid autosave', async () => {
+    vi.resetModules();
+    const local = new MemoryStorage();
+    const future = JSON.stringify({
+      schemaVersion: 99,
+      gameVersion: '9.9.9',
+      createdAtIso: '2035-01-01T00:00:00.000Z',
+      state: createInitialState(99),
+      presentation: {},
+    });
+    const olderAuto = JSON.stringify(
+      createSaveEnvelope(
+        createInitialState(98),
+        {},
+        '2034-01-01T00:00:00.000Z',
+      ),
+    );
+    local.setItem('agi-tycoon-save-v3', future);
+    local.setItem('agi-tycoon-slot-auto-1', olderAuto);
+    vi.stubGlobal('localStorage', local);
+    vi.stubGlobal('sessionStorage', new MemoryStorage());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(undefined, { status: 204 })),
+    );
+
+    const { useGame } = await import('../../src/ui/store');
+
+    expect(useGame.getState().notices).toEqual([
+      expect.stringMatching(/save could not be loaded.*newer save schema 99/i),
+    ]);
+    expect(local.getItem('agi-tycoon-save-v3')).toBe(future);
+    expect(local.getItem('agi-tycoon-slot-auto-1')).toBe(olderAuto);
+  });
+
   it('rejects a malformed current live state with a useful notice and preserves its bytes', async () => {
     vi.resetModules();
     const local = new MemoryStorage();

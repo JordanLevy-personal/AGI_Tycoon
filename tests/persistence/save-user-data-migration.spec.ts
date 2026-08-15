@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type { GameState } from '../../src/engine/types';
@@ -8,7 +9,7 @@ import {
   createSaveEnvelope,
   migrateSave,
 } from '../../src/persistence/saveEnvelope';
-import { SAVE_SCHEMA_VERSION } from '../../src/version';
+import { GAME_VERSION, SAVE_SCHEMA_VERSION } from '../../src/version';
 
 const V05_FIXTURE_URL = new URL(
   '../fixtures/saves/v0.5.0-alpha.1.json',
@@ -45,7 +46,9 @@ function nativeV06Envelope(): MutableEnvelope {
   return JSON.parse(
     JSON.stringify(
       createSaveEnvelope(
-        createInitialState(64_001),
+        createInitialState(64_001, {
+          rulesetId: LEGACY_V06_RULESET_ID,
+        }),
         { activeTab: 'users-data' },
         '2026-08-12T14:00:00.000Z',
       ),
@@ -118,7 +121,7 @@ describe('current save user and data-economy state', () => {
     const loaded = migrateSave(JSON.parse(serialized));
     expect(loaded).toMatchObject({
       schemaVersion: SAVE_SCHEMA_VERSION,
-      gameVersion: '0.6.0-alpha.1',
+      gameVersion: GAME_VERSION,
       state: { rulesetId: 'v0.5.0' },
     });
     expectInertV05UserData(loaded.state);
@@ -199,8 +202,8 @@ describe('current save user and data-economy state', () => {
     const source = nativeV06Envelope();
     expect(source).toMatchObject({
       schemaVersion: SAVE_SCHEMA_VERSION,
-      gameVersion: '0.6.0-alpha.1',
-      state: { rulesetId: 'v0.6.0' },
+      gameVersion: GAME_VERSION,
+      state: { rulesetId: LEGACY_V06_RULESET_ID },
     });
     corrupt(source);
 

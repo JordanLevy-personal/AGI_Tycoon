@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { modelSegmentProductQuality } from '../../src/engine/_demand';
 import {
   LEGACY_V05_RULESET_ID,
+  LEGACY_V06_RULESET_ID,
   resolveRuleset,
 } from '../../src/engine/core/rules';
 import { runDay } from '../../src/engine/simulation';
@@ -90,7 +91,9 @@ function openingActor(
 
 describe('v0.6 live user economy integration', () => {
   it('initializes a finite global cohort ledger for the player and every rival', () => {
-    const state = createInitialState(60_601);
+    const state = createInitialState(60_601, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const market = (state as unknown as {
       userMarket: {
         cohorts: Array<{ labId: string; subscriptionPlanId: string }>;
@@ -119,7 +122,9 @@ describe('v0.6 live user economy integration', () => {
   });
 
   it('uses one public product-quality law for initial player and rival allocation', () => {
-    const state = createInitialState(60_605);
+    const state = createInitialState(60_605, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     const rules = resolveRuleset(state);
     const expected = initializeUserEconomy({
       seed: state.seed,
@@ -142,7 +147,12 @@ describe('v0.6 live user economy integration', () => {
   });
 
   it('allocates users once and reconciles cohort demand directly to serving', () => {
-    const result = runDay(createInitialState(60_602), []);
+    const result = runDay(
+      createInitialState(60_602, {
+        rulesetId: LEGACY_V06_RULESET_ID,
+      }),
+      [],
+    );
     const day = userEconomy(result);
 
     expect(day.cohorts.length).toBeGreaterThan(0);
@@ -227,7 +237,9 @@ describe('v0.6 live user economy integration', () => {
   });
 
   it('keeps public model utility on its normalized scale when users compare offers', () => {
-    const state = createInitialState(60_604);
+    const state = createInitialState(60_604, {
+      rulesetId: LEGACY_V06_RULESET_ID,
+    });
     state.company.hype = 50;
     state.company.trust = 50;
     Object.assign(state.models[0].stats, {

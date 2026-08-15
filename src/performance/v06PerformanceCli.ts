@@ -118,7 +118,7 @@ export function renderV06PerformanceCommand(
 
 export const V06_PERFORMANCE_HELP = `Usage: npm run performance:v06 -- [options]
 
-Runs one isolated ${V06_PERFORMANCE_BUDGETS.days}-day current-ruleset measurement.
+Runs one isolated ${V06_PERFORMANCE_BUDGETS.days}-day frozen-v0.6-ruleset measurement.
 
 Options:
   --seed <number>              Deterministic seed (default: 60602)

@@ -4966,7 +4966,11 @@ function _runDailyFundedResearch(
           `${actorId} public-incumbent authorization changed the settled research amount.`,
         );
       }
-      state.company.incumbentFinance = authorization.state;
+      // The pure finance service freezes its detached result. GameState keeps
+      // mutable value records for save-fixture projection and the next actor
+      // adapter, so cross that boundary here instead of relying on a later
+      // startup-funding shell that public incumbents never need.
+      state.company.incumbentFinance = structuredClone(authorization.state);
       incumbentFinanceEvents.push({
         kind: 'program-commitment-accepted',
         actorId,

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ownershipBreakdown } from '../../src/engine/company/capTable';
+import {
+  needsActorFundingDaySettlement,
+  settleActorFundingDay,
+} from '../../src/engine/company/ActorFundingDay';
 import type {
   CompanyCapitalState,
   FundingRoundOffer,
@@ -245,6 +249,74 @@ function withoutCapital(state: GameState): GameState {
 }
 
 describe('v0.7 daily milestone-tranche settlement', () => {
+  it('evaluates only a lifecycle boundary that can still change capital', () => {
+    const source = v07State(70_710);
+    const day = currentDay(source);
+    const rules = resolveRuleset(V07_RULESET_ID, 'challenger').finance
+      .startupRounds.lifecycle;
+    const accepted = acceptedCapital(source.company.capital!, day, {
+      closesDay: day + 2,
+      milestoneDeadlineDay: day + 2,
+      milestoneThreshold: 1,
+    });
+
+    expect(
+      needsActorFundingDaySettlement({ capital: accepted, day }),
+    ).toBe(true);
+
+    const funded = settleActorFundingDay({
+      capital: accepted,
+      evidence: { day, metrics: { [RELEASED_MODEL_METRIC]: 1 } },
+      rules,
+    }).capital;
+    expect(
+      needsActorFundingDaySettlement({ capital: funded, day: day + 1 }),
+    ).toBe(false);
+
+    const open = openCapital(source.company.capital!, day, {
+      closesDay: day + 2,
+      milestoneDeadlineDay: day + 2,
+      milestoneThreshold: 1,
+    });
+    expect(needsActorFundingDaySettlement({ capital: open, day })).toBe(false);
+    expect(
+      needsActorFundingDaySettlement({ capital: open, day: day + 3 }),
+    ).toBe(true);
+    expect(
+      needsActorFundingDaySettlement({
+        capital: source.company.capital!,
+        day,
+        publicationScheduled: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      needsActorFundingDaySettlement({
+        capital: {
+          ...source.company.capital!,
+          activeRoundId: 'missing-round',
+        },
+        day,
+      }),
+      'an invalid active identity must reach canonical validation',
+    ).toBe(true);
+
+    const fundedAgreement = funded.acceptedAgreements[0]!;
+    const contradictory: CompanyCapitalState = {
+      ...funded,
+      acceptedAgreements: [
+        {
+          ...fundedAgreement,
+          cancelledTrancheIds: ['alpha-offer-release'],
+        },
+      ],
+    };
+    expect(
+      needsActorFundingDaySettlement({ capital: contradictory, day }),
+      'contradictory terminal evidence must not bypass validation',
+    ).toBe(true);
+  });
+
   it.each(['player', 'rival'] as const)(
     'funds one accepted %s milestone from closed public evidence exactly once',
     (kind) => {

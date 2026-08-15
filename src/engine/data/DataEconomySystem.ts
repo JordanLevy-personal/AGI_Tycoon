@@ -8,6 +8,10 @@ import type {
 import type { CohortServingRow } from '../users/SubscriptionServingAdapter.js';
 import type { SubscriptionPlan } from '../users/SubscriptionPlanValidator.js';
 import { createCorpusQualityModel } from './CorpusQualityModel.js';
+import {
+  cloneActorDataEconomyState,
+  cloneCorpusQualityState,
+} from './DataEconomyStateClone.js';
 import { createSyntheticDataModel } from './SyntheticDataModel.js';
 import type {
   CorpusSlice,
@@ -153,10 +157,6 @@ function deepFreeze<T>(value: T): T {
     Object.freeze(value);
   }
   return value;
-}
-
-function copyActor(actor: ActorDataEconomyState): ActorDataEconomyState {
-  return structuredClone(actor);
 }
 
 function actorKind(actorId: string): 'player' | 'rival' {
@@ -472,7 +472,7 @@ function evaluateCorpora(
       curationStrength: actor.corpusSelection.curationStrength,
       rules: input.rules.corpusQuality,
     });
-    actor.latestCorpusQuality = structuredClone(quality);
+    actor.latestCorpusQuality = cloneCorpusQualityState(quality);
     const selectedSourceIds = new Set(quality.selectedSourceIds);
     for (const slice of [...actor.corpus.slices].sort((left, right) =>
       compareText(left.sourceId, right.sourceId),
@@ -506,7 +506,7 @@ function evaluateCorpora(
 export function settleDataEconomy(
   input: SettleDataEconomyInput,
 ): SettledDataEconomy {
-  const actors = input.dataEconomy.actors.map(copyActor);
+  const actors = input.dataEconomy.actors.map(cloneActorDataEconomyState);
   const tokensAddedBySource = new Map<string, number>();
   const policies = settleDataPolicies(input, actors, tokensAddedBySource);
   const synthetic = settleSyntheticPrograms(input, actors, tokensAddedBySource);

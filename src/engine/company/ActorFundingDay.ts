@@ -74,6 +74,12 @@ export interface ActorAcceptedFundingOfferInput {
   readonly transition: Readonly<FundingRoundTransitionResult>;
 }
 
+export interface ActorFundingDaySchedule {
+  readonly capital: Readonly<CompanyCapitalState>;
+  readonly day: number;
+  readonly publicationScheduled?: boolean;
+}
+
 function deepFreeze<T>(value: T): T {
   if (typeof value !== 'object' || value === null || Object.isFrozen(value)) {
     return value;
@@ -97,6 +103,49 @@ function milestoneEvidence(
     actual: evidence.metrics[milestone.metricId] ?? null,
     deadlineDay: milestone.deadlineDay,
   };
+}
+
+/**
+ * Report whether today's public evidence can change the durable lifecycle.
+ * A preparing/open round is inert until publication or expiry, and a resolved
+ * agreement is inert forever. Keeping that schedule law beside settlement
+ * lets adapters avoid cloning and revalidating the full cap table on no-op
+ * days without duplicating any pricing, milestone, or expiry decision.
+ */
+export function needsActorFundingDaySettlement(
+  input: ActorFundingDaySchedule,
+): boolean {
+  if (input.publicationScheduled) return true;
+
+  const activeRound = input.capital.activeRoundId
+    ? input.capital.rounds.find(
+        (round) => round.id === input.capital.activeRoundId,
+      )
+    : undefined;
+  if (input.capital.activeRoundId && !activeRound) return true;
+  if (
+    activeRound &&
+    activeRound.status !== 'preparing' &&
+    activeRound.status !== 'open'
+  ) {
+    return true;
+  }
+  if (activeRound && input.day > activeRound.closesDay) return true;
+
+  return input.capital.acceptedAgreements.some((agreement) => {
+    const funded = new Set(agreement.fundedTrancheIds);
+    const cancelled = new Set(agreement.cancelledTrancheIds);
+    const offered = new Set(agreement.offer.tranches.map(({ id }) => id));
+    if (
+      [...funded].some((id) => cancelled.has(id) || !offered.has(id)) ||
+      [...cancelled].some((id) => !offered.has(id))
+    ) {
+      return true;
+    }
+    return agreement.offer.tranches.some(
+      (tranche) => !funded.has(tranche.id) && !cancelled.has(tranche.id),
+    );
+  });
 }
 
 /**

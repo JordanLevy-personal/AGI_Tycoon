@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
+import {
+  LEGACY_V06_RULESET_ID,
+  resolveRuleset,
+} from '../../src/engine/core/rules';
+import {
+  cloneActorDataEconomyState,
+  cloneDataEconomyState,
+} from '../../src/engine/data/DataEconomyStateClone';
+import { settleDataEconomy } from '../../src/engine/data/DataEconomySystem';
 import {
   applyActions,
   applyRivalActions,
@@ -65,6 +73,116 @@ function actorData(
   return actor;
 }
 
+function completeActorDataState(): ActorDataEconomyState {
+  return {
+    actorId: 'player',
+    subscriptionPlans: [
+      {
+        id: 'player-subscription-000001',
+        actorId: 'player',
+        modelId: 'player-model',
+        segmentId: 'developers',
+        kind: 'paid-api',
+        pricePerMonth: 12,
+        includedTokens: 5_000_000,
+        overagePrice: 0.02,
+        startsDay: 1,
+        durationDays: 30,
+        expiresDay: 30,
+        dataPolicyId: 'player-opt-in-retention',
+      },
+    ],
+    subscriptionPriceChanges: [
+      {
+        actorId: 'player',
+        modelId: 'player-model',
+        segmentId: 'developers',
+        previousSubscriptionPlanId: 'player-subscription-000000',
+        currentSubscriptionPlanId: 'player-subscription-000001',
+        effectiveDay: 1,
+        previousPricePerMonth: 10,
+        currentPricePerMonth: 12,
+        absolutePriceChange: 2,
+        fractionalPriceChange: 0.2,
+        previousOveragePrice: 0.01,
+        currentOveragePrice: 0.02,
+      },
+    ],
+    corpus: {
+      labId: 'player',
+      slices: [
+        {
+          sourceId: 'licensed-code',
+          provenance: 'licensed',
+          domain: 'code',
+          tokensB: 2,
+          quality: 0.9,
+          freshness: 0.8,
+          consentQuality: 1,
+        },
+      ],
+      policy: {
+        id: 'player-opt-in-retention',
+        retention: 'opt-in-retention',
+      },
+    },
+    corpusSelection: {
+      selectedSourceIds: ['licensed-code'],
+      curationStrength: 0.4,
+    },
+    syntheticPrograms: [
+      {
+        id: 'player-synthetic-000001',
+        generatorModelId: 'player-model',
+        computePerDay: 2,
+        cashPerDay: 100,
+        curationProgramId: 'architecture-recipes',
+      },
+    ],
+    nextSubscriptionPlanSequence: 2,
+    nextSyntheticProgramSequence: 2,
+    latestCorpusQuality: {
+      labId: 'player',
+      selectedSourceIds: ['licensed-code'],
+      totalTokensB: 2,
+      realTokensB: 2,
+      syntheticTokensB: 0,
+      usableTokensB: 1.8,
+      baseQuality: 0.9,
+      usableQuality: 0.9,
+      freshness: 0.8,
+      consentQuality: 1,
+      collapseRisk: 0,
+      reasons: [
+        {
+          code: 'freshness',
+          message: 'Fresh data retained its value.',
+          appliedFactor: 1,
+        },
+      ],
+    },
+  };
+}
+
+function objectGraph(value: unknown): Set<object> {
+  const found = new Set<object>();
+  const visit = (candidate: unknown): void => {
+    if (candidate === null || typeof candidate !== 'object') return;
+    if (found.has(candidate)) return;
+    found.add(candidate);
+    for (const child of Object.values(candidate)) visit(child);
+  };
+  visit(value);
+  return found;
+}
+
+function expectFullyDetached(source: unknown, clone: unknown): void {
+  const sourceObjects = objectGraph(source);
+  for (const clonedObject of objectGraph(clone)) {
+    expect(sourceObjects.has(clonedObject)).toBe(false);
+  }
+}
+
 describe('v0.6 user/data hot-path cloning', () => {
   it('normalizes each rival once at the day boundary before building its isolated shell', () => {
     const source = createInitialState(606_970, {
@@ -123,7 +241,7 @@ describe('v0.6 user/data hot-path cloning', () => {
     try {
       const result = runDay(source, []);
 
-      expect(userMarketClones).toBe(1);
+      expect(userMarketClones).toBe(0);
       expect(result.state.userMarket).not.toBe(source.userMarket);
       expect(source).toEqual(sourceSnapshot);
     } finally {
@@ -131,7 +249,7 @@ describe('v0.6 user/data hot-path cloning', () => {
     }
   });
 
-  it('clones the global data registry only at the day boundary and final settlement', () => {
+  it('copies the global data registry without whole-registry serialization', () => {
     const source = createInitialState(606_972, {
       rulesetId: LEGACY_V06_RULESET_ID,
     });
@@ -148,7 +266,7 @@ describe('v0.6 user/data hot-path cloning', () => {
     try {
       const result = runDay(source, []);
 
-      expect(dataEconomyClones).toBe(2);
+      expect(dataEconomyClones).toBe(0);
       expect(result.state.dataEconomy).not.toBe(source.dataEconomy);
       expect(result.state.dataEconomy.actors).not.toBe(
         source.dataEconomy.actors,
@@ -202,6 +320,73 @@ describe('v0.6 user/data hot-path cloning', () => {
       }
     }
     expect(source).toEqual(sourceSnapshot);
+  });
+
+  it('copies every mutable data-economy record without aliases or structuredClone', () => {
+    const sourceActor = completeActorDataState();
+    const sourceRegistry = { actors: [sourceActor] };
+    const actorSnapshot = structuredClone(sourceActor);
+    const registrySnapshot = structuredClone(sourceRegistry);
+    let structuredCloneCalls = 0;
+    const cloneSpy = vi
+      .spyOn(globalThis, 'structuredClone')
+      .mockImplementation((() => {
+        structuredCloneCalls += 1;
+        throw new Error('Explicit data-economy clones must not use structuredClone.');
+      }) as typeof structuredClone);
+
+    try {
+      const actorClone = cloneActorDataEconomyState(sourceActor);
+      const registryClone = cloneDataEconomyState(sourceRegistry);
+
+      expect(actorClone).toEqual(sourceActor);
+      expect(registryClone).toEqual(sourceRegistry);
+      expectFullyDetached(sourceActor, actorClone);
+      expectFullyDetached(sourceRegistry, registryClone);
+      expect(structuredCloneCalls).toBe(0);
+      expect(sourceActor).toEqual(actorSnapshot);
+      expect(sourceRegistry).toEqual(registrySnapshot);
+    } finally {
+      cloneSpy.mockRestore();
+    }
+  });
+
+  it('settles a detached data registry without structuredClone on its actor hot path', () => {
+    const source = { actors: [completeActorDataState()] };
+    const sourceSnapshot = structuredClone(source);
+    let structuredCloneCalls = 0;
+    const nativeStructuredClone = globalThis.structuredClone;
+    const cloneSpy = vi
+      .spyOn(globalThis, 'structuredClone')
+      .mockImplementation(((value: unknown, options?: StructuredSerializeOptions) => {
+        structuredCloneCalls += 1;
+        return nativeStructuredClone(value, options);
+      }) as typeof structuredClone);
+
+    try {
+      const result = settleDataEconomy({
+        day: 2,
+        dataEconomy: source,
+        serving: [],
+        resources: [
+          {
+            actorId: 'player',
+            actorKind: 'player',
+            idleCompute: 0,
+            availableCash: 0,
+            generators: [],
+          },
+        ],
+        rules: resolveRuleset(LEGACY_V06_RULESET_ID).dataEconomy,
+      });
+
+      expect(structuredCloneCalls).toBe(0);
+      expect(result.dataEconomy).not.toBe(source);
+      expectFullyDetached(source, result.dataEconomy);
+      expect(source).toEqual(sourceSnapshot);
+    } finally {
+      cloneSpy.mockRestore();
+    }
   });
 
   it('transfers a detached rival actor without cloning it again and keeps canonical actor order', () => {
@@ -266,15 +451,7 @@ describe('v0.6 user/data hot-path cloning', () => {
     try {
       const result = runDay(source, []);
 
-      expect(actorRecordCloneIds.sort((left, right) => left.localeCompare(right)))
-        .toEqual([
-          'cheapmind',
-          'enterpriseai',
-          'frontiermax',
-          'frontiermax',
-          'openforge',
-          'player',
-        ]);
+      expect(actorRecordCloneIds).toEqual(['frontiermax']);
       for (const actor of result.state.dataEconomy.actors) {
         expect(actor).not.toBe(actorData(source, actor.actorId));
       }

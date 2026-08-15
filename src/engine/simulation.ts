@@ -183,6 +183,7 @@ import {
 } from './company/IncumbentFinanceSystem.js';
 import {
   acceptedFundingOfferResult,
+  needsActorFundingDaySettlement,
   settleActorFundingDay,
   type ActorFundingDayResult,
 } from './company/ActorFundingDay.js';
@@ -196,6 +197,7 @@ import { createStartupValuationModel } from './company/StartupValuationModel.js'
 import { findDataSource } from './data/dataSources';
 import { reconcileAcquiredDataSourceCorpus } from './data/AcquiredDataSourceCorpus.js';
 import { createCorpusQualityModel } from './data/CorpusQualityModel.js';
+import { cloneDataEconomyState } from './data/DataEconomyStateClone.js';
 import {
   finalizeDataEconomyDay,
   settleDataEconomy,
@@ -570,7 +572,10 @@ export function runDay(
       ['player', next.company.trust],
       ...next.rivals.map((rival) => [rival.id, rival.company.trust] as const),
     ]);
-    next.dataEconomy = structuredClone(settledDataEconomy.dataEconomy);
+    // Settlement owns a detached, deeply frozen replacement. Transfer that
+    // value directly; cloning it again serialized the complete growing corpus
+    // registry without adding isolation or mutability needed by this tick.
+    next.dataEconomy = settledDataEconomy.dataEconomy;
     syntheticDataSpend = _applyDataEconomySettlement(
       next,
       settledDataEconomy,
@@ -602,7 +607,10 @@ export function runDay(
       })
     : undefined;
   if (settledUserEconomy) {
-    next.userMarket = structuredClone(settledUserEconomy.market);
+    // The user system already returns a detached, deeply frozen ledger. The
+    // next tick reads it as a value and produces another replacement, so a
+    // second whole-ledger clone here only repeats the ownership boundary.
+    next.userMarket = settledUserEconomy.market;
     _projectCohortDemandCompatibility(next, settledUserEconomy.day);
   }
   const dataEconomyDay = settledDataEconomy
@@ -3825,6 +3833,18 @@ function _settleRivalFunding(
     const draft = draftByActor.get(rival.id);
     if (!draft) return rival;
 
+    if (
+      !rival.company.capital ||
+      !needsActorFundingDaySettlement({
+        capital: rival.company.capital,
+        day,
+        publicationScheduled: publicationSnapshots.has(rival.id),
+      })
+    ) {
+      settledByActor.set(rival.id, draft);
+      return rival;
+    }
+
     const shell = _rivalShell(state, rival);
     const daily = _settleDailyFunding(
       shell,
@@ -3922,12 +3942,6 @@ function _settleDailyFunding(
     return;
   }
 
-  const dailySnapshot = buildStartupFinanceSnapshotFromActor({
-    ...actor,
-    company: state.company,
-    models: state.models,
-    research: state.research,
-  });
   const activeRound = state.company.capital.activeRoundId
     ? state.company.capital.rounds.find(
         (round) => round.id === state.company.capital?.activeRoundId,
@@ -3938,6 +3952,17 @@ function _settleDailyFunding(
     day >=
       activeRound.openedDay + rules.finance.startupRounds.preparationDays &&
     day <= activeRound.closesDay;
+  const needsObligationSettlement = needsActorFundingDaySettlement({
+    capital: state.company.capital,
+    day,
+  });
+  if (!needsObligationSettlement && !shouldPublish) return;
+  const dailySnapshot = buildStartupFinanceSnapshotFromActor({
+    ...actor,
+    company: state.company,
+    models: state.models,
+    research: state.research,
+  });
   const evidence = {
     day,
     metrics: {
@@ -3949,20 +3974,22 @@ function _settleDailyFunding(
 
   // Close older accepted obligations first. A same-day milestone can issue
   // shares, so the next offer book must use the resulting fully diluted table.
-  const settledObligations = _bookFundingCash(
-    state,
-    settleActorFundingDay({
-      capital: state.company.capital,
-      evidence,
-      rules: rules.finance.startupRounds.lifecycle,
-    }),
-  );
-  results.push(settledObligations);
-  state.company.capital = structuredClone(settledObligations.capital);
-  state.company.ownershipFraction =
-    ownershipBreakdown(settledObligations.capital.capTable).positions.find(
-      ({ holderId }) => holderId === 'founder',
-    )?.ownershipFraction ?? 0;
+  if (needsObligationSettlement) {
+    const settledObligations = _bookFundingCash(
+      state,
+      settleActorFundingDay({
+        capital: state.company.capital,
+        evidence,
+        rules: rules.finance.startupRounds.lifecycle,
+      }),
+    );
+    results.push(settledObligations);
+    state.company.capital = structuredClone(settledObligations.capital);
+    state.company.ownershipFraction =
+      ownershipBreakdown(settledObligations.capital.capTable).positions.find(
+        ({ holderId }) => holderId === 'founder',
+      )?.ownershipFraction ?? 0;
+  }
 
   if (shouldPublish) {
     if (!publicationSnapshot) {
@@ -6991,7 +7018,7 @@ function _cloneState(
     userMarket: options.shareUserMarket
       ? state.userMarket
       : structuredClone(state.userMarket),
-    dataEconomy: structuredClone(state.dataEconomy),
+    dataEconomy: cloneDataEconomyState(state.dataEconomy),
     pendingOffer: state.pendingOffer ? { ...state.pendingOffer } : undefined,
     accrual: _cloneAccrual(state.accrual),
   };

@@ -9,6 +9,7 @@ import type {
   DataEconomyState,
   Segment,
 } from '../types.js';
+import { cloneActorDataEconomyState } from '../data/DataEconomyStateClone.js';
 import {
   createCohortDemandModel,
 } from './CohortDemandModel.js';
@@ -220,29 +221,6 @@ function actorData(actorId: string): ActorDataEconomyState {
   };
 }
 
-function copyActorData(actor: ActorDataEconomyState): ActorDataEconomyState {
-  return {
-    ...actor,
-    subscriptionPlans: actor.subscriptionPlans.map((plan) => ({ ...plan })),
-    subscriptionPriceChanges: actor.subscriptionPriceChanges.map((fact) => ({
-      ...fact,
-    })),
-    corpus: {
-      ...actor.corpus,
-      policy: { ...actor.corpus.policy },
-      slices: actor.corpus.slices.map((slice) => ({ ...slice })),
-    },
-    corpusSelection: {
-      selectedSourceIds: [...actor.corpusSelection.selectedSourceIds],
-      curationStrength: actor.corpusSelection.curationStrength,
-    },
-    syntheticPrograms: actor.syntheticPrograms.map((program) => ({ ...program })),
-    latestCorpusQuality: actor.latestCorpusQuality
-      ? structuredClone(actor.latestCorpusQuality)
-      : undefined,
-  };
-}
-
 function defaultPlan(
   actor: ActorDataEconomyState,
   model: UserMarketModelSnapshot,
@@ -279,7 +257,10 @@ function ensureCommercialState(
     Math.max(0, Math.floor(finite(limits.maximumSubscriptionPlans))),
   );
   const byId = new Map(
-    dataEconomy.actors.map((actor) => [actor.actorId, copyActorData(actor)]),
+    dataEconomy.actors.map((actor) => [
+      actor.actorId,
+      cloneActorDataEconomyState(actor),
+    ]),
   );
   for (const snapshot of [...actors].sort((left, right) =>
     compareText(left.actorId, right.actorId),

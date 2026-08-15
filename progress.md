@@ -1656,3 +1656,54 @@ through a validated `v0.9.x` candidate on `codex/finish-game-experiment`, keep
   `46e91631f82e236f253cf0f0d08c27ba85f2429eb4526c542a84dd2dc1d2b9d7` under
   `/Users/jordanlevy/Documents/Codex/2026-08-13/agi-tycoon-v07-audit-smoke-a01`.
   The 540-run serial matrix is still pending.
+
+### v0.7 first frozen shard and correction — 2026-08-14
+
+- The first immutable matrix attempt is retained at
+  `/Users/jordanlevy/Documents/Codex/2026-08-13/agi-tycoon-v07-final-matrix-a01`.
+  It was created from exact commit `6026ebb`. The source manifest was identical
+  before and after the run at SHA-256
+  `5c43ab22ee1d50e22e4dc19501536d6488c4b562505fec84cb5404bc2f43eab9`;
+  `package-lock.json` was
+  `216cfed686243ff4c504a9bda6e4a551405d6d2aa770b9eb831f72166ccf2d90`.
+  The seed-1-to-5 shard contains exactly 135 JSON artifacts plus its canonical
+  report. Its artifact manifest is
+  `bf4c9d49eb1fe619fb3eedd98b5ae66c5dc17e397309c3432a7af3d248b9416d`,
+  its report is
+  `043d58bda7c29243524086d9152a30c612decf818a1aa959f305237ee3634332`,
+  and its serial runtime was 36 minutes 27 seconds. This evidence is failed
+  and immutable; it will not be overwritten or used as a release shard.
+- The shard exposed 25 of 135 trace-integrity failures. A retained exact
+  reproduction is Challenger/Cheap seed 1, day 630, Q7 cash: before
+  `$19,171,519.512728807`, contribution total `-$1,844,440.9541448136`, after
+  `$17,327,078.558584142`, residual `1.4901161193847656e-7`, and the prior
+  allowed bound `1.362218392325247e-7`. The residual is floating-point
+  reassociation between interleaved daily cash and quarter source aggregates,
+  not an omitted cash flow. Commit `02a6736` gives quarter aggregates an
+  explicit 64-epsilon sub-micro-dollar bound while research, funding, and
+  incumbent atomic traces retain the 32-epsilon bound. Focused tests prove the
+  exact boundary passes only as a quarter trace and that a material mismatch
+  still fails.
+- The same shard exposed a separate economic defect. Founder Open,
+  Enterprise, and Privacy Enterprise cleared their adoption, trust, and
+  run-rate tests but often failed sound books because the Founder opening fleet
+  added exactly `$240,000` per quarter over Challenger. Founder Enterprise and
+  Privacy Enterprise were 0/5 target crowns with Q12 realized net from
+  `-$201,400` to `-$89,500`; Founder Open was 3/5, with the two misses at
+  `-$59,200` and `-$286,800`. Commit `cf9c8e0` increases only the v0.7 Open and
+  Enterprise recurring contract scale to `$900,000` per month and increases
+  included tokens proportionally. Public effective token prices, term length,
+  allocation appeal, billing law, and exact v0.6 terms remain unchanged.
+- Corrected real-engine evidence is Green before the next expensive sweep. The
+  Challenger/Cheap seed-1 cell reaches D1080 with `$24,651,958.310698994`,
+  Q12 realized net `+$204,914.86880000168`, the `efficientUtility` crown, and
+  zero integrity failures. Nine Founder cells covering Open, Enterprise, and
+  Privacy Enterprise at seeds 1, 4, and 5 all pass the complete artifact
+  validator with zero integrity failures. All six Enterprise/Privacy cells
+  earn `trustedEnterprise`; all three Open cells earn `openEcosystem`, with
+  Q12 realized net ranging from `+$13,214.824` to `+$958,107.894`.
+- The next release evidence must use a new clean immutable `a02` snapshot. It
+  must run all four serial five-seed shards and pass the exact 540-artifact CLI
+  audit. The failed `a01` remains available as before-evidence. No current
+  ruleset, version, prerelease tag, or release claim changes before `a02` is
+  complete and Green.

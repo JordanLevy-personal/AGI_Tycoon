@@ -272,8 +272,19 @@ differently. The next depth comes from:
    target-crown floors, matched privacy/flywheel direction, zero integrity
    failures, canonical shard reports, and SHA-256 identity for every artifact
    and the combined manifest. One real Challenger/Frontier D1080 artifact
-   passes the same single-artifact contract. A full multi-difficulty
-   maintained-policy sweep is still required before release.
+   passes the same single-artifact contract. The first immutable five-seed
+   shard at commit `6026ebb` is retained as failed evidence, not reused. It
+   exposed 25 quarter-cash trace false positives caused by floating-point
+   reassociation at the old 32-epsilon aggregate bound, plus a real Founder
+   difficulty inversion: the extra opening fleet cost made otherwise-valid
+   Open, Enterprise, and Privacy Enterprise books negative. Quarter-only
+   reconciliation now uses a 64-epsilon sub-micro-dollar bound while atomic
+   traces keep 32 epsilon. V0.7 Open and Enterprise contract scale then rose
+   at unchanged effective token prices; v0.6 terms remain exact. One corrected
+   Challenger/Cheap cell and nine corrected Founder Open/Enterprise/Privacy
+   cells all reach D1080, pass the complete single-artifact validator, and
+   report zero integrity failures. A new immutable 540-cell sweep from the
+   corrected source is still required before release.
 
 ## In flight (fable/deeper-replayable, 2026-07-27)
 - **Cycle roadmap for deeper/replayable** — see

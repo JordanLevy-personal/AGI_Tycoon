@@ -18,6 +18,7 @@ import {
   MODEL_LAB_ARCHITECTURE_DEFINITIONS,
   resolveModelLabCorpusAccess,
 } from '../../engine/modelLab/catalogs';
+import { reservedResearchGpus } from '../../engine/research/ResearchComputeReservation';
 import { computeOptimalGuidance } from '../../engine/training/CapabilityEstimator';
 import { createTrainingPlanValidator } from '../../engine/training/TrainingPlanValidator';
 import type { TrainingPlan } from '../../engine/training/contracts';
@@ -46,7 +47,10 @@ import {
 import { portfolioView } from '../modelPortfolio';
 import { useGame } from '../store';
 import { trainingEta } from '../trainingEta';
-import { buildTrainingSharePlan } from '../trainingSharePlan';
+import {
+  assignableTrainingGpus,
+  buildTrainingSharePlan,
+} from '../trainingSharePlan';
 import {
   buildActiveTrainingView,
   buildCompletedModelIdentityView,
@@ -554,14 +558,13 @@ function ModelLaboratorySection({ defaultName }: { defaultName: string }) {
     ),
     costQuote,
   });
-  const assignableGpus = Math.max(
-    0,
-    state.company.gpus +
-      state.company.rentedGpus -
-      (lastDay?.gpusServing ?? 0),
-  );
   const activeView = buildActiveTrainingView({
-    assignableGpus,
+    assignableGpus: assignableTrainingGpus({
+      ownedGpus: state.company.gpus,
+      rentedGpus: state.company.rentedGpus,
+      servingGpus: lastDay?.gpusServing ?? 0,
+      researchGpus: reservedResearchGpus(state.research.portfolio),
+    }),
     runs: activeRuns,
   });
   const completedIdentityViews = state.models.flatMap((model) =>

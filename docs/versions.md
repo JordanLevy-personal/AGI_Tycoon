@@ -194,6 +194,28 @@ Validation at the tag:
 This tag is for `codex/finish-game-experiment`. It is not approval to merge or
 push to `main`.
 
+## v0.7 on `main` — stabilization (2026-12-22)
+
+Follows the `v0.7.0-alpha.1` tag. Not separately tagged. Jordan chose to
+release it without a playtest. Save schema 5 and ruleset `v0.7.0` are kept.
+
+- A new training run defaults to an even split of idle GPUs. It used to ask
+  for 100%, which stalled every other run. The form previews the split and
+  warns before a run would pause.
+- Research budgets start at what the program's staff can use. Running programs
+  flag a mismatch and offer a one-click fix.
+- **Rule change:** research gets its budgeted GPUs before training, after
+  serving. Training used to take every idle GPU, so research made no progress
+  during a run at 100%. The rule is the same for the player and rivals.
+- Tests that simulate whole campaigns have a 120-second limit.
+
+Autoplay before and after the rule change, 9 policies and 5 seeds each: no
+unexplained numbers in either set, and every policy met or missed its target
+crown as before. Median final cash moved most for `cheap` ($36.9M to $23.7M)
+and `frontier` ($20.9M to $27.4M). `privacy-enterprise` rose from 6.8% to
+18.8% median share. OpenForge exited or was winding down in 5 of 45 runs, up
+from 2. Not yet retuned.
+
 ## v0.7.0-alpha.1 — research, talent, and startup finance
 
 This experimental release candidate replaces instant current-rules research

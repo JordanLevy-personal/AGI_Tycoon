@@ -363,3 +363,33 @@ describe('v0.7 Research tab staffed budgets', () => {
     ]);
   });
 });
+
+describe('v0.7 understaffed research spending', () => {
+  it('spends the whole cash budget without making progress', () => {
+    const settled = settleActorResearchTalentDay({
+      actorId: 'player',
+      day: 2,
+      availableCash: 1_000_000,
+      availableResearchGpus: 50,
+      portfolio: {
+        programs: [
+          program(ARCHITECTURE, {
+            cashBudgetPerDay: 30_000,
+            computeBudgetPerDay: 5,
+          }),
+        ],
+        effectFacts: [],
+        nextProgramSequence: 2,
+      },
+      talent: talentWith({ architectures: 1 }),
+      definitions: V07_RESEARCH_PROGRAM_DEFINITIONS,
+      rules: {
+        research: RULES.research.fundedPrograms.settlement,
+        hiring: RULES.talent.hiring,
+      },
+    });
+
+    expect(settled.researchDay.settlements[0]!.cash.consumed).toBe(30_000);
+    expect(settled.portfolio.programs[0]!.progress).toBe(0);
+  });
+});

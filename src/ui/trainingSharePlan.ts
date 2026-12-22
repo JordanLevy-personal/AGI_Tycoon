@@ -88,3 +88,16 @@ export function buildTrainingSharePlan(
       .map((run) => run.modelName),
   };
 }
+
+/** GPUs that training runs can share. Serving and research are fed first. */
+export function assignableTrainingGpus(fleet: {
+  readonly ownedGpus: number;
+  readonly rentedGpus: number;
+  readonly servingGpus: number;
+  readonly researchGpus: number;
+}): number {
+  return Math.max(
+    0,
+    fleet.ownedGpus + fleet.rentedGpus - fleet.servingGpus - fleet.researchGpus,
+  );
+}

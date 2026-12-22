@@ -21,7 +21,7 @@ export function TrainingAllocationPanel({
     <fieldset className="panel">
       <legend className="panel-title">TRAINING ALLOCATION</legend>
       <div className="dim num">
-        {`${oneDecimal(view.assignableGpus)} GPUs are assignable after serving protection.`}
+        {`${oneDecimal(view.assignableGpus)} GPUs are assignable after serving and research.`}
       </div>
       <div style={{ display: 'grid', gap: 12 }}>
         {view.rows.map((run) => {

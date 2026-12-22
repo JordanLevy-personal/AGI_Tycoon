@@ -155,6 +155,10 @@ import type {
 } from './training/contracts';
 import { TRAINING_ALLOCATION_EPSILON } from './training/TrainingAllocator.js';
 import { dailyResearchSystem } from './research/DailyResearchSystem';
+import {
+  reservedResearchGpus,
+  wholeResearchGpus,
+} from './research/ResearchComputeReservation.js';
 import { ProgramResearchEffectReader } from './research/ResearchEffectReader.js';
 import {
   settleActorResearchTalentDay,
@@ -480,12 +484,9 @@ export function runDay(
       next,
       'player',
       day,
-      Math.floor(
-        Math.max(
-          0,
-          servingBeforeResearch -
-            _servingHeadroomGpus(next, contest.playerRequests),
-        ),
+      wholeResearchGpus(
+        servingBeforeResearch,
+        _servingHeadroomGpus(next, contest.playerRequests),
       ),
       rules,
     );
@@ -2714,9 +2715,12 @@ function _planReservations(
         : 0),
     0,
   );
+  // Research budgets a few GPUs and training can absorb a whole fleet, so
+  // training takes what serving and research leave.
+  const researchGpus = reservedResearchGpus(state.research.portfolio);
   const richAllocation = createModelLabAllocator().assignDay({
     totalGpus: Math.max(0, fleet - manualReserved),
-    servingRequiredGpus: Math.max(0, demandGpus),
+    servingRequiredGpus: Math.max(0, demandGpus) + researchGpus,
     allocations: richRuns.map((run) => ({
       runId: run.id,
       sharePercent: run.allocation?.sharePercent ?? 0,
@@ -3592,12 +3596,9 @@ function _settleRivalDay(
         shell,
         operatingRival.id,
         day,
-        Math.floor(
-          Math.max(
-            0,
-            servingBeforeResearch -
-              _servingHeadroomGpus(shell, requestsByModel),
-          ),
+        wholeResearchGpus(
+          servingBeforeResearch,
+          _servingHeadroomGpus(shell, requestsByModel),
         ),
         rules,
         shell.company.incumbentFinance

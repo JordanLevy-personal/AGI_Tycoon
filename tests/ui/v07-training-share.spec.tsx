@@ -18,6 +18,7 @@ import {
 import { buildActiveTrainingView } from '../../src/ui/modelLaboratoryView';
 import { trainingEta } from '../../src/ui/trainingEta';
 import {
+  assignableTrainingGpus,
   buildTrainingSharePlan,
   type ActiveTrainingShare,
 } from '../../src/ui/trainingSharePlan';
@@ -164,6 +165,26 @@ describe('v0.7 default share for a new training run', () => {
   });
 });
 
+describe('v0.7 GPUs open to training', () => {
+  it('leaves out what serving uses and research has budgeted', () => {
+    const fleet = { ownedGpus: 90, rentedGpus: 10, servingGpus: 12.5 };
+
+    expect(assignableTrainingGpus({ ...fleet, researchGpus: 5 })).toBe(82.5);
+    expect(assignableTrainingGpus({ ...fleet, researchGpus: 0 })).toBe(87.5);
+  });
+
+  it('never goes below zero', () => {
+    expect(
+      assignableTrainingGpus({
+        ownedGpus: 10,
+        rentedGpus: 0,
+        servingGpus: 9,
+        researchGpus: 5,
+      }),
+    ).toBe(0);
+  });
+});
+
 describe('v0.7 training share control', () => {
   function field(
     overrides: Partial<TrainingShareFieldProps> = {},
@@ -286,7 +307,9 @@ describe('v0.7 paused training runs', () => {
 
     expect(html).toContain('Atlas: 33.3%');
     expect(html).toContain('41.2 GPUs assigned · 33.3% complete');
-    expect(html).toContain('123.5 GPUs are assignable');
+    expect(html).toContain(
+      '123.5 GPUs are assignable after serving and research.',
+    );
     expect(html).toContain('remaining: 66.7%');
   });
 });

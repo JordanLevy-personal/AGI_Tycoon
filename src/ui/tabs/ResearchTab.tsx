@@ -39,6 +39,7 @@ import {
   researchBudgetAdvice,
   type ResearchStaffedBudget,
 } from '../researchStaffedBudget';
+import { researchWaitingOnTraining } from '../researchTrainingConflict';
 import { ResearchBudgetAdviceNote } from '../components/ResearchBudgetAdviceNote';
 import { useGame } from '../store';
 
@@ -279,6 +280,19 @@ function FundedResearchTab({
                   talent,
                   programs: portfolio.programs,
                 })}
+                waitingOnTraining={
+                  program
+                    ? researchWaitingOnTraining({
+                        active: opportunity.action.kind === 'pause',
+                        configuredCompute: program.compute.configuredPerDay,
+                        minimumCompute: definition.minimumComputePerDay,
+                        assignedCompute: program.compute.assignedToday,
+                        trainingGpus: state.trainingRuns.map(
+                          (run) => run.lastInvestedGpus ?? 0,
+                        ),
+                      })
+                    : undefined
+                }
                 act={act}
               />
             );
@@ -311,6 +325,7 @@ interface FundedResearchProgramCardProps {
   readonly hasSettlement: boolean;
   /** Without it the card suggests the program's full catalog budget. */
   readonly staffedBudget?: ResearchStaffedBudget;
+  readonly waitingOnTraining?: string;
   readonly act: ResearchAct;
 }
 
@@ -320,6 +335,7 @@ export function FundedResearchProgramCard({
   opportunity,
   hasSettlement,
   staffedBudget,
+  waitingOnTraining,
   act,
 }: FundedResearchProgramCardProps) {
   const complete = program?.status === 'complete';
@@ -491,6 +507,11 @@ export function FundedResearchProgramCard({
           )}
           {!complete ? (
             <>
+              {waitingOnTraining ? (
+                <div className="warn" role="status">
+                  {waitingOnTraining}
+                </div>
+              ) : null}
               {staffedBudget ? (
                 <ResearchBudgetAdviceNote
                   programId={program.programId}

@@ -6,7 +6,7 @@ export interface ResearchTrainingConflictInput {
   readonly minimumCompute: number;
   /** Missing until the program has been through a day. */
   readonly assignedCompute?: number;
-  /** GPUs each training run received on the last day. */
+  /** GPUs each training run received on the last day, paused runs included. */
   readonly trainingGpus: readonly number[];
 }
 
@@ -17,7 +17,8 @@ const WAITING =
  * Explain a research program that training has starved of GPUs.
  *
  * Training picks its GPUs before research does. A lone run can give some back
- * by lowering its share, but several runs always split the full 100%.
+ * by lowering its share. With several runs, even paused ones, the others take
+ * whatever one gives up.
  */
 export function researchWaitingOnTraining({
   active,
@@ -26,7 +27,7 @@ export function researchWaitingOnTraining({
   assignedCompute,
   trainingGpus,
 }: ResearchTrainingConflictInput): string | undefined {
-  const feedingRuns = trainingGpus.filter(
+  const trainingUsesGpus = trainingGpus.some(
     (gpus) => gpus > TRAINING_ALLOCATION_EPSILON,
   );
   const starved =
@@ -34,8 +35,8 @@ export function researchWaitingOnTraining({
     configuredCompute >= minimumCompute &&
     assignedCompute !== undefined &&
     assignedCompute < minimumCompute;
-  if (!starved || feedingRuns.length === 0) return undefined;
-  return feedingRuns.length === 1
+  if (!starved || !trainingUsesGpus) return undefined;
+  return trainingGpus.length === 1
     ? `${WAITING}. Lower the run’s share on Models & API, or let it finish.`
     : `${WAITING} until a run finishes.`;
 }

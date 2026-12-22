@@ -84,6 +84,10 @@ describe('v0.7 research waiting on training', () => {
     expect(
       researchWaitingOnTraining({ ...blocked, trainingGpus: [44, 44] }),
     ).toBe(LET_RUN_FINISH);
+    // A paused run picks up whatever share the training run gives back.
+    expect(
+      researchWaitingOnTraining({ ...blocked, trainingGpus: [0, 88] }),
+    ).toBe(LET_RUN_FINISH);
   });
 
   it('stays quiet when training is not the cause', () => {

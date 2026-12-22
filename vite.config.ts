@@ -12,6 +12,9 @@ export default defineConfig({
     // deterministic without requiring a special command-line flag.
     fileParallelism: false,
     maxWorkers: 1,
+    // Some contracts simulate several full campaigns. They outlast Vitest's
+    // 5-second default on a normal laptop without anything being wrong.
+    testTimeout: 120_000,
   },
   server: {
     // Respect the port assigned by preview tooling; fall back to Vite default.

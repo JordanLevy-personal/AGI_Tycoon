@@ -20,6 +20,11 @@ export function num(n: number, digits = 1): string {
   return n.toFixed(abs < 10 && n % 1 !== 0 ? 1 : 0);
 }
 
+/** Exact enough to act on: at most one decimal, and none when it is whole. */
+export function oneDecimal(n: number): string {
+  return String(Number(n.toFixed(1)));
+}
+
 export function signed(n: number, digits = 1): string {
   const s = Math.abs(n) < 10 ? n.toFixed(digits) : num(n, digits);
   return n >= 0 ? `+${s}` : `${s}`;

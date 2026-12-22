@@ -21,7 +21,13 @@ import {
 import { computeOptimalGuidance } from '../../engine/training/CapabilityEstimator';
 import { createTrainingPlanValidator } from '../../engine/training/TrainingPlanValidator';
 import type { TrainingPlan } from '../../engine/training/contracts';
-import type { DayStats, ModelEntity, ModelStatus, Segment } from '../../engine/types';
+import type {
+  DayStats,
+  GameState,
+  ModelEntity,
+  ModelStatus,
+  Segment,
+} from '../../engine/types';
 import { money, num, tokens } from '../format';
 import { ModelDemandPopup } from '../components/ModelDemandPopup';
 import { ModelIdentityCard } from '../components/ModelIdentityCard';
@@ -40,11 +46,13 @@ import {
 import { portfolioView } from '../modelPortfolio';
 import { useGame } from '../store';
 import { trainingEta } from '../trainingEta';
+import { buildTrainingSharePlan } from '../trainingSharePlan';
 import {
   buildActiveTrainingView,
   buildCompletedModelIdentityView,
   buildTrainingCostQuoteView,
   buildTrainingPlanFormView,
+  type ActiveTrainingRunInput,
   type ModelLaboratoryDraft,
 } from '../modelLaboratoryView';
 
@@ -156,10 +164,35 @@ function _withEvenCorpusAllocation(
   };
 }
 
+type EditedModelLabDraft = Omit<
+  ModelLaboratoryDraft,
+  'initialAllocationSharePercent'
+>;
+
+function _activeLaboratoryRuns(
+  state: GameState,
+): readonly ActiveTrainingRunInput[] {
+  return state.trainingRuns.flatMap((run) =>
+    run.plan && run.allocation && run.checkpointRecord
+      ? [
+          {
+            runId: run.id,
+            modelName:
+              state.models.find((model) => model.id === run.modelId)?.name ??
+              run.modelId,
+            sharePercent: run.allocation.sharePercent,
+            assignedGpus: run.lastInvestedGpus ?? 0,
+            checkpointRecord: run.checkpointRecord,
+          },
+        ]
+      : [],
+  );
+}
+
 function _updateModelLabDraft(
-  draft: ModelLaboratoryDraft,
+  draft: EditedModelLabDraft,
   change: TrainingPlanFormChange,
-): ModelLaboratoryDraft {
+): EditedModelLabDraft {
   if (change.field === 'modelName') {
     return { ...draft, modelName: change.value };
   }
@@ -432,11 +465,22 @@ export function ModelsTab() {
 
 function ModelLaboratorySection({ defaultName }: { defaultName: string }) {
   const { state, lastDay, act } = useGame();
-  const [draft, setDraft] = useState<ModelLaboratoryDraft>(() => ({
+  const [editedDraft, setEditedDraft] = useState<EditedModelLabDraft>(() => ({
     modelName: defaultName,
     plan: _defaultModelLabPlan(),
-    initialAllocationSharePercent: 100,
   }));
+  // Left unset, the share follows an even split as runs start and finish.
+  const [requestedSharePercent, setRequestedSharePercent] = useState<number>();
+  const activeRuns = _activeLaboratoryRuns(state);
+  const sharePlan = buildTrainingSharePlan({
+    activeRuns,
+    requestedSharePercent:
+      activeRuns.length > 0 ? requestedSharePercent : undefined,
+  });
+  const draft: ModelLaboratoryDraft = {
+    ...editedDraft,
+    initialAllocationSharePercent: sharePlan.sharePercent,
+  };
   const rules = resolveRuleset(state);
   const actorData =
     rules.users.enabled && rules.dataEconomy.enabled
@@ -510,9 +554,6 @@ function ModelLaboratorySection({ defaultName }: { defaultName: string }) {
     ),
     costQuote,
   });
-  const richRuns = state.trainingRuns.filter(
-    (run) => run.plan && run.allocation && run.checkpointRecord,
-  );
   const assignableGpus = Math.max(
     0,
     state.company.gpus +
@@ -521,14 +562,7 @@ function ModelLaboratorySection({ defaultName }: { defaultName: string }) {
   );
   const activeView = buildActiveTrainingView({
     assignableGpus,
-    runs: richRuns.map((run) => ({
-      runId: run.id,
-      modelName:
-        state.models.find((model) => model.id === run.modelId)?.name ?? run.modelId,
-      sharePercent: run.allocation!.sharePercent,
-      assignedGpus: run.lastInvestedGpus ?? 0,
-      checkpointRecord: run.checkpointRecord!,
-    })),
+    runs: activeRuns,
   });
   const completedIdentityViews = state.models.flatMap((model) =>
     model.identity
@@ -543,11 +577,16 @@ function ModelLaboratorySection({ defaultName }: { defaultName: string }) {
           draft={draft}
           validation={validation}
           view={view}
-          onChange={(change) => setDraft((current) => _updateModelLabDraft(current, change))}
+          sharePlan={sharePlan}
+          onChange={(change) =>
+            setEditedDraft((current) => _updateModelLabDraft(current, change))
+          }
+          onShareChange={setRequestedSharePercent}
           onStart={(action) => {
             const warnings = act(action);
             if (warnings.length === 0) {
-              setDraft((current) => ({
+              setRequestedSharePercent(undefined);
+              setEditedDraft((current) => ({
                 ...current,
                 modelName: `Model-${state.models.length + state.trainingRuns.length + 2}`,
               }));

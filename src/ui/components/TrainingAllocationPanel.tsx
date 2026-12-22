@@ -1,3 +1,5 @@
+import { TRAINING_ALLOCATION_EPSILON } from '../../engine/training/TrainingAllocator';
+import { oneDecimal } from '../format';
 import {
   createSetTrainingAllocationAction,
   type ActiveTrainingView,
@@ -19,7 +21,7 @@ export function TrainingAllocationPanel({
     <fieldset className="panel">
       <legend className="panel-title">TRAINING ALLOCATION</legend>
       <div className="dim num">
-        {view.assignableGpus} GPUs are assignable after serving protection.
+        {`${oneDecimal(view.assignableGpus)} GPUs are assignable after serving protection.`}
       </div>
       <div style={{ display: 'grid', gap: 12 }}>
         {view.rows.map((run) => {
@@ -27,7 +29,7 @@ export function TrainingAllocationPanel({
           return (
             <div key={run.runId}>
               <label htmlFor={inputId}>
-                {run.modelName}: {run.sharePercent}%
+                {`${run.modelName}: ${oneDecimal(run.sharePercent)}%`}
               </label>
               <input
                 id={inputId}
@@ -36,7 +38,7 @@ export function TrainingAllocationPanel({
                 max={100}
                 step={1}
                 value={run.sharePercent}
-                aria-valuetext={`${run.sharePercent}% of assignable GPUs`}
+                aria-valuetext={`${oneDecimal(run.sharePercent)}% of assignable GPUs`}
                 aria-describedby={totalId}
                 onChange={(event) => {
                   const action = createSetTrainingAllocationAction({
@@ -47,15 +49,19 @@ export function TrainingAllocationPanel({
                 }}
               />
               <div className="dim num">
-                {run.assignedGpus} GPUs assigned · {run.progressPercent}% complete
+                {`${oneDecimal(run.assignedGpus)} GPUs assigned · ${oneDecimal(run.progressPercent)}% complete`}
               </div>
+              {run.sharePercent <= TRAINING_ALLOCATION_EPSILON ? (
+                <div className="warn">
+                  Paused at 0% share. Raise its share to resume training.
+                </div>
+              ) : null}
             </div>
           );
         })}
       </div>
       <output id={totalId} aria-live="polite">
-        Total allocation: {view.totalSharePercent}% · remaining:{' '}
-        {view.remainingSharePercent}%
+        {`Total allocation: ${oneDecimal(view.totalSharePercent)}% · remaining: ${oneDecimal(view.remainingSharePercent)}%`}
       </output>
       {view.allocationIssue ? (
         <div className="warn" role="alert">

@@ -1,4 +1,5 @@
 import type { TrainingRun } from '../engine/types';
+import { TRAINING_ALLOCATION_EPSILON } from '../engine/training/TrainingAllocator';
 import { num } from './format';
 
 /**
@@ -15,6 +16,8 @@ import { num } from './format';
  * arrears: it reads what the run actually received on the last settled day.
  * An auto run that received nothing is stalled, and saying so is the point —
  * an infinity dressed up as a date would be a lie about a solvable problem.
+ * A run held at a 0% share is paused, which the player fixes differently: more
+ * GPUs would not help it.
  */
 
 export interface TrainingEta {
@@ -27,6 +30,14 @@ export interface TrainingEta {
   label: string;
 }
 
+function _isPausedByShare(run: TrainingRun): boolean {
+  return (
+    run.plan !== undefined &&
+    run.allocation !== undefined &&
+    run.allocation.sharePercent <= TRAINING_ALLOCATION_EPSILON
+  );
+}
+
 export function trainingEta(run: TrainingRun): TrainingEta {
   const remainingGpuDays = Math.max(0, run.targetGpuDays - run.investedGpuDays);
 
@@ -37,6 +48,15 @@ export function trainingEta(run: TrainingRun): TrainingEta {
       days: 0,
       stalled: false,
       label: 'complete',
+    };
+  }
+
+  if (_isPausedByShare(run)) {
+    return {
+      remainingGpuDays,
+      gpusToday: 0,
+      stalled: true,
+      label: '— paused at 0% share',
     };
   }
 

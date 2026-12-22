@@ -6,6 +6,8 @@ import {
   type ModelLaboratoryStartAction,
   type TrainingPlanFormView,
 } from '../modelLaboratoryView';
+import type { TrainingSharePlan } from '../trainingSharePlan';
+import { TrainingShareField } from './TrainingShareField';
 
 export type TrainingPlanFormChange =
   | { readonly field: 'modelName'; readonly value: string }
@@ -24,7 +26,9 @@ export interface TrainingPlanFormProps {
   readonly draft: ModelLaboratoryDraft;
   readonly validation: TrainingPlanValidationResult;
   readonly view: TrainingPlanFormView;
+  readonly sharePlan: TrainingSharePlan;
   readonly onChange: (change: TrainingPlanFormChange) => void;
+  readonly onShareChange: (sharePercent: number) => void;
   readonly onStart: (action: ModelLaboratoryStartAction) => void;
 }
 
@@ -36,7 +40,9 @@ export function TrainingPlanForm({
   draft,
   validation,
   view,
+  sharePlan,
   onChange,
+  onShareChange,
   onStart,
 }: TrainingPlanFormProps) {
   const selectedCorpusIds = view.dataset.slices.map((slice) => slice.corpusId);
@@ -122,6 +128,8 @@ export function TrainingPlanForm({
             })
           }
         />
+
+        <TrainingShareField sharePlan={sharePlan} onChange={onShareChange} />
 
         <section aria-label="Training cost quote">
           <div className="panel-title">ECONOMIC COST QUOTE</div>

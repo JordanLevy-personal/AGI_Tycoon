@@ -34,6 +34,12 @@ import {
   type ResearchViewLimits,
   type TalentDomainView,
 } from '../researchPortfolioView';
+import {
+  buildResearchStaffedBudget,
+  researchBudgetAdvice,
+  type ResearchStaffedBudget,
+} from '../researchStaffedBudget';
+import { ResearchBudgetAdviceNote } from '../components/ResearchBudgetAdviceNote';
 import { useGame } from '../store';
 
 const COLORS = {
@@ -268,6 +274,11 @@ function FundedResearchTab({
                 program={program}
                 opportunity={opportunity}
                 hasSettlement={program?.bottlenecks !== undefined}
+                staffedBudget={buildResearchStaffedBudget({
+                  definition,
+                  talent,
+                  programs: portfolio.programs,
+                })}
                 act={act}
               />
             );
@@ -298,6 +309,8 @@ interface FundedResearchProgramCardProps {
   readonly program?: ResearchProgramView;
   readonly opportunity: ResearchOpportunityView;
   readonly hasSettlement: boolean;
+  /** Without it the card suggests the program's full catalog budget. */
+  readonly staffedBudget?: ResearchStaffedBudget;
   readonly act: ResearchAct;
 }
 
@@ -306,6 +319,7 @@ export function FundedResearchProgramCard({
   program,
   opportunity,
   hasSettlement,
+  staffedBudget,
   act,
 }: FundedResearchProgramCardProps) {
   const complete = program?.status === 'complete';
@@ -317,6 +331,17 @@ export function FundedResearchProgramCard({
       : opportunity.status.replaceAll('-', ' ').toUpperCase();
   const prerequisiteNames = opportunity.prerequisites.map(({ name }) => name);
   const progress = program?.progress.completed ?? 0;
+  const startCash = staffedBudget?.cashPerDay ?? definition.usefulCashPerDay;
+  const startCompute =
+    staffedBudget?.computePerDay ?? definition.usefulComputePerDay;
+  const staffShortage =
+    opportunity.action.enabled && staffedBudget && !staffedBudget.canProgress
+      ? researchBudgetAdvice({
+          budget: staffedBudget,
+          cashPerDay: startCash,
+          computePerDay: startCompute,
+        })
+      : undefined;
   const progressPercent = Math.min(
     100,
     (progress / Math.max(1, definition.requiredWork)) * 100,
@@ -466,6 +491,15 @@ export function FundedResearchProgramCard({
           )}
           {!complete ? (
             <>
+              {staffedBudget ? (
+                <ResearchBudgetAdviceNote
+                  programId={program.programId}
+                  budget={staffedBudget}
+                  cashPerDay={program.cash.configuredPerDay}
+                  computePerDay={program.compute.configuredPerDay}
+                  act={act}
+                />
+              ) : null}
               <ResearchResourceForm
                 key={`${program.programId}-${program.cash.configuredPerDay}-${program.compute.configuredPerDay}-${program.talent.requestedCapacity}`}
                 ariaLabel={`${definition.name} resources`}
@@ -516,14 +550,20 @@ export function FundedResearchProgramCard({
       ) : (
         <>
           <ResearchResourceForm
+            key={`${startCash}-${startCompute}`}
             ariaLabel={`${definition.name} start plan`}
-            cash={definition.usefulCashPerDay}
-            compute={definition.usefulComputePerDay}
+            cash={startCash}
+            compute={startCompute}
             talent={definition.talent.usefulCapacity}
             disabled={!opportunity.action.enabled}
             submitLabel="START PROGRAM"
             onSubmit={submitNewProgram}
           />
+          {staffShortage ? (
+            <div className="warn" role="status">
+              {staffShortage.message}
+            </div>
+          ) : null}
           {opportunity.action.reason ? (
             <div className="warn" role="status">
               {opportunity.action.reason}

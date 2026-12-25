@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   GPU_OPEX_PER_QUARTER,
   GPU_RENT_PER_QUARTER,
@@ -317,8 +317,13 @@ describe('rivals stand in the producer queue and rent through the same switch', 
     return { state, orders, peakAutoRented, daysAutoRenting };
   }
 
+  let run: ReturnType<typeof passiveRun>;
+
+  beforeAll(() => {
+    run = passiveRun(7);
+  });
+
   it('every doctrine commits capital at least once over a full run', () => {
-    const run = passiveRun(7);
     const buyers = new Set(run.orders.map((order) => order.lab));
 
     expect(run.orders.length).toBeGreaterThan(0);
@@ -329,8 +334,6 @@ describe('rivals stand in the producer queue and rent through the same switch', 
   });
 
   it('turns rented capacity into owned capacity rather than piling both up', () => {
-    const run = passiveRun(7);
-
     for (const rival of run.state.rivals) {
       expect(rival.company.autoRent?.enabled).toBe(true);
       expect(rival.company.gpus).toBeGreaterThan(0);
@@ -350,15 +353,11 @@ describe('rivals stand in the producer queue and rent through the same switch', 
   });
 
   it('actually uses auto-rent day to day, not merely as a switch that is on', () => {
-    const run = passiveRun(7);
-
     expect(run.peakAutoRented).toBeGreaterThan(0);
     expect(run.daysAutoRenting).toBeGreaterThan(RUN_DAYS / 4);
   });
 
   it('never buys a lab into immediate distress', () => {
-    const run = passiveRun(7);
-
     for (const rival of run.state.rivals) {
       if (rival.solvency?.status !== 'active') continue;
       expect(rival.company.cash).toBeGreaterThan(0);

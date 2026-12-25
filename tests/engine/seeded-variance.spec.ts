@@ -1,7 +1,6 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   DAYS_PER_QUARTER,
-  GAME_LENGTH_QUARTERS,
   RIVAL_CADENCE_JITTER_DAYS,
   RIVAL_TRAINING_NOISE,
   SEGMENTS,
@@ -27,7 +26,9 @@ import type { GameState, Segment } from '../../src/engine/types';
  * one identical game three times. This spec is the contract for the fix:
  * bounded, seeded stochasticity that changes flavor and timing without
  * changing whether a strategy works, drawn through the existing seeded rng and
- * keyed by a stream tag so subsystems do not correlate.
+ * keyed by a stream tag so subsystems do not correlate. The full-campaign half
+ * of the contract is in tests/harness/campaigns-identities.spec.ts, which
+ * already plays the runs it needs.
  */
 
 const SEGMENT_KEYS = Object.keys(SEGMENTS) as Segment[];
@@ -70,54 +71,6 @@ describe('the determinism contract survives', () => {
 });
 
 describe('different seeds are different games', () => {
-  const FULL_RUN = GAME_LENGTH_QUARTERS * DAYS_PER_QUARTER;
-  const POLICIES = ['frontier', 'cheap', 'open', 'enterprise'] as const;
-  let sweep: Map<
-    (typeof POLICIES)[number],
-    ReturnType<typeof runAutoplay>[]
-  >;
-
-  beforeAll(() => {
-    sweep = new Map(
-      POLICIES.map((policyId) => [
-        policyId,
-        [1, 2, 3].map((seed) =>
-          runAutoplay({ seed, policyId, days: FULL_RUN }),
-        ),
-      ]),
-    );
-  }, 300_000);
-
-  it('finishes every policy on a different number, and some of them far apart', () => {
-    // Measured across the sweep rather than on one hand-picked pair: two seeds
-    // of the same policy can legitimately land within a rounding error of each
-    // other (frontier's seeds 1 and 2 currently do, at 0.02% apart), and a
-    // contract that happens to name that pair is testing luck, not variance.
-    // What has to be true is that no two seeds replay the same run, and that
-    // the sweep as a whole moves money.
-    const spreads = POLICIES.map((policyId) => {
-      const cash = sweep.get(policyId)!.map((run) => run.final.cash);
-      expect(new Set(cash).size, `${policyId} replayed a seed`).toBe(3);
-      return (Math.max(...cash) - Math.min(...cash)) / Math.max(1, ...cash.map(Math.abs));
-    });
-
-    expect(Math.max(...spreads)).toBeGreaterThan(0.05);
-  });
-
-  it('moves at least one quarterly bench-rank sample across the seed sweep', () => {
-    let differing = 0;
-    for (const policyId of POLICIES) {
-      const runs = sweep.get(policyId)!;
-      for (let quarter = 0; quarter < GAME_LENGTH_QUARTERS; quarter += 1) {
-        const ranks = runs.map((run) => run.quarters[quarter]?.benchmarkRank);
-        if (new Set(ranks).size > 1) {
-          differing += 1;
-        }
-      }
-    }
-    expect(differing).toBeGreaterThan(0);
-  });
-
   it('gives every actor a different world, not just the player', () => {
     const one = playDays(1, DAYS_PER_QUARTER * 4);
     const two = playDays(2, DAYS_PER_QUARTER * 4);

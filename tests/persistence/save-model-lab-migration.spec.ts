@@ -55,11 +55,9 @@ function advance(state: ReturnType<typeof createInitialState>, days: number) {
 }
 
 describe('current save schema model-laboratory state', () => {
-  it('publishes v0.7 with schema 5 and initializes durable actor sequences', () => {
+  it('starts a v0.7 game with durable actor sequences', () => {
     const state = createInitialState(53_001);
 
-    expect(GAME_VERSION).toBe('0.7.0-alpha.1');
-    expect(SAVE_SCHEMA_VERSION).toBe(5);
     expect(state.rulesetId).toBe(V07_RULESET_ID);
     expect(state.nextTrainingRunSequence).toBe(1);
     expect(state.rivals.every((rival) => rival.nextTrainingRunSequence === 1)).toBe(

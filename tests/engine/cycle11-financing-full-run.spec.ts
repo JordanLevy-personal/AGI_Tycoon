@@ -62,7 +62,6 @@ describe('Cycle 11: full-run financing comparison', () => {
     () => {
       run = runPassiveSeedSeven();
     },
-    30_000,
   );
 
   it('publishes five exact, reconciled finance books at every quarter close', () => {

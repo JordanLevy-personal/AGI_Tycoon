@@ -192,10 +192,10 @@ describe('v0.6 PopulationSeeder contract', () => {
     const seeder = createPopulationSeeder(MILLION_SCALE_RULES, draw);
     const seeded = seeder.seed({ gameSeed: 912, day: 1 });
 
-    seeder.advance({ gameSeed: 912, day: 2, market: seeded });
+    const { market } = seeder.advance({ gameSeed: 912, day: 2, market: seeded });
 
     expect(
-      seeded.segmentPopulations.reduce(
+      market.segmentPopulations.reduce(
         (total, segment) => total + segment.totalUsers,
         0,
       ),

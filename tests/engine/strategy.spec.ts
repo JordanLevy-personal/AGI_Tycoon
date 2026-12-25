@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { OPERATING_COLLAPSE_TRUST_THRESHOLD } from '../../src/engine/constants';
+import {
+  MEANINGFUL_ADOPTION_SHARE,
+  OPERATING_COLLAPSE_TRUST_THRESHOLD,
+} from '../../src/engine/constants';
 import { LEGACY_V06_RULESET_ID } from '../../src/engine/core/rules';
 import { evaluateEnding } from '../../src/engine/endings';
 import {
@@ -17,12 +20,23 @@ import {
 // lose. If these fail, tune constants.ts — not the policies.
 
 const DEBUG = process.env.DEBUG_BALANCE === '1';
-const FULL_GAME_TIMEOUT_MS = 30_000;
 
 function endingFor(run: ReturnType<typeof playGame>) {
   return evaluateEnding(run.state, {
     marketShare: run.log.at(-1)?.marketShare ?? 0,
   });
+}
+
+/**
+ * A winning identity holds a material share of the market without owning it.
+ * Share is delivered tokens, so the cheap identity legitimately runs highest
+ * (about 65% on this seed) while earning the least per day. The ceiling is
+ * there to catch outright dominance, not to rank the identities.
+ */
+function expectMaterialShare(run: ReturnType<typeof playGame>) {
+  const share = run.log.at(-1)?.marketShare;
+  expect(share).toBeGreaterThanOrEqual(MEANINGFUL_ADOPTION_SHARE);
+  expect(share).toBeLessThanOrEqual(0.7);
 }
 
 function report(name: string, run: ReturnType<typeof playGame>) {
@@ -44,14 +58,13 @@ it('keeps this historical strategy regression harness on explicit v0.6 laws', ()
   );
 });
 
-describe('all four strategies are viable', {
-  timeout: FULL_GAME_TIMEOUT_MS,
-}, () => {
+describe('all four strategies are viable', () => {
   it('frontier: ends at benchmark rank 1', () => {
     const run = playGame(frontierPolicy);
     report('frontier', run);
     expect(run.state.company.cash).toBeGreaterThan(0);
     expect(endingFor(run).achieved).toContain('frontierLab');
+    expectMaterialShare(run);
   });
 
   it('cheap: ends at price/performance rank 1 without being SOTA', () => {
@@ -61,6 +74,7 @@ describe('all four strategies are viable', {
     const evaluation = endingFor(run);
     expect(evaluation.achieved).toContain('efficientUtility');
     expect(evaluation.achieved).not.toContain('frontierLab');
+    expectMaterialShare(run);
   });
 
   it('open source: reaches the ecosystem adoption threshold', () => {
@@ -68,6 +82,7 @@ describe('all four strategies are viable', {
     report('open', run);
     expect(run.state.company.cash).toBeGreaterThan(0);
     expect(endingFor(run).achieved).toContain('openEcosystem');
+    expectMaterialShare(run);
   });
 
   it('enterprise: high trust and a profitable run rate', () => {
@@ -75,12 +90,11 @@ describe('all four strategies are viable', {
     report('enterprise', run);
     expect(run.state.company.cash).toBeGreaterThan(0);
     expect(endingFor(run).achieved).toContain('trustedEnterprise');
+    expectMaterialShare(run);
   });
 });
 
-describe('degenerate strategies lose', {
-  timeout: FULL_GAME_TIMEOUT_MS,
-}, () => {
+describe('degenerate strategies lose', () => {
   it('starving inference collapses trust and demand', () => {
     const run = playGame(starveInferencePolicy);
     report('starve', run);

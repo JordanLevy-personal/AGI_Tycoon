@@ -322,6 +322,5 @@ describe('the player is contested, never starved', () => {
       // seed set, including the 229-day queue tail.
       expect(Math.max(...waits) - Math.min(...waits)).toBeLessThanOrEqual(140);
     },
-    180_000,
   );
 });

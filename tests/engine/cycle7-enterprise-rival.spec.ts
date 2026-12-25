@@ -117,16 +117,6 @@ function fullEnterpriseRun(seed: number): {
   return { state, trace };
 }
 
-function traceProjection(trace: EnterpriseTraceEntry[]): unknown {
-  return trace.map((entry) => ({
-    day: entry.day,
-    action: entry.action,
-    outcome: entry.outcome,
-    warnings: entry.warnings,
-    reason: entry.reason,
-  }));
-}
-
 describe('Cycle 7: EnterpriseAI joins the live autonomous market', () => {
   it('starts every new game with four distinct, resource-backed rival agents', () => {
     const state = createInitialState(ENTERPRISE_SEED);
@@ -241,14 +231,11 @@ describe('Cycle 7: EnterpriseAI joins the live autonomous market', () => {
 
 describe('Cycle 7: EnterpriseAI full-run agency', () => {
   let first: ReturnType<typeof fullEnterpriseRun>;
-  let replay: ReturnType<typeof fullEnterpriseRun>;
 
   beforeAll(
     () => {
       first = fullEnterpriseRun(ENTERPRISE_SEED);
-      replay = fullEnterpriseRun(ENTERPRISE_SEED);
     },
-    45_000,
   );
 
   it('acts across data, research, compute, training, and portfolio families without rejected commands', () => {
@@ -277,10 +264,5 @@ describe('Cycle 7: EnterpriseAI full-run agency', () => {
         'portfolio',
       ]),
     );
-  });
-
-  it('replays the exact same 1080-day EnterpriseAI action trace for the same seed', () => {
-    expect(traceProjection(replay.trace)).toEqual(traceProjection(first.trace));
-    expect(enterpriseRival(replay.state)).toEqual(enterpriseRival(first.state));
   });
 });

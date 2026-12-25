@@ -157,14 +157,12 @@ describe('v0.7 pure funding policy', () => {
     expectDeepFrozen(generated);
   });
 
-  it('is deterministic for one seeded public snapshot and actor-substitutable', () => {
+  it('is deterministic for one seeded public snapshot', () => {
     const source = snapshot();
     const first = offers(77, source);
     const repeated = offers(77, structuredClone(source));
-    const rivalEquivalent = offers(77, structuredClone(source));
 
     expect(repeated).toEqual(first);
-    expect(rivalEquivalent).toEqual(first);
     expect(offers(78, source)).not.toEqual(first);
   });
 

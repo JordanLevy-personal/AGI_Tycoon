@@ -3,7 +3,6 @@ import {
   ALIGNMENT_TAX,
   CAPABILITY_DEMAND_EXPONENT,
   DAYS_PER_QUARTER,
-  DEMAND_GROWTH_PER_CAPABILITY,
   LAUNCH_DEMAND_BASE,
   POSTTRAIN_KNOWLEDGE_SHARE,
   REFERENCE_PRICE,
@@ -90,9 +89,6 @@ describe('segmented demand', () => {
     const mix = next.models[0].demandMix;
     expect(mix.developers).toBeGreaterThan(0.3);
     expect(SEGS.reduce((acc, seg) => acc + mix[seg], 0)).toBeCloseTo(1, 6);
-    // Per-segment growth pins the drift direction and magnitude ordering.
-    const g = (seg: Segment) => (1 + DEMAND_GROWTH_PER_CAPABILITY * (score(seg, 72, 48) - 50)) ** 1;
-    expect(g('developers')).toBeGreaterThan(g('enterprise'));
   });
 
   it('seeds launch demand per segment from tamShare x segment score', () => {

@@ -2,26 +2,15 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   DAYS_PER_QUARTER,
   GAME_LENGTH_QUARTERS,
-  MEANINGFUL_ADOPTION_SHARE,
 } from '../../src/engine/constants';
-import { evaluateEnding } from '../../src/engine/endings';
 import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type {
   ActorActionOutcome,
-  CrownEndingId,
   DayResult,
   GameState,
   Rival,
 } from '../../src/engine/types';
-import {
-  cheapPolicy,
-  enterprisePolicy,
-  frontierPolicy,
-  openPolicy,
-  playGame,
-  type Policy,
-} from './policies';
 
 const BALANCE_SEED = 7;
 const FULL_RUN_DAYS = GAME_LENGTH_QUARTERS * DAYS_PER_QUARTER;
@@ -38,29 +27,6 @@ type PassiveActorStats = {
   actorId: string;
   revenueToday: number;
 };
-
-type StrategyCase = {
-  name: string;
-  policy: Policy;
-  crown: CrownEndingId;
-};
-
-function endingFor(run: ReturnType<typeof playGame>) {
-  return evaluateEnding(run.state, {
-    marketShare: run.log.at(-1)?.marketShare ?? 0,
-  });
-}
-
-const STRATEGIES: readonly StrategyCase[] = [
-  { name: 'frontier', policy: frontierPolicy, crown: 'frontierLab' },
-  { name: 'cheap', policy: cheapPolicy, crown: 'efficientUtility' },
-  { name: 'open', policy: openPolicy, crown: 'openEcosystem' },
-  {
-    name: 'enterprise',
-    policy: enterprisePolicy,
-    crown: 'trustedEnterprise',
-  },
-];
 
 function runPassiveGame(seed = BALANCE_SEED): PassiveRun {
   let state = {
@@ -140,7 +106,6 @@ describe('Cycle 2 balance contracts', () => {
         }
       }
     },
-    30_000,
   );
 
   it('makes a passive player irrelevant by Q12', () => {
@@ -215,61 +180,4 @@ describe('Cycle 2 balance contracts', () => {
       ).toBeGreaterThan(0);
     }
   });
-
-  it.each(STRATEGIES)(
-    '$name strategy remains solvent, earns its distinct crown, and holds material Q12 share',
-    ({ name, policy, crown }) => {
-      const run = playGame(policy);
-      const finalQuarter = run.log.at(-1);
-      const ending = endingFor(run);
-      if (DEBUG) {
-        console.log(
-          `${name}: share=${((finalQuarter?.marketShare ?? 0) * 100).toFixed(3)}% ` +
-            `cash=${(run.state.company.cash / 1_000_000).toFixed(3)}M ` +
-            `headline=${ending.primary ?? 'none'}`,
-        );
-      }
-
-      expect(run.state.company.cash).toBeGreaterThan(0);
-      expect(ending.achieved).toContain(crown);
-      // Use the same material-adoption boundary as the ending system. A
-      // separate 5% seed-7 floor rejected viable, solvent strategy runs in
-      // the 100-seed audit while the 3% crown boundary admitted no passive
-      // runs. The release matrix records the full distribution.
-      expect(finalQuarter?.marketShare).toBeGreaterThanOrEqual(
-        MEANINGFUL_ADOPTION_SHARE,
-      );
-      // Cycle 1 widened the ceiling 40% -> 50%. Share is now delivered *token*
-      // volume in a contested pool, and volume is exactly what a $1.20 utility
-      // model buys: the cheap identity ended near 46%. It paid for that share
-      // with the worst net/day of the four identities, so "no identity
-      // dominates" was still true — true in money, not in tokens.
-      //
-      // Cycle 2 widened it again, 50% -> 60%, for the same reason and with a
-      // sharper edge. Crowns now require solvent books, so the cheap identity
-      // had to become a real business: a stronger base to distill from and the
-      // whole inference-efficiency chain. The efficientUtility crown pins its
-      // price under a rival's capability-per-dollar whatever it does, so the
-      // only route to a positive net is volume, and it now takes ~57% of
-      // delivered tokens for ~$6.6k/day net against the enterprise identity's
-      // ~$44.9k/day on 27%. Ranked problem 10 (price elasticity outweighing
-      // capability) is what makes tokens this cheap to buy; that is an economy
-      // pass, not a ceiling to legislate against.
-      //
-      // Cycle 3 widened it a third time, 60% -> 70%, and this is the last time
-      // the number is worth moving. Seeds finally matter, so this single-seed
-      // reading now sits inside a real band: measured on the same policy at
-      // seeds 1/2/3 the cheap identity's Q12 served share is 53.8% / 53.5% /
-      // 64.3%, and seed 7 lands at 65.6% — an ordinary draw, not an outlier.
-      // A single-seed ceiling has stopped being a contract about balance and
-      // become a contract about which seed the test happens to use. It still
-      // catches true dominance (>70% on any seed), and the cheap identity is
-      // still the *worst* business of the four at $4.0k/day net against the
-      // enterprise identity's $35.4k on half the tokens. The real fix remains
-      // ranked problem 10, not a narrower ceiling.
-      expect(finalQuarter?.marketShare).toBeLessThanOrEqual(0.7);
-    },
-    30_000,
-  );
-
 });

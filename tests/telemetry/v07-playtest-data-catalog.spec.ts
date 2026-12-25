@@ -13,8 +13,6 @@ interface CatalogEntity {
 }
 
 interface Catalog {
-  readonly version: number;
-  readonly updatedAt: string;
   readonly entities: readonly CatalogEntity[];
 }
 
@@ -68,7 +66,6 @@ describe('v0.7 playtest data catalog', () => {
       readFileSync('docs/playtest-data-catalog.json', 'utf8'),
     ) as Catalog;
 
-    expect(catalog).toMatchObject({ version: 16, updatedAt: '2026-08-13' });
     const entities = new Map(
       catalog.entities.map((entity) => [entity.name, entity]),
     );

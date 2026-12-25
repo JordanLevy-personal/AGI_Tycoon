@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   DAYS_PER_QUARTER,
   GPU_SHIPPING_FLOOR_DAYS,
@@ -155,13 +155,19 @@ function _openingYear(): {
 }
 
 describe('the queue stays a presence through the opening year', () => {
+  let openingYear: ReturnType<typeof _openingYear>;
+
+  beforeAll(() => {
+    openingYear = _openingYear();
+  });
+
   it('has somebody standing in it on most days of the first four quarters', () => {
     // The frontier opening: rent a training fleet on day one and get on with
     // it. The player never buys a GPU here, so nothing in this count is the
     // player's own order propping the number up — this is the market's book.
     // (Measured 2026-07-28: 71% here, 82% on the scripted frontier identity
     // whose own orders join the queue too.)
-    const { nonemptyShare } = _openingYear();
+    const { nonemptyShare } = openingYear;
 
     expect(nonemptyShare).toBeGreaterThan(0.65);
   });
@@ -169,7 +175,7 @@ describe('the queue stays a presence through the opening year', () => {
   it('never once quotes a mid-size order down to the shipping floor', () => {
     // The stronger claim, and the one Jordan's complaint was really about: not
     // "there is sometimes a queue" but "you are never at the front of it".
-    const { worstQuote, bestQuote } = _openingYear();
+    const { worstQuote, bestQuote } = openingYear;
 
     expect(bestQuote).toBeGreaterThan(GPU_SHIPPING_FLOOR_DAYS * 6);
     expect(worstQuote).toBeGreaterThan(bestQuote);

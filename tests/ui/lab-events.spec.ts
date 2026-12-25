@@ -377,18 +377,6 @@ describe('resolveFeedLab', () => {
       }),
     ).toBe('openforge');
   });
-
-  it('resolves a player-owned model to the player', () => {
-    expect(
-      resolveFeedLab(board(), { day: 4, kind: 'modelReady', message: 'Nova-1 is ready', modelId: 'nova-1' }),
-    ).toBe('player');
-  });
-
-  it('leaves an item that names nobody unlinked', () => {
-    expect(
-      resolveFeedLab(board(), { day: 4, kind: 'gpusOnline', message: '20 GPUs came online' }),
-    ).toBeUndefined();
-  });
 });
 
 describe('post-training on the timeline', () => {

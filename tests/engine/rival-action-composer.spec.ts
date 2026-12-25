@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  RIVAL_ACTION_PRIORITY,
   actionControlSlot,
   composeRivalActions,
   type RivalActionGroup,
@@ -40,7 +39,6 @@ describe('rival action composer', () => {
       },
     ];
 
-    expect(RIVAL_ACTION_PRIORITY.funding).toBe(400);
     expect(actionControlSlot({ type: 'acceptFunding' })).toBe(
       'funding:accept',
     );

@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
 import {
   ECOSYSTEM_WIN_THRESHOLD,
   REFERENCE_PARAMS_B,
@@ -349,7 +348,6 @@ describe('Cycle 3 advisory focus guide contract', () => {
         focus,
         observedCount: 0,
       });
-      expect(guide).not.toHaveProperty('crown');
       expect(guide.guideposts.length).toBeGreaterThanOrEqual(3);
       expect(guide.guideposts.every((guidepost) => guidepost.target)).toBe(
         true,
@@ -362,11 +360,8 @@ describe('Cycle 3 advisory focus guide contract', () => {
     },
   );
 
-  it('offers strategy lenses without promising a matching crown', () => {
+  it('offers one strategy lens per focus', () => {
     expect(GUIDANCE_FOCUS_OPTIONS.map((option) => option.id)).toEqual(focuses);
-    for (const option of GUIDANCE_FOCUS_OPTIONS) {
-      expect(option).not.toHaveProperty('crown');
-    }
   });
 
   it('marks the frontier and efficiency leadership milestones from the actual ranks', () => {
@@ -833,13 +828,5 @@ describe('v0.7 accepted action receipts contract', () => {
         },
       }),
     ).toBeUndefined();
-
-    const source = readFileSync(
-      new URL('../../src/engine/guidance/actionReceipt.ts', import.meta.url),
-      'utf8',
-    );
-    expect(source).toMatch(
-      /case 'requestIncumbentCapitalBudget':\s*return undefined;/,
-    );
   });
 });

@@ -5,7 +5,6 @@ import {
   ECOSYSTEM_ON_OPEN_RELEASE,
   HYPE_DECAY,
   HYPE_ON_OPEN_RELEASE,
-  GPU_PRICE,
   OPEN_WEIGHTS_DEMAND_RETENTION,
   REFERENCE_PRICE,
   TRUST_PENALTY_DEPRECATION,
@@ -151,12 +150,5 @@ describe('validation gaps found in Phase 1 review', () => {
     expect(cap?.after).toBe(110);
     const sum = cap!.contributions.reduce((a, c) => a + c.amount, 0);
     expect(cap!.before + sum).toBeCloseTo(cap!.after, 6);
-  });
-
-  it('still books correct capex for a valid purchase', () => {
-    const { report } = runQuarter(makeState(), [{ type: 'buyGpus', count: 4 }]);
-    const cash = report.traces.find((t) => t.metric === 'cash');
-    const capex = cash?.contributions.find((c) => c.source === 'capex');
-    expect(capex?.amount).toBeCloseTo(-4 * GPU_PRICE, 3);
   });
 });

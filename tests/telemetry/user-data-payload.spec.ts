@@ -4,13 +4,8 @@ import {
   createTelemetryCheckpoint,
   restoreTelemetryCursor,
   telemetryCheckpointExceedsSession,
-  type TelemetryCohortDailyState,
-  type TelemetryCorpusSliceState,
   type TelemetryCursor,
-  type TelemetryDataPolicyOutcome,
   type TelemetrySessionInput,
-  type TelemetrySyntheticSettlement,
-  type TelemetryUserFlow,
 } from '../../src/telemetry/payload';
 import {
   createTelemetryEnvelope,
@@ -32,16 +27,6 @@ import { TELEMETRY_SCHEMA_VERSION } from '../../src/version';
 
 type V06Cursor = TelemetryCursor & Record<V06StreamName, number>;
 type V06Session = TelemetrySessionInput & V06TelemetryRecords;
-
-// This call pins the public schema-4 DTO exports at compile time. The runtime
-// contract is pinned by the exact records below.
-function acceptPublicV06Types(_records: readonly [
-  TelemetryCohortDailyState,
-  TelemetryUserFlow,
-  TelemetryDataPolicyOutcome,
-  TelemetryCorpusSliceState,
-  TelemetrySyntheticSettlement,
-]): void {}
 
 const EMPTY_V06_CURSOR: V06Cursor = {
   days: 0,
@@ -87,17 +72,6 @@ function cursorOf(value: TelemetryCursor): V06Cursor {
 }
 
 describe('schema-4 user and data telemetry payload', () => {
-  it('exports the five public DTO families', () => {
-    const records = makeV06TelemetryRecords();
-    acceptPublicV06Types([
-      records.cohortDailyStates[0] as unknown as TelemetryCohortDailyState,
-      records.userFlows[0] as unknown as TelemetryUserFlow,
-      records.dataPolicyOutcomes[0] as unknown as TelemetryDataPolicyOutcome,
-      records.corpusSliceStates[0] as unknown as TelemetryCorpusSliceState,
-      records.syntheticSettlements[0] as unknown as TelemetrySyntheticSettlement,
-    ]);
-  });
-
   it('adds stable absolute sequences and deep-clones every schema-4 stream', () => {
     const session = makeSession();
     const source = structuredClone(session);

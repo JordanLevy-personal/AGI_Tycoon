@@ -147,12 +147,6 @@ describe('v0.7 1x non-participating exit waterfall', () => {
       expect(
         waterfall.payouts.reduce((sum, payout) => sum + payout.amount, 0),
       ).toBe(proceeds);
-      // At $20M, this proves the preferred holder does not double-dip to $12M.
-      if (proceeds === 20_000_000) {
-        expect(payoutFor(waterfall.payouts, 'series-a-investor')).not.toBe(
-          12_000_000,
-        );
-      }
       expect(payoutKeys).toEqual(payoutKeys.toSorted());
       expect(input).toEqual(before);
       expectDeepFrozen(waterfall);

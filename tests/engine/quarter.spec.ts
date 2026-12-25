@@ -27,7 +27,6 @@ describe('createInitialState', () => {
     expect(state.company.hype).toBe(20);
     expect(state.company.ownershipFraction).toBe(1);
     expect(state.models.filter((m) => m.status === 'serving')).toHaveLength(1);
-    expect(state.models[0]).not.toHaveProperty('allocatedCompute');
   });
 });
 

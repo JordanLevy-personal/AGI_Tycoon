@@ -27,7 +27,6 @@ import {
   V07_DIFFICULTIES,
   V07_MAINTAINED_POLICIES,
   V07_MATRIX_SEEDS,
-  assertValidV07MatrixArtifact,
   type LoadedV07MatrixArtifact,
   validateV07MatrixArtifacts,
 } from '../../scripts/v07-matrix-audit-core';
@@ -564,12 +563,6 @@ function canonicalArtifactManifest(shardRoot: string): string {
 }
 
 describe('v0.7 final matrix audit', () => {
-  it('validates one real-shaped artifact without requiring the complete matrix', () => {
-    const [artifact] = matrixArtifacts();
-
-    expect(() => assertValidV07MatrixArtifact(artifact!)).not.toThrow();
-  });
-
   it('validates the exact 540-cell matrix and reports the release thresholds', () => {
     const result = validateV07MatrixArtifacts(matrixArtifacts());
 

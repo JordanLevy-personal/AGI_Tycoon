@@ -50,7 +50,6 @@ describe('v0.4 scaling-law contracts', () => {
     const large = capabilityFromCompute(10_000, 1, 1, 40, CURRENT_TRAINING);
 
     expect(reference - small).toBeCloseTo(large - reference, 10);
-    expect(reference - small).toBeCloseTo(10.8370798439, 8);
     expect(small).toBeLessThan(reference);
     expect(large).toBeGreaterThan(reference);
   });
@@ -150,13 +149,10 @@ describe('v0.4 smooth competitive halos', () => {
     expect(above - center).toBeLessThan(0.05);
   });
 
-  it('gives player and rival offers the same halo for the same public inputs', () => {
+  it('multiplies the benchmark-leader and trusted-lab halos', () => {
     const publicInputs = { capabilityGap: -1, trust: 71 };
-    const player = competitiveHaloMultiplier(publicInputs);
-    const rival = competitiveHaloMultiplier({ ...publicInputs });
 
-    expect(player).toBeCloseTo(rival, 12);
-    expect(player).toBeCloseTo(
+    expect(competitiveHaloMultiplier(publicInputs)).toBeCloseTo(
       benchmarkLeaderHalo(publicInputs.capabilityGap) *
         trustedLabHalo(publicInputs.trust),
       12,

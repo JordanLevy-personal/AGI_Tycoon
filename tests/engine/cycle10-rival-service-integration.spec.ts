@@ -121,7 +121,6 @@ describe('Cycle 10: autonomous rival service recovery', () => {
         }
       }
     },
-    30_000,
   );
 
   /**

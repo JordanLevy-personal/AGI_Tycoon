@@ -160,19 +160,18 @@ describe('buildEndingPresentation', () => {
   });
 
   it('interpolates failure-specific evidence', () => {
-    expect(
-      presentation(
-        { primary: 'operatingCollapse', achieved: [] },
-        {
-          quarter: 6,
-          marketShare: 0.004,
-          trust: 24,
-          ecosystem: 7,
-        },
-      ).summary,
-    ).toBe(
-      'By Q6, repeated service failures drove trust to 24 and market share to 0.4%. The lab closed with 7 ecosystem.',
-    );
+    const collapse = presentation(
+      { primary: 'operatingCollapse', achieved: [] },
+      {
+        quarter: 6,
+        marketShare: 0.004,
+        trust: 24,
+        ecosystem: 7,
+      },
+    ).summary;
+    for (const fact of ['Q6', 'trust to 24', 'share to 0.4%', '7 ecosystem']) {
+      expect(collapse).toContain(fact);
+    }
     expect(
       presentation(
         { primary: 'marketIrrelevance', achieved: [] },

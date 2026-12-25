@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   REFERENCE_PARAMS_B,
   RIVAL_BENCH_PRESSURE_BONUS,
-  RIVAL_IDLE_TRAINING_GPUS,
   SCALING_K,
 } from '../../src/engine/constants';
 import { capabilityFromCompute } from '../../src/engine/_scaling';
@@ -180,7 +179,6 @@ describe('idle fleet pressure', () => {
   }
 
   it('starts a run when racks sit idle, cash is healthy and no run is live', () => {
-    expect(BIG_FLEET - 10).toBeGreaterThanOrEqual(RIVAL_IDLE_TRAINING_GPUS);
     expect(pretrainOf(idleObservation({ servingForecastGpus: 10 }))).toBeDefined();
   });
 

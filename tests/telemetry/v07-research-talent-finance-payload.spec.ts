@@ -11,7 +11,7 @@ import {
   createTelemetryEnvelope,
   decodeTelemetryEnvelope,
 } from '../../src/telemetry/envelope';
-import { TELEMETRY_SCHEMA_VERSION } from '../../src/version';
+import { createResearchTalentFinanceTelemetry } from '../../src/telemetry/researchTalentFinance';
 import { V07_RULESET_ID } from '../../src/engine/core/rules';
 
 const V07_STREAM_NAMES = [
@@ -243,20 +243,9 @@ function v07Cursor(value: TelemetryCursor): V07Cursor {
 }
 
 describe('schema-5 research, talent, and finance telemetry', () => {
-  it('provides one initializer and actor-day normalization seam for current sessions', async () => {
-    const modulePath = `../../src/telemetry/${'researchTalentFinance'}.ts`;
-    const mapper = (await import(/* @vite-ignore */ modulePath)) as {
-      createResearchTalentFinanceTelemetry: () => V07TelemetryRecords;
-      mapActorResearchTalentFinanceDayToTelemetry: (
-        input: unknown,
-      ) => V07TelemetryRecords;
-    };
-
-    expect(mapper.createResearchTalentFinanceTelemetry()).toMatchObject(
+  it('starts a session with every schema-5 stream empty', () => {
+    expect(createResearchTalentFinanceTelemetry()).toMatchObject(
       Object.fromEntries(V07_STREAM_NAMES.map((stream) => [stream, []])),
-    );
-    expect(mapper.mapActorResearchTalentFinanceDayToTelemetry).toBeTypeOf(
-      'function',
     );
   });
 
@@ -288,8 +277,7 @@ describe('schema-5 research, talent, and finance telemetry', () => {
 
     const exported = JSON.parse(
       JSON.stringify(createTelemetryEnvelope(first.payload)),
-    ) as { schemaVersion: number; payload: V07TelemetryRecords };
-    expect(exported.schemaVersion).toBe(5);
+    ) as { payload: V07TelemetryRecords };
     for (const stream of V07_STREAM_NAMES) {
       expect(exported.payload[stream], stream).toHaveLength(2);
     }
@@ -339,7 +327,6 @@ describe('schema-5 research, talent, and finance telemetry', () => {
       ),
       schemaVersion: 5,
     };
-    expect(TELEMETRY_SCHEMA_VERSION).toBe(5);
     expect(decodeTelemetryEnvelope(structuredClone(current))).toEqual(current);
 
     const { researchProgramDays: _researchProgramDays,

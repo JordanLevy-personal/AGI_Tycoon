@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { QuarterReport } from '../../src/engine/types';
 import { playerQuarterFinancials } from '../../src/ui/quarterFinance';
@@ -142,32 +141,5 @@ describe('Cycle 11 player finance legibility', () => {
       netBurn: 60,
       runwayQuarters: 160 / 60,
     });
-  });
-
-  it('feeds the same projection to the check-in, history, and Finance tab', () => {
-    const checkin = readFileSync(
-      new URL(
-        '../../src/ui/components/QuarterCheckin.tsx',
-        import.meta.url,
-      ),
-      'utf8',
-    );
-    const store = readFileSync(
-      new URL('../../src/ui/store.ts', import.meta.url),
-      'utf8',
-    );
-    const financeTab = readFileSync(
-      new URL('../../src/ui/tabs/FinanceTab.tsx', import.meta.url),
-      'utf8',
-    );
-
-    expect(checkin).toMatch(/playerQuarterFinancials\(report\)/);
-    expect(checkin).toMatch(/totals\.recurringCostsTotal/);
-    expect(checkin).toMatch(/totals\.realizedNet/);
-    expect(store).toMatch(/playerQuarterFinancials\(report\)/);
-    expect(store).toMatch(
-      /burn: financials\.recurringCostsTotal/,
-    );
-    expect(financeTab).toMatch(/point\.revenue - point\.burn/);
   });
 });

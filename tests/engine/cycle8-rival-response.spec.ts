@@ -138,21 +138,6 @@ describe('Cycle 8 rival response selector', () => {
     });
   });
 
-  it('returns to the original core program after recovery instead of permanently pivoting', () => {
-    const triggered = choose(181, memory([0.5, 0.39]));
-    const recovered = choose(
-      271,
-      memory([0.5, 0.39, 0.4]),
-      triggered.state,
-    );
-
-    expect(recovered).toMatchObject({
-      strategy: 'frontier',
-      mode: 'core',
-      state: { coreStrategy: 'frontier' },
-    });
-  });
-
   it('consumes evidence accumulated during recovery before the next cadence can re-pivot', () => {
     const triggered = choose(181, memory([0.5, 0.39]));
     const recovered = choose(

@@ -38,9 +38,6 @@ describe('v0.7 versioned research, talent, and finance laws', () => {
     const expected = DIFFICULTY_PRESETS.frontier.apply(LEGACY_V06_RULESET);
 
     expect(legacy).toEqual(expected);
-    expect(resolveRuleset.toString()).toMatch(
-      /resolvedPreset\(LEGACY_V06_RULESET,\s*difficultyId\)/,
-    );
   });
 
   it('resolves an explicit deeply frozen v0.7 rules record without changing difficulty overlays', () => {

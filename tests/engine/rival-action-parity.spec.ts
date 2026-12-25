@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
 import {
   __resetFeatureFlags,
   __setDistillationEnabled,
@@ -41,79 +40,6 @@ const LEGACY_RESOURCE_PARITY_ACTION_TYPES = [
   'distill',
   'acceptFunding',
 ] satisfies PlayerAction['type'][];
-
-type ParityOwner =
-  | 'rival-action-parity'
-  | 'model-laboratory-integration'
-  | 'v05-posttrain-identity'
-  | 'auto-rent'
-  | 'v06-acquired-data-corpus'
-  | 'v06-commercial-price-authority'
-  | 'v06-user-data-actions'
-  | 'v07-canonical-actions'
-  | 'v07-incumbent-finance-integration';
-
-type V07ActionType =
-  | 'startResearchProgram'
-  | 'setResearchProgramBudgets'
-  | 'setResearchTalentAllocation'
-  | 'setResearchProgramActive'
-  | 'hireAggregateTalent'
-  | 'startFundingRound'
-  | 'requestIncumbentCapitalBudget';
-
-const ACTION_PARITY_OWNERS = {
-  startPretrain: 'model-laboratory-integration',
-  startPosttrain: 'v05-posttrain-identity',
-  setTrainingReservation: 'rival-action-parity',
-  setTrainingAutoReserve: 'rival-action-parity',
-  setTrainingAllocation: 'model-laboratory-integration',
-  deploy: 'rival-action-parity',
-  setPrice: 'v06-commercial-price-authority',
-  deprecate: 'rival-action-parity',
-  releaseOpenWeights: 'rival-action-parity',
-  buyGpus: 'rival-action-parity',
-  setRentedGpus: 'rival-action-parity',
-  setAutoRent: 'auto-rent',
-  setResearchFocus: 'rival-action-parity',
-  setResearchQueue: 'rival-action-parity',
-  acquireDataSource: 'v06-acquired-data-corpus',
-  publishSubscriptionOffer: 'v06-user-data-actions',
-  repriceSubscriptionOffer: 'v06-user-data-actions',
-  setDataPolicy: 'v06-user-data-actions',
-  startSyntheticDataProgram: 'v06-user-data-actions',
-  adjustSyntheticDataProgram: 'v06-user-data-actions',
-  stopSyntheticDataProgram: 'v06-user-data-actions',
-  setCorpusSelection: 'v06-user-data-actions',
-  setResearchBudget: 'rival-action-parity',
-  distill: 'rival-action-parity',
-  acceptFunding: 'rival-action-parity',
-  startResearchProgram: 'v07-canonical-actions',
-  setResearchProgramBudgets: 'v07-canonical-actions',
-  setResearchTalentAllocation: 'v07-canonical-actions',
-  setResearchProgramActive: 'v07-canonical-actions',
-  hireAggregateTalent: 'v07-canonical-actions',
-  startFundingRound: 'v07-canonical-actions',
-  requestIncumbentCapitalBudget: 'v07-incumbent-finance-integration',
-} as const satisfies Record<PlayerAction['type'] | V07ActionType, ParityOwner>;
-
-function declaredPlayerActionTypes(): string[] {
-  const source = readFileSync(
-    new URL('../../src/engine/types.ts', import.meta.url),
-    'utf8',
-  );
-  const declaration = source.match(
-    /export type PlayerAction =([\s\S]*?)export interface ActorActionOutcome/,
-  )?.[1];
-  if (!declaration) throw new Error('Could not read the PlayerAction union.');
-  return [
-    ...new Set(
-      [...declaration.matchAll(/type:\s*'([^']+)'/g)].map(
-        (match) => match[1],
-      ),
-    ),
-  ].sort();
-}
 
 const OFFER = {
   amount: 6_000_000,
@@ -203,12 +129,6 @@ describe('Cycle 2: autonomous rival action parity', () => {
   // distillation-disabled.spec.ts: both labs are refused with the same reason.
   beforeEach(() => __setDistillationEnabled(true));
   afterEach(() => __resetFeatureFlags());
-
-  it('assigns every declared canonical action type to a focused parity owner', () => {
-    expect(Object.keys(ACTION_PARITY_OWNERS).sort()).toEqual(
-      declaredPlayerActionTypes(),
-    );
-  });
 
   it('executes the legacy-resource action subset for a rival with player-identical effects and actor-aware outcomes', () => {
     const models = [

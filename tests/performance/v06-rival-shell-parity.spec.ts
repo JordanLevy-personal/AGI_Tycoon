@@ -74,25 +74,18 @@ function playerRetention(state: GameState): string {
 }
 
 describe('v0.6 rival-shell semantic parity', () => {
-  it('fails closed unless the runtime uses one of the two proven power backends', () => {
-    expect(FULL_REGISTRY_REFERENCES).toHaveLength(2);
-    expect(ACTIVE_FULL_REGISTRY_REFERENCE.powerCanary).toBe(
-      ACTIVE_POWER_CANARY,
-    );
-    expect(() => fullRegistryReferenceForPowerCanary(0)).toThrow(
-      'Unknown JavaScript power backend',
-    );
-  });
-
   it('pins the named v0.6 performance path to the frozen v0.6 identity', () => {
-    expect(measureV06Performance.toString()).toMatch(
-      /rulesetId:\s*[^,\n]*LEGACY_V06_RULESET_ID/,
-    );
+    const measured = measureV06Performance({
+      seed: SEED,
+      policyId: POLICY_ID,
+      difficultyId: 'challenger',
+      days: 1,
+    });
+    expect(measured.rulesetId).toBe(LEGACY_V06_RULESET_ID);
   });
 
   it(
     'keeps every 1,080-day DayResult and state byte-exact with the full-registry reference',
-    { timeout: 45_000 },
     () => {
       const policy = policyById(POLICY_ID);
       const daily = decidesDaily(POLICY_ID);

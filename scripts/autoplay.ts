@@ -12,6 +12,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
+import { createAutoplayCache } from './autoplayCache';
 import {
   renderAutoplayReport,
   runAutoplay,
@@ -47,21 +48,29 @@ function main(): void {
 
   const runs: AutoplayRun[] = [];
   const started = Date.now();
+  const cache = options.reuse ? createAutoplayCache() : undefined;
+  let reused = 0;
   for (const difficultyId of options.difficulties) {
     for (const policy of options.policies) {
       for (const seed of options.seeds) {
-        const run = runAutoplay({
+        const cell = {
           seed,
           policyId: policy,
           difficultyId,
           rulesetId: options.rulesetId,
           days: options.days,
           eventsEnabled: options.eventsEnabled,
-        });
+        };
+        const slot = cache?.(cell);
+        const cached = slot?.read();
+        const run = cached ?? runAutoplay(cell);
+        const json = `${JSON.stringify(run, null, 2)}\n`;
+        if (cached) reused += 1;
+        else slot?.write(json);
         runs.push(run);
         writeFileSync(
           `${dir}/${autoplayArtifactName(difficultyId, policy, seed)}`,
-          `${JSON.stringify(run, null, 2)}\n`,
+          json,
         );
         _log(
           options,
@@ -76,7 +85,7 @@ function main(): void {
   writeFileSync(`${dir}/report.md`, report);
   _log(
     options,
-    `\n${runs.length} runs in ${((Date.now() - started) / 1000).toFixed(1)}s -> ${dir}/report.md`,
+    `\n${runs.length} runs${cache ? ` (${reused} reused)` : ''} in ${((Date.now() - started) / 1000).toFixed(1)}s -> ${dir}/report.md`,
   );
 }
 

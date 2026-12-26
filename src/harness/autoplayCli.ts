@@ -23,6 +23,7 @@ export interface AutoplayCliOptions {
   runstamp: string;
   outDir: string;
   quiet: boolean;
+  reuse: boolean;
 }
 
 export interface AutoplayCliEnvironment {
@@ -116,6 +117,7 @@ export function parseAutoplayCli(
       runstamp: '',
       outDir: '',
       quiet: false,
+      reuse: false,
     };
   }
 
@@ -145,6 +147,7 @@ export function parseAutoplayCli(
         ? `${environment.cwd}/telemetry/autoplay`
         : 'telemetry/autoplay'),
     quiet: flags.get('quiet') === 'true',
+    reuse: flags.get('reuse') === 'true',
   };
 }
 
@@ -178,6 +181,7 @@ Options:
   --events                   Enable the experimental event deck
   --runstamp <name>          Output directory name
   --out <directory>          Artifact root (default: telemetry/autoplay)
+  --reuse                    Cache and reuse matching local cells for probes. Omit for fresh release evidence.
   --quiet                    Suppress per-run progress
   --help                     Show this text without running a simulation
 `;

@@ -20,3 +20,7 @@
 - Balance changes need evidence: use EXPORT RUN telemetry JSONs, and keep
   the scripted-policy balance harness (tests/engine/strategy.spec.ts) green
   or consciously retuned.
+- For repeated local autoplay probes, add `--reuse` on the first run and
+  retries, e.g. `npm run autoplay -- --reuse --seeds 2 --policies frontier`.
+  It reuses matching cells under `node_modules/.cache/agi-autoplay` and
+  regenerates all artifacts. Omit the flag for fresh release evidence.

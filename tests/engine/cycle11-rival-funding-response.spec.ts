@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DISTRESSED_RUNWAY_QUARTERS,
   selectRivalFundingResponse,
   type RivalFundingQuarterEvidence,
   type RivalFundingResponseInput,
@@ -86,7 +85,6 @@ describe('Cycle 11 rival funding response', () => {
   });
 
   it('holds an offer at the exact three-quarter boundary or with higher runway', () => {
-    expect(DISTRESSED_RUNWAY_QUARTERS).toBe(3);
     for (const runwayQuarters of [3, 8]) {
       expect(
         selectRivalFundingResponse(

@@ -1033,7 +1033,6 @@ describe('save schema 5 research, talent, and capital state', () => {
   });
 
   it('immutably and idempotently projects every schema-4 actor without changing legacy mechanics', () => {
-    expect(SAVE_SCHEMA_VERSION).toBe(5);
     const source = fixture();
     const before = structuredClone(source);
     const sourceState = record(record(source, 'source').state, 'source.state');
@@ -1041,7 +1040,7 @@ describe('save schema 5 research, talent, and capital state', () => {
     const migrated = migrateSave(source);
 
     expect(source).toEqual(before);
-    expect(migrated.schemaVersion).toBe(5);
+    expect(migrated.schemaVersion).toBe(SAVE_SCHEMA_VERSION);
     expect(migrated.state.rulesetId).toBe('v0.6.0');
     expect(legacyProjection(migrated.state)).toEqual(sourceState);
 
@@ -1090,7 +1089,6 @@ describe('save schema 5 research, talent, and capital state', () => {
 
     const restored = migrateSave(serialized);
 
-    expect(envelope.schemaVersion).toBe(5);
     expect(state).toEqual(before);
     expect(serialized).toEqual(serializedBefore);
     expect(restored.state).toEqual(state);

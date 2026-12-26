@@ -428,6 +428,5 @@ describe('v0.7 autoplay resource policy hook', () => {
         duplicateLifecycleEvents: 0,
       });
     },
-    90_000,
   );
 });

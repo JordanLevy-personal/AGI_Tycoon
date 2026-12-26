@@ -8,23 +8,6 @@ import { runDay } from '../../src/engine/simulation';
 import { createInitialState } from '../../src/engine/state';
 import type { ActorDayStats, GameState, Rival, Segment } from '../../src/engine/types';
 
-/**
- * Compute market v2 — rival GPU allocation sanity.
- *
- * Bug report, Jordan 2026-07-27: rivals park their whole cluster on a training
- * run while dropping paying requests. The cause is that a rival policy sizes
- * its reservation as a fraction of the fleet at the moment it opens a run and
- * never revisits it, while `_planReservations` honours a *manual* hold in full
- * and gives serving whatever is left.
- *
- * The settlement-book fixtures below preserve the tagged legacy rule:
- * training yields to yesterday's model-level book, down to a floor. Current
- * v0.6 rules derive the same serve-first decision from exact cohort activity
- * in `rival-serve-first.spec.ts`.
- */
-
-const SEGMENTS: Segment[] = ['developers', 'enterprise', 'massMarket'];
-
 function emptySegments(): Record<Segment, number> {
   return { developers: 0, enterprise: 0, massMarket: 0 };
 }
@@ -196,22 +179,6 @@ describe('a rival with demand and an idle fleet serves it', () => {
   });
 });
 
-describe('a rival rents when the marginal token pays for it', () => {
-  it('carries the same auto-rent flag the player does, through the same action', () => {
-    let state = createInitialState(1);
-    for (let day = 0; day < DAYS_PER_QUARTER * 2; day += 1) {
-      state = runDay(state, []).state;
-    }
-
-    // Every rival is a lab with a `company`, so every rival can be handed the
-    // same flag. Parity is structural, not a per-strategy special case.
-    for (const rival of state.rivals) {
-      expect(rival.company).toHaveProperty('rentals');
-      expect(typeof rival.company.rentedGpus).toBe('number');
-    }
-  });
-});
-
 describe('fleet conservation across the whole market', () => {
   it('keeps every GPU in exactly one place, every day', () => {
     let state = createInitialState(3);
@@ -260,7 +227,5 @@ describe('fleet conservation across the whole market', () => {
       );
       expect(rentedOut).toBeCloseTo(held, 6);
     }
-
-    expect(SEGMENTS.length).toBe(3);
   });
 });

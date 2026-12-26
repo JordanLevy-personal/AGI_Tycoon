@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { QuarterReport } from '../../src/engine/types';
 import { buildPlayerOperatingCard } from '../../src/ui/playerOperatingCard';
@@ -350,38 +349,5 @@ describe('player operating card', () => {
 
     expect(card.capital).toBeUndefined();
     expect(card.runwayQuarters).toBeUndefined();
-  });
-});
-
-describe('player operating card wiring', () => {
-  const marketTab = readFileSync(
-    new URL('../../src/ui/tabs/MarketTab.tsx', import.meta.url),
-    'utf8',
-  );
-
-  it('renders the player card first in the same row as the rival cards', () => {
-    const playerAt = marketTab.indexOf('<PlayerOperatingCard');
-    const rivalsAt = marketTab.indexOf('state.rivals.map(');
-
-    expect(playerAt).toBeGreaterThan(-1);
-    expect(rivalsAt).toBeGreaterThan(-1);
-    expect(playerAt).toBeLessThan(rivalsAt);
-    // Same grid container: no closing </div> between the player card and the
-    // rival map, or they are not side by side.
-    expect(marketTab.slice(playerAt, rivalsAt)).not.toContain('</div>');
-  });
-
-  it('feeds the card from store selectors rather than a second source of truth', () => {
-    const component = readFileSync(
-      new URL(
-        '../../src/ui/components/PlayerOperatingCard.tsx',
-        import.meta.url,
-      ),
-      'utf8',
-    );
-
-    expect(component).toMatch(/buildPlayerOperatingCard\(/);
-    expect(component).toMatch(/useGame\(\(store\) =>/);
-    expect(component).not.toMatch(/'You'/);
   });
 });

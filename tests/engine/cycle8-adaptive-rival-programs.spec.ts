@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   DAYS_PER_QUARTER,
   GAME_LENGTH_QUARTERS,
@@ -103,8 +103,13 @@ function runBaseline(): BaselineRun {
 }
 
 describe('Cycle 8: evidence-backed adaptive rival programs', () => {
+  let run: BaselineRun;
+
+  beforeAll(() => {
+    run = runBaseline();
+  });
+
   it('can produce a non-core response by D100 without mutating any core identity', () => {
-    const run = runBaseline();
     const adaptiveRivals = run.state.rivals.filter((rival) => {
       const activeProgram = adaptive(rival).decision.activeProgram;
       expect(
@@ -203,7 +208,6 @@ describe('Cycle 8: evidence-backed adaptive rival programs', () => {
   });
 
   it('issues no rejected rival commands while adapting through D100', () => {
-    const run = runBaseline();
     const rejected = run.trace.filter((entry) => entry.outcome === 'rejected');
 
     expect(

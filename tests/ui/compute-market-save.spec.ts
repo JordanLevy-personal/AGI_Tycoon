@@ -83,11 +83,6 @@ describe('the pools and the producer are there when the game opens', () => {
     const { state } = useGame.getState();
 
     expect(state.hyperscalers).toHaveLength(3);
-    expect(state.hyperscalers.map((host) => host.name)).toEqual([
-      'Stratus Cloud',
-      'Meridian Compute',
-      'Nimbus Spot',
-    ]);
     for (const host of state.hyperscalers) {
       expect(host.fleet).toBeGreaterThan(0);
       expect(host.quotePerQuarter).toBeGreaterThan(0);

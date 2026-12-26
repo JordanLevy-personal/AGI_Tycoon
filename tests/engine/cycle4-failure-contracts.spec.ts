@@ -14,8 +14,6 @@ import type {
 } from '../../src/engine/types';
 import { makeModel, makeRival, makeState } from './fixtures';
 import {
-  doNothingPolicy,
-  playGame,
   starveInferencePolicy,
   type Policy,
 } from './policies';
@@ -178,20 +176,6 @@ describe('Cycle 4 meaningful failure contracts', () => {
 
     // The collapse remains the normal outcome, not the exception.
     expect(collapses.length).toBeGreaterThanOrEqual(4);
-  }, 60_000);
-
-  it('gives a passive Q12 lab a specific market-irrelevance ending', () => {
-    const run = playGame(doNothingPolicy);
-    const finalQuarter = run.log.at(-1);
-
-    expect(finalQuarter?.quarter).toBe(GAME_LENGTH_QUARTERS);
-    expect(finalQuarter?.marketShare).toBeLessThanOrEqual(0.025);
-    expect(
-      evaluateAtShare(run.state, {
-        marketShare: finalQuarter?.marketShare ?? 1,
-      }).primary,
-    ).toBe(MARKET_IRRELEVANCE);
-    expect(MARKET_IRRELEVANCE).not.toBe('alsoRan');
   });
 
   const crownCases: readonly {

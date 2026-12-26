@@ -32,12 +32,6 @@ function schemaTwoSave(state: ReturnType<typeof createInitialState>) {
 }
 
 describe('current save schema ruleset identity', () => {
-  it('publishes the current schema and a named legacy v0.3.1 ruleset identity', () => {
-    expect(SAVE_SCHEMA_VERSION).toBe(5);
-    expect(LEGACY_V031_RULESET_ID).toEqual(expect.any(String));
-    expect(LEGACY_V031_RULESET_ID.length).toBeGreaterThan(0);
-  });
-
   it('immutably migrates a schema 1 v0.3.1 envelope to legacy Challenger', () => {
     const source = {
       schemaVersion: 1,

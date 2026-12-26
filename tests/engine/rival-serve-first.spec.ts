@@ -22,26 +22,6 @@ import type {
   Segment,
 } from '../../src/engine/types';
 
-/**
- * The serve-first contract.
- *
- * Jordan, 2026-07-28: "far too often in my playtests cheapmind will spend all
- * their compute on training and just not serve anyone, this shouldn't happen
- * that often, unless they are truly cash strapped and need to cut back on
- * inference."
- *
- * The pre-batch-3 cycle answered the *manual*-hold half of this
- * (`_rebalanceRivalTrainingHolds`) and the report kept coming. The half it
- * could not see is the one these tests pin: the serving forecast once ignored
- * the rival's real book. Current rules now derive it from bounded cohort
- * activity; the `demandBase` written for compatibility reports is not demand
- * authority. Legacy rules retain their model-level forecast. An AUTO-reserved
- * run must yield to either authoritative book instead of treating the whole
- * cluster as idle.
- */
-
-const SEGMENTS: Segment[] = ['developers', 'enterprise', 'massMarket'];
-
 function emptySegments(): Record<Segment, number> {
   return { developers: 0, enterprise: 0, massMarket: 0 };
 }
@@ -403,9 +383,5 @@ describe('every solvent rival with demand clears the serve floor, every day', ()
     }
 
     expect(breaches).toEqual([]);
-  });
-
-  it('leaves the segment vocabulary alone', () => {
-    expect(SEGMENTS.length).toBe(3);
   });
 });

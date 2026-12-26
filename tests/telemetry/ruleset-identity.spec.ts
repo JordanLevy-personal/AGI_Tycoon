@@ -109,7 +109,6 @@ afterEach(() => {
 
 describe('telemetry ruleset identity across schemas', () => {
   it('keeps ruleset and difficulty identity in every delta', () => {
-    expect(TELEMETRY_SCHEMA_VERSION).toBe(5);
     const session = makeSession('delta-identity', 'ruleset-v0.4-frontier', 'frontier');
     const snapshot = structuredClone(session);
 

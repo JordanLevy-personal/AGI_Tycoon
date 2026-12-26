@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DAYS_PER_QUARTER,
-  GAME_LENGTH_QUARTERS,
   LAUNCH_RAMP_DAYS,
   TRUST_WIN_THRESHOLD,
 } from '../../src/engine/constants';
-import { V07_RULESET_ID } from '../../src/engine/core/rules';
 import type {
   ActorDayStats,
   DayResult,
@@ -26,7 +23,6 @@ import {
   type AnomalyWindow,
 } from '../../src/harness/anomalies';
 import { renderAutoplayReport, runAutoplay } from '../../src/harness/autoplay';
-import { POLICY_IDS } from '../../src/harness/policies';
 import { makeState } from '../engine/fixtures';
 
 /**
@@ -36,13 +32,9 @@ import { makeState } from '../engine/fixtures';
  * doubling for no reason (see tests/engine/bench-eligibility.spec.ts). Nothing
  * in the harness noticed. These detectors are that noticing, written down: an
  * unexplained day-over-day demand move, and a lab degrading service while its
- * fleet sits idle. Zero anomalies across the balance-gate runs is the
- * regression guard — the executable claim that the tools catch this class now.
+ * fleet sits idle. Zero anomalies across full campaigns is the regression
+ * guard, and lives in the campaigns-*.spec.ts files beside this one.
  */
-
-const FULL_RUN = GAME_LENGTH_QUARTERS * DAYS_PER_QUARTER;
-const SEEDS = [1, 2, 3];
-const FULL_RUN_TIMEOUT_MS = 120_000;
 
 // ---------------------------------------------------------------------------
 // Synthetic day fixtures: just enough DayResult for a detector to read.
@@ -683,69 +675,10 @@ describe('detector: starved-serving', () => {
 });
 
 describe('anomalies travel with the run', () => {
-  it('records them on the run object', () => {
-    const run = runAutoplay({ seed: 1, policyId: 'mediocre', days: 3 * DAYS_PER_QUARTER });
-    expect(Array.isArray(run.anomalies)).toBe(true);
-  });
-
   it('renders an Anomalies section in the aggregate report', () => {
-    const runs = [
-      runAutoplay({ seed: 1, policyId: 'mediocre', days: DAYS_PER_QUARTER }),
-      runAutoplay({ seed: 2, policyId: 'mediocre', days: DAYS_PER_QUARTER }),
-    ];
-    const report = renderAutoplayReport(runs, { runstamp: 'anomaly-spec' });
+    const run = runAutoplay({ seed: 1, policyId: 'mediocre', days: 1 });
+    const report = renderAutoplayReport([run], { runstamp: 'anomaly-spec' });
 
     expect(report).toContain('## Anomalies');
   });
-});
-
-describe('the balance-gate runs are anomaly-free', () => {
-  for (const policyId of POLICY_IDS) {
-    it(
-      `${policyId} raises nothing on seeds ${SEEDS.join(', ')}`,
-      () => {
-        for (const seed of SEEDS) {
-          const run = runAutoplay({
-            seed,
-            policyId,
-            rulesetId: V07_RULESET_ID,
-            days: FULL_RUN,
-          });
-          expect(
-            run.anomalies.map(
-              (entry) =>
-                `${entry.detector} d${entry.day} ${entry.lab} ${entry.summary}`,
-            ),
-            `${policyId} seed ${seed}`,
-          ).toEqual([]);
-        }
-      },
-      FULL_RUN_TIMEOUT_MS,
-    );
-  }
-});
-
-describe('the slow-deployer probe', () => {
-  // Not an identity and not part of the balance gate: a shaped probe that
-  // trains a frontier model and then sits on it for ten days before shipping.
-  // Before the bench-at-ready fix this policy flagged a demand jump on the day
-  // the model landed. It must be silent now.
-  it(
-    'holds a finished model for ten days without moving demand',
-    () => {
-      for (const seed of SEEDS) {
-        const run = runAutoplay({
-          seed,
-          policyId: 'slow-deployer',
-          rulesetId: V07_RULESET_ID,
-          days: FULL_RUN,
-        });
-        expect(
-          run.anomalies.filter((entry) => entry.detector === 'demand-jump'),
-          `slow-deployer seed ${seed}`,
-        ).toEqual([]);
-      }
-    },
-    FULL_RUN_TIMEOUT_MS,
-  );
 });

@@ -158,26 +158,19 @@ describe('v0.5 DatasetSelectionResolver contract', () => {
     expectDeepFrozen(result);
   });
 
-  it('cannot retroactively change effects already captured by an existing model', () => {
+  it('keeps an earlier resolution intact when the same resolver resolves another corpus', () => {
     const resolver = createDatasetSelectionResolver();
     const publisher = resolvedOrThrow(
       resolver.resolve(oneCorpusSelection('publisher-text'), context()),
     );
-    const existingModel = deepFreeze({
-      id: 'existing-model',
-      dataQualityFactor: publisher.dataQualityFactor,
-      benchmarkBias: { ...publisher.benchmarkBias },
-      segmentBias: { ...publisher.segmentBias },
-      dataset: publisher.selection,
-    });
-    const before = structuredClone(existingModel);
+    const before = structuredClone(publisher);
 
     const nextPlan = resolvedOrThrow(
       resolver.resolve(oneCorpusSelection('licensed-code'), context()),
     );
 
-    expect(existingModel).toEqual(before);
-    expect(nextPlan.dataQualityFactor).not.toBe(existingModel.dataQualityFactor);
-    expect(nextPlan.segmentBias).not.toEqual(existingModel.segmentBias);
+    expect(publisher).toEqual(before);
+    expect(nextPlan.dataQualityFactor).not.toBe(publisher.dataQualityFactor);
+    expect(nextPlan.segmentBias).not.toEqual(publisher.segmentBias);
   });
 });

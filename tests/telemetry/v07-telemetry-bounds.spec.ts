@@ -104,7 +104,6 @@ function firstDays(
 describe('v0.7 research, talent, and finance telemetry bounds', () => {
   it(
     'bounds one canonical funded program per live actor for 1,080 direct days',
-    { timeout: 60_000 },
     () => {
       const definition = V07_RESEARCH_PROGRAM_DEFINITIONS.find(
         ({ id }) => id === 'alignment-control',

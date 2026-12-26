@@ -358,7 +358,7 @@ describe('per-tab telemetry persistence', () => {
     expect(JSON.parse(await reloaded.useGame.getState().exportTelemetry()).runId).toBe(
       secondRunId,
     );
-  }, 120_000);
+  });
 
   it('coalesces repeated allocation changes into one full recovery write', async () => {
     vi.useFakeTimers();
@@ -431,7 +431,7 @@ describe('per-tab telemetry persistence', () => {
     expect(recovered.payload.cohortDailyStates).toEqual(
       exported.payload.cohortDailyStates,
     );
-  }, 30_000);
+  });
 
   it('exports one comparable actor operating row for the player and every rival', async () => {
     vi.useFakeTimers();

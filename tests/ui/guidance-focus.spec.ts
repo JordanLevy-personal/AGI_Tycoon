@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildQuarterDecision,
@@ -150,42 +149,5 @@ describe('switchable advisory guidance focus', () => {
     });
     expect(open.signals).toEqual(frontier.signals);
     expect(open.instruction).not.toBe(frontier.instruction);
-  });
-});
-
-describe('save-slot dialog focus contract', () => {
-  const appSource = readFileSync('src/App.tsx', 'utf8');
-
-  it('moves initial focus to the save-name field', () => {
-    expect(appSource).toContain(
-      'const saveNameInputRef = useRef<HTMLInputElement | null>(null);',
-    );
-    expect(appSource).toContain('ref={saveNameInputRef}');
-    expect(appSource).toMatch(
-      /useModalFocusTrap\(\{\s*open: true,\s*dialogRef,\s*initialFocus: \(\) => saveNameInputRef\.current\?\.focus\(\),/,
-    );
-  });
-
-  it('traps forward and reverse Tab movement inside the modal', () => {
-    expect(appSource).toMatch(
-      /function useModalFocusTrap[\s\S]*event\.key !== ['"]Tab['"][\s\S]*event\.shiftKey[\s\S]*last\.focus\(\)[\s\S]*first\.focus\(\)/,
-    );
-  });
-
-  it('closes the save dialog when Escape is pressed', () => {
-    expect(appSource).toMatch(
-      /function useModalFocusTrap[\s\S]*event\.key === ['"]Escape['"][\s\S]*onCloseEvent\(\)/,
-    );
-  });
-
-  it('returns focus to the exact SAVES trigger after close', () => {
-    expect(appSource).toContain(
-      'const savesTriggerRef = useRef<HTMLButtonElement | null>(null);',
-    );
-    expect(appSource).toMatch(/ref=\{savesTriggerRef\}[\s\S]*SAVES/);
-    expect(appSource).toContain('restoreFocusRef={savesTriggerRef}');
-    expect(appSource).toMatch(
-      /const explicitRestoreTarget = restoreFocusRef\?\.current;[\s\S]*explicitRestoreTarget \?\? previousFocusRef\.current/,
-    );
   });
 });

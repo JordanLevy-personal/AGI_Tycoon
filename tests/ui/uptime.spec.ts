@@ -90,8 +90,4 @@ describe('trailing uptime', () => {
         .player,
     ).toBeCloseTo(0.5, 9);
   });
-
-  it('uses a thirty-day window by default', () => {
-    expect(UPTIME_WINDOW_DAYS).toBe(30);
-  });
 });

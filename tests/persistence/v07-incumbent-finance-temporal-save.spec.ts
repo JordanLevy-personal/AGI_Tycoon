@@ -12,12 +12,17 @@ import {
 
 const CREATED_AT = '2026-08-13T20:00:00.000Z';
 
-function liveIncumbentState(): GameState {
+const DAY_50 = (() => {
   let state = createInitialState(70_751, { rulesetId: V07_RULESET_ID });
   for (let day = 1; day <= 50; day += 1) {
     state = runDay(state, []).state;
   }
   return state;
+})();
+
+/** Its own copy each time, because the tests below corrupt it. */
+function liveIncumbentState(): GameState {
+  return structuredClone(DAY_50);
 }
 
 function incumbent(state: GameState) {

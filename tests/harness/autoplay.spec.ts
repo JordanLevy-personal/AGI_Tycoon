@@ -14,9 +14,15 @@ import {
   runAutoplay,
   type AutoplayRun,
 } from '../../src/harness/autoplay';
+import { FULL_RUN, campaign } from './campaigns';
 
-const FULL_RUN = GAME_LENGTH_QUARTERS * DAYS_PER_QUARTER;
-const FULL_RUN_TIMEOUT_MS = 45_000;
+
+/** The campaign this file reads whenever any competent full run will do. */
+const FRONTIER_CAMPAIGN = {
+  seed: 3,
+  policyId: 'frontier',
+  rulesetId: LEGACY_V06_RULESET_ID,
+};
 
 /** What the UI tick loop would do with the same starting state and no input. */
 function endingViaTickBatch(seed: number, days: number): {
@@ -53,53 +59,34 @@ describe('autoplay policy registry', () => {
   });
 });
 
-describe('runAutoplay', { timeout: FULL_RUN_TIMEOUT_MS }, () => {
-  it(
-    'is deterministic for a given seed and policy',
-    () => {
-      const first = runAutoplay({
-        seed: 3,
-        policyId: 'frontier',
-        days: FULL_RUN,
-        rulesetId: LEGACY_V06_RULESET_ID,
-      });
-      const second = runAutoplay({
-        seed: 3,
-        policyId: 'frontier',
-        days: FULL_RUN,
-        rulesetId: LEGACY_V06_RULESET_ID,
-      });
+describe('runAutoplay', () => {
+  it('is deterministic for a given seed and policy', () => {
+    const first = campaign(FRONTIER_CAMPAIGN);
+    const second = runAutoplay({ ...FRONTIER_CAMPAIGN, days: FULL_RUN });
 
-      expect(second.ending).toEqual(first.ending);
-      expect(second.endingDay).toEqual(first.endingDay);
-      expect(second.quarters).toEqual(first.quarters);
-      expect(second.final).toEqual(first.final);
-    },
-    45_000,
-  );
+    expect(second.ending).toEqual(first.ending);
+    expect(second.endingDay).toEqual(first.endingDay);
+    expect(second.quarters).toEqual(first.quarters);
+    expect(second.final).toEqual(first.final);
+  });
 
   it('records the config, seed and policy that produced the run', () => {
     const run = runAutoplay({
       seed: 11,
       policyId: 'cheap',
-      days: FULL_RUN,
+      days: 2,
       rulesetId: LEGACY_V06_RULESET_ID,
     });
 
     expect(run.seed).toBe(11);
     expect(run.policy).toBe('cheap');
-    expect(run.config.days).toBe(FULL_RUN);
+    expect(run.config.days).toBe(2);
     expect(run.config.eventsEnabled).toBe(false);
     expect(run.config.rulesetId).toBe(LEGACY_V06_RULESET_ID);
   });
 
   it('samples a quarterly series with requested and served share', () => {
-    const run = runAutoplay({
-      seed: 5,
-      policyId: 'frontier',
-      days: FULL_RUN,
-      rulesetId: LEGACY_V06_RULESET_ID,
-    });
+    const run = campaign(FRONTIER_CAMPAIGN);
 
     expect(run.quarters.length).toBeGreaterThan(0);
     expect(run.quarters.map((sample) => sample.quarter)).toEqual(
@@ -117,11 +104,11 @@ describe('runAutoplay', { timeout: FULL_RUN_TIMEOUT_MS }, () => {
     }
   });
 
-  it('plays to the horizon and reports the terminal ending', () => {
+  it('stops the day the engine ends the run and reports the terminal ending', () => {
     const run = runAutoplay({
       seed: 2,
       policyId: 'do-nothing',
-      days: FULL_RUN,
+      days: FULL_RUN + 500,
       rulesetId: LEGACY_V06_RULESET_ID,
     });
 
@@ -129,17 +116,11 @@ describe('runAutoplay', { timeout: FULL_RUN_TIMEOUT_MS }, () => {
     expect(run.ending?.primary).toBe('marketIrrelevance');
     expect(run.final.day).toBe(FULL_RUN);
     expect(run.quarters).toHaveLength(GAME_LENGTH_QUARTERS);
-  });
 
-  it('stops the day the engine ends the run', () => {
-    const run = runAutoplay({
-      seed: 2,
-      policyId: 'do-nothing',
-      days: FULL_RUN + 500,
-      rulesetId: LEGACY_V06_RULESET_ID,
-    });
-    expect(run.endingDay).toBe(FULL_RUN);
-    expect(run.final.day).toBe(FULL_RUN);
+    // The interactive tick loop has to end the same game in the same place.
+    const ui = endingViaTickBatch(2, FULL_RUN);
+    expect(run.ending).toEqual(ui.ending);
+    expect(run.endingDay).toBe(ui.day);
   });
 });
 
@@ -177,7 +158,7 @@ describe('event deck', () => {
       eventsEnabled: true,
       rulesetId: LEGACY_V06_RULESET_ID,
     });
-  }, FULL_RUN_TIMEOUT_MS);
+  });
 
   it('is out of play by default and dealt in on request', () => {
     expect(seed1WithoutDeck.config.eventsEnabled).toBe(false);
@@ -195,25 +176,6 @@ describe('event deck', () => {
     // `tests/engine/seeded-variance.spec.ts`.
     expect(seed9WithoutDeck.quarters).not.toEqual(seed1WithoutDeck.quarters);
   });
-});
-
-describe('headless/UI ending parity', () => {
-  it.each([1, 2, 3])(
-    'ends seed %i exactly where the tick loop would',
-    (seed) => {
-      const harness = runAutoplay({
-        seed,
-        policyId: 'do-nothing',
-        days: FULL_RUN,
-        rulesetId: LEGACY_V06_RULESET_ID,
-      });
-      const ui = endingViaTickBatch(seed, FULL_RUN);
-
-      expect(harness.ending).toEqual(ui.ending);
-      expect(harness.endingDay).toBe(ui.day);
-    },
-    45_000,
-  );
 });
 
 function fixtureRun(
@@ -565,13 +527,8 @@ describe('difficulty and rival-compute instrumentation', () => {
   let frontierRun: AutoplayRun;
 
   beforeAll(() => {
-    frontierRun = runAutoplay({
-      seed: 1,
-      policyId: 'frontier',
-      days: FULL_RUN,
-      rulesetId: LEGACY_V06_RULESET_ID,
-    });
-  }, FULL_RUN_TIMEOUT_MS);
+    frontierRun = campaign(FRONTIER_CAMPAIGN);
+  });
 
   it('names the lab holding the benchmark lead at every quarter close', () => {
     expect(frontierRun.quarters.length).toBeGreaterThan(0);
@@ -616,7 +573,7 @@ describe('difficulty and rival-compute instrumentation', () => {
         runAutoplay({
           seed: 1,
           policyId: 'frontier',
-          days: DAYS_PER_QUARTER * 2,
+          days: DAYS_PER_QUARTER,
           rulesetId: LEGACY_V06_RULESET_ID,
         }),
       ],

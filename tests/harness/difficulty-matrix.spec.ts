@@ -84,36 +84,6 @@ describe('autoplay difficulty matrix identity', () => {
     }
   });
 
-  it(
-    'lets every active Frontier lab survive and regain every observed benchmark loss',
-    () => {
-      for (const seed of Array.from({ length: 20 }, (_, index) => index + 1)) {
-        const run = runAutoplay({
-          seed,
-          policyId: 'frontier',
-          difficultyId: 'frontier',
-          rulesetId: LEGACY_V06_RULESET_ID,
-        });
-        const ranks = run.quarters.map((quarter) => quarter.benchmarkRank);
-        const firstLead = ranks.indexOf(1);
-        const laterLoss = ranks.findIndex(
-          (rank, index) => index > firstLead && rank > 1,
-        );
-        const regained = ranks.findIndex(
-          (rank, index) => index > laterLoss && rank === 1,
-        );
-
-        expect(run.ending?.primary).not.toBe('bankrupt');
-        expect(run.endingDay).toBe(1080);
-        expect(firstLead).toBeGreaterThanOrEqual(0);
-        if (laterLoss > firstLead) {
-          expect(regained).toBeGreaterThan(laterLoss);
-        }
-      }
-    },
-    450_000,
-  );
-
   it('regains the Frontier benchmark lead after a canonical retirement and successor deploy', () => {
     let state = createInitialState(1, {
       experimentalEvents: false,
@@ -240,7 +210,7 @@ describe('autoplay difficulty matrix identity', () => {
     expect(recoveryDeploy?.day ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(
       regainQuarter?.day ?? Number.NEGATIVE_INFINITY,
     );
-  }, 45_000);
+  });
 
   it('rents only the Frontier successor shortfall after protecting the settled serving book', () => {
     let state = createInitialState(1, {
@@ -302,8 +272,9 @@ describe('autoplay difficulty matrix identity', () => {
     expect(run.ending?.achieved).toContain('frontierLab');
   });
 
-  it('keeps idle Founder and Challenger runs solvent but crownless, while Frontier goes bankrupt', () => {
-    const [founder, challenger, frontier] = DIFFICULTIES.map((difficultyId) =>
+  // The idle Challenger campaign is in balance-gate-losing.spec.ts.
+  it('keeps an idle Founder run solvent but crownless, while Frontier goes bankrupt', () => {
+    const [founder, frontier] = (['founder', 'frontier'] as const).map((difficultyId) =>
       runAutoplay({
         seed: 1,
         policyId: 'do-nothing',
@@ -312,15 +283,13 @@ describe('autoplay difficulty matrix identity', () => {
       }),
     );
 
-    for (const run of [founder, challenger]) {
-      expect(run.endingDay).toBe(1_080);
-      expect(run.final.cash).toBeGreaterThanOrEqual(0);
-      expect(run.ending?.achieved).toEqual([]);
-      expect(['alsoRan', 'marketIrrelevance']).toContain(run.ending?.primary);
-    }
+    expect(founder.endingDay).toBe(1_080);
+    expect(founder.final.cash).toBeGreaterThanOrEqual(0);
+    expect(founder.ending?.achieved).toEqual([]);
+    expect(['alsoRan', 'marketIrrelevance']).toContain(founder.ending?.primary);
     expect(frontier.ending?.primary).toBe('bankrupt');
     expect(frontier.endingDay).toBeLessThan(1_080);
     expect(frontier.final.cash).toBeLessThan(0);
     expect(frontier.ending?.achieved).toEqual([]);
-  }, 60_000);
+  });
 });

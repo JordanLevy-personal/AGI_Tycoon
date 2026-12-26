@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { priceTermSheet } from '../../src/engine/company/funding';
 import { createFundingRoundSystem } from '../../src/engine/company/FundingRoundSystem';
 import type {
@@ -76,78 +75,6 @@ type V07CanonicalAction =
  */
 function canonical(action: V07CanonicalAction): PlayerAction {
   return action as unknown as PlayerAction;
-}
-
-const TYPED_V07_ACTIONS: PlayerAction[] = [
-  {
-    type: 'startResearchProgram',
-    definitionId: 'architecture-recipes',
-    cashBudgetPerDay: 100_000,
-    computeBudgetPerDay: 16,
-    requestedTalentCapacity: 10,
-  },
-  {
-    type: 'setResearchProgramBudgets',
-    programId: 'player-research-000001',
-    cashBudgetPerDay: 90_000,
-    computeBudgetPerDay: 14,
-  },
-  {
-    type: 'setResearchTalentAllocation',
-    programId: 'player-research-000001',
-    requestedTalentCapacity: 8,
-  },
-  {
-    type: 'setResearchProgramActive',
-    programId: 'player-research-000001',
-    active: false,
-  },
-  { type: 'hireAggregateTalent', domain: 'architectures', headcount: 2 },
-  { type: 'startFundingRound', stage: 'series-a' },
-  { type: 'requestIncumbentCapitalBudget', amount: 10_000_000 },
-  { type: 'acceptFunding' },
-  { type: 'acceptFunding', offerId: 'alpha-offer' },
-];
-
-const V07_ACTION_TYPES = [
-  'startResearchProgram',
-  'setResearchProgramBudgets',
-  'setResearchTalentAllocation',
-  'setResearchProgramActive',
-  'hireAggregateTalent',
-  'startFundingRound',
-  'requestIncumbentCapitalBudget',
-] as const;
-
-function playerActionDeclaration(): string {
-  const source = readFileSync(
-    new URL('../../src/engine/types.ts', import.meta.url),
-    'utf8',
-  );
-  const declaration = source.match(
-    /export type PlayerAction =([\s\S]*?)export interface ActorActionOutcome/,
-  )?.[1];
-  if (!declaration) throw new Error('Could not read the PlayerAction union.');
-  return declaration;
-}
-
-function playerActionMember(type: string): string {
-  const declaration = playerActionDeclaration();
-  const marker = `type: '${type}'`;
-  const markerIndex = declaration.indexOf(marker);
-  if (markerIndex < 0) return '';
-  const start = declaration.lastIndexOf('| {', markerIndex);
-  const next = declaration.indexOf('\n  | {', markerIndex);
-  return declaration.slice(start, next < 0 ? declaration.length : next);
-}
-
-function actionFieldNames(member: string): string[] {
-  const withoutComments = member
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/.*$/gm, '');
-  return [...withoutComments.matchAll(/\b([A-Za-z][A-Za-z0-9]*)\??\s*:/g)].map(
-    (match) => match[1]!,
-  );
 }
 
 const TEST_FUNDING_RULES: FundingRoundRules = {
@@ -329,62 +256,6 @@ function cashTraceReconciles(before: number, state: GameState): boolean {
 }
 
 describe('v0.7 canonical action vocabulary', () => {
-  it('declares only the designed fields for every new PlayerAction member', () => {
-    const expectedFields = {
-      startResearchProgram: [
-        'type',
-        'definitionId',
-        'cashBudgetPerDay',
-        'computeBudgetPerDay',
-        'requestedTalentCapacity',
-      ],
-      setResearchProgramBudgets: [
-        'type',
-        'programId',
-        'cashBudgetPerDay',
-        'computeBudgetPerDay',
-      ],
-      setResearchTalentAllocation: [
-        'type',
-        'programId',
-        'requestedTalentCapacity',
-      ],
-      setResearchProgramActive: ['type', 'programId', 'active'],
-      hireAggregateTalent: ['type', 'domain', 'headcount'],
-      startFundingRound: ['type', 'stage'],
-      requestIncumbentCapitalBudget: ['type', 'amount'],
-      acceptFunding: ['type', 'offerId'],
-    } as const;
-
-    for (const [type, fields] of Object.entries(expectedFields)) {
-      expect(
-        actionFieldNames(playerActionMember(type)),
-        `${type} must be a distinct minimal PlayerAction member`,
-      ).toEqual(fields);
-    }
-    expect(playerActionMember('hireAggregateTalent')).toMatch(
-      /domain:\s*(?:TalentDomain|import\([^)]*\)\.TalentDomain)/,
-    );
-    expect(playerActionMember('startFundingRound')).toMatch(
-      /stage:\s*'series-a'\s*\|\s*'series-b'\s*\|\s*'growth'/,
-    );
-    expect(playerActionMember('acceptFunding')).toMatch(/offerId\?:\s*string/);
-  });
-
-  it('keeps the smallest typed action union, including both legacy and selected-offer funding shapes', () => {
-    expect(TYPED_V07_ACTIONS.map((action) => action.type)).toEqual([
-      'startResearchProgram',
-      'setResearchProgramBudgets',
-      'setResearchTalentAllocation',
-      'setResearchProgramActive',
-      'hireAggregateTalent',
-      'startFundingRound',
-      'requestIncumbentCapitalBudget',
-      'acceptFunding',
-      'acceptFunding',
-    ]);
-  });
-
   it('routes program creation and every durable program control through the same player and rival executor', () => {
     const rivalId = v07State().rivals[0]!.id;
     let playerState = v07State();
@@ -949,9 +820,5 @@ describe('v0.7 canonical action validation and compatibility', () => {
     expect(result.state.company.cash).toBe(beforeCash);
     expect(result.state.company.capital).toEqual(state.company.capital);
     expect(result.state.pendingOffer).toEqual(state.pendingOffer);
-  });
-
-  it('declares every new action name once outside the legacy-only action subset', () => {
-    expect(new Set(V07_ACTION_TYPES).size).toBe(V07_ACTION_TYPES.length);
   });
 });

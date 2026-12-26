@@ -321,8 +321,7 @@ describe('absolute tokens mode', () => {
   it('leaves a quarter of the axis clear above the tallest stack', () => {
     const series = buildShareSeries(window, undefined, 'tokens');
     // Peak stack is day 2's 800 tokens.
-    expect(series.axisMax).toBeCloseTo(800 / SHARE_AXIS_HEADROOM, 6);
-    expect(SHARE_AXIS_HEADROOM).toBe(0.75);
+    expect(series.axisMax).toBeCloseTo(800 / 0.75, 6);
   });
 
   it('keeps the axis at a full hundred percent in percentage mode', () => {

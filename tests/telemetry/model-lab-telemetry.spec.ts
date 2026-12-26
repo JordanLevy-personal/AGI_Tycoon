@@ -15,10 +15,6 @@ import {
   type TelemetryModelLabEvent,
   type TelemetrySessionInput,
 } from '../../src/telemetry/payload';
-import {
-  GAME_VERSION,
-  TELEMETRY_SCHEMA_VERSION,
-} from '../../src/version';
 import legacyV04TelemetryFixture from '../fixtures/telemetry/v0.4.0-alpha.1.json';
 
 type Row = Record<string, unknown>;
@@ -229,18 +225,6 @@ function emptyCursor(): TelemetryCursor {
 }
 
 describe('model-laboratory telemetry contract', () => {
-  it('publishes the current build, ruleset, and telemetry schema identity', () => {
-    expect({
-      gameVersion: GAME_VERSION,
-      rulesetId: CURRENT_RULESET_ID,
-      telemetrySchemaVersion: TELEMETRY_SCHEMA_VERSION,
-    }).toEqual({
-      gameVersion: '0.7.0-alpha.1',
-      rulesetId: 'v0.7.0',
-      telemetrySchemaVersion: 5,
-    });
-  });
-
   it('emits raw player and rival plan, checkpoint, and completion records', () => {
     const session = makeSession();
     const snapshot = structuredClone(session);

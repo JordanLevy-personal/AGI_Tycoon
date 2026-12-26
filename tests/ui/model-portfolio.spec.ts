@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   PORTFOLIO_COLLAPSED_ROWS,
   portfolioView,
@@ -173,12 +173,10 @@ describe('the expand control', () => {
 });
 
 describe('portfolio preferences survive a tab switch', () => {
-  beforeEach(() => {
-    rememberPortfolioPrefs({ expanded: false });
-  });
-
-  it('defaults to collapsed', () => {
-    expect(getPortfolioPrefs()).toEqual({ expanded: false });
+  it('defaults to collapsed', async () => {
+    vi.resetModules();
+    const fresh = await import('../../src/ui/chartPrefs');
+    expect(fresh.getPortfolioPrefs()).toEqual({ expanded: false });
   });
 
   it('remembers an expansion', () => {

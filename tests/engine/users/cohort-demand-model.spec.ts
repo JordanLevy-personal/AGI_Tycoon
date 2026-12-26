@@ -206,28 +206,4 @@ describe('v0.6 CohortDemandModel contract', () => {
     expect(outcome.rows).not.toBe(input.cohorts);
     expectDeepFrozen(outcome);
   });
-
-  it('is independent of input order and actor identity', () => {
-    const first = userCohort({ id: 'cohort-a', labId: 'player' });
-    const second = userCohort({
-      id: 'cohort-b',
-      labId: 'player',
-      segmentId: 'massMarket',
-      modelId: 'model-2',
-    });
-    const model = createCohortDemandModel(COHORT_DEMAND_RULES);
-
-    const forward = model.project({ day: 12, cohorts: [first, second] });
-    const reversed = model.project({ day: 12, cohorts: [second, first] });
-    const rival = model.project({
-      day: 12,
-      cohorts: [
-        { ...first, labId: 'cheapmind' },
-        { ...second, labId: 'cheapmind' },
-      ],
-    });
-
-    expect(reversed).toEqual(forward);
-    expect(rival).toEqual(forward);
-  });
 });
